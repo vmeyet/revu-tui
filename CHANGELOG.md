@@ -5,6 +5,22 @@ Every change you can see or use, newest first.
 
 Each entry says what changed, then where, then how to use it.
 
+## Unreleased
+
+### New
+
+- **Mermaid block and architecture diagrams draw as text instead of showing their source.**
+  In comments and in a Markdown file shown as prose.
+  Write a `block-beta` or `architecture-beta` diagram in a `mermaid` code block.
+- **Bold and italic in Mermaid labels show bold and italic, as Mermaid draws them.**
+  In Mermaid diagrams drawn as text, in comments and in a Markdown file shown as prose.
+  Write `<b>`, `<strong>`, `<i>` or `<em>` in a label, or `**bold**` and `*italic*` in a Markdown string label.
+
+### Fixed
+
+- **Mermaid diagrams drawn as text keep edges on the sides they name and find room for their labels.**
+  In comments and in a Markdown file shown as prose; a sequence diagram's messages show tags like `<b>` as written, as Mermaid does.
+
 ## 0.17.0 - 2026-11-27
 
 ### Fixed
