@@ -1783,9 +1783,9 @@ dependencies = [
 
 [[package]]
 name = "mrk-cli"
-version = "0.11.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9fe4005d9d293c0ef20833bb6eb637f08768a951757c80082bcbf8b62d56df24"
+checksum = "2e305a72e3bf38fd7a656bf1a03e69c0bc67cf0723af52a49c270db18ca10cc6"
 dependencies = [
  "comrak",
  "mermaid-rs-renderer",
@@ -3996,18 +3996,18 @@ checksum = "5c3082ca00d5a5ef149bb8b555a72ae84c9c59f7250f013ac822ac2e49b19c64"
 
 [[package]]
 name = "vt-canvas"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa153785588942d9d3aa4de90c880bfd1d64af652f5df0ff48f445e1119e6e97"
+checksum = "82e2adf9530a6562f75e0a36febd0355cef256cc4c3cd87e017d39b90e9f4018"
 dependencies = [
  "unicode-width",
 ]
 
 [[package]]
 name = "vt-mermaid"
-version = "0.1.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7a85158e437847f289cbeb187aa1b52c285dcd18524220c43f5daa90f22921f"
+checksum = "3f46dbc2b82555b87454863d9d1ae7acd3592c18111c23796442b42a91e37318"
 dependencies = [
  "vt-canvas",
 ]

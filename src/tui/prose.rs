@@ -458,6 +458,18 @@ mod tests {
     }
 
     #[test]
+    fn a_bold_label_in_a_mermaid_note_draws_bold() {
+        let note = "```mermaid\nflowchart LR\n  A[\"<b>Ship</b> it\"] --> B[Done]\n```\n";
+        let rows = markdown(note, 60, Links::Printed, theme());
+        let spans = || rows.iter().flatten().map(|linked| &linked.span);
+        let bold =
+            |text: &str| spans().filter(|span| span.content.contains(text)).all(|span| span.style.add_modifier.contains(Modifier::BOLD));
+        assert!(spans().any(|span| span.content.contains("Ship")), "the label is drawn");
+        assert!(bold("Ship"), "the emphasised word is bold");
+        assert!(!bold("it"), "the rest of the label is not");
+    }
+
+    #[test]
     fn styles_keep_every_modifier_and_drop_the_text_colour() {
         let text = Rgb(1, 2, 3);
         let mrk = document::Style::fg(Rgb(9, 9, 9)).on(text).bold().strike();
