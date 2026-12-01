@@ -5,7 +5,7 @@ Every change you can see or use, newest first.
 
 Each entry says what changed, then where, then how to use it.
 
-## Unreleased
+## 0.18.0 - 2026-12-01
 
 ### New
 
