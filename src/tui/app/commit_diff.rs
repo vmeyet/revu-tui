@@ -417,6 +417,23 @@ mod tests {
     }
 
     #[test]
+    fn l_from_the_queue_goes_back_to_the_commit_diff_and_its_cursor() {
+        let mut app = with_commit_diff();
+        press(&mut app, "]c");
+        let before = app.open.clone();
+        press(&mut app, "hl");
+        assert_eq!((&app.open, app.focus), (&before, Focus::Review));
+    }
+
+    #[test]
+    fn enter_on_the_row_of_the_mr_opens_its_own_diff() {
+        let mut app = with_commit_diff();
+        press(&mut app, "h");
+        enter(&mut app);
+        assert_eq!((app.reads_a_commit(), app.focus), (false, Focus::Review));
+    }
+
+    #[test]
     fn a_diff_that_arrives_under_a_comment_box_is_dropped_and_the_draft_lands_on_the_mr() {
         let mut app = with_commits();
         let asked = enter(&mut app);

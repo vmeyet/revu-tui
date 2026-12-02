@@ -239,7 +239,7 @@ impl App {
             Act::ChangeTarget => self.ask_target(),
             Act::ToggleUncommitted => return self.change_local(crate::forge::local::Change::Uncommitted),
             Act::Description => self.open_brief_from_queue(),
-            Act::Open => return self.open_selected(),
+            Act::Open => return self.enter_selected(),
             Act::Refresh => return self.refresh_queue(),
             Act::OpenBrowser => return self.selected_mr().map(|mr| vec![Action::OpenUrl(mr.web_url.clone())]).unwrap_or_default(),
             Act::CopyLink => return self.selected_mr().map(|mr| vec![Action::copy_link(mr.web_url.clone())]).unwrap_or_default(),
