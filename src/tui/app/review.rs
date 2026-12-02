@@ -27,6 +27,8 @@ pub(crate) struct Open {
     pub(crate) pipeline: Option<super::Pipeline>,
     /// The MR's commits, when they hold the right pane.
     pub(crate) commits: Option<super::Commits>,
+    /// The commit this diff is of, when it shows one commit over the MR and not the MR itself.
+    pub(crate) one_commit: Option<super::OneCommit>,
     /// The Markdown file drawn rendered, when it holds the diff area.
     pub(crate) prose: Option<super::Prose>,
     /// The sticky file row at the last draw, so `za` and `zc` fold that file.
@@ -55,6 +57,7 @@ impl Open {
             tree: None,
             pipeline: None,
             commits: None,
+            one_commit: None,
             prose: None,
             sticky_file: None,
             deployments: None,
@@ -460,15 +463,18 @@ impl App {
 
     /// Shows `next` and saves what the reader chose in it: folds, viewed files, side by side.
     pub(super) fn show_and_save(&mut self, next: Open) -> Vec<Action> {
-        self.count_viewed(&next.key, &next.review);
+        if next.one_commit.is_none() {
+            self.count_viewed(&next.key, &next.review);
+        }
         self.open = Some(next);
         self.save_state(None).into_iter().collect()
     }
 
-    /// What the reader chose in the open MR and, when given, where the cursor rests.
+    /// What the reader chose in the open MR and, when given, where the cursor rests. One commit's diff saves
+    /// nothing: its folds and its cursor are not the MR's.
     pub(super) fn save_state(&mut self, spot: Option<super::Spot>) -> Option<Action> {
         self.next_save += 1;
-        let open = self.open.as_ref()?;
+        let open = self.open.as_ref().filter(|open| open.one_commit.is_none())?;
         let review = &open.review;
         Some(Action::SaveState {
             key: open.key.clone(),

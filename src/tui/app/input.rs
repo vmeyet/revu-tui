@@ -166,6 +166,8 @@ impl App {
         if self.open.is_none() {
             return vec![];
         }
+        // What a box holds is for the MR: one commit's diff gives way to it first.
+        self.back_on_the_mr();
         match input {
             Input::Comment { position } => {
                 self.close_pane_of_new_thread(&position);

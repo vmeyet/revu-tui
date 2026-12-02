@@ -344,6 +344,7 @@ impl App {
             Act::NextFile => self.review_jump(Toward::Next, |r| matches!(r, Row::File { .. })),
             Act::PrevFile => self.review_jump(Toward::Previous, |r| matches!(r, Row::File { .. })),
             Act::Open => return self.enter_review_row(),
+            Act::Back if self.reads_a_commit() => self.leave_commit_diff(),
             Act::Back | Act::ClosePane if has_pane => {
                 self.key_did = Some(Act::ClosePane);
                 self.close_pane();

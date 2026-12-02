@@ -16,9 +16,21 @@ impl App {
         self.kind() == Kind::Local
     }
 
-    /// Which diff is open under the keys.
+    /// Which diff is open, wherever the keys are: what a command acts on.
+    pub(crate) fn open_diff(&self) -> DiffKind {
+        match () {
+            () if self.is_local() => DiffKind::Local,
+            () if self.reads_a_commit() => DiffKind::Commit,
+            () => DiffKind::Mr,
+        }
+    }
+
+    /// Which diff is open under the keys: an MR's while they are on the queue, whose rows are MRs whatever shows beside it.
     pub(crate) fn diff_kind(&self) -> DiffKind {
-        if self.is_local() { DiffKind::Local } else { DiffKind::Mr }
+        match self.open_diff() {
+            DiffKind::Commit if self.focus == Focus::Queue => DiffKind::Mr,
+            open => open,
+        }
     }
 
     /// Whether `act` does something on the diff the keys act on: the one place an action's reach is read.

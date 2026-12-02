@@ -14,6 +14,8 @@ pub(crate) struct Commits {
     pub(crate) selected: usize,
     /// Rows of the cursor's message scrolled off its top; the view stops it at the last page.
     pub(crate) scroll: usize,
+    /// The commit whose diff was asked for with `enter` and is on its way; an answer for another one is dropped.
+    pub(crate) opening: Option<Sha>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +33,22 @@ impl Commits {
         }
     }
 
+    pub(super) fn under_cursor(&self) -> Option<&Commit> {
+        match &self.listed {
+            Listed::Ready(commits) => commits.get(self.selected),
+            Listed::Waiting | Listed::Failed(_) => None,
+        }
+    }
+
+    pub(super) fn waiting_for(self, sha: Sha) -> Self {
+        Self { opening: Some(sha), ..self }
+    }
+
+    /// No diff is on its way any more: it came, or it failed.
+    pub(super) fn settled(self) -> Self {
+        Self { opening: None, ..self }
+    }
+
     /// The cursor on `selected`; another commit's message starts from its top.
     fn selecting(self, selected: usize) -> Self {
         Self { scroll: if selected == self.selected { self.scroll } else { 0 }, selected, ..self }
@@ -40,7 +58,7 @@ impl Commits {
     fn asked_for(held: Option<Self>, head: Sha) -> Self {
         match held {
             Some(pane) if matches!(pane.listed, Listed::Ready(_)) => Self { head, ..pane },
-            _ => Self { head, listed: Listed::Waiting, selected: 0, scroll: 0 },
+            _ => Self { head, listed: Listed::Waiting, selected: 0, scroll: 0, opening: None },
         }
     }
 }
@@ -80,6 +98,10 @@ impl App {
         }
         match act {
             Some(Act::Refresh) => self.ask_commits(),
+            Some(Act::Back) if self.reads_a_commit() => {
+                self.leave_commit_diff();
+                vec![]
+            }
             Some(Act::Back | Act::Commits | Act::ClosePane) => {
                 self.close_commits();
                 vec![]

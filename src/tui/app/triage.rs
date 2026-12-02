@@ -102,9 +102,9 @@ impl App {
         self.verdicts.get(&mr.key()).filter(|v| v.fresh_for(mr)).map_or(1.5, |v| v.urgency)
     }
 
-    /// Each file's risk in the open MR, as Jev read it.
+    /// Each file's risk in the open MR, as Jev read it; it read the MR's diff, so one commit's diff shows none.
     pub(crate) fn risk(&self, path: &str) -> Option<triage::Risk> {
-        let open = self.open.as_ref()?;
+        let open = self.open.as_ref().filter(|open| open.one_commit.is_none())?;
         self.readings.get(&open.key)?.1.risks.get(path).copied()
     }
 }

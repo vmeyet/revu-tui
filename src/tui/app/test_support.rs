@@ -392,6 +392,28 @@ pub(super) fn with_commits() -> App {
     app
 }
 
+/// What a commit of the fixture MR changed: one line of one file.
+pub(super) fn commit_files() -> Vec<DiffFile> {
+    let diff = "@@ -7,3 +7,3 @@ fn round\n fn round(amount: Amount) -> Amount {\n-    amount.half_even()\n+    amount.half_up()\n }\n";
+    vec![DiffFile { diff: diff.into(), old_path: "src/pay/round.rs".into(), new_path: "src/pay/round.rs".into(), ..DiffFile::default() }]
+}
+
+/// The forge's answer to the one `LoadCommitDiff` in `actions`.
+pub(super) fn commit_diff_of(actions: &[Action]) -> Incoming {
+    let [Action::LoadCommitDiff { key, commit, at }] = actions else { panic!("{actions:?}") };
+    let review = Review::new(at.as_ref().clone(), &commit_files(), vec![], &[]);
+    Incoming::CommitDiff { key: key.clone(), commit: commit.clone(), review: Box::new(review) }
+}
+
+/// The diff of the fixture MR's last commit on screen, opened from the commit pane.
+pub(super) fn with_commit_diff() -> App {
+    let mut app = with_commits();
+    press(&mut app, "G");
+    let asked = app.ask_commit_diff();
+    app.apply(commit_diff_of(&asked));
+    app
+}
+
 /// The review with one more thread on added line 13, whose note carries `body` and GitLab's `suggestions`.
 pub(super) fn with_suggestion(body: &str, suggestions: serde_json::Value) -> App {
     let mut app = with_review();

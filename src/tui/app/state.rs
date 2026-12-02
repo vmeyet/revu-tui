@@ -392,8 +392,13 @@ impl App {
         self.project.clone().filter(|_| !self.everywhere)
     }
 
-    /// Called on every tick: what the clock says is due, at most once per due date.
+    /// Called on every tick: what the clock says is due, at most once per due date. The polls and the saved place
+    /// are the MR's, even while one commit's diff shows over it.
     pub(crate) fn tick(&mut self) -> Vec<Action> {
+        self.on_the_mr(Self::tick_on_the_mr)
+    }
+
+    fn tick_on_the_mr(&mut self) -> Vec<Action> {
         self.count_time();
         let mut actions = vec![];
         if self.poll.queue_due.is_some_and(|due| self.now >= due) && !self.queue_loading {

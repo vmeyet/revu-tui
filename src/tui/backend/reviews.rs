@@ -152,7 +152,6 @@ impl Reviews {
 
     /// What the commit `sha` changed, as a review of `at`: no thread and no draft, and nothing the reader saved for the MR.
     /// A commit's diff never changes, so the cache serves it for as long as it keeps the MR.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the commit diff of the TUI, a next PR, is its first caller"))]
     pub(in crate::tui) async fn commit_diff(&self, key: &MrKey, sha: &Sha, at: Mr) -> Result<Review> {
         let cache_key = keys::commit_diff(key, sha);
         let (wanted, reading) = (key.clone(), cache_key.clone());
