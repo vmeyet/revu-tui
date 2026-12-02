@@ -24,6 +24,8 @@ Each entry says what changed, then where, then how to use it.
 
 ### Fixed
 
+- **`^f` and `^b` no longer skip the rows the header hides.**
+  In the diff of every MR: a full page is the rows drawn under the header.
 - **`esc` and `x` close the file tree on `revu local`.**
   In the tree of a worktree's diff, where `esc` and `x` did nothing.
 - **`a` opens a stopped session again when its worktree folder is gone, as after `claude stop`.**

@@ -51,6 +51,15 @@ impl Open {
     }
 }
 
+impl Open {
+    /// Its prose view shows `sides` of the MR `key` between `base` and `head`: an answer about them is its own, and
+    /// not one for another MR, another file, or the other diff of the same MR.
+    pub(super) fn reads_prose(&self, key: &MrKey, base: &Sha, head: &Sha, sides: &Sides) -> bool {
+        let refs = &self.review.mr.refs;
+        self.key == *key && refs.base == *base && refs.head == *head && self.prose.as_ref().is_some_and(|prose| prose.sides == *sides)
+    }
+}
+
 impl App {
     pub(super) fn prose_open(&self) -> bool {
         self.open.as_ref().is_some_and(|o| o.prose.is_some())
@@ -118,21 +127,6 @@ impl App {
         vec![]
     }
 
-    /// Both sides of `sides`, unless the reader moved on to another MR or file meanwhile.
-    pub(super) fn apply_prose(&mut self, key: &MrKey, head: &Sha, sides: &Sides, versions: Versions) {
-        let waits = |o: &Open| &o.key == key && o.review.mr.refs.head == *head && o.prose.as_ref().is_some_and(|p| &p.sides == sides);
-        if self.open.as_ref().is_some_and(waits) {
-            self.settle_prose(Texts::Ready(Arc::new(versions)));
-        }
-    }
-
-    /// The file could not be read at `head`: the view of the diff that sits there says why.
-    pub(super) fn prose_failed(&mut self, head: &Sha, message: String) {
-        if self.open.as_ref().is_some_and(|open| open.review.mr.refs.head == *head) {
-            self.settle_prose(Texts::Failed(message));
-        }
-    }
-
     /// What was read, or why it could not be; dropped once the view closed.
     pub(super) fn settle_prose(&mut self, texts: Texts) {
         self.update_prose(|prose| Prose { texts, ..prose });
@@ -178,7 +172,8 @@ mod tests {
 
     fn read_texts(app: &mut App, base: &str, head: &str) {
         let versions = Versions { base: base.into(), head: head.into() };
-        app.apply(Incoming::Prose { key: mr_key(), head: "bbbb".into(), sides: prose(app).unwrap().sides.clone(), versions });
+        let sides = prose(app).unwrap().sides.clone();
+        app.apply(Incoming::Prose { key: mr_key(), base: "aaaa".into(), head: "bbbb".into(), sides, versions });
     }
 
     /// A README with a removed heading, an edited paragraph and an added bullet.
@@ -196,7 +191,7 @@ mod tests {
         let sides = sides(Some("docs/old.md"), Some("docs/README.md"));
         assert_eq!(actions, vec![Action::LoadProse { key: mr_key(), base: "aaaa".into(), head: "bbbb".into(), sides }]);
         let other = self::sides(None, Some("other.md"));
-        app.apply(Incoming::Prose { key: mr_key(), head: "bbbb".into(), sides: other, versions: Versions::default() });
+        app.apply(Incoming::Prose { key: mr_key(), base: "aaaa".into(), head: "bbbb".into(), sides: other, versions: Versions::default() });
         assert_eq!(prose(&app).unwrap().texts, Texts::Waiting, "an answer for another file is dropped");
         read(&mut app);
         assert!(matches!(prose(&app).unwrap().texts, Texts::Ready(_)));
@@ -226,7 +221,9 @@ mod tests {
     fn a_failure_says_so_and_r_reads_again() {
         let mut app = with_markdown(FileKind::Modified);
         press(&mut app, "v");
-        app.apply(Incoming::Failed { what: Failure::Prose { head: "bbbb".into() }, message: "HTTP 500".into() });
+        let sides = prose(&app).unwrap().sides.clone();
+        let what = Failure::Prose { key: mr_key(), base: "aaaa".into(), head: "bbbb".into(), sides };
+        app.apply(Incoming::Failed { what, message: "HTTP 500".into() });
         assert!(render(&mut app, 120, 20).contains("HTTP 500"));
         assert!(matches!(press(&mut app, "r").as_slice(), [Action::LoadProse { .. }]));
         assert_eq!(prose(&app).unwrap().texts, Texts::Waiting);

@@ -1,6 +1,6 @@
 //! One commit's diff, read in place of the MR's: `enter` in the commit pane opens it, `esc` gives the MR back.
 //! It is a second `Open` held over the MR's own, which waits under it and still takes every poll and late answer.
-use super::{Action, App, Commits, Focus, MrKey, Open};
+use super::{Action, App, Commits, Failure, Focus, Incoming, MrKey, Open};
 use crate::forge::{Commit, Mr, Refs, Sha};
 use crate::review::Review;
 
@@ -118,6 +118,20 @@ impl App {
             self.update_open(|open| Open { commits: open.commits.map(|pane| pane.on_commit(&sha)), ..open });
         }
         self.focus = if self.commits_open() { Focus::Side } else { Focus::Review };
+    }
+
+    /// An answer the commit's diff on screen asked for itself: its Markdown file, the commits for its own pane.
+    pub(super) fn commit_diff_asked_for(&self, incoming: &Incoming) -> bool {
+        let Some(open) = self.open.as_ref().filter(|open| open.one_commit.is_some()) else { return false };
+        match incoming {
+            Incoming::Prose { key, base, head, sides, .. } | Incoming::Failed { what: Failure::Prose { key, base, head, sides }, .. } => {
+                open.reads_prose(key, base, head, sides)
+            }
+            Incoming::Commits { head, .. } | Incoming::Failed { what: Failure::Commits { head, .. }, .. } => {
+                open.commits.as_ref().is_some_and(|pane| pane.head == *head)
+            }
+            _ => false,
+        }
     }
 
     /// `run` with the MR's own `Open` in place of the commit's diff: a poll, a push or a late answer is about the MR
@@ -322,19 +336,84 @@ mod tests {
         assert!(!open.review.context.texts.contains_key(&path) && open.mr_layer().review.context.texts.contains_key(&path));
     }
 
+    /// The MR's last commit read over the MR, the prose view of the same Markdown file open on both: the same key,
+    /// head and sides, and only the base tells the two answers apart.
+    fn prose_on_both_layers() -> (App, Sides) {
+        let diff = "@@ -1 +1 @@\n-old\n+new\n";
+        let file =
+            DiffFile { diff: diff.into(), old_path: "docs/README.md".into(), new_path: "docs/README.md".into(), ..DiffFile::default() };
+        let mut app = with_opened(Review::new(mr(), std::slice::from_ref(&file), vec![], &[]));
+        press(&mut app, "v");
+        type_text(&mut app, ":commits");
+        let last = crate::forge::Commit { sha: "bbbb".into(), ..commits()[2].clone() };
+        app.apply(Incoming::Commits { key: mr_key(), head: "bbbb".into(), commits: vec![last] });
+        let asked = enter(&mut app);
+        let [Action::LoadCommitDiff { key, commit, at }] = asked.as_slice() else { panic!("{asked:?}") };
+        let review = Box::new(Review::new(at.as_ref().clone(), &[file], vec![], &[]));
+        app.apply(Incoming::CommitDiff { key: key.clone(), commit: commit.clone(), review });
+        let read = press(&mut app, "v");
+        let [Action::LoadProse { sides, .. }] = read.as_slice() else { panic!("{read:?}") };
+        (app, sides.clone())
+    }
+
+    fn prose_texts(app: &App) -> [&Texts; 2] {
+        let open = app.open.as_ref().unwrap();
+        [&open.prose.as_ref().unwrap().texts, &open.mr_layer().prose.as_ref().unwrap().texts]
+    }
+
     #[test]
-    fn a_markdown_file_the_mr_asked_for_settles_its_prose_view_while_a_commit_is_read() {
-        let mut app = with_review_of("docs/README.md", "@@ -1 +1 @@\n-old\n+new\n");
+    fn a_markdown_file_read_from_the_parent_of_the_commit_settles_the_commit_view_alone() {
+        let (mut app, sides) = prose_on_both_layers();
+        let base = commits()[1].sha.clone();
+        app.apply(Incoming::Prose { key: mr_key(), base, head: "bbbb".into(), sides, versions: Versions::default() });
+        assert!(matches!(prose_texts(&app), [Texts::Ready(_), Texts::Waiting]));
+    }
+
+    #[test]
+    fn a_markdown_file_the_mr_could_not_read_fails_the_view_of_the_mr_alone() {
+        let (mut app, sides) = prose_on_both_layers();
+        let what = Failure::Prose { key: mr_key(), base: "aaaa".into(), head: "bbbb".into(), sides };
+        app.apply(Incoming::Failed { what, message: "HTTP 500".into() });
+        assert!(matches!(prose_texts(&app), [Texts::Waiting, Texts::Failed(_)]));
+    }
+
+    #[test]
+    fn r_on_a_commit_diff_posts_again_the_drafts_the_forge_does_not_hold_and_they_land_on_the_mr() {
+        let mut app = with_review();
+        on_line(&mut app);
+        press(&mut app, "c");
+        type_text(&mut app, "nit");
         press(&mut app, "L");
         app.apply(Incoming::Commits { key: mr_key(), head: "bbbb".into(), commits: commits() });
-        let asked = press(&mut app, "hv");
-        let [Action::LoadProse { sides, head, .. }] = asked.as_slice() else { panic!("{asked:?}") };
-        press(&mut app, "l");
-        let diff = enter(&mut app);
-        app.apply(commit_diff_of(&diff));
-        app.apply(Incoming::Prose { key: mr_key(), head: head.clone(), sides: sides.clone(), versions: Versions::default() });
-        let prose = app.open.as_ref().unwrap().mr_layer().prose.as_ref().unwrap();
-        assert!(matches!(prose.texts, Texts::Ready(_)));
+        let asked = enter(&mut app);
+        app.apply(commit_diff_of(&asked));
+        let retried: Vec<Action> = press(&mut app, "r").into_iter().filter(|action| matches!(action, Action::SaveDraft { .. })).collect();
+        app.apply(saved(&retried, 9));
+        assert_eq!(app.open.as_ref().unwrap().mr_layer().review.drafts[0].id, Some(9));
+    }
+
+    #[test]
+    fn a_draft_edit_the_forge_refused_takes_the_mr_back_and_enter_sends_it_again() {
+        let mut app = with_saved_draft();
+        let held = Box::new(app.open.as_ref().unwrap().review.drafts[0].clone());
+        press(&mut app, "L");
+        app.apply(Incoming::Commits { key: mr_key(), head: "bbbb".into(), commits: commits() });
+        let asked = enter(&mut app);
+        app.apply(commit_diff_of(&asked));
+        let what = Failure::DraftUpdate { key: mr_key(), held, wanted: "better".into() };
+        app.apply(Incoming::Failed { what, message: "offline".into() });
+        assert!(!app.reads_a_commit());
+        let sent = enter(&mut app);
+        assert!(matches!(sent.as_slice(), [Action::UpdateDraft { id: 9, .. }]), "{sent:?}");
+        assert_eq!(app.open.as_ref().unwrap().review.drafts[0].body, "better");
+    }
+
+    #[test]
+    fn the_pipeline_asked_from_the_cover_is_the_one_of_the_mr() {
+        let mut app = with_commit_diff();
+        let asked = press(&mut app, "hip");
+        assert!(asked.contains(&Action::LoadChecks { key: mr_key(), head: "bbbb".into() }), "{asked:?}");
+        assert!(!app.reads_a_commit() && app.pipeline_open());
     }
 
     #[test]

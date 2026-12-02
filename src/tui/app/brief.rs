@@ -241,9 +241,10 @@ impl App {
         vec![]
     }
 
-    /// `enter`: the thread under the cursor in the diff; from the queue, the MR itself.
+    /// `enter`: the thread under the cursor in the diff; from the queue, the MR itself. Both are the MR's, not a commit's.
     fn brief_enter(&mut self, brief: &Brief) -> Vec<Action> {
         self.brief = None;
+        self.back_on_the_mr();
         if self.open.as_ref().is_none_or(|o| o.key != brief.key) {
             return self.open_selected();
         }
@@ -262,6 +263,7 @@ impl App {
             return vec![];
         }
         self.brief = None;
+        self.back_on_the_mr();
         if self.pipeline_open() { vec![] } else { self.toggle_pipeline() }
     }
 

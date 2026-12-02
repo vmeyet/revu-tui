@@ -5,14 +5,15 @@ use crate::review::{Draft, Review, draft};
 
 impl App {
     /// An answer applied to what it is about: the MR, even while one commit's diff shows over it. The diff of a
-    /// commit is for the pane on screen, which waits for it. What was read at a sha is for the diff that sits at that
-    /// sha, the commit's or the MR's: each guards on its own head.
+    /// commit is for the pane on screen, which waits for it, and so is what the commit's diff asked for itself.
+    /// A file read at a sha is for every diff that sits at that sha.
     pub(crate) fn apply(&mut self, incoming: Incoming) {
-        if matches!(incoming, Incoming::CommitDiff { .. } | Incoming::Failed { what: Failure::CommitDiff { .. }, .. }) {
+        let about_a_commit = matches!(incoming, Incoming::CommitDiff { .. } | Incoming::Failed { what: Failure::CommitDiff { .. }, .. });
+        if about_a_commit || self.commit_diff_asked_for(&incoming) {
             return self.apply_to_the_open(incoming);
         }
-        if self.reads_a_commit() && is_read_at_a_sha(&incoming) {
-            self.apply_to_the_open(incoming.clone());
+        if let (true, Incoming::File { key, path, sha, text }) = (self.reads_a_commit(), &incoming) {
+            self.apply_file(key, path.clone(), sha, text);
         }
         self.on_the_mr(|app| app.apply_to_the_open(incoming));
     }
@@ -108,7 +109,11 @@ impl App {
             Incoming::Checks { key, checks } => self.apply_checks(&key, checks),
             Incoming::Commits { key, head, commits } => self.apply_commits(&key, &head, commits),
             Incoming::CommitDiff { key, commit, review } => self.apply_commit_diff(&key, *commit, *review),
-            Incoming::Prose { key, head, sides, versions } => self.apply_prose(&key, &head, &sides, versions),
+            Incoming::Prose { key, base, head, sides, versions } => {
+                if self.open.as_ref().is_some_and(|open| open.reads_prose(&key, &base, &head, &sides)) {
+                    self.settle_prose(super::Texts::Ready(std::sync::Arc::new(versions)));
+                }
+            }
             Incoming::Deployments { key, deployments } => {
                 self.update_open_of(&key, |open| Open { deployments: Some(deployments), ..open });
             }
@@ -282,12 +287,6 @@ impl App {
             other => self.apply_write_failure(other, message),
         }
     }
-}
-
-/// A file, a Markdown file or the commits, which carry the sha they were read at.
-fn is_read_at_a_sha(incoming: &Incoming) -> bool {
-    let failed_at_a_sha = matches!(incoming, Incoming::Failed { what: Failure::Prose { .. } | Failure::Commits { .. }, .. });
-    failed_at_a_sha || matches!(incoming, Incoming::File { .. } | Incoming::Prose { .. } | Incoming::Commits { .. })
 }
 
 /// What a poll brought to the open MR, in the words of the status line; nothing when nothing moved.

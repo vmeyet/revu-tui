@@ -281,7 +281,7 @@ impl App {
 
     /// Drafts GitLab does not hold yet, posted again; a post that already landed is skipped by the backend.
     pub(super) fn retry_unsaved(&self) -> Vec<Action> {
-        let Some(open) = &self.open else { return vec![] };
+        let Some(open) = self.open.as_ref().map(Open::mr_layer) else { return vec![] };
         open.review
             .drafts
             .iter()
@@ -431,7 +431,11 @@ impl App {
             Failure::Checks => self.checks_failed(message),
             Failure::Commits { key, head } => self.commits_failed(&key, &head, message),
             Failure::CommitDiff { key, sha } => self.commit_diff_failed(&key, &sha, &message),
-            Failure::Prose { head } => self.prose_failed(&head, message),
+            Failure::Prose { key, base, head, sides } => {
+                if self.open.as_ref().is_some_and(|open| open.reads_prose(&key, &base, &head, &sides)) {
+                    self.settle_prose(super::Texts::Failed(message));
+                }
+            }
             Failure::Apply => self.warn(format!("not applied: {message}")),
             Failure::Merge => self.warn(format!("not merged: {message}")),
             Failure::Mention => self.warn(format!("mention not marked done: {message}")),
