@@ -2,7 +2,7 @@
 source: src/tui/app/tests.rs
 expression: "render(&mut app, 100, 20)"
 ---
-╭ on the MR · 1 thread ────────────────────────────────────────────────────────────────────────────╮
+╭ !42 · on the MR · 1 thread ──────────────────────────────────────────────────────────────────────╮
 │ ▎· comment                                                                                       │
 │ ▎lea · 2h                                                                                        │
 │ ▎Looks good overall, one question inline.                                                        │

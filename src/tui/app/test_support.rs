@@ -455,7 +455,17 @@ pub(super) fn sharing_queue(targets: Vec<crate::share::Target>) -> App {
 /// Zen on the thread on the MR itself, its pane open and focused.
 pub(super) fn zen_on_a_thread() -> App {
     let mut app = with_review();
-    press(&mut app, "zzk");
+    press(&mut app, "zz");
+    open_the_mr_thread(app)
+}
+
+/// The thread on the MR itself, its pane open and focused.
+pub(super) fn on_the_mr_thread() -> App {
+    open_the_mr_thread(with_review())
+}
+
+fn open_the_mr_thread(mut app: App) -> App {
+    press(&mut app, "k");
     app.handle_key(code(KeyCode::Enter));
     assert_eq!((listed_place(&app), app.focus), (Some(Place::Mr), Focus::Side));
     app

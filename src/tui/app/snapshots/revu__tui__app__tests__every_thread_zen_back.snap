@@ -1,9 +1,9 @@
 ---
 source: src/tui/app/tests.rs
-expression: "render(&mut app, 138, 40)"
+expression: "render(&mut app, 138, 24)"
 ---
 
-          the whole MR · 3 threads
+          !42 · the whole MR · 3 threads
 
            on the MR
            · comment
