@@ -313,6 +313,7 @@ impl Forge {
 
     /// What the commit `sha` of the MR's project changed, against its first parent: a merge commit shows what it brought
     /// in, the root commit adds every file. Code shown for review, like the MR's own diff, and it never changes.
+    /// Both forges cut a huge commit without saying so: GitHub stops at 3000 files, GitLab at its diff limits.
     pub(crate) async fn commit_diff(&self, key: &MrKey, sha: &Sha) -> Result<Vec<DiffFile>> {
         let files = match self {
             Forge::GitLab(client) => client.commit_diff(&key.project, sha).await,
