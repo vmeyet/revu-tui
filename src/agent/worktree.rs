@@ -1,11 +1,12 @@
-//! The folder a new session works in: a git worktree on the MR's own branch, never a new branch.
+//! The folder a session works in, new or back after its folder went: a git worktree on the MR's own branch,
+//! never a new branch.
 use super::{Call, Run};
 use anyhow::{Result, anyhow, bail};
 use std::path::{Path, PathBuf};
 
 /// Where revu adds worktrees, under the checkout's root.
 const WORKTREES: &str = ".claude/worktrees";
-/// What git says when the remote has no such branch, as for a branch that lives on a fork.
+/// What git says when the remote has no such branch: it lives on a fork, or was deleted once merged.
 const NO_SUCH_BRANCH: &str = "couldn't find remote ref";
 
 /// A folder on the MR's branch, and what the session should know about that branch.
@@ -48,7 +49,7 @@ pub(super) fn on_branch(run: &dyn Run, repo: &Path, branch: &str) -> Result<Fold
 fn not_fetched(branch: &str, why: &anyhow::Error) -> anyhow::Error {
     let why = format!("{why:#}");
     if why.contains(NO_SUCH_BRANCH) {
-        return anyhow!("no session started: the branch `{branch}` is not on origin, as with an MR from a fork");
+        return anyhow!("no session started: the branch `{branch}` is not on origin: it lives on a fork, or was deleted after the merge");
     }
     anyhow!("no session started: the branch `{branch}` could not be fetched from origin: {why}")
 }
@@ -188,10 +189,13 @@ mod tests {
     }
 
     #[test]
-    fn a_branch_origin_does_not_have_starts_nothing_and_says_it_may_be_a_fork() {
+    fn a_branch_origin_does_not_have_starts_nothing_and_says_it_is_on_a_fork_or_deleted() {
         let script = only_on_origin().fails("git fetch", "`git fetch` failed: fatal: couldn't find remote ref refs/heads/feat/checkout");
         let err = format!("{:#}", on_branch(&script, Path::new(REPO), "feat/checkout").unwrap_err());
-        assert_eq!(err, "no session started: the branch `feat/checkout` is not on origin, as with an MR from a fork");
+        assert_eq!(
+            err,
+            "no session started: the branch `feat/checkout` is not on origin: it lives on a fork, or was deleted after the merge"
+        );
         assert!(!script.lines().iter().any(|line| line.starts_with("git worktree add")), "no worktree is added");
     }
 

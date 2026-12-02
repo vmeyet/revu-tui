@@ -1,5 +1,6 @@
 //! Another agent than Claude Code: two commands of the reader's, with the MR or the branch filled in.
 //! revu cannot ask such an agent what it runs, so a session is either the one revu remembers or a new one.
+//! A remembered one whose folder is gone opens again only once that same folder is back.
 use super::{Agent, Call, Case, Kept, Ready, Step, Subject};
 use anyhow::{Context, Result, bail};
 use std::path::Path;
@@ -18,15 +19,30 @@ pub(crate) fn check(command: &str, key: &str) -> Result<()> {
 }
 
 pub(super) fn session(agent: &Agent, start: &str, open: Option<&str>, subject: &Subject, kept: Option<&Kept>) -> Result<Step> {
-    if let (Some(kept), Some(open)) = (kept, open) {
-        let call = call(open, subject, &kept.name, &kept.dir)?;
-        return Ok(Step::Ready(Ready { kept: kept.clone(), call, case: Case::Remembered, notice: None }));
+    let remembered = kept.zip(open);
+    if let Some((kept, open)) = remembered
+        && agent.run.has_folder(&kept.dir)
+    {
+        return reopened(open, subject, kept, Case::Remembered, None).map(Step::Ready);
     }
-    let folder = agent.folder(subject)?;
+    let folder = match remembered {
+        Some((kept, _)) => agent.folder_again(subject, &kept.name, &kept.dir)?,
+        None => agent.folder(subject)?,
+    };
+    if let Some((kept, open)) = remembered.filter(|(kept, _)| kept.dir == folder.dir) {
+        return reopened(open, subject, kept, Case::Restored, folder.notice).map(Step::Ready);
+    }
+    let case = if remembered.is_some() { Case::Replaced } else { Case::New };
     let name = subject.session_name();
     let call = call(start, subject, &name, &folder.dir)?;
     let kept = Kept { name, dir: folder.dir, id: None, pane: None };
-    Ok(Step::Ready(Ready { kept, call, case: Case::New, notice: folder.notice }))
+    Ok(Step::Ready(Ready { kept, call, case, notice: folder.notice }))
+}
+
+/// The `open` command on the session revu remembers, in the folder it was started in.
+fn reopened(open: &str, subject: &Subject, kept: &Kept, case: Case, notice: Option<String>) -> Result<Ready> {
+    let call = call(open, subject, &kept.name, &kept.dir)?;
+    Ok(Ready { kept: kept.clone(), call, case, notice })
 }
 
 /// The command's words with the subject filled in, word by word after the split, so a title with a quote stays one word.
@@ -74,7 +90,7 @@ fn call(command: &str, subject: &Subject, name: &str, dir: &Path) -> Result<Call
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{Script, WORKTREE, agent, branch, cache, mr};
+    use super::super::tests::{ELSEWHERE, Script, WORKTREE, agent, branch, cache, handed, mr};
     use super::super::{Choice, Handoff, Harness, Outcome};
     use super::*;
     use std::path::PathBuf;
@@ -101,9 +117,7 @@ mod tests {
     fn the_first_time_the_start_command_runs_in_the_worktree_with_the_mr_filled_in() {
         let (agent, script) = agent(custom(Some("aider --restore {dir}")), Script::default(), false);
         let (_dir, cache) = cache();
-        let Outcome::Handoff(Handoff { call, said }) = agent.open(&Subject::Mr(mr()), &cache, Choice::Find).unwrap() else {
-            panic!("no hand-off")
-        };
+        let Handoff { call, said } = handed(agent.open(&Subject::Mr(mr()), &cache, Choice::Find).unwrap());
         assert_eq!(
             call.argv,
             [
@@ -125,12 +139,40 @@ mod tests {
         let (_dir, cache) = cache();
         agent.open(&Subject::Mr(mr()), &cache, Choice::Find).unwrap();
         let before = script.calls().len();
-        let Outcome::Handoff(Handoff { call, said }) = agent.open(&Subject::Mr(mr()), &cache, Choice::Find).unwrap() else {
-            panic!("no hand-off")
-        };
+        let Handoff { call, said } = handed(agent.open(&Subject::Mr(mr()), &cache, Choice::Find).unwrap());
         assert_eq!(call, Call::new(&["aider", "--restore", WORKTREE]).in_dir(Path::new(WORKTREE)));
         assert!(said.starts_with("the session revu remembered for !42"), "{said}");
         assert_eq!(script.calls().len(), before, "nothing is looked for: no git, no list");
+    }
+
+    const OPEN: &str = "aider --restore {dir}";
+
+    fn remembered_in(dir: &str) -> (tempfile::TempDir, crate::cache::Cache) {
+        let (root, cache) = cache();
+        let kept = Kept { name: "revu: !42 charge cards at checkout".into(), dir: dir.into(), id: None, pane: None };
+        cache.write(&crate::cache::keys::session(&mr().key), &kept).unwrap();
+        (root, cache)
+    }
+
+    #[test]
+    fn the_open_command_runs_in_the_remembered_folder_once_its_gone_worktree_is_added_back() {
+        let (agent, script) = agent(custom(Some(OPEN)), Script::default().without_folder(WORKTREE), false);
+        let (_dir, cache) = remembered_in(WORKTREE);
+        let Handoff { call, said } = handed(agent.open(&Subject::Mr(mr()), &cache, Choice::Find).unwrap());
+        assert_eq!(call, Call::new(&["aider", "--restore", WORKTREE]).in_dir(Path::new(WORKTREE)));
+        assert_eq!(said, "the session of !42, resumed in its worktree added back · revu: !42 charge cards at checkout");
+        let add = format!("git worktree add {WORKTREE} feat/checkout");
+        assert!(script.lines().contains(&add), "{:?}", script.lines());
+    }
+
+    #[test]
+    fn a_remembered_folder_that_does_not_come_back_where_it_was_starts_a_new_session_in_the_worktree() {
+        let (agent, _script) = agent(custom(Some(OPEN)), Script::default().without_folder(ELSEWHERE), false);
+        let (_dir, cache) = remembered_in(ELSEWHERE);
+        let Handoff { call, said } = handed(agent.open(&Subject::Mr(mr()), &cache, Choice::Find).unwrap());
+        assert_eq!((call.argv[0].as_str(), call.dir), ("aider", Some(PathBuf::from(WORKTREE))));
+        assert_eq!(call.argv[1], "--message", "start runs, not open");
+        assert_eq!(said, "a new session for !42, the old one's folder is gone · revu: !42 charge cards at checkout");
     }
 
     #[test]
@@ -138,9 +180,7 @@ mod tests {
         let (agent, _script) = agent(custom(None), Script::default(), false);
         let (_dir, cache) = cache();
         agent.open(&Subject::Mr(mr()), &cache, Choice::Find).unwrap();
-        let Outcome::Handoff(Handoff { call, said }) = agent.open(&Subject::Mr(mr()), &cache, Choice::Find).unwrap() else {
-            panic!("no hand-off")
-        };
+        let Handoff { call, said } = handed(agent.open(&Subject::Mr(mr()), &cache, Choice::Find).unwrap());
         assert_eq!(call.argv[0], "aider");
         assert!(said.starts_with("a new session for !42"), "{said}");
     }
@@ -161,9 +201,7 @@ mod tests {
     fn a_branch_starts_in_its_own_worktree_with_its_name_as_ref_and_title_and_no_mr_fields() {
         let (agent, script) = agent(custom(None), Script::default(), false);
         let (_dir, cache) = cache();
-        let Outcome::Handoff(Handoff { call, said }) = agent.open(&Subject::Branch(branch()), &cache, Choice::Find).unwrap() else {
-            panic!("no hand-off")
-        };
+        let Handoff { call, said } = handed(agent.open(&Subject::Branch(branch()), &cache, Choice::Find).unwrap());
         let message = "Review feat/checkout \"feat/checkout\" by :  (feat/checkout into main)";
         assert_eq!(call.argv, ["aider", "--message", message, "--name", "revu: feat/checkout"]);
         assert_eq!((call.dir, said.as_str()), (Some(PathBuf::from(WORKTREE)), "a new session for feat/checkout · revu: feat/checkout"));

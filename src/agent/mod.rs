@@ -1,7 +1,8 @@
 //! `a` and `:session`: the coding-agent session that belongs to an MR, or to a branch on `revu local`, found or
 //! started, then shown.
 //! Claude Code is the built-in agent (`claude.rs`); `[agent] start` names another one (`custom.rs`).
-//! Every program runs through [`Run`], so a test never starts a session, a tmux window or a git command.
+//! Every program runs through [`Run`], which also says whether a folder is there, so a test never starts a
+//! session, a tmux window or a git command, and never reads the disk for a session's folder.
 mod claude;
 mod custom;
 mod place;
@@ -96,6 +97,10 @@ pub(crate) trait Run: Send + Sync {
     fn search_path(&self) -> Option<String>;
     /// The full path of `program` as revu's own `PATH` finds it.
     fn locate(&self, program: &str) -> Option<String>;
+    /// Whether the folder `dir` is there for a program to run in.
+    fn has_folder(&self, dir: &Path) -> bool;
+    /// `dir` as the system names it, symlinks and `..` followed; none for a folder that is not there.
+    fn resolved(&self, dir: &Path) -> Option<PathBuf>;
 }
 
 /// The first folder of `search_path` that holds something `is_runnable` under the name `program`;
@@ -163,6 +168,14 @@ impl Run for Programs {
     fn locate(&self, program: &str) -> Option<String> {
         find_in(&self.search_path()?, program, is_runnable)
     }
+
+    fn has_folder(&self, dir: &Path) -> bool {
+        dir.is_dir()
+    }
+
+    fn resolved(&self, dir: &Path) -> Option<PathBuf> {
+        dir.canonicalize().ok()
+    }
 }
 
 /// A session the agent knows.
@@ -212,6 +225,10 @@ enum Case {
     Worktree,
     Picked,
     New,
+    /// A stopped one whose folder was gone, started again in that same folder once revu added it back.
+    Restored,
+    /// A new one, because the folder of the stopped one could not be added back where it was.
+    Replaced,
 }
 
 impl Case {
@@ -222,6 +239,8 @@ impl Case {
             Case::Worktree => format!("the session working in {reference}"),
             Case::Picked => format!("the session picked for {reference}"),
             Case::New => format!("a new session for {reference}"),
+            Case::Restored => format!("the session of {reference}, resumed in its worktree added back"),
+            Case::Replaced => format!("a new session for {reference}, the old one's folder is gone"),
         }
     }
 }
@@ -293,7 +312,8 @@ pub(crate) struct Machine {
 #[derive(Clone)]
 pub(crate) struct Agent {
     harness: Harness,
-    /// Project path → its checkout; the one revu was started in wins over the config's.
+    /// Project path → its checkout; the one revu was started in wins over the config's. Each is named as the
+    /// system names it, which is how Claude Code names a session's folder, so the two compare as paths.
     checkouts: BTreeMap<String, PathBuf>,
     /// What can show a session beside revu, and when it should.
     place: place::Place,
@@ -307,7 +327,8 @@ impl Agent {
             None => Harness::Claude { jobs: machine.claude_home.join("jobs") },
         };
         let started_in = machine.started_in.map(|(project, folder)| (project, worktree::main_checkout(run.as_ref(), &folder)));
-        let checkouts = config.folders(&machine.home).into_iter().chain(started_in).collect();
+        let resolved = |(project, folder): (String, PathBuf)| (project, run.resolved(&folder).unwrap_or(folder));
+        let checkouts = config.folders(&machine.home).into_iter().chain(started_in).map(resolved).collect();
         let screen = match (machine.tmux, machine.terminal, &config.split) {
             (true, _, _) => place::Screen::Tmux,
             (false, Some(terminal), _) => place::Screen::Terminal(terminal),
@@ -343,12 +364,22 @@ impl Agent {
         Ok(placed.outcome)
     }
 
-    /// Where a new session of `subject` works: a worktree on the MR's branch, or the branch's own worktree.
+    /// Where a session of `subject` works, new or back after its folder went: a worktree on the MR's branch, or the
+    /// branch's own worktree. The folder is there once this returns.
     fn folder(&self, subject: &Subject) -> Result<worktree::Folder> {
         match subject {
             Subject::Mr(mr) => worktree::on_branch(self.run.as_ref(), self.checkout(&mr.fields.project)?, &mr.fields.branch),
+            Subject::Branch(branch) if !self.run.has_folder(&branch.dir) => {
+                bail!("the folder of the branch `{}`, {}, is gone", branch.name, branch.dir.display())
+            }
             Subject::Branch(branch) => Ok(worktree::Folder { dir: branch.dir.clone(), notice: None }),
         }
+    }
+
+    /// The folder for a stopped session of `subject` whose own folder `gone` is no longer there; a failure says so
+    /// first, since the reader asked for a session and not for a folder.
+    fn folder_again(&self, subject: &Subject, session: &str, gone: &Path) -> Result<worktree::Folder> {
+        self.folder(subject).with_context(|| format!("the folder of the stopped session `{session}`, {}, is gone", gone.display()))
     }
 
     fn checkout(&self, project: &str) -> Result<&Path> {
@@ -375,6 +406,8 @@ mod tests {
         width: Option<u16>,
         search_path: Option<String>,
         missing: Vec<String>,
+        gone: Vec<PathBuf>,
+        links: Vec<(PathBuf, PathBuf)>,
     }
 
     impl Script {
@@ -394,6 +427,18 @@ mod tests {
 
         pub(crate) fn without(mut self, program: &str) -> Self {
             self.missing.push(program.to_owned());
+            self
+        }
+
+        /// The folder `dir` is not there; every other folder is.
+        pub(crate) fn without_folder(mut self, dir: &str) -> Self {
+            self.gone.push(dir.into());
+            self
+        }
+
+        /// The folder `written` is a way to the folder `real`; every other folder resolves to nothing.
+        pub(crate) fn resolving(mut self, written: &str, real: &str) -> Self {
+            self.links.push((written.into(), real.into()));
             self
         }
 
@@ -448,6 +493,14 @@ mod tests {
             let Some(search_path) = &self.search_path else { return Some(program.to_owned()) };
             find_in(search_path, program, |_| true)
         }
+
+        fn has_folder(&self, dir: &Path) -> bool {
+            !self.gone.iter().any(|gone| gone == dir)
+        }
+
+        fn resolved(&self, dir: &Path) -> Option<PathBuf> {
+            self.links.iter().find(|(written, _)| written == dir).map(|(_, real)| real.clone())
+        }
     }
 
     pub(super) fn mr() -> Mr {
@@ -469,6 +522,8 @@ mod tests {
 
     pub(super) const REPO: &str = "/code/widgets";
     pub(super) const WORKTREE: &str = "/code/widgets/.claude/worktrees/feat+checkout";
+    /// A folder Claude Code made for a session of its own: not where revu puts the MR's branch.
+    pub(super) const ELSEWHERE: &str = "/code/widgets/.claude/worktrees/agent-0pener00";
 
     pub(super) fn branch() -> Branch {
         Branch {
@@ -494,6 +549,11 @@ mod tests {
         let checkouts = BTreeMap::from([("acme/widgets".to_owned(), PathBuf::from(REPO))]);
         let place = place::Place { screen, show: config::AgentShow::Auto, compact_width: 70 };
         (Agent { harness, checkouts, place, run: Arc::<Script>::clone(&script) }, script)
+    }
+
+    pub(super) fn handed(outcome: Outcome) -> Handoff {
+        let Outcome::Handoff(handoff) = outcome else { panic!("no hand-off: {outcome:?}") };
+        handoff
     }
 
     pub(super) fn cache() -> (tempfile::TempDir, Cache) {
@@ -601,7 +661,7 @@ mod tests {
         assert_eq!(kept().pane.as_deref(), Some("C3"), "a pane that is gone is forgotten for the new one");
 
         let (agent, _script) = ghostty(Script::default().says("claude agents", &listed).fails("osascript", "not authorized"));
-        let Outcome::Handoff(handoff) = agent.open(&Subject::Mr(mr()), &cache, Choice::Find).unwrap() else { panic!("no hand-off") };
+        let handoff = handed(agent.open(&Subject::Mr(mr()), &cache, Choice::Find).unwrap());
         assert!(handoff.said.contains("Ghostty did not split"), "{}", handoff.said);
         assert_eq!(kept().pane, None, "a session lent the terminal is in no pane");
     }
@@ -678,5 +738,33 @@ mod tests {
         let gone = root.path().join("feat+checkout");
         let err = Programs.output(&sh("pwd").in_dir(&gone)).unwrap_err().to_string();
         assert_eq!(err, format!("cannot run `sh`: the folder it runs in, {}, is missing", gone.display()));
+    }
+
+    #[test]
+    fn a_branch_whose_own_folder_is_gone_gets_no_session_and_the_error_names_the_folder() {
+        let (agent, script) = claude(Script::default().without_folder(WORKTREE), Path::new("/revu-no-such-folder/jobs"), false);
+        let (_dir, cache) = cache();
+        let err = agent.open(&Subject::Branch(branch()), &cache, Choice::New).unwrap_err().to_string();
+        assert_eq!(err, format!("the folder of the branch `feat/checkout`, {WORKTREE}, is gone"));
+        assert_eq!(script.lines(), [] as [String; 0], "nothing starts");
+    }
+
+    #[test]
+    fn a_checkout_written_through_a_symlink_is_kept_as_the_folder_the_system_names() {
+        let config = config::Agent {
+            enabled: true,
+            checkouts: BTreeMap::from([("acme/widgets".into(), "~/link/widgets".into())]),
+            ..config::Agent::default()
+        };
+        let machine = Machine {
+            home: "/Users/nina".into(),
+            claude_home: "/Users/nina/.claude".into(),
+            tmux: false,
+            terminal: None,
+            compact_width: 60,
+            started_in: None,
+        };
+        let agent = Agent::new(&config, machine, Arc::new(Script::default().resolving("/Users/nina/link/widgets", REPO)));
+        assert_eq!(agent.checkout("acme/widgets").unwrap(), Path::new(REPO));
     }
 }
