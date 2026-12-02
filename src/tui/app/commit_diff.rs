@@ -20,7 +20,7 @@ struct Layers {
 
 impl Open {
     /// This diff, of `commit`, shown over `mr`.
-    fn over(self, commit: Commit, mr: Self) -> Self {
+    fn laid_over(self, commit: Commit, mr: Self) -> Self {
         Self { one_commit: Some(OneCommit { commit, mr: Box::new(mr) }), ..self }
     }
 
@@ -38,7 +38,7 @@ impl Open {
         let pane = self.commits.clone().map(Commits::settled);
         let mr = self.layers().mr;
         let mr = Self { commits: mr.commits.map(Commits::settled), ..mr };
-        Self { commits: pane, ..Self::new(mr.key.clone(), review, None) }.over(commit, mr)
+        Self { commits: pane, ..Self::new(mr.key.clone(), review, None) }.laid_over(commit, mr)
     }
 }
 
@@ -51,7 +51,7 @@ fn mr_at(mr: &Mr, commit: &Commit) -> Mr {
 }
 
 impl App {
-    pub(crate) fn reads_a_commit(&self) -> bool {
+    pub(super) fn reads_a_commit(&self) -> bool {
         self.open.as_ref().is_some_and(|open| open.one_commit.is_some())
     }
 
@@ -70,13 +70,15 @@ impl App {
     }
 
     /// The diff arrived: it shows, unless the reader asked for another commit, closed the pane or left the MR meanwhile.
-    /// It is dropped too once the keys left the commit pane or a box opened: what the reader writes there is for the MR.
+    /// It is dropped too, and says so, once the keys left the commit pane or a box that writes on the MR opened.
     pub(super) fn apply_commit_diff(&mut self, key: &MrKey, commit: Commit, review: Review) {
         if !self.awaits_commit(key, &commit.sha) {
             return;
         }
-        if self.focus != Focus::Side || self.input.is_some() || self.modal() {
-            return self.update_open(|open| Open { commits: open.commits.map(Commits::settled), ..open });
+        let writes = self.input.is_some() || self.publish.is_some() || self.sharing.is_some() || self.brief.is_some();
+        if self.focus != Focus::Side || writes {
+            self.update_open(|open| Open { commits: open.commits.map(Commits::settled), ..open });
+            return self.toast(format!("commit {} not opened · enter in the commit pane reads it", commit.sha.short()));
         }
         self.update_open(|open| open.reading(commit, review));
         self.focus = Focus::Review;
@@ -115,7 +117,7 @@ impl App {
         let answer = run(self);
         if let Some((diff, commit)) = over {
             let wrote = self.input.is_some();
-            self.open = self.open.take().map(|mr| if mr.key == diff.key && !wrote { diff.over(commit, mr) } else { mr });
+            self.open = self.open.take().map(|mr| if mr.key == diff.key && !wrote { diff.laid_over(commit, mr) } else { mr });
         }
         answer
     }
@@ -222,10 +224,11 @@ mod tests {
         on_line(&mut app);
         press(&mut app, "c");
         app.apply(commit_diff_of(&asked));
+        assert!(!app.reads_a_commit());
         let save = type_text(&mut app, "nit");
         app.apply(saved(&save, 9));
         assert_eq!(deletes(&app.take_actions()), [] as [u64; 0]);
-        assert_eq!((app.reads_a_commit(), app.draft_count()), (false, 1));
+        assert_eq!(app.draft_count(), 1);
     }
 
     #[test]
@@ -239,10 +242,11 @@ mod tests {
         let asked = enter(&mut app);
         app.apply(commit_diff_of(&asked));
         app.apply(Incoming::Failed { what: Failure::Post { key: mr_key(), to }, message: "HTTP 403".into() });
+        assert!(!app.reads_a_commit());
         let save = type_text(&mut app, "nit");
         app.apply(saved(&save, 9));
         assert_eq!(deletes(&app.take_actions()), [] as [u64; 0]);
-        assert_eq!((app.reads_a_commit(), app.draft_count()), (false, 1));
+        assert_eq!(app.draft_count(), 1);
     }
 
     #[test]
