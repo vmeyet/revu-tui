@@ -183,6 +183,7 @@ impl App {
                 self.toggle_every_thread();
                 vec![]
             }
+            Command::Commits => self.toggle_commits(),
             Command::Set { key, value } => self.set(&key, &value),
             Command::View(argument) => self.view_command(&argument),
             Command::AiOff => {

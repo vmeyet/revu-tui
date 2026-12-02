@@ -3,6 +3,7 @@ mod actions;
 mod app;
 mod backend;
 mod brief_view;
+mod commits_view;
 mod diff_view;
 mod drag;
 pub(crate) mod help;

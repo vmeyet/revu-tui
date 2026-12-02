@@ -79,6 +79,8 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App) {
     let mut pictures = vec![];
     if app.open.as_ref().is_some_and(|o| o.pipeline.is_some()) && side_open {
         super::pipeline_view::draw(f, app, side);
+    } else if app.open.as_ref().is_some_and(|o| o.commits.is_some()) && side_open {
+        super::commits_view::draw(f, app, side);
     } else if app.open.as_ref().is_some_and(|o| o.tree.is_some()) && side_open {
         super::tree_view::draw(f, app, side);
     } else if side_open {

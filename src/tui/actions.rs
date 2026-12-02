@@ -210,6 +210,13 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                 let outcome = backend.homes.forge_of(&key).checks(&key, &head).await;
                 send(outcome.map_or_else(|e| failed(Failure::Checks, &e), |checks| Incoming::Checks { key, checks }));
             }
+            Action::LoadCommits { key, head } => {
+                let outcome = backend.homes.forge_of(&key).commits(&key).await;
+                send(match outcome {
+                    Ok(commits) => Incoming::Commits { key, head, commits },
+                    Err(e) => failed(Failure::Commits { key, head }, &e),
+                });
+            }
             Action::LoadProse { key, base, head, sides } => {
                 let outcome = backend.files.prose(&key, &base, &head, &sides).await;
                 send(outcome.map_or_else(|e| failed(Failure::Prose, &e), |versions| Incoming::Prose { key, sides, versions }));

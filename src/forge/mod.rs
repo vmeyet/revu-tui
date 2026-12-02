@@ -302,7 +302,6 @@ impl Forge {
     }
 
     /// The commits of the MR, in the order they were made.
-    #[expect(dead_code, reason = "the commit pane, the next PR, is its first caller")]
     pub(crate) async fn commits(&self, key: &MrKey) -> Result<Vec<Commit>> {
         let commits = match self {
             Forge::GitLab(client) => client.commits(key).await,

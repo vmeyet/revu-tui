@@ -100,6 +100,12 @@ Merging an MR:
 5. Neither waits nor polls: under `Checking` or `Unknown`, `M` reads my MR again once, alone, with `Action::PollMr`, so the next `M` decides on a fresh verdict.
 6. The rows of the queue hold no verdict: only reading one MR asks for it.
 
+Listing the commits of an MR:
+
+1. `L` or `:commits` opens the commit pane (`tui/app/commits.rs`) and sends `Action::LoadCommits` with the head on screen; no poll asks again.
+2. `Forge::commits` reads every page and answers oldest first; the messages are forge text, cleaned like any other, and nothing of the list is cached.
+3. `Incoming::Commits` carries the head it was asked for: the pane drops an answer for another head, and a fresh review whose head moved asks again.
+
 A paste arrives as one `Event::Paste`, not as keys: `App::handle_paste` (`tui/app/paste.rs`) types it whole into the box `App::receiver` (`tui/app/receiver.rs`) says takes the next key, and drops it where no box is open.
 The editing keys of the compose box, the share note and the palette live in vtui: each keeps only its own keys and hands every other one to `Field::press`, or `Palette::press` for the palette.
 

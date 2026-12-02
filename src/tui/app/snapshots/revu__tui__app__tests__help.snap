@@ -38,11 +38,11 @@ expression: "render(&mut app, 160, 45)"
 │            │          t  file tree                                                         o y  open in the browser, copy the link             │             │
 │            │          T  every thread of the MR                                              a  the agent session of the MR or branch          │             │
 │            │          p  pipeline                                                            r  refresh                                        │             │
-│            │          v  prose: the Markdown file rendered, its blocks marked                ?  this help                                      │             │
-│            │         zz  zen: the diff alone, quiet                                       q ^c  quit: twice; q closes a pane first             │             │
-│            │      zt zb  scroll the line to the top, the bottom                                                                                │             │
+│            │          L  the commits of the MR                                               ?  this help                                      │             │
+│            │          v  prose: the Markdown file rendered, its blocks marked             q ^c  quit: twice; q closes a pane first             │             │
+│            │         zz  zen: the diff alone, quiet                                                                                            │             │
 │            │                                                                                                                                   │             │
-│            ╰────────────────────────────────────────────────────────────────────────────────────────────── 1–35 of 43 · j k scroll · esc close ╯             │
+│            ╰────────────────────────────────────────────────────────────────────────────────────────────── 1–35 of 44 · j k scroll · esc close ╯             │
 │                                          ││                                                                                                                  │
 │                                          ││                                                                                                                  │
 ╰──────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

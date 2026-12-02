@@ -1,0 +1,24 @@
+---
+source: src/tui/app/tests.rs
+expression: "render(&mut app, 50, 20)"
+---
+╭ Commits · 3 ───────────────────────────────────╮
+│   a1a1a1a1 feat: charge cards at checkout   3d │
+│   b2b2b2b2 test: a card is never charged …  1d │
+│ ▎ c3c3c3c3 fix: round half up               3h │
+│ ────────────────────────────────────────────── │
+│  fix: round half up                            │
+│  Nina Okafor-Lindqvist · 3h                    │
+│                                                │
+│  The bank rounds half up, so a charge of       │
+│  10.005 is 10.01.                              │
+│                                                │
+│  Refs: acme/widgets!42                         │
+│                                                │
+│                                                │
+│                                                │
+│                                                │
+│                                                │
+╰────────────────────────────────────────────────╯
+ gitlab.com · nina · 1 unresolved          ? help
+          back                     more

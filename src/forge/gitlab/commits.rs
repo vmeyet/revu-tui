@@ -1,5 +1,4 @@
 //! The commits of a merge request.
-#![cfg_attr(not(test), expect(dead_code, reason = "the commit pane, the next PR, is its first caller"))]
 use super::Client;
 use super::rest::mr_path;
 use crate::forge::{Commit, CommitMessage, MrKey, Sha};

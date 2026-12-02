@@ -93,6 +93,7 @@ impl App {
             }
             Incoming::Resolved { key, thread, resolved } => self.apply_resolved(&key, &thread, resolved),
             Incoming::Checks { key, checks } => self.apply_checks(&key, checks),
+            Incoming::Commits { key, head, commits } => self.apply_commits(&key, &head, commits),
             Incoming::Prose { key, sides, versions } => self.apply_prose(&key, &sides, versions),
             Incoming::Deployments { key, deployments } => {
                 self.update_open_of(&key, |open| Open { deployments: Some(deployments), ..open });
@@ -187,6 +188,7 @@ impl App {
         };
         self.count_viewed(&key, &next.review);
         self.open = Some(Open { cached: cached.map(|age| (self.now, age)), look_failed: None, ..next });
+        self.commits_follow_head();
         if fresh_open {
             self.spot_saved = self.spot().map(|spot| (key.clone(), spot));
         }

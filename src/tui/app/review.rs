@@ -25,6 +25,8 @@ pub(crate) struct Open {
     pub(crate) tree: Option<super::Tree>,
     /// The CI run, when it holds the right pane.
     pub(crate) pipeline: Option<super::Pipeline>,
+    /// The MR's commits, when they hold the right pane.
+    pub(crate) commits: Option<super::Commits>,
     /// The Markdown file drawn rendered, when it holds the diff area.
     pub(crate) prose: Option<super::Prose>,
     /// The sticky file row at the last draw, so `za` and `zc` fold that file.
@@ -52,6 +54,7 @@ impl Open {
             select_from: None,
             tree: None,
             pipeline: None,
+            commits: None,
             prose: None,
             sticky_file: None,
             deployments: None,
@@ -86,14 +89,19 @@ impl Open {
         })
     }
 
-    /// The right pane holds something: threads, the tree or the pipeline.
+    /// The right pane holds something: threads, the tree, the pipeline or the commits.
     pub(crate) fn side_open(&self) -> bool {
-        self.pane.is_some() || self.tree.is_some() || self.pipeline.is_some()
+        self.pane.is_some() || self.tree.is_some() || self.pipeline.is_some() || self.commits.is_some()
     }
 
-    /// The right pane shows threads: no file tree or pipeline took their place.
+    /// The right pane shows threads: no file tree, pipeline or commits took their place.
     pub(crate) fn shows_threads(&self) -> bool {
-        self.pane.is_some() && self.tree.is_none() && self.pipeline.is_none()
+        self.pane.is_some() && self.tree.is_none() && self.pipeline.is_none() && self.commits.is_none()
+    }
+
+    /// The right pane given back, for the one that takes it next.
+    pub(super) fn without_side(self) -> Self {
+        Self { pane: None, tree: None, pipeline: None, commits: None, ..self }
     }
 
     pub(crate) fn row(&self) -> Option<&Row> {
