@@ -134,9 +134,9 @@ pub(crate) struct Row {
     pub(crate) reach: Reach,
 }
 
-/// The diff the keys act on.
+/// Which diff is open under the keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Shown {
+pub(crate) enum DiffKind {
     /// An MR of a forge, or its queue.
     Mr,
     /// A worktree's diff, `revu local`.
@@ -148,7 +148,7 @@ pub(crate) enum Shown {
 /// Which diffs an action makes sense on; the keys, the help and the palette all read it through [`Reach::serves`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reach {
-    Both,
+    Any,
     /// It reads or changes the MR on its forge: `revu local` has none, and one commit is not the MR.
     Forge,
     /// It only needs a forge behind the diff: an MR's, or one commit's.
@@ -160,13 +160,13 @@ pub(crate) enum Reach {
 }
 
 impl Reach {
-    pub(crate) fn serves(self, shown: Shown) -> bool {
+    pub(crate) fn serves(self, diff: DiffKind) -> bool {
         match self {
-            Self::Both => true,
-            Self::Forge => shown == Shown::Mr,
-            Self::Hosted => shown != Shown::Local,
-            Self::Whole => shown != Shown::Commit,
-            Self::Local => shown == Shown::Local,
+            Self::Any => true,
+            Self::Forge => diff == DiffKind::Mr,
+            Self::Hosted => diff != DiffKind::Local,
+            Self::Whole => diff != DiffKind::Commit,
+            Self::Local => diff == DiffKind::Local,
         }
     }
 }
@@ -239,16 +239,16 @@ impl Group {
         HELP.iter().filter(move |line| line.group == self)
     }
 
-    /// Its lines that do something on `shown`.
-    pub(crate) fn lines_on(self, shown: Shown) -> impl Iterator<Item = &'static Line> {
-        self.lines().filter(move |line| line.reach.serves(shown))
+    /// Its lines that do something on `diff`.
+    pub(crate) fn lines_on(self, diff: DiffKind) -> impl Iterator<Item = &'static Line> {
+        self.lines().filter(move |line| line.reach.serves(diff))
     }
 
     /// Writing and threads need a forge, all of them.
     const fn reach(self) -> Reach {
         match self {
             Self::Comment | Self::Thread => Reach::Forge,
-            _ => Reach::Both,
+            _ => Reach::Any,
         }
     }
 
@@ -267,7 +267,7 @@ impl Group {
 }
 
 const fn row(act: Act, name: Name, keys: &'static [&'static str]) -> Row {
-    Row { act, name, keys, verb: None, panes: &[], report: None, reach: Reach::Both }
+    Row { act, name, keys, verb: None, panes: &[], report: None, reach: Reach::Any }
 }
 
 const fn bound(act: Act, name: &'static str, keys: &'static [&'static str]) -> Row {
@@ -351,7 +351,7 @@ pub(crate) const ROWS: &[Row] = &[
     bound(Act::Description, "description", &["i"]).panes(&[Pane::Queue, Pane::Diff, Pane::Cover]).report(Group::View).reach(Reach::Forge),
     bound(Act::Comment, "comment", &["c"]).panes(&[Pane::Diff]).report(Group::Comment),
     bound(Act::CommentOld, "comment_old", &["C"]).panes(&[Pane::Diff]).report(Group::Comment),
-    bound(Act::Select, "select", &["V"]).panes(&[Pane::Diff]).report(Group::Comment),
+    bound(Act::Select, "select", &["V"]).panes(&[Pane::Diff]).report(Group::Comment).reach(Reach::Hosted),
     bound(Act::Suggest, "suggest", &["s"]).panes(&[Pane::Diff]).report(Group::Comment),
     bound(Act::Editor, "editor", &["E"]).panes(&[Pane::Diff, Pane::ThreadRow]).report(Group::Comment),
     bound(Act::Resolve, "resolve", &["R"]).panes(&[Pane::Diff, Pane::ThreadRow]).report(Group::Comment),
@@ -404,7 +404,7 @@ pub(crate) const ROWS: &[Row] = &[
     listed(Act::ClosePane, "close_pane", &["esc", "x"])
         .panes(&[Pane::Diff, Pane::Threads, Pane::Tree, Pane::Pipeline, Pane::Commits, Pane::Prose])
         .report(Group::Thread)
-        .reach(Reach::Both),
+        .reach(Reach::Any),
     listed(Act::OpenLink, "open_link", &["u"]).panes(&[Pane::ThreadRow]).report(Group::Thread),
     listed(Act::CopyFirstLink, "copy_first_link", &["U"]).panes(&[Pane::ThreadRow]).report(Group::Thread),
     listed(Act::PaletteMr, "palette_mr", &[]).report(Group::App),
@@ -512,9 +512,9 @@ pub(crate) fn verbs() -> impl Iterator<Item = Verb> {
     ROWS.iter().filter_map(|row| row.verb)
 }
 
-/// The palette's verbs that do something on `shown`.
-pub(crate) fn verbs_on(shown: Shown) -> impl Iterator<Item = Verb> {
-    ROWS.iter().filter(move |row| row.reach.serves(shown)).filter_map(|row| row.verb)
+/// The palette's verbs that do something on `diff`.
+pub(crate) fn verbs_on(diff: DiffKind) -> impl Iterator<Item = Verb> {
+    ROWS.iter().filter(move |row| row.reach.serves(diff)).filter_map(|row| row.verb)
 }
 
 impl Act {
