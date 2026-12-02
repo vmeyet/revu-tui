@@ -1,0 +1,34 @@
+---
+source: src/tui/app/brief.rs
+expression: screen
+---
+╭ acme/widgets!42 · feat: charge cards at checkout ────────────────────────────────────────────────╮
+│  omar · feat/checkout → main · 2h · +5 −3 · 2 files · ✓ success                                  │
+│   1 of 2 approvals · lea ✓ · 3 threads, 1 unresolved                                             │
+│  ◆ 1 on the MR  enter opens                                                                      │
+│                                                                                                  │
+│ ▎▾ ╭ !42 feat: charge cards at checkout ────────────────────────────────────────────────────╮ted │
+│    │                                                                                        │    │
+│    │  omar  feat/checkout → main  2h                                                        │    │
+│  ✓ │                                                                                        │    │
+│    │  no description                                                                        │    │
+│    │                                                                                        │    │
+│    │  CHECKS                                                                                │    │
+│    │  ✓ success                                                                             │    │
+│    │                                                                                        │    │
+│    │  REVIEW                                                                                │    │
+│    │  1 of 2 approvals  ·  you are not a reviewer                                           │    │
+│    │  tom  ·  lea ✓                                                                         │    │
+│    │                                                                                        │    │
+│    │  THREADS  1 open                                                                       │    │
+│    │  ▎ lea · Should this retry on timeout?                                                 │    │
+│  ▸ │  ▎ charge.rs (outdated)                                                                │ded │
+│    │                                                                                        │    │
+│    ╰ src/pay/charge.rs (outdated) · enter go there · esc close ─────────────────────────────╯    │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ gitlab.com · nina · 1 unresolved                                                            ? help

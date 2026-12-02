@@ -321,6 +321,37 @@ mod tests {
         assert!(app.brief.is_none() && !app.should_quit, "q closes the modal, it does not quit");
     }
 
+    /// The cover over the review, with these reviewers and these approvers.
+    fn cover_reviewed_by(reviewers: &[&str], approved_by: &[&str]) -> App {
+        let mut app = with_review();
+        press(&mut app, "i");
+        let review = super::ReviewLine {
+            reviewers: reviewers.iter().map(|name| ((*name).to_owned(), None)).collect(),
+            approved_by: approved_by.iter().map(|name| (*name).to_owned()).collect(),
+            approvals_left: Some(1),
+            ..Default::default()
+        };
+        app.brief = app.brief.take().map(|b| Brief { review, ..b });
+        app
+    }
+
+    #[test]
+    fn the_cover_names_an_approver_who_is_not_a_reviewer() {
+        let mut app = cover_reviewed_by(&["tom"], &["lea"]);
+        let screen = render(&mut app, 100, 30);
+        assert!(screen.contains("tom  ·  lea ✓"), "{screen}");
+        insta::assert_snapshot!("cover_approver_outside_reviewers", screen);
+    }
+
+    #[test]
+    fn the_cover_names_once_a_reviewer_who_approved() {
+        let mut app = cover_reviewed_by(&["lea", "tom"], &["lea"]);
+        let screen = render(&mut app, 100, 30);
+        let people = screen.lines().find(|line| line.contains("tom")).expect(&screen);
+        assert_eq!(people.matches("lea").count(), 1, "{screen}");
+        assert!(people.contains("lea ✓  ·  tom"), "{screen}");
+    }
+
     #[test]
     fn a_bound_key_does_on_the_cover_what_its_action_does() {
         let mut app = with_review();

@@ -1,5 +1,5 @@
 //! The review header: the MR's title link, its author, size, pipeline, approvals, progress and review app.
-use crate::forge::{Deployment, Kind, Mr, PipelineStatus};
+use crate::forge::{Approvals, Deployment, Kind, Mr, PipelineStatus};
 use crate::review::{Review, Side};
 use crate::tui::app::{Open, progress_bar};
 use crate::tui::theme::Theme;
@@ -79,6 +79,7 @@ pub(super) fn header_lines<'a>(open: &Open, theme: Theme, today: DateTime<Utc>, 
             Style::default().fg(if approvals.approved { theme.success } else { theme.muted }),
         ));
     }
+    let names_at = second.len();
     if threads > 0 {
         if second.len() > 1 {
             second.push(dot());
@@ -108,7 +109,17 @@ pub(super) fn header_lines<'a>(open: &Open, theme: Theme, today: DateTime<Utc>, 
     if second.len() == 1 {
         return vec![first];
     }
+    let names = approver_names(approvals).map_or_else(Vec::new, |names| vec![dot(), Span::styled(names, muted)]);
+    if second.iter().chain(&names).map(Span::width).sum::<usize>() <= width {
+        second.splice(names_at..names_at, names);
+    }
     vec![first, Line::from(second)]
+}
+
+/// Who approved, to read after the count: every name or none, so the row never loses what follows to a name.
+fn approver_names(approvals: &Approvals) -> Option<String> {
+    let names: Vec<String> = approvals.approved_by.iter().map(|user| format!("{} ✓", user.username)).collect();
+    (!names.is_empty()).then(|| names.join(", "))
 }
 
 /// Lines added and removed, in every file.

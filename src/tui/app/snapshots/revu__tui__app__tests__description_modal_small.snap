@@ -19,8 +19,8 @@ expression: "render(&mut app, 80, 24)"
 │   │                                                                      │   │
 │   │  REVIEW                                                              │   │
 │   │  1 of 2 approvals  ·  you are not a reviewer                         │   │
+│   │  lea ✓                                                               │   │
 │   │                                                                      │   │
-│   │  THREADS  1 open                                                     │   │
 │   │                                                                      │   │
 │  ▸╰ src/pay/charge.rs (outdated) · enter go there · esc close ───────────╯ed │
 │                                                                              │
