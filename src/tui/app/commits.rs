@@ -1,5 +1,4 @@
-//! The commit pane (`L`): the commits of the MR in the order they were made, the cursor's with its whole message;
-//! `enter` reads the cursor's diff (`commit_diff.rs`).
+//! The commit pane (`L`): the commits of the MR in the order they were made, the cursor's with its whole message.
 use super::keys::moved_row;
 use super::{Action, App, Focus, MrKey, Open};
 use crate::act::{Act, Pane};
@@ -99,7 +98,6 @@ impl App {
         }
         match act {
             Some(Act::Refresh) => self.ask_commits(),
-            Some(Act::Open) => self.ask_commit_diff(),
             Some(Act::Back) if self.reads_a_commit() => {
                 self.leave_commit_diff();
                 vec![]

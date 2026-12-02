@@ -4,9 +4,10 @@ use crate::forge::{ApprovalChange, Discussion, Identities, Renamed};
 use crate::review::{Draft, Review, draft};
 
 impl App {
-    /// An answer applied to what it is about: the MR, even while one commit's diff shows over it.
+    /// An answer applied to what it is about: the MR, even while one commit's diff shows over it. Only the diff of a
+    /// commit is for the pane on screen, which waits for it.
     pub(crate) fn apply(&mut self, incoming: Incoming) {
-        if self.is_for_the_commit_diff(&incoming) {
+        if matches!(incoming, Incoming::CommitDiff { .. } | Incoming::Failed { what: Failure::CommitDiff { .. }, .. }) {
             return self.apply_to_the_open(incoming);
         }
         self.on_the_mr(|app| app.apply_to_the_open(incoming));

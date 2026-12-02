@@ -388,9 +388,7 @@ pub(crate) const ROWS: &[Row] = &[
     listed(Act::FullPageUp, "full_page_up", &["ctrl-b"]).panes(MOVES).report(Group::Move),
     listed(Act::Top, "top", &["g"]).panes(MOVES).report(Group::Move),
     listed(Act::Bottom, "bottom", &["G"]).panes(MOVES).report(Group::Move),
-    listed(Act::Open, "open", &["enter"])
-        .panes(&[Pane::Queue, Pane::Diff, Pane::Threads, Pane::Tree, Pane::Commits, Pane::Cover])
-        .report(Group::Move),
+    listed(Act::Open, "open", &["enter"]).panes(&[Pane::Queue, Pane::Diff, Pane::Threads, Pane::Tree, Pane::Cover]).report(Group::Move),
     listed(Act::Back, "back", &["esc"])
         .panes(&[Pane::Queue, Pane::Diff, Pane::Tree, Pane::Pipeline, Pane::Commits, Pane::Prose, Pane::Cover, Pane::Page])
         .report(Group::Move),
@@ -464,7 +462,7 @@ const HELP: &[Line] = &[
     line(Group::View, "t", "file tree"),
     line(Group::View, "T", "every thread of the MR").reach(Reach::Whole),
     line(Group::View, "p", "pipeline").reach(Reach::Forge),
-    line(Group::View, "L", "the commits of the MR; enter reads one").reach(Reach::Hosted),
+    line(Group::View, "L", "the commits of the MR").reach(Reach::Hosted),
     line(Group::View, "v", "prose: the Markdown file rendered, its blocks marked"),
     line(Group::View, "zz", "zen: the diff alone, quiet"),
     line(Group::View, "zt zb", "scroll the line to the top, the bottom"),
