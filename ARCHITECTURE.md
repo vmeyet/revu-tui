@@ -13,11 +13,12 @@ When a boundary or a flow changes, change this page in the same MR.
 | `commands/` | One module per subcommand, each with a `run`; plain output through `render.rs`, JSON through `ctx::emit`; `prompt.rs` asks on the terminal |
 | `ctx.rs` | `Ctx`: forge, credentials, config, cache and the checkout's project, opened once per command |
 | `forge/mod.rs` | `Forge`, one enum over the backends (GitLab, GitHub, local); every method takes and returns the neutral model |
-| `forge/model/` | The neutral model, one file per concern: `ids.rs` (`MrKey`, `ProjectPath`, `Sha`, `ThreadId`), `mr.rs` (`Mr`, pipeline, approvals, merge and its `MergeVerdict`), `diff.rs` (`DiffFile`, `Position`), `discussion.rs` (`Discussion`, `Note` and its `NoteKind`, `Draft`), `mention.rs` (`Mention`), `reaction.rs` |
+| `forge/model/` | The neutral model, one file per concern: `ids.rs` (`MrKey`, `ProjectPath`, `Sha`, `ThreadId`), `mr.rs` (`Mr`, pipeline, approvals, merge and its `MergeVerdict`), `commit.rs` (`Commit`, `CommitMessage`), `diff.rs` (`DiffFile`, `Position`), `discussion.rs` (`Discussion`, `Note` and its `NoteKind`, `Draft`), `mention.rs` (`Mention`), `reaction.rs` |
 | `forge/gitlab/`, `forge/github/` | One backend each: the client in `mod.rs`, calls and wire shapes in `rest.rs` and GraphQL (`graphql.rs` on GitLab, `graphql/` on GitHub), shared shapes and conversion in `wire.rs` |
 | `forge/local/` | The local backend, `revu local`: a worktree's branch read with `git`, in `git.rs`, cut into files by `split.rs`, with no host and no token |
 | `forge/github/graphql/` | GitHub's GraphQL calls, one file per concern: `queue.rs`, `pr.rs` (one PR, readiness, reactions), `threads.rs` (read page after page), `drafts.rs` (the pending review and replies) |
 | `forge/gitlab/award.rs`, `upload.rs`, `todo.rs`, `merge.rs`, `forge/github/attachment.rs` | GitLab reactions (award emoji), pictures GitLab notes hold as uploads, mentions read from and marked done in the to-do list, the merge and GitLab's verdict on it, pictures in GitHub comments |
+| `forge/gitlab/commits.rs`, `forge/github/commits.rs` | `Forge::commits`: the commits of an MR, every page of them, turned oldest first whatever order the forge lists them in |
 | `forge/http.rs`, `http.rs` | The shared transport: the token goes to one host (and GitHub's web host for attachments), no redirects, TLS on rustls and ring |
 | `sanitize.rs` | Forge text made safe to show: every string of a forge's JSON answer and error body, cleaned with mrk's `sanitize` as the transport decodes it; code shown for review keeps its hidden characters as markers (`code`, `markers`, `unmarked`), and a suggestion revu sends gets them back (`outgoing`) |
 | `forge/queue.rs`, `rules.rs`, `checks.rs`, `budget.rs`, `image.rs` | The queue and its sections, the "needs me" rules, CI runs, the rate limit, pictures in notes |
@@ -205,6 +206,7 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | forge | The host's code platform: GitLab or GitHub |
 | file | One changed file in the MR diff |
 | hunk | One `@@` block inside a file |
+| commit | One commit of the MR's branch, as its forge lists it: a sha, a message cut in title and description, the author's name as git holds it; `forge::Commit` |
 | change label | How much a hunk or file's change matters: `whitespace`, `formatting`, `edited` or `rewritten`, the worst run deciding; rows draw no word for `edited`, so no label means an ordinary edit; describes the text change only, not its effect, and is display only; `diff::label::ChangeLabel` |
 | prose | A Markdown file drawn rendered, block by block |
 | line | One diff row with an old and/or new number |

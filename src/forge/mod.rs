@@ -15,9 +15,10 @@ pub(crate) mod rules;
 pub(crate) use budget::RateLimit;
 pub(crate) use identity::{Identities, Me, Renamed};
 pub(crate) use model::{
-    Applicable, Approval, ApprovalChange, Approvals, Deployment, DiffFile, Discussion, Draft, Emoji, FileKind, LineRef, Mention, MentionId,
-    MergeMethod, MergePlan, MergeVerdict, Mr, MrKey, MrState, NewDraft, Note, NoteKind, Pipeline, PipelineStatus, Position, ProjectPath,
-    Reaction, ReactionChange, Readiness, Refs, ReviewKind, Sha, Side, Standing, Suggestion, ThreadId, Title, User, tally, toggled,
+    Applicable, Approval, ApprovalChange, Approvals, Commit, CommitMessage, Deployment, DiffFile, Discussion, Draft, Emoji, FileKind,
+    LineRef, Mention, MentionId, MergeMethod, MergePlan, MergeVerdict, Mr, MrKey, MrState, NewDraft, Note, NoteKind, Pipeline,
+    PipelineStatus, Position, ProjectPath, Reaction, ReactionChange, Readiness, Refs, ReviewKind, Sha, Side, Standing, Suggestion,
+    ThreadId, Title, User, tally, toggled,
 };
 pub(crate) use queue::{Fetched, Queue, QueueMr, ReviewState, ReviewerState, Sections, Size, WorktreeRow};
 
@@ -298,6 +299,17 @@ impl Forge {
             Forge::GitHub(client) => client.checks(key, head.as_str()).await,
             Forge::Local(_) => Ok(None),
         }
+    }
+
+    /// The commits of the MR, in the order they were made.
+    #[expect(dead_code, reason = "the commit pane, the next PR, is its first caller")]
+    pub(crate) async fn commits(&self, key: &MrKey) -> Result<Vec<Commit>> {
+        let commits = match self {
+            Forge::GitLab(client) => client.commits(key).await,
+            Forge::GitHub(client) => client.commits(key).await,
+            Forge::Local(_) => local::forge_only(),
+        };
+        self.found_mr(key, commits)
     }
 
     /// The review apps up for the MR of `branch`, each saying whether it runs `head`.

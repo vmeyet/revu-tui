@@ -124,7 +124,7 @@ fn decode(content: &str) -> Result<String> {
     String::from_utf8(bytes).context("the file is not text")
 }
 
-fn repo_path(project: &ProjectPath) -> String {
+pub(super) fn repo_path(project: &ProjectPath) -> String {
     format!("repos/{project}")
 }
 

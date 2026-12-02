@@ -1,0 +1,14 @@
+[
+ {
+  "sha": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+  "html_url": "https://github.com/acme/widgets/commit/c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+  "commit": {
+   "message": "fix: round half up\n\nBankers did not agree\u202e.",
+   "author": {"name": "Nina", "email": "nina@acme.test", "date": "2026-09-22T10:00:00+02:00"},
+   "committer": {"name": "Nina", "email": "nina@acme.test", "date": "2026-09-22T10:00:00+02:00"}
+  },
+  "author": {"login": "nina", "id": 7},
+  "committer": {"login": "nina", "id": 7},
+  "parents": [{"sha": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"}]
+ }
+]

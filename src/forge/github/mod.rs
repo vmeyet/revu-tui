@@ -2,6 +2,7 @@
 //! the files, public comments and lookups. Wire shapes stay here and turn into the neutral model at
 //! this edge.
 mod attachment;
+mod commits;
 mod graphql;
 mod rest;
 mod wire;

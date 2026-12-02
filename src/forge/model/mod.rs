@@ -1,6 +1,7 @@
 //! What the app knows about a merge request, whichever forge holds it. Each backend converts its
 //! own wire shapes to these at its edge; nothing above `forge` sees a GitLab or GitHub field.
 
+mod commit;
 mod diff;
 mod discussion;
 mod ids;
@@ -8,6 +9,7 @@ mod mention;
 mod mr;
 mod reaction;
 
+pub(crate) use commit::{Commit, CommitMessage};
 pub(crate) use diff::{DiffFile, FileKind, LineRef, Position, Side};
 pub(crate) use discussion::{Applicable, Discussion, Draft, NewDraft, Note, NoteKind, Suggestion};
 pub(crate) use ids::{MrKey, ProjectPath, Sha, ThreadId};
