@@ -44,7 +44,7 @@ fn shown(app: &App, every_key: bool) -> Vec<Section> {
     }
     let row = |line: &crate::act::Line| Row { keys: keymap.label(line.keys), does: line.does };
     groups(every_key, app.focus)
-        .map(|g| Section { title: g.title(), rows: g.lines_on(app.kind()).map(row).collect() })
+        .map(|g| Section { title: g.title(), rows: g.lines_on(app.shown()).map(row).collect() })
         .filter(|section| !section.rows.is_empty())
         .collect()
 }

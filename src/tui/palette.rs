@@ -2,8 +2,8 @@
 //! character as VS Code does. Nothing typed finds MRs (`@author`, `!42`, `~label` narrow them, see
 //! `query`), `>` runs commands. `:` opens it on commands, with fuzzy tab completion, a ghost
 //! suggestion and history.
-use crate::act::{self, Act, Verb};
-use crate::forge::{Kind, MrKey, Title};
+use crate::act::{self, Act, Shown, Verb};
+use crate::forge::{MrKey, Title};
 use crate::tui::app::Space;
 use vtui::palette::typed::{Setting, TypedLine, Typing, unknown_verb};
 
@@ -122,8 +122,8 @@ impl Command {
 }
 
 /// revu's commands that match what is typed, best first.
-pub(super) fn verbs_for(input: &str, kind: Kind) -> Vec<Verb> {
-    vtui::palette::verbs_for(input, act::verbs_on(kind))
+pub(super) fn verbs_for(input: &str, shown: Shown) -> Vec<Verb> {
+    vtui::palette::verbs_for(input, act::verbs_on(shown))
 }
 
 pub(crate) fn parse(line: &str) -> Result<Command, String> {
@@ -275,9 +275,9 @@ mod tests {
 
     #[test]
     fn the_command_list_follows_the_typed_verb() {
-        assert_eq!(verbs_for("", Kind::GitLab).len(), act::verbs_on(Kind::GitLab).count().min(vtui::palette::MAX_SHOWN));
-        assert_eq!(verbs_for("pub", Kind::GitLab).first().map(|verb| verb.word), Some("publish"));
-        assert_eq!(verbs_for("go !42", Kind::GitLab).first().map(|verb| verb.word), Some("go"));
+        assert_eq!(verbs_for("", Shown::Mr).len(), act::verbs_on(Shown::Mr).count().min(vtui::palette::MAX_SHOWN));
+        assert_eq!(verbs_for("pub", Shown::Mr).first().map(|verb| verb.word), Some("publish"));
+        assert_eq!(verbs_for("go !42", Shown::Mr).first().map(|verb| verb.word), Some("go"));
         assert!(typed("pu").naming_command() && !typed("go !4").naming_command());
     }
 }

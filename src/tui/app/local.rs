@@ -1,6 +1,6 @@
-//! What only `revu local` does: `B`, `I`, and the keys it has no use for.
+//! What only `revu local` does: `B`, `I`, and the keys a diff has no use for.
 use super::{Action, App, Focus, Open, QueueRow};
-use crate::act::{self, Pane};
+use crate::act::{self, Act, Pane, Shown};
 use crate::forge::Kind;
 use crate::forge::local::Change;
 use crate::tui::palette::{Mode, Palette};
@@ -16,7 +16,25 @@ impl App {
         self.kind() == Kind::Local
     }
 
-    /// `key` stands for an action this diff has no use for, so it does nothing: the one place keys read an action's reach.
+    /// What the keys act on.
+    pub(crate) fn shown(&self) -> Shown {
+        if self.is_local() { Shown::Local } else { Shown::Mr }
+    }
+
+    /// Whether `act` does something on the diff the keys act on: the one place an action's reach is read.
+    pub(super) fn reaches(&self, act: Act) -> bool {
+        act.row().reach.serves(self.shown())
+    }
+
+    /// A key out of reach does nothing; on one commit's diff it says why, since the MR's diff under it takes that key.
+    pub(super) fn refuse_key(&mut self) -> Vec<Action> {
+        if self.shown() == Shown::Commit {
+            self.toast("not on one commit's diff · esc goes back to the MR");
+        }
+        vec![]
+    }
+
+    /// `key` stands for an action this diff has no use for.
     pub(super) fn out_of_reach(&self, key: KeyEvent) -> bool {
         let pane = match self.focus {
             Focus::Queue => Pane::Queue,
@@ -24,7 +42,7 @@ impl App {
             Focus::Side => Pane::Threads,
         };
         let act = act::act_in(Pane::Anywhere, key).or_else(|| act::act_in(pane, key));
-        act.is_some_and(|act| !act.row().reach.serves(self.kind()))
+        act.is_some_and(|act| !self.reaches(act))
     }
 
     /// Out of zen; on a local diff, on to the worktree screen, the keys on its rows.
@@ -157,6 +175,14 @@ mod tests {
             assert!(app.input.is_none() && app.brief.is_none() && app.publish.is_none(), "{key}");
             assert_eq!(app.live_toast(), None, "{key} says nothing");
         }
+    }
+
+    #[test]
+    fn esc_closes_the_file_tree_of_a_local_diff() {
+        let mut app = local_app();
+        press(&mut app, "t");
+        app.handle_key(code(KeyCode::Esc));
+        assert!(app.open.as_ref().unwrap().tree.is_none());
     }
 
     #[test]

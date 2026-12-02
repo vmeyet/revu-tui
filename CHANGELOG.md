@@ -18,6 +18,8 @@ Each entry says what changed, then where, then how to use it.
 
 ### Fixed
 
+- **`esc` and `x` close the file tree on `revu local`.**
+  In the tree of a worktree's diff, where only `t` closed it.
 - **`a` opens a stopped session again when its worktree folder is gone, as after `claude stop`.**
   On an MR with `[agent]` on: revu adds the worktree back and resumes the session there.
   When the folder cannot come back where it was, a new session starts, and the toast says which.

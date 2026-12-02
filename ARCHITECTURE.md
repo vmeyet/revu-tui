@@ -134,7 +134,7 @@ Switching space, `:local`, `:forge` and the palette:
 ## Boundaries
 
 - Only `src/forge/<backend>/` sees a GitLab or GitHub field; everything else uses `forge/model/`.
-- Only `src/forge/local/` runs the git commands that read a local diff; a key with no use on it says so with `Reach` in `act.rs`, which keys, help and palette read, and `.key.is_local()` says what is not cached.
+- Only `src/forge/local/` runs the git commands that read a local diff; a key with no use on it says so with `Reach` in `act.rs`, which keys, help and palette read against `act::Shown`, the diff the keys act on (an MR, a worktree, one commit), and `.key.is_local()` says what is not cached.
 - Side effects live at the edges: `main.rs`, `commands/`, `tui/mod.rs` (the loop and the terminal), `tui/actions.rs` and `tui/backend/` (network, cache, processes).
 - `tui/app/` is pure: it reads time from `app.now` and `app.today`, set by the loop, and never does I/O; its tests drive it with keys and `Incoming` values.
 - The one exception is `App::new`, which reads the clock once to set `now` and `today` before the loop takes over.

@@ -1,7 +1,6 @@
 //! Every action revu has, in one table: the name `[keys.bind]` and `revu usage` give it, its default keys, its
 //! palette verb; every `?` help line has a table of its own. The keymap, the help, the palette, the usage report and
 //! `docs/reference/keys.md` all read it from here.
-use crate::forge::Kind;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::sync::LazyLock;
 
@@ -135,22 +134,39 @@ pub(crate) struct Row {
     pub(crate) reach: Reach,
 }
 
+/// The diff the keys act on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shown {
+    /// An MR of a forge, or its queue.
+    Mr,
+    /// A worktree's diff, `revu local`.
+    Local,
+    /// One commit of an MR, read-only: a draft anchors on the MR's head, not on a commit.
+    Commit,
+}
+
 /// Which diffs an action makes sense on; the keys, the help and the palette all read it through [`Reach::serves`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reach {
     Both,
-    /// It talks to the forge: `revu local` has none.
+    /// It reads or changes the MR on its forge: `revu local` has none, and one commit is not the MR.
     Forge,
+    /// It only needs a forge behind the diff: an MR's, or one commit's.
+    Hosted,
+    /// It is about the diff as a whole, an MR's or a worktree's: its viewed files, its threads, its agent session.
+    Whole,
     /// `revu local` alone.
     Local,
 }
 
 impl Reach {
-    pub(crate) fn serves(self, kind: Kind) -> bool {
+    pub(crate) fn serves(self, shown: Shown) -> bool {
         match self {
             Self::Both => true,
-            Self::Forge => kind != Kind::Local,
-            Self::Local => kind == Kind::Local,
+            Self::Forge => shown == Shown::Mr,
+            Self::Hosted => shown != Shown::Local,
+            Self::Whole => shown != Shown::Commit,
+            Self::Local => shown == Shown::Local,
         }
     }
 }
@@ -223,9 +239,9 @@ impl Group {
         HELP.iter().filter(move |line| line.group == self)
     }
 
-    /// Its lines that do something on `kind`.
-    pub(crate) fn lines_on(self, kind: Kind) -> impl Iterator<Item = &'static Line> {
-        self.lines().filter(move |line| line.reach.serves(kind))
+    /// Its lines that do something on `shown`.
+    pub(crate) fn lines_on(self, shown: Shown) -> impl Iterator<Item = &'static Line> {
+        self.lines().filter(move |line| line.reach.serves(shown))
     }
 
     /// Writing and threads need a forge, all of them.
@@ -314,7 +330,7 @@ pub(crate) const ROWS: &[Row] = &[
     bound(Act::FoldClose, "fold_close", &["zc"]).report(Group::View),
     bound(Act::FoldAll, "fold_all", &["zM"]).report(Group::View),
     bound(Act::UnfoldAll, "unfold_all", &["zR"]).report(Group::View),
-    bound(Act::Viewed, "viewed", &["zv"]).report(Group::View),
+    bound(Act::Viewed, "viewed", &["zv"]).report(Group::View).reach(Reach::Whole),
     bound(Act::Zen, "zen", &["zz"]).report(Group::View),
     bound(Act::LineToTop, "line_to_top", &["zt"]).report(Group::View),
     bound(Act::LineToBottom, "line_to_bottom", &["zb"]).report(Group::View),
@@ -324,9 +340,9 @@ pub(crate) const ROWS: &[Row] = &[
     bound(Act::PeekAfter, "peek_after", &[">"]).panes(&[Pane::Diff]).report(Group::View),
     bound(Act::PeekBefore, "peek_before", &["<"]).panes(&[Pane::Diff]).report(Group::View),
     bound(Act::Tree, "tree", &["t"]).panes(&[Pane::Diff, Pane::Tree]).report(Group::View),
-    bound(Act::EveryThread, "every_thread", &["T"]).panes(&[Pane::Diff, Pane::Threads]).report(Group::Thread).reach(Reach::Both),
+    bound(Act::EveryThread, "every_thread", &["T"]).panes(&[Pane::Diff, Pane::Threads]).report(Group::Thread).reach(Reach::Whole),
     bound(Act::Pipeline, "pipeline", &["p"]).panes(&[Pane::Diff, Pane::Pipeline, Pane::Cover]).report(Group::View).reach(Reach::Forge),
-    bound(Act::Commits, "commits", &["L"]).panes(&[Pane::Diff, Pane::Commits]).report(Group::View).reach(Reach::Forge),
+    bound(Act::Commits, "commits", &["L"]).panes(&[Pane::Diff, Pane::Commits]).report(Group::View).reach(Reach::Hosted),
     bound(Act::Prose, "prose", &["v"]).panes(&[Pane::Diff, Pane::Prose]).report(Group::View),
     bound(Act::Wrap, "wrap", &["w"]).panes(&[Pane::Diff]).report(Group::View),
     bound(Act::Whitespace, "whitespace", &["W"]).panes(&[Pane::Diff]).report(Group::View),
@@ -344,7 +360,7 @@ pub(crate) const ROWS: &[Row] = &[
     bound(Act::Merge, "merge", &["M"]).panes(&[Pane::Diff]).report(Group::Comment),
     bound(Act::Ready, "ready", &["H"]).panes(&[Pane::Diff]).report(Group::Comment),
     bound(Act::Share, "share", &["Y"]).panes(&[Pane::Anywhere]).report(Group::Comment),
-    bound(Act::Session, "session", &["a"]).panes(&[Pane::Anywhere]).report(Group::App),
+    bound(Act::Session, "session", &["a"]).panes(&[Pane::Anywhere]).report(Group::App).reach(Reach::Whole),
     bound(Act::React, "react", &["+"]).panes(&[Pane::Diff, Pane::ThreadRow]).report(Group::Thread),
     bound(Act::OpenBrowser, "open_browser", &["o"])
         .panes(&[Pane::Queue, Pane::Diff, Pane::ThreadRow, Pane::Pipeline, Pane::Cover])
@@ -387,7 +403,8 @@ pub(crate) const ROWS: &[Row] = &[
     listed(Act::DeleteDraft, "delete_draft", &["d"]).panes(&[Pane::ThreadRow]).report(Group::Thread),
     listed(Act::ClosePane, "close_pane", &["esc", "x"])
         .panes(&[Pane::Diff, Pane::Threads, Pane::Tree, Pane::Pipeline, Pane::Commits, Pane::Prose])
-        .report(Group::Thread),
+        .report(Group::Thread)
+        .reach(Reach::Both),
     listed(Act::OpenLink, "open_link", &["u"]).panes(&[Pane::ThreadRow]).report(Group::Thread),
     listed(Act::CopyFirstLink, "copy_first_link", &["U"]).panes(&[Pane::ThreadRow]).report(Group::Thread),
     listed(Act::PaletteMr, "palette_mr", &[]).report(Group::App),
@@ -395,21 +412,21 @@ pub(crate) const ROWS: &[Row] = &[
     command!(Act::CopyCommand, "copy", "copy the link of the MR, or of the line").reach(Reach::Forge),
     command!(Act::ApproveCommand, "approve", "approve the open MR, or take the approval back").reach(Reach::Forge),
     command!(Act::PublishCommand, "publish", "publish every draft, in the publish modal").reach(Reach::Forge),
-    command!(Act::ThreadsCommand, "threads", "every thread of the MR in the right pane"),
-    command!(Act::CommitsCommand, "commits", "the commits of the MR in the right pane").reach(Reach::Forge),
+    command!(Act::ThreadsCommand, "threads", "every thread of the MR in the right pane").reach(Reach::Whole),
+    command!(Act::CommitsCommand, "commits", "the commits of the MR in the right pane").reach(Reach::Hosted),
     command!(Act::SetCommand, "set", "change and save a setting: :set theme=nord"),
     command!(Act::ViewCommand, "view", "the file in your program: :view · :view old · :view src/a.rs:42"),
     command!(Act::AiCommand, "ai", "switch AI off or back on for this session: :ai off, :ai on"),
     command!(Act::ShareCommand, "share", "post the MR through a [share] command: :share · :share review").reach(Reach::Forge),
-    command!(Act::SessionCommand, "session", "open the agent session of the MR or branch, or start one"),
+    command!(Act::SessionCommand, "session", "open the agent session of the MR or branch, or start one").reach(Reach::Whole),
     command!(Act::NewsCommand, "news", "what changed in revu, the newest version first"),
     command!(Act::TargetCommand, "target", "compare a local diff against this branch: :target main").reach(Reach::Local),
     command!(Act::TitleCommand, "title", "a new title for your MR: :title Count the widgets").reach(Reach::Forge),
-    command!(Act::LocalCommand, "local", "review the worktrees of this checkout, with no forge").reach(Reach::Forge),
+    command!(Act::LocalCommand, "local", "review the worktrees of this checkout, with no forge").reach(Reach::Hosted),
     command!(Act::ForgeCommand, "forge", "back to the forge and its queue").reach(Reach::Local),
     command!(Act::QuitCommand, "quit", "leave"),
     listed(Act::Pin, "pin", &["b"]).panes(&[Pane::Queue]).report(Group::Queue).reach(Reach::Forge),
-    listed(Act::ViewedNext, "viewed", &["m"]).panes(&[Pane::Diff]).report(Group::View),
+    listed(Act::ViewedNext, "viewed", &["m"]).panes(&[Pane::Diff]).report(Group::View).reach(Reach::Whole),
     listed(Act::ChangeTarget, "change_target", &["B"]).panes(&[Pane::Queue, Pane::Diff]).report(Group::App).reach(Reach::Local),
     listed(Act::ToggleUncommitted, "toggle_uncommitted", &["I"]).panes(&[Pane::Queue, Pane::Diff]).report(Group::App).reach(Reach::Local),
     unnamed(Act::Search, &["/"]).panes(&[Pane::Diff]),
@@ -443,9 +460,9 @@ const HELP: &[Line] = &[
     line(Group::View, "D", "inline or side by side, diff and prose"),
     line(Group::View, "> <", "the code after, before, alone"),
     line(Group::View, "t", "file tree"),
-    line(Group::View, "T", "every thread of the MR"),
+    line(Group::View, "T", "every thread of the MR").reach(Reach::Whole),
     line(Group::View, "p", "pipeline").reach(Reach::Forge),
-    line(Group::View, "L", "the commits of the MR").reach(Reach::Forge),
+    line(Group::View, "L", "the commits of the MR").reach(Reach::Hosted),
     line(Group::View, "v", "prose: the Markdown file rendered, its blocks marked"),
     line(Group::View, "zz", "zen: the diff alone, quiet"),
     line(Group::View, "zt zb", "scroll the line to the top, the bottom"),
@@ -455,8 +472,8 @@ const HELP: &[Line] = &[
     line(Group::View, "^v", "the file in your own program"),
     line(Group::View, "za zc zo", "toggle, close, open the fold"),
     line(Group::View, "zR zM", "in prose: show, fold the unchanged blocks"),
-    line(Group::View, "zv", "file viewed: it folds away"),
-    line(Group::View, "m", "file viewed, on to the next one"),
+    line(Group::View, "zv", "file viewed: it folds away").reach(Reach::Whole),
+    line(Group::View, "m", "file viewed, on to the next one").reach(Reach::Whole),
     line(Group::Comment, "c", "comment on the line, reply on a thread"),
     line(Group::Comment, "C", "comment on the old side"),
     line(Group::Comment, "V", "select lines"),
@@ -482,7 +499,7 @@ const HELP: &[Line] = &[
     line(Group::App, "^k ,", "MRs · > commands"),
     line(Group::App, ":", "commands: :go !42, :set theme=nord"),
     line(Group::App, "o y", "open in the browser, copy the link").reach(Reach::Forge),
-    line(Group::App, "a", "the agent session of the MR or branch"),
+    line(Group::App, "a", "the agent session of the MR or branch").reach(Reach::Whole),
     line(Group::App, "r", "refresh"),
     line(Group::App, "B", "`revu local`: compare against another branch").reach(Reach::Local),
     line(Group::App, "I", "`revu local`: show uncommitted work, or hide it").reach(Reach::Local),
@@ -495,9 +512,9 @@ pub(crate) fn verbs() -> impl Iterator<Item = Verb> {
     ROWS.iter().filter_map(|row| row.verb)
 }
 
-/// The palette's verbs that do something on `kind`.
-pub(crate) fn verbs_on(kind: Kind) -> impl Iterator<Item = Verb> {
-    ROWS.iter().filter(move |row| row.reach.serves(kind)).filter_map(|row| row.verb)
+/// The palette's verbs that do something on `shown`.
+pub(crate) fn verbs_on(shown: Shown) -> impl Iterator<Item = Verb> {
+    ROWS.iter().filter(move |row| row.reach.serves(shown)).filter_map(|row| row.verb)
 }
 
 impl Act {
