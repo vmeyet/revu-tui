@@ -464,6 +464,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn every_page_of_a_plain_list_loses_its_hidden_characters() {
+        let server = MockServer::start().await;
+        paged::serve(&server, "/api/notes", [r#"[{"body": "one\u202e"}]"#, r#"[{"body": "two\u202e"}]"#]).await;
+        let notes: Vec<serde_json::Value> = transport(&format!("{}/api/", server.uri())).get_all("notes").await.unwrap();
+        assert_eq!(notes, [serde_json::json!({"body": "one"}), serde_json::json!({"body": "two"})]);
+    }
+
+    #[tokio::test]
+    async fn a_page_that_is_an_object_marks_its_code_field_and_cleans_the_text_beside_it() {
+        let server = MockServer::start().await;
+        let page = serde_json::json!({"files": [{"filename": "a\u{202e}.rs", "patch": "+if admin\u{202e} {"}]});
+        Mock::given(method("GET")).respond_with(ResponseTemplate::new(200).set_body_json(page)).mount(&server).await;
+        let http = transport(&format!("{}/api/", server.uri()));
+        let pages: Vec<serde_json::Value> = http.get_pages_with_code("commits/c3c3", "patch").await.unwrap();
+        assert_eq!(pages, [serde_json::json!({"files": [{"filename": "a.rs", "patch": "+if admin⟨U+202E⟩ {"}]})]);
+    }
+
+    #[tokio::test]
     async fn a_suggestion_sent_with_markers_reaches_the_forge_with_the_characters_they_stand_for() {
         let server = MockServer::start().await;
         let sent = serde_json::json!({"body": "```suggestion:-0+0\nif ok\u{202e} {\n```"});

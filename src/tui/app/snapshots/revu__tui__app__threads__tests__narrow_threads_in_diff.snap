@@ -4,7 +4,7 @@ expression: "render(&mut app, 100, 30)"
 ---
 ╭ acme/widgets!42 · feat: charge cards at checkout ────────────────────────────────────────────────╮
 │  omar · feat/checkout → main · 2h · +5 −3 · 2 files · ✓ success                                  │
-│   1 of 2 approvals · 5 threads, 3 unresolved                                                     │
+│   1 of 2 approvals · lea ✓ · 5 threads, 3 unresolved                                             │
 │  ◆ 1 on the MR  enter opens                                                                      │
 │                                                                                                  │
 │  ▾ src/pay/charge.rs                                                   +4 −2  ◆2 ✓1 · 1 outdated │

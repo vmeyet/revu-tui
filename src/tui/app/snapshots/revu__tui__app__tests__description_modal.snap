@@ -4,7 +4,7 @@ expression: "render(&mut app, 120, 40)"
 ---
 ╭ Queue · all ───────────────────╮╭ acme/widgets!42 · feat: charge cards at checkout ──────────────────────────────────╮
 │   ── TO REVIEW · 1 ─────────── ││  omar · feat/checkout → main · 2h · +5 −3 · 2 files · ✓ success                    │
-│ ▎ feat charge cards at ch…     ││   1 of 2 approvals · 3 threads, 1 unresolved                                       │
+│ ▎ feat charge cards at ch…     ││   1 of 2 approvals · lea ✓ · 3 threads, 1 unresolved                               │
 │ ▎ omar · !42 · +412 −38     2h ││  ◆ 1 on the MR  enter opens                                                        │
 │                                ││                                                                                    │
 │   ── MINE · 1 ──────────────── ││ ▎▾ src/pay/charge.rs                                        +4 −2  ✓1 · 1 outdated │
@@ -26,13 +26,13 @@ expression: "render(&mut app, 120, 40)"
 │     │                                                                                                          │     │
 │     │  REVIEW                                                                                                  │     │
 │     │  1 of 2 approvals  ·  you are not a reviewer                                                             │     │
+│     │  lea ✓                                                                                                   │     │
 │     │                                                                                                          │     │
 │     │  THREADS  1 open                                                                                         │     │
 │     │  ▎ lea · Should this retry on timeout?                                                                   │     │
 │     │  ▎ charge.rs (outdated)                                                                                  │     │
 │     │                                                                                                          │     │
 │     ╰ src/pay/charge.rs (outdated) · enter go there · esc close ───────────────────────────────────────────────╯     │
-│                                ││                                                                                    │
 │                                ││                                                                                    │
 │                                ││                                                                                    │
 │                                ││                                                                                    │

@@ -151,22 +151,24 @@ impl Reviews {
     }
 
     /// What the commit `sha` changed, as a review of `at`: no thread and no draft, and nothing the reader saved for the MR.
-    pub(in crate::tui) async fn commit_diff(&self, key: &MrKey, sha: &Sha, at: Mr) -> Result<Review> {
-        let files = self.commit_files(key, sha).await?;
-        run_blocking(self, move |reviews| Review::new(at, &files, vec![], &reviews.fold_globs)).await
-    }
-
     /// A commit's diff never changes, so the cache serves it for as long as it keeps the MR.
-    async fn commit_files(&self, key: &MrKey, sha: &Sha) -> Result<Vec<DiffFile>> {
+    pub(in crate::tui) async fn commit_diff(&self, key: &MrKey, sha: &Sha, at: Mr) -> Result<Review> {
         let cache_key = keys::commit_diff(key, sha);
         let (wanted, reading) = (key.clone(), cache_key.clone());
-        if let Some(files) = read_cache(&self.homes, move |homes| homes.cache_of(&wanted).read(&reading)).await {
-            return Ok(files);
-        }
-        let files = self.homes.forge_of(key).commit_diff(key, sha).await?;
-        let (wanted, saved) = (key.clone(), files.clone());
-        write_cache("caching the commit's diff", &self.homes, move |homes| homes.cache_of(&wanted).write(&cache_key, &saved)).await;
-        Ok(files)
+        let cached: Option<Vec<DiffFile>> = read_cache(&self.homes, move |homes| homes.cache_of(&wanted).read(&reading)).await;
+        let fresh = cached.is_none();
+        let files = match cached {
+            Some(files) => files,
+            None => self.homes.forge_of(key).commit_diff(key, sha).await?,
+        };
+        let wanted = key.clone();
+        run_blocking(self, move |reviews| {
+            if fresh {
+                reviews.homes.cache_of(&wanted).write(&cache_key, &files).or_warn("caching the commit's diff");
+            }
+            Review::new(at, &files, vec![], &reviews.fold_globs)
+        })
+        .await
     }
 
     /// What a fetch brought, kept in the cache and built into a review off the loop.
