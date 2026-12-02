@@ -1,5 +1,6 @@
 //! The commit pane: one row per commit, oldest on top, then the whole message of the one under the cursor.
 use super::app::{App, Focus, Listed};
+use super::brief_view::wrapped_rows;
 use super::theme::Theme;
 use super::ui::{draw_empty, settle_scroll, short_age, side_pane};
 use crate::forge::Commit;
@@ -16,7 +17,7 @@ use vtui::text::truncate;
 const WITH_AUTHOR: usize = 60;
 const AUTHOR_WIDTH: usize = 14;
 
-pub(crate) fn draw(f: &mut Frame<'_>, app: &App, area: Rect) {
+pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     let theme = app.theme;
     let Some(commits) = app.open.as_ref().and_then(|open| open.commits.as_ref()) else { return };
     let title = match &commits.listed {
@@ -38,7 +39,14 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &App, area: Rect) {
     let under_the_shas = Rect { x: message.x + 1, width: message.width.saturating_sub(1), ..message };
     f.render_widget(Paragraph::new(list_lines(listed, commits.selected, list, app.today, theme)), list);
     f.render_widget(Paragraph::new("─".repeat(usize::from(rule.width))).style(Style::default().fg(theme.border)), rule);
-    f.render_widget(Paragraph::new(message_lines(selected, app.today, theme)).wrap(Wrap { trim: false }), under_the_shas);
+    let lines = message_lines(selected, app.today, theme);
+    let last_page = wrapped_rows(&lines, under_the_shas.width).saturating_sub(usize::from(under_the_shas.height));
+    let scroll = commits.scroll.min(last_page);
+    let message = Paragraph::new(lines).wrap(Wrap { trim: false }).scroll((u16::try_from(scroll).unwrap_or(u16::MAX), 0));
+    f.render_widget(message, under_the_shas);
+    if let Some(pane) = app.open.as_mut().and_then(|open| open.commits.as_mut()) {
+        pane.scroll = scroll;
+    }
 }
 
 /// The list takes the rows it needs, up to half the pane: the message under it keeps the other half.

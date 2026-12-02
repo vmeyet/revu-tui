@@ -12,6 +12,8 @@ pub(crate) struct Commits {
     pub(crate) head: Sha,
     pub(crate) listed: Listed,
     pub(crate) selected: usize,
+    /// Rows of the cursor's message scrolled off its top; the view stops it at the last page.
+    pub(crate) scroll: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,6 +28,19 @@ impl Commits {
         match &self.listed {
             Listed::Ready(commits) => commits.len().saturating_sub(1),
             Listed::Waiting | Listed::Failed(_) => 0,
+        }
+    }
+
+    /// The cursor on `selected`; another commit's message starts from its top.
+    fn selecting(self, selected: usize) -> Self {
+        Self { scroll: if selected == self.selected { self.scroll } else { 0 }, selected, ..self }
+    }
+
+    /// Asked again for `head`: a list already shown stays until the answer, the cursor where it was.
+    fn asked_for(held: Option<Self>, head: Sha) -> Self {
+        match held {
+            Some(pane) if matches!(pane.listed, Listed::Ready(_)) => Self { head, ..pane },
+            _ => Self { head, listed: Listed::Waiting, selected: 0, scroll: 0 },
         }
     }
 }
@@ -56,8 +71,11 @@ impl App {
         let act = self.act_here(Pane::Commits, key);
         let Some(commits) = self.open.as_ref().and_then(|open| open.commits.as_ref()) else { return vec![] };
         let page = super::keys::full_page(self.areas.side).unsigned_abs();
-        if let Some(selected) = act.and_then(|act| moved_row(act, commits.selected, commits.last_row(), page)) {
-            self.update_open(|open| Open { commits: open.commits.map(|c| Commits { selected, ..c }), ..open });
+        let pages = matches!(act, Some(Act::PageDown | Act::PageUp | Act::FullPageDown | Act::FullPageUp));
+        let (row, last) = if pages { (commits.scroll, usize::MAX) } else { (commits.selected, commits.last_row()) };
+        if let Some(moved) = act.and_then(|act| moved_row(act, row, last, page)) {
+            let landed = |pane: Commits| if pages { Commits { scroll: moved, ..pane } } else { pane.selecting(moved) };
+            self.update_open(|open| Open { commits: open.commits.map(landed), ..open });
             return vec![];
         }
         match act {
@@ -97,13 +115,14 @@ impl App {
         }
     }
 
-    /// The pane waits for the commits of the head on screen, the cursor kept where it was.
     fn ask_commits(&mut self) -> Vec<Action> {
         let Some(open) = &self.open else { return vec![] };
         let (key, head) = (open.key.clone(), open.review.mr.refs.head.clone());
-        let selected = open.commits.as_ref().map_or(0, |pane| pane.selected);
-        let waiting = Commits { head: head.clone(), listed: Listed::Waiting, selected };
-        self.update_open(|open| open.without_side().with_commits(Some(waiting)));
+        let asked = head.clone();
+        self.update_open(|mut open| {
+            let pane = Commits::asked_for(open.commits.take(), asked);
+            open.without_side().with_commits(Some(pane))
+        });
         vec![Action::LoadCommits { key, head }]
     }
 
@@ -172,10 +191,12 @@ mod tests {
         app.apply(Incoming::Review { key: mr_key(), review: Box::new(review), cached: None });
         let asked = Action::LoadCommits { key: mr_key(), head: "dddd4444".into() };
         assert!(app.take_actions().contains(&asked));
-        app.apply(Incoming::Commits { key: mr_key(), head: old, commits: commits() });
-        assert_eq!(pane(&app).listed, Listed::Waiting, "the list of the old head is not this head's");
-        app.apply(Incoming::Commits { key: mr_key(), head: "dddd4444".into(), commits: commits() });
-        assert_eq!((pane(&app).selected, &pane(&app).listed), (1, &Listed::Ready(commits())), "the cursor stays");
+        press(&mut app, "j");
+        assert_eq!((pane(&app).selected, &pane(&app).listed), (2, &Listed::Ready(commits())), "the list stays and the cursor moves");
+        app.apply(Incoming::Commits { key: mr_key(), head: old, commits: vec![] });
+        assert_eq!(pane(&app).listed, Listed::Ready(commits()), "the list of the old head is not this head's");
+        app.apply(Incoming::Commits { key: mr_key(), head: "dddd4444".into(), commits: commits()[..2].to_vec() });
+        assert_eq!(pane(&app).selected, 1, "the cursor stays on a commit");
     }
 
     #[test]
@@ -194,13 +215,43 @@ mod tests {
     }
 
     #[test]
-    fn the_commits_share_the_right_pane_with_the_tree_and_the_pipeline() {
+    fn the_commits_share_the_right_pane_with_the_tree_the_pipeline_and_the_threads() {
         let mut app = with_commits();
-        press(&mut app, "ht");
-        let open = app.open.as_ref().unwrap();
-        assert!(open.tree.is_some() && open.commits.is_none());
-        press(&mut app, "hL");
-        let open = app.open.as_ref().unwrap();
-        assert!(open.commits.is_some() && open.tree.is_none() && open.pipeline.is_none());
+        for other in ["t", "p", "T"] {
+            press(&mut app, "h");
+            press(&mut app, other);
+            let open = app.open.as_ref().unwrap();
+            assert!(open.side_open() && open.commits.is_none(), "{other} takes the pane");
+            press(&mut app, "hL");
+            let open = app.open.as_ref().unwrap();
+            assert!(open.commits.is_some() && open.tree.is_none() && open.pipeline.is_none() && open.pane.is_none(), "{other}");
+        }
+    }
+
+    #[test]
+    fn an_mr_without_a_commit_says_so() {
+        let mut app = with_commits();
+        let head = pane(&app).head.clone();
+        app.apply(Incoming::Commits { key: mr_key(), head, commits: vec![] });
+        assert!(render(&mut app, 150, 20).contains("no commit yet"));
+    }
+
+    #[test]
+    fn a_long_message_scrolls_by_pages_and_stops_at_its_last_page() {
+        let mut app = with_commits();
+        let head = pane(&app).head.clone();
+        let body: Vec<String> = (1..=30).map(|n| format!("reason {n}")).collect();
+        let long = crate::forge::Commit {
+            message: crate::forge::CommitMessage::parse(&format!("fix: x\n\n{}", body.join("\n"))),
+            ..commits()[0].clone()
+        };
+        app.apply(Incoming::Commits { key: mr_key(), head, commits: vec![long, commits()[1].clone()] });
+        press_keys(&mut app, &[ctrl('d'); 5]);
+        let screen = render(&mut app, 150, 20);
+        assert!(screen.contains("reason 30") && !screen.contains("reason 1 "), "{screen}");
+        let last_page = pane(&app).scroll;
+        assert!((1..50).contains(&last_page), "it stops at the last page, not 5 half pages down");
+        press(&mut app, "j");
+        assert_eq!(pane(&app).scroll, 0, "another commit reads from its top");
     }
 }

@@ -246,7 +246,7 @@ fn keep_end(text: &str, room: usize) -> String {
 }
 
 /// Rows the wrapped text takes, close enough to stop the scroll at the last page.
-fn wrapped_rows(lines: &[Line<'_>], width: u16) -> usize {
+pub(super) fn wrapped_rows(lines: &[Line<'_>], width: u16) -> usize {
     let width = usize::from(width.max(1));
     lines.iter().map(|l| l.width().max(1).div_ceil(width)).sum()
 }
