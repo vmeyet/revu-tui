@@ -316,18 +316,11 @@ impl App {
         [opening, self.land_on_mention()].concat()
     }
 
-    /// `enter` on a row: its MR's own diff, even while one of its commits is read; `l` only moves the keys there.
-    pub(super) fn enter_selected(&mut self) -> Vec<Action> {
-        let opened = self.open_selected();
-        if self.focus == super::Focus::Review {
-            self.back_on_the_mr();
-        }
-        opened
-    }
-
-    /// Shows the MR `key` in the review, fetching it unless it is the one already open.
+    /// Shows the MR `key` in the review, fetching it unless it is the one already open: then its own diff comes back
+    /// over one commit's, since the reader asked for the MR.
     pub(super) fn open_key(&mut self, key: crate::forge::MrKey) -> Vec<Action> {
         if self.open.as_ref().is_some_and(|o| o.key == key) {
+            self.back_on_the_mr();
             self.focus = super::Focus::Review;
             return vec![];
         }

@@ -637,7 +637,8 @@ pub(crate) enum Incoming {
         base: Sha,
         head: Sha,
         sides: Sides,
-        versions: Versions,
+        /// Shared, so the view of the MR and of one commit of it can both take them.
+        versions: Arc<Versions>,
     },
     /// The open MR's review apps, newest deployment of each environment.
     Deployments {

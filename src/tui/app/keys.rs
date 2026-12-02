@@ -171,7 +171,8 @@ impl App {
         released
     }
 
-    /// From the queue, right opens the selected MR, as `enter` does, so the diff always matches the row.
+    /// From the queue, right opens the selected MR, as `enter` does, so the diff always matches the row. One commit
+    /// of that MR being read stays: right only moves the keys back to it, where `enter` asks for the MR's own diff.
     /// In the diff, a marked line (or a file's outdated threads) opens the pane on it, unless the pane
     /// lists every thread: the reader goes back to the list, which `enter` on the line would replace.
     fn focus_right(&mut self) -> Vec<Action> {
@@ -179,7 +180,9 @@ impl App {
         if self.focus == Focus::Review && !keeps_list && (self.open_pane_here() || self.open_outdated_here()) {
             return vec![];
         }
+        let on_its_row = self.selected_mr().map(crate::forge::QueueMr::key) == self.open.as_ref().map(|open| open.key.clone());
         self.focus = match (self.focus, &self.open) {
+            (Focus::Queue, _) if self.reads_a_commit() && on_its_row => Focus::Review,
             (Focus::Queue, _) => return self.open_selected(),
             (Focus::Review, Some(open)) if open.side_open() => Focus::Side,
             (Focus::Side, _) => Focus::Side,
@@ -239,7 +242,7 @@ impl App {
             Act::ChangeTarget => self.ask_target(),
             Act::ToggleUncommitted => return self.change_local(crate::forge::local::Change::Uncommitted),
             Act::Description => self.open_brief_from_queue(),
-            Act::Open => return self.enter_selected(),
+            Act::Open => return self.open_selected(),
             Act::Refresh => return self.refresh_queue(),
             Act::OpenBrowser => return self.selected_mr().map(|mr| vec![Action::OpenUrl(mr.web_url.clone())]).unwrap_or_default(),
             Act::CopyLink => return self.selected_mr().map(|mr| vec![Action::copy_link(mr.web_url.clone())]).unwrap_or_default(),

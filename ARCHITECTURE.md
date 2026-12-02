@@ -113,9 +113,10 @@ Reading the diff of one commit:
 3. `Incoming::CommitDiff` puts a second `Open` in `App::open`, holding the commit and, under it, the MR's own `Open` as the reader left it (`OneCommit`); an answer the pane no longer waits for is dropped, and so is one that finds the keys off the pane or a box open.
 4. While it shows, `App::apply` and `App::tick` run with the MR's `Open` back in place (`App::on_the_mr`): a poll, a push or a late answer changes the MR and never the commit's diff.
    A box that opens meanwhile keeps the MR on screen, and every box is submitted on the MR's `Open`.
-   Only what the commit's diff asked for itself lands on it: a Markdown file between its own base and head, the commits for its own pane, and a file read at its sha.
+   Only what the commit's diff asked for itself lands on it: the commits for its own pane, and a file or a Markdown file read at its own commits, which the MR's `Open` gets too.
 5. It is read-only: `App::diff_kind` answers `DiffKind::Commit` to every `Reach`, and `App::open_diff` to every command, so the keys, the help and the palette leave out what writes on the MR, marks it or asks about it; `App::save_state` saves nothing of it.
 6. `esc` gives the MR's `Open` back, untouched.
+   Asking for the MR does too (`App::open_key`): `enter` on its queue row, the finder, `:go !42`; `l` from the queue only moves the keys back to the commit's diff.
 
 A paste arrives as one `Event::Paste`, not as keys: `App::handle_paste` (`tui/app/paste.rs`) types it whole into the box `App::receiver` (`tui/app/receiver.rs`) says takes the next key, and drops it where no box is open.
 The editing keys of the compose box, the share note and the palette live in vtui: each keeps only its own keys and hands every other one to `Field::press`, or `Palette::press` for the palette.
