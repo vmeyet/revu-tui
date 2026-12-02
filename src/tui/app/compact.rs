@@ -132,6 +132,14 @@ mod tests {
     }
 
     #[test]
+    fn the_header_keeps_the_count_alone_when_the_names_do_not_fit() {
+        let mut app = with_review();
+        let screen = phone(&mut app);
+        assert!(row_with(&screen, "approvals").contains("1 of 2 approvals · 3 threads, 1 unresolved"), "{screen}");
+        assert!(!screen.contains("lea ✓"), "{screen}");
+    }
+
+    #[test]
     fn the_gutter_keeps_the_sign_and_the_title_tells_the_cursor_line() {
         let mut app = with_review();
         on_line(&mut app);
