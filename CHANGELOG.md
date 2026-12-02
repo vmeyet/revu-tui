@@ -5,6 +5,18 @@ Every change you can see or use, newest first.
 
 Each entry says what changed, then where, then how to use it.
 
+## Unreleased
+
+### Fixed
+
+- **`a` opens a stopped session again when its worktree folder is gone, as after `claude stop`.**
+  On an MR with `[agent]` on: revu adds the worktree back and resumes the session there.
+  When the folder cannot come back where it was, a new session starts, and the toast says which.
+- **A stopped session whose folder is gone is no longer offered in the list of sessions to pick.**
+  In the list `a` shows when several sessions could be the MR's.
+- **The toast for a branch that is not on origin no longer says only "a fork".**
+  When `a` starts a session on a merged MR whose branch was deleted: it names both cases.
+
 ## 0.18.0 - 2026-12-01
 
 ### New

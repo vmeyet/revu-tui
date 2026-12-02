@@ -40,6 +40,19 @@ Type to narrow it, `enter` opens the row, `esc` leaves.
 A running session opens as it is.
 A stopped one starts again first, with what it knew.
 
+## A stopped session whose folder is gone
+
+`claude stop` removes a session's worktree when it holds no change, so this is common.
+Claude Code still lists the session, and it can only start again in the folder it was started in.
+
+| The folder | What opens | The toast says |
+|---|---|---|
+| Comes back at the same place: revu adds the worktree again, on the MR's branch | The same session, with what it knew | `the session of !42, resumed in its worktree added back` |
+| Cannot come back there: the branch now has another folder | A new session in that folder | `a new session for !42, the old one's folder is gone` |
+
+The folder is found as for a new session, below, with the same words in the toast about the branch.
+A stopped session whose folder is gone is not in the list to pick from; when that leaves none, a new one starts.
+
 ## A new session
 
 It starts in the background, in a folder on the MR's own branch.
@@ -49,7 +62,7 @@ It starts in the background, in a folder on the MR's own branch.
 | Is checked out somewhere, the main checkout included | That folder, as it is |
 | Is in your checkout, checked out nowhere | A new worktree on it, as it is: `.claude/worktrees/feat+checkout` for `feat/checkout` |
 | Is only on origin | The same new worktree, started from origin's branch |
-| Is on a fork | No session: the toast says the branch is not on origin |
+| Is on a fork, or was deleted after the merge and is not in your checkout | No session: the toast says the branch is not on origin |
 
 revu fetches origin's branch first, a rebased and force-pushed one included.
 It never makes a new branch and never moves one you have.
@@ -84,6 +97,7 @@ The same `[agent]` settings apply.
 
 A session started in a worktree under the main checkout belongs to that worktree, not to the main checkout.
 A new session starts in the branch's own folder, in your default mode: revu fetches nothing and adds no worktree.
+A remembered session whose own folder is gone gives way to a new one there, and the toast says so.
 Its name is `revu: feat/checkout`.
 revu remembers one session per branch, so a worktree that checks out another branch finds that branch's session.
 
@@ -243,6 +257,8 @@ open = "aider --restore"
 Both run without a shell, in a tmux pane or window, or on the terminal.
 revu cannot ask another agent which sessions it has, so there is no list and no search.
 The session is the remembered one, or a new one.
+When the remembered folder is gone, revu adds the worktree back and runs `open` there.
+When it cannot come back at the same place, `start` runs in the new folder.
 
 | Placeholder | Becomes |
 |---|---|
