@@ -429,6 +429,7 @@ impl App {
             Failure::Approve => self.warn(message),
             Failure::Checks => self.checks_failed(message),
             Failure::Commits { key, head } => self.commits_failed(&key, &head, message),
+            Failure::CommitDiff { key, sha } => self.commit_diff_failed(&key, &sha, &message),
             Failure::Prose => self.settle_prose(super::Texts::Failed(message)),
             Failure::Apply => self.warn(format!("not applied: {message}")),
             Failure::Merge => self.warn(format!("not merged: {message}")),

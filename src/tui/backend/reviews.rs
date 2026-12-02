@@ -151,7 +151,6 @@ impl Reviews {
     }
 
     /// What the commit `sha` changed, as a review of `at`: no thread and no draft, and nothing the reader saved for the MR.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the commit diff of the TUI, a next PR, is its first caller"))]
     pub(in crate::tui) async fn commit_diff(&self, key: &MrKey, sha: &Sha, at: Mr) -> Result<Review> {
         let files = self.commit_files(key, sha).await?;
         run_blocking(self, move |reviews| Review::new(at, &files, vec![], &reviews.fold_globs)).await

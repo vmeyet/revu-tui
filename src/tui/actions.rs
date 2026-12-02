@@ -217,6 +217,13 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                     Err(e) => failed(Failure::Commits { key, head }, &e),
                 });
             }
+            Action::LoadCommitDiff { key, commit, at } => {
+                let outcome = backend.reviews.commit_diff(&key, &commit.sha, *at).await;
+                send(match outcome {
+                    Ok(review) => Incoming::CommitDiff { key, commit, review: Box::new(review) },
+                    Err(e) => failed(Failure::CommitDiff { key, sha: commit.sha }, &e),
+                });
+            }
             Action::LoadProse { key, base, head, sides } => {
                 let outcome = backend.files.prose(&key, &base, &head, &sides).await;
                 send(outcome.map_or_else(|e| failed(Failure::Prose, &e), |versions| Incoming::Prose { key, sides, versions }));

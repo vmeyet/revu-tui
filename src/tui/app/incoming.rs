@@ -4,7 +4,15 @@ use crate::forge::{ApprovalChange, Discussion, Identities, Renamed};
 use crate::review::{Draft, Review, draft};
 
 impl App {
+    /// An answer applied to what it is about: the MR, even while one commit's diff shows over it.
     pub(crate) fn apply(&mut self, incoming: Incoming) {
+        if self.is_for_the_commit_diff(&incoming) {
+            return self.apply_to_the_open(incoming);
+        }
+        self.on_the_mr(|app| app.apply_to_the_open(incoming));
+    }
+
+    fn apply_to_the_open(&mut self, incoming: Incoming) {
         match incoming {
             Incoming::Queue { scope, .. }
             | Incoming::QueueView { scope, .. }
@@ -94,6 +102,7 @@ impl App {
             Incoming::Resolved { key, thread, resolved } => self.apply_resolved(&key, &thread, resolved),
             Incoming::Checks { key, checks } => self.apply_checks(&key, checks),
             Incoming::Commits { key, head, commits } => self.apply_commits(&key, &head, commits),
+            Incoming::CommitDiff { key, commit, review } => self.apply_commit_diff(&key, *commit, *review),
             Incoming::Prose { key, sides, versions } => self.apply_prose(&key, &sides, versions),
             Incoming::Deployments { key, deployments } => {
                 self.update_open_of(&key, |open| Open { deployments: Some(deployments), ..open });

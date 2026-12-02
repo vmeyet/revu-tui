@@ -106,11 +106,11 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, gutter: Gutter)
     let title = match &app.open {
         Some(open) if open.key.is_local() => truncate(&open.review.mr.title, area.width.saturating_sub(4) as usize),
         Some(open) => {
-            format!(
-                "{} · {}",
-                mr_ref(&open.review, app.hosts.kind_of(&open.key)),
-                truncate(&open.review.mr.title, area.width.saturating_sub(30) as usize)
-            )
+            let shown = match &open.one_commit {
+                Some(one) => format!("commit {}", one.commit.sha.short()),
+                None => truncate(&open.review.mr.title, area.width.saturating_sub(30) as usize),
+            };
+            format!("{} · {shown}", mr_ref(&open.review, app.hosts.kind_of(&open.key)))
         }
         None => "Review".to_owned(),
     };

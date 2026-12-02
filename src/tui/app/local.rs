@@ -16,9 +16,13 @@ impl App {
         self.kind() == Kind::Local
     }
 
-    /// What the keys act on.
+    /// What the keys act on: one commit's diff only while the keys are on it, since the queue beside it still lists MRs.
     pub(crate) fn shown(&self) -> Shown {
-        if self.is_local() { Shown::Local } else { Shown::Mr }
+        match () {
+            () if self.is_local() => Shown::Local,
+            () if self.focus != Focus::Queue && self.reads_a_commit() => Shown::Commit,
+            () => Shown::Mr,
+        }
     }
 
     /// Whether `act` does something on the diff the keys act on: the one place an action's reach is read.

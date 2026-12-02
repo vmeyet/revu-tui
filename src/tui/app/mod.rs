@@ -2,6 +2,7 @@
 mod apply;
 mod brief;
 mod commands;
+mod commit_diff;
 mod commits;
 mod compact;
 mod feedback;
@@ -60,6 +61,7 @@ mod zen;
 
 pub(crate) use apply::Confirm;
 pub(crate) use brief::{Brief, ThreadRow};
+pub(crate) use commit_diff::OneCommit;
 pub(crate) use commits::{Commits, Listed};
 pub(crate) use feedback::Toast;
 pub(crate) use inbox::{Spot, progress_bar};
@@ -304,6 +306,12 @@ pub(crate) enum Action {
         key: MrKey,
         head: Sha,
     },
+    /// `enter` on a commit: what `commit` changed, built into a review of `at`, the MR between its parent and it.
+    LoadCommitDiff {
+        key: MrKey,
+        commit: Box<crate::forge::Commit>,
+        at: Box<crate::forge::Mr>,
+    },
     /// `v`: the Markdown file of `sides`, read at commits `base` and `head`.
     LoadProse {
         key: MrKey,
@@ -439,6 +447,11 @@ pub(crate) enum Failure {
     Commits {
         key: MrKey,
         head: Sha,
+    },
+    /// The diff of the commit `sha` of `key` could not be read; a toast says why.
+    CommitDiff {
+        key: MrKey,
+        sha: Sha,
     },
     /// The Markdown file could not be read; the prose view says why.
     Prose,
@@ -606,6 +619,12 @@ pub(crate) enum Incoming {
         key: MrKey,
         head: Sha,
         commits: Vec<crate::forge::Commit>,
+    },
+    /// What `commit` of the MR changed, as a review of its own: no thread, no draft.
+    CommitDiff {
+        key: MrKey,
+        commit: Box<crate::forge::Commit>,
+        review: Box<Review>,
     },
     /// Both sides of the Markdown file the prose view shows.
     Prose {

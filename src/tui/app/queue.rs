@@ -319,6 +319,7 @@ impl App {
     /// Shows the MR `key` in the review, fetching it unless it is the one already open.
     pub(super) fn open_key(&mut self, key: crate::forge::MrKey) -> Vec<Action> {
         if self.open.as_ref().is_some_and(|o| o.key == key) {
+            self.leave_commit_diff();
             self.focus = super::Focus::Review;
             return vec![];
         }

@@ -106,6 +106,16 @@ Listing the commits of an MR:
 2. `Forge::commits` reads every page and answers oldest first; the messages are forge text, cleaned like any other, and nothing of the list is cached.
 3. `Incoming::Commits` carries the head it was asked for: the pane drops an answer for another head, and a fresh review whose head moved asks again.
 
+Reading the diff of one commit:
+
+1. `enter` in the commit pane (`tui/app/commit_diff.rs`) sends `Action::LoadCommitDiff` with the commit and the MR as that diff reads it: its refs go from the commit's first parent to the commit, so the lines around a hunk and both sides of a file are read at those commits.
+2. `Reviews::commit_diff` reads `Forge::commit_diff`, or the cache, and builds a `Review` with no thread and no draft.
+3. `Incoming::CommitDiff` puts a second `Open` in `App::open`, holding the commit and, under it, the MR's own `Open` as the reader left it (`OneCommit`); an answer the pane no longer waits for is dropped.
+4. While it shows, `App::apply` and `App::tick` run with the MR's `Open` back in place (`App::on_the_mr`): a poll, a push or a late answer changes the MR and never the commit's diff.
+   Only what the commit's diff asked for itself lands on it: its file texts, its Markdown files.
+5. It is read-only: `App::shown` answers `Shown::Commit` to every `Reach`, so the keys, the help and the palette leave out what writes on the MR, marks it or asks about it; `App::save_state` saves nothing of it.
+6. `esc` gives the MR's `Open` back, untouched.
+
 A paste arrives as one `Event::Paste`, not as keys: `App::handle_paste` (`tui/app/paste.rs`) types it whole into the box `App::receiver` (`tui/app/receiver.rs`) says takes the next key, and drops it where no box is open.
 The editing keys of the compose box, the share note and the palette live in vtui: each keeps only its own keys and hands every other one to `Field::press`, or `Palette::press` for the palette.
 
@@ -213,6 +223,7 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | forge | The host's code platform: GitLab or GitHub |
 | file | One changed file in the MR diff |
 | hunk | One `@@` block inside a file |
+| commit diff | What one commit changed against its first parent, read in place of the MR's diff and read-only; `tui::app::OneCommit` |
 | commit | One commit of the MR's branch, as its forge lists it: a sha, its first parent, a message cut in title and description, the author's name as git holds it; `forge::Commit` |
 | change label | How much a hunk or file's change matters: `whitespace`, `formatting`, `edited` or `rewritten`, the worst run deciding; rows draw no word for `edited`, so no label means an ordinary edit; describes the text change only, not its effect, and is display only; `diff::label::ChangeLabel` |
 | prose | A Markdown file drawn rendered, block by block |
