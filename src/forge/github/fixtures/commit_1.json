@@ -1,0 +1,56 @@
+{
+ "sha": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+ "html_url": "https://github.com/acme/widgets/commit/c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+ "commit": {
+  "message": "fix: round half up\n\nBankers did not agree.",
+  "author": {
+   "name": "Nina",
+   "email": "nina@acme.test",
+   "date": "2026-09-22T10:00:00+02:00"
+  },
+  "committer": {
+   "name": "Nina",
+   "email": "nina@acme.test",
+   "date": "2026-09-22T10:00:00+02:00"
+  }
+ },
+ "author": {
+  "login": "nina",
+  "id": 7
+ },
+ "committer": {
+  "login": "nina",
+  "id": 7
+ },
+ "parents": [
+  {
+   "sha": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+  },
+  {
+   "sha": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+  }
+ ],
+ "stats": {
+  "total": 4002,
+  "additions": 2001,
+  "deletions": 2001
+ },
+ "files": [
+  {
+   "filename": "src/pay/charge.rs",
+   "status": "modified",
+   "additions": 1,
+   "deletions": 1,
+   "changes": 2,
+   "patch": "@@ -12,2 +12,2 @@\n fn charge() {\n-    half_even()\n+    half_up()\u202e"
+  },
+  {
+   "filename": "src/pay/money.rs",
+   "previous_filename": "src/pay/amount.rs",
+   "status": "renamed",
+   "additions": 0,
+   "deletions": 0,
+   "changes": 0
+  }
+ ]
+}

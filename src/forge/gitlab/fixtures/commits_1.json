@@ -3,7 +3,7 @@
   "id": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
   "short_id": "c3c3c3c3",
   "title": "fix: round half up",
-  "message": "fix: round half up\n\nBankers did not agree\u202e.\n",
+  "message": "fix: round half up\n\nBankers did not agree.\n",
   "author_name": "Nina",
   "author_email": "nina@acme.test",
   "authored_date": "2026-09-22T10:00:00.000+02:00",
@@ -11,7 +11,10 @@
   "committer_email": "nina@acme.test",
   "committed_date": "2026-09-22T10:00:00.000+02:00",
   "created_at": "2026-09-22T10:00:00.000+02:00",
-  "parent_ids": ["b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"],
+  "parent_ids": [
+   "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+   "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+  ],
   "web_url": "https://gitlab.com/acme/widgets/-/commit/c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"
  },
  {
@@ -26,7 +29,9 @@
   "committer_email": "nina@acme.test",
   "committed_date": "2026-09-21T09:00:00.000Z",
   "created_at": "2026-09-21T09:00:00.000Z",
-  "parent_ids": ["a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],
+  "parent_ids": [
+   "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+  ],
   "web_url": "https://gitlab.com/acme/widgets/-/commit/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
  }
 ]

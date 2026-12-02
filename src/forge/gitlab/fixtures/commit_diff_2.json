@@ -1,0 +1,28 @@
+[
+ {
+  "diff": "",
+  "new_path": "assets/logo.png",
+  "old_path": "assets/logo.png",
+  "a_mode": "0",
+  "b_mode": "100644",
+  "new_file": true,
+  "renamed_file": false,
+  "deleted_file": false,
+  "generated_file": false,
+  "collapsed": false,
+  "too_large": false
+ },
+ {
+  "diff": "",
+  "new_path": "Cargo.lock",
+  "old_path": "Cargo.lock",
+  "a_mode": "100644",
+  "b_mode": "100644",
+  "new_file": false,
+  "renamed_file": false,
+  "deleted_file": false,
+  "generated_file": false,
+  "collapsed": false,
+  "too_large": true
+ }
+]

@@ -150,6 +150,26 @@ impl Reviews {
         }
     }
 
+    /// What the commit `sha` changed, as a review of `at`: no thread and no draft, and nothing the reader saved for the MR.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the commit diff of the TUI, a next PR, is its first caller"))]
+    pub(in crate::tui) async fn commit_diff(&self, key: &MrKey, sha: &Sha, at: Mr) -> Result<Review> {
+        let files = self.commit_files(key, sha).await?;
+        run_blocking(self, move |reviews| Review::new(at, &files, vec![], &reviews.fold_globs)).await
+    }
+
+    /// A commit's diff never changes, so the cache serves it for as long as it keeps the MR.
+    async fn commit_files(&self, key: &MrKey, sha: &Sha) -> Result<Vec<DiffFile>> {
+        let cache_key = keys::commit_diff(key, sha);
+        let (wanted, reading) = (key.clone(), cache_key.clone());
+        if let Some(files) = read_cache(&self.homes, move |homes| homes.cache_of(&wanted).read(&reading)).await {
+            return Ok(files);
+        }
+        let files = self.homes.forge_of(key).commit_diff(key, sha).await?;
+        let (wanted, saved) = (key.clone(), files.clone());
+        write_cache("caching the commit's diff", &self.homes, move |homes| homes.cache_of(&wanted).write(&cache_key, &saved)).await;
+        Ok(files)
+    }
+
     /// What a fetch brought, kept in the cache and built into a review off the loop.
     async fn reviewed(&self, key: MrKey, fetched: Fetched) -> Result<Incoming> {
         run_blocking(self, move |reviews| {
@@ -270,6 +290,28 @@ mod tests {
         let Some(Incoming::Review { cached, .. }) = reviews.open_cached(&key()) else { panic!("opening paints from the cache") };
         assert!(cached.is_some());
         assert_eq!(reviews.saves.state(&key()).opened_at, None, "loading ahead never hides the activity dot");
+    }
+
+    #[tokio::test]
+    async fn a_commit_diff_is_read_once_then_served_from_the_cache_under_its_own_name() {
+        use wiremock::matchers::{method, path};
+        let server = wiremock::MockServer::start().await;
+        let files = serde_json::json!([{"diff": "@@ -1 +1 @@\n-a\n+b\n", "old_path": "a.rs", "new_path": "a.rs"}]);
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/v4/projects/acme%2Fwidgets/repository/commits/c3c3/diff"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(files))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let reviews = reviews(homes_on(&server, dir.path()));
+        let at = serde_json::from_str::<Entry<Mr>>(include_str!("fixtures/mr.json")).unwrap().value;
+        for _ in 0..2 {
+            let review = reviews.commit_diff(&key(), &"c3c3".into(), at.clone()).await.unwrap();
+            assert_eq!(review.files[0].new_path, "a.rs");
+        }
+        assert!(reviews.homes.cache.has(&keys::commit_diff(&key(), &"c3c3".into())));
+        assert!(!reviews.homes.cache.has(&keys::diffs(&key(), &"c3c3".into())), "never where the diffs of the MR are kept");
     }
 
     #[tokio::test]

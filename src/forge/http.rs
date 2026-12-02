@@ -184,26 +184,30 @@ impl Transport {
 
     /// Every page of a list, following `Link: rel="next"` until it stops.
     pub(super) async fn get_all<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>> {
-        self.pages(path, None).await
+        Ok(self.pages::<Vec<T>>(path, None).await?.into_iter().flatten().collect())
     }
 
     /// `get_all`, the strings of the fields named `code_field` kept as code shown for review (`sanitize::code`).
     pub(super) async fn get_all_with_code<T: DeserializeOwned>(&self, path: &str, code_field: &str) -> Result<Vec<T>> {
+        Ok(self.pages::<Vec<T>>(path, Some(code_field)).await?.into_iter().flatten().collect())
+    }
+
+    /// `get_all_with_code` for an answer that holds its list inside an object: every page as the forge sent it, one `P` each.
+    pub(super) async fn get_pages_with_code<P: DeserializeOwned>(&self, path: &str, code_field: &str) -> Result<Vec<P>> {
         self.pages(path, Some(code_field)).await
     }
 
-    async fn pages<T: DeserializeOwned>(&self, path: &str, code_field: Option<&str>) -> Result<Vec<T>> {
+    async fn pages<P: DeserializeOwned>(&self, path: &str, code_field: Option<&str>) -> Result<Vec<P>> {
         let mut url = self.url(path)?;
         url.query_pairs_mut().append_pair("per_page", PAGE_SIZE);
-        let mut items = Vec::new();
+        let mut pages = Vec::new();
         loop {
             let response = self.send_to(Method::GET, url, None, None).await?;
             let next = response.headers().get("link").and_then(|h| h.to_str().ok()).and_then(next_link).map(str::to_owned);
-            let page: Vec<T> = decoded(response, code_field).await.with_context(|| format!("GET {path}: unreadable page"))?;
-            items.extend(page);
+            pages.push(decoded(response, code_field).await.with_context(|| format!("GET {path}: unreadable page"))?);
             match next {
                 Some(link) => url = same_origin(&self.base, Url::parse(&link).with_context(|| format!("bad link {link:?}"))?)?,
-                None => return Ok(items),
+                None => return Ok(pages),
             }
         }
     }
@@ -341,6 +345,21 @@ async fn decoded<T: DeserializeOwned>(response: Response, code_field: Option<&st
 pub(super) fn scrub(err: reqwest::Error) -> anyhow::Error {
     let timed_out = if err.is_timeout() { ": timed out" } else { "" };
     anyhow::anyhow!("{}{timed_out}", err.without_url())
+}
+
+/// A list the forge serves in two pages, for the tests of the calls that read every page.
+#[cfg(test)]
+pub(super) mod paged {
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    /// `first` at `at`, its `Link` header leading to `second`.
+    pub(in crate::forge) async fn serve(server: &MockServer, at: &str, [first, second]: [&str; 2]) {
+        let next = format!("<{}{at}?per_page=100&page=2>; rel=\"next\"", server.uri());
+        let page = |body: &str| ResponseTemplate::new(200).set_body_string(body);
+        Mock::given(method("GET")).and(path(at)).and(query_param("page", "2")).respond_with(page(second)).mount(server).await;
+        Mock::given(method("GET")).and(path(at)).respond_with(page(first).insert_header("link", next.as_str())).mount(server).await;
+    }
 }
 
 #[cfg(test)]

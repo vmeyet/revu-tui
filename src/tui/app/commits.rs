@@ -254,4 +254,19 @@ mod tests {
         press(&mut app, "j");
         assert_eq!(pane(&app).scroll, 0, "another commit reads from its top");
     }
+
+    #[test]
+    fn a_long_paragraph_scrolls_down_to_its_last_word() {
+        let mut app = with_commits();
+        let head = pane(&app).head.clone();
+        let words: Vec<String> = (1..=40).map(|n| format!("{}{n}", "w".repeat(28))).collect();
+        let wordy = crate::forge::Commit {
+            message: crate::forge::CommitMessage::parse(&format!("fix: x\n\n{}", words.join(" "))),
+            ..commits()[0].clone()
+        };
+        app.apply(Incoming::Commits { key: mr_key(), head, commits: vec![wordy] });
+        press_keys(&mut app, &[ctrl('f'); 10]);
+        let screen = render(&mut app, 150, 20);
+        assert!(screen.contains(&words[39]), "word wrap takes more rows than the columns divided by the width: {screen}");
+    }
 }

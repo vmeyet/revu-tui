@@ -1,0 +1,28 @@
+[
+ {
+  "diff": "@@ -12,2 +12,2 @@\n fn charge() {\n-    half_even()\n+    half_up()\u202e\n",
+  "new_path": "src/pay/charge.rs",
+  "old_path": "src/pay/charge.rs",
+  "a_mode": "100644",
+  "b_mode": "100644",
+  "new_file": false,
+  "renamed_file": false,
+  "deleted_file": false,
+  "generated_file": false,
+  "collapsed": false,
+  "too_large": false
+ },
+ {
+  "diff": "",
+  "new_path": "src/pay/money.rs",
+  "old_path": "src/pay/amount.rs",
+  "a_mode": "100644",
+  "b_mode": "100644",
+  "new_file": false,
+  "renamed_file": true,
+  "deleted_file": false,
+  "generated_file": false,
+  "collapsed": false,
+  "too_large": false
+ }
+]

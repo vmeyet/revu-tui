@@ -4,23 +4,49 @@
   "html_url": "https://github.com/acme/widgets/commit/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
   "commit": {
    "message": "feat: charge cards at checkout",
-   "author": {"name": "Nina", "email": "nina@acme.test", "date": "2026-09-20T09:00:00Z"},
-   "committer": {"name": "Nina", "email": "nina@acme.test", "date": "2026-09-20T09:00:00Z"}
+   "author": {
+    "name": "Nina",
+    "email": "nina@acme.test",
+    "date": "2026-09-20T09:00:00Z"
+   },
+   "committer": {
+    "name": "Nina",
+    "email": "nina@acme.test",
+    "date": "2026-09-20T09:00:00Z"
+   }
   },
-  "author": {"login": "nina", "id": 7},
-  "committer": {"login": "nina", "id": 7},
-  "parents": [{"sha": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"}]
+  "author": {
+   "login": "nina",
+   "id": 7
+  },
+  "committer": {
+   "login": "nina",
+   "id": 7
+  },
+  "parents": []
  },
  {
   "sha": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
   "html_url": "https://github.com/acme/widgets/commit/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
   "commit": {
    "message": "test: charge twice",
-   "author": {"name": "Nina", "email": "nina@acme.test", "date": "2026-09-21T09:00:00Z"},
-   "committer": {"name": "Nina", "email": "nina@acme.test", "date": "2026-09-21T09:00:00Z"}
+   "author": {
+    "name": "Nina",
+    "email": "nina@acme.test",
+    "date": "2026-09-21T09:00:00Z"
+   },
+   "committer": {
+    "name": "Nina",
+    "email": "nina@acme.test",
+    "date": "2026-09-21T09:00:00Z"
+   }
   },
   "author": null,
   "committer": null,
-  "parents": [{"sha": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"}]
+  "parents": [
+   {
+    "sha": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+   }
+  ]
  }
 ]

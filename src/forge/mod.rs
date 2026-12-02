@@ -301,7 +301,7 @@ impl Forge {
         }
     }
 
-    /// The commits of the MR, in the order they were made.
+    /// The commits of the MR, in the order they were made. GitHub stops at 250 of them.
     pub(crate) async fn commits(&self, key: &MrKey) -> Result<Vec<Commit>> {
         let commits = match self {
             Forge::GitLab(client) => client.commits(key).await,
@@ -309,6 +309,17 @@ impl Forge {
             Forge::Local(_) => local::forge_only(),
         };
         self.found_mr(key, commits)
+    }
+
+    /// What the commit `sha` of the MR's project changed, against its first parent: a merge commit shows what it brought
+    /// in, the root commit adds every file. Code shown for review, like the MR's own diff, and it never changes.
+    pub(crate) async fn commit_diff(&self, key: &MrKey, sha: &Sha) -> Result<Vec<DiffFile>> {
+        let files = match self {
+            Forge::GitLab(client) => client.commit_diff(&key.project, sha).await,
+            Forge::GitHub(client) => client.commit_diff(&key.project, sha).await,
+            Forge::Local(_) => local::forge_only(),
+        };
+        self.found(|| format!("commit {} of {}", sha.short(), key.project), files)
     }
 
     /// The review apps up for the MR of `branch`, each saying whether it runs `head`.

@@ -6,6 +6,8 @@ use chrono::{DateTime, Utc};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Commit {
     pub(crate) sha: Sha,
+    /// What its diff compares against: the first parent of a merge commit, `None` for the root commit.
+    pub(crate) parent: Option<Sha>,
     pub(crate) message: CommitMessage,
     /// The author's name as git holds it, not a username of the forge.
     pub(crate) author: String,
