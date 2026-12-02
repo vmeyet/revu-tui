@@ -186,6 +186,20 @@ mod tests {
     }
 
     #[test]
+    fn enter_on_a_mentioned_mr_under_a_commit_diff_lands_on_the_thread_of_the_mr() {
+        let mut app = opened_on_mention();
+        app.focus = Focus::Review;
+        press(&mut app, "L");
+        app.apply(Incoming::Commits { key: mr_key(), head: "bbbb".into(), commits: commits() });
+        let asked = app.handle_key(code(KeyCode::Enter));
+        app.apply(commit_diff_of(&asked));
+        press(&mut app, "h");
+        app.handle_key(code(KeyCode::Enter));
+        assert_eq!(app.open.as_ref().unwrap().focused_thread(), Some(THREAD.into()));
+        assert!(app.mention_note.is_none() && !app.reads_a_commit());
+    }
+
+    #[test]
     fn a_cached_review_without_the_note_waits_for_the_fresh_one() {
         let mut app = with_mentions(vec![mention(11, 42, MrState::Open, Some(502))]);
         app.queue_first();

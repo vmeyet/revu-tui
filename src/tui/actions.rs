@@ -227,7 +227,7 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
             Action::LoadProse { key, base, head, sides } => {
                 let outcome = backend.files.prose(&key, &base, &head, &sides).await;
                 send(match outcome {
-                    Ok(versions) => Incoming::Prose { key, base, head, sides, versions },
+                    Ok(versions) => Incoming::Prose { key, base, head, sides, versions: versions.into() },
                     Err(e) => failed(Failure::Prose { key, base, head, sides }, &e),
                 });
             }

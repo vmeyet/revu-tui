@@ -22,6 +22,7 @@ The file tree, `t`, lists the files, with `◆n` for the unresolved threads in e
 `enter` on a commit reads its diff in place of the MR's: what that commit changed against its parent.
 It reads like the MR's diff, with the same folds, file tree, `=` and `D`.
 The header names the commit, with its title and its description, and `esc` goes back to the MR's diff, where you left it.
+`enter` on the MR in the queue, the finder and `:go !42` go back to the MR's diff too.
 A long description is cut at a third of the pane: `l` then `^d` reads the rest in the commit pane.
 One commit is read-only: no comment, draft, suggestion, approval or viewed mark, and the MR's threads are not drawn on it.
 A key that needs the MR says so and does nothing.

@@ -127,6 +127,13 @@ impl App {
         vec![]
     }
 
+    /// What the read between `base` and `head` gave, for the view that waits on exactly that read.
+    pub(super) fn settle_prose_read(&mut self, key: &MrKey, base: &Sha, head: &Sha, sides: &Sides, texts: Texts) {
+        if self.open.as_ref().is_some_and(|open| open.reads_prose(key, base, head, sides)) {
+            self.settle_prose(texts);
+        }
+    }
+
     /// What was read, or why it could not be; dropped once the view closed.
     pub(super) fn settle_prose(&mut self, texts: Texts) {
         self.update_prose(|prose| Prose { texts, ..prose });
@@ -173,7 +180,7 @@ mod tests {
     fn read_texts(app: &mut App, base: &str, head: &str) {
         let versions = Versions { base: base.into(), head: head.into() };
         let sides = prose(app).unwrap().sides.clone();
-        app.apply(Incoming::Prose { key: mr_key(), base: "aaaa".into(), head: "bbbb".into(), sides, versions });
+        app.apply(Incoming::Prose { key: mr_key(), base: "aaaa".into(), head: "bbbb".into(), sides, versions: versions.into() });
     }
 
     /// A README with a removed heading, an edited paragraph and an added bullet.
@@ -191,7 +198,7 @@ mod tests {
         let sides = sides(Some("docs/old.md"), Some("docs/README.md"));
         assert_eq!(actions, vec![Action::LoadProse { key: mr_key(), base: "aaaa".into(), head: "bbbb".into(), sides }]);
         let other = self::sides(None, Some("other.md"));
-        app.apply(Incoming::Prose { key: mr_key(), base: "aaaa".into(), head: "bbbb".into(), sides: other, versions: Versions::default() });
+        app.apply(Incoming::Prose { key: mr_key(), base: "aaaa".into(), head: "bbbb".into(), sides: other, versions: Arc::default() });
         assert_eq!(prose(&app).unwrap().texts, Texts::Waiting, "an answer for another file is dropped");
         read(&mut app);
         assert!(matches!(prose(&app).unwrap().texts, Texts::Ready(_)));

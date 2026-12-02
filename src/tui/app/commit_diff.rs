@@ -1,8 +1,9 @@
 //! One commit's diff, read in place of the MR's: `enter` in the commit pane opens it, `esc` gives the MR back.
 //! It is a second `Open` held over the MR's own, which waits under it and still takes every poll and late answer.
-use super::{Action, App, Commits, Failure, Focus, Incoming, MrKey, Open};
+use super::{Action, App, Commits, Failure, Focus, Incoming, MrKey, Open, Texts};
 use crate::forge::{Commit, Mr, Refs, Sha};
 use crate::review::Review;
+use std::sync::Arc;
 
 /// What an `Open` holds while it shows one commit instead of the MR.
 #[derive(Clone, Debug, PartialEq)]
@@ -120,17 +121,32 @@ impl App {
         self.focus = if self.commits_open() { Focus::Side } else { Focus::Review };
     }
 
-    /// An answer the commit's diff on screen asked for itself: its Markdown file, the commits for its own pane.
+    /// An answer the commit's diff on screen asked for itself: the commits for its own pane.
     pub(super) fn commit_diff_asked_for(&self, incoming: &Incoming) -> bool {
         let Some(open) = self.open.as_ref().filter(|open| open.one_commit.is_some()) else { return false };
         match incoming {
-            Incoming::Prose { key, base, head, sides, .. } | Incoming::Failed { what: Failure::Prose { key, base, head, sides }, .. } => {
-                open.reads_prose(key, base, head, sides)
-            }
             Incoming::Commits { head, .. } | Incoming::Failed { what: Failure::Commits { head, .. }, .. } => {
                 open.commits.as_ref().is_some_and(|pane| pane.head == *head)
             }
             _ => false,
+        }
+    }
+
+    /// What was read at a commit, applied to the commit's diff on screen before the MR gets it: a file, a Markdown
+    /// file. Each layer guards on its own refs, and on a one-commit MR both have the same and both take it.
+    pub(super) fn apply_to_the_commit_diff(&mut self, incoming: &Incoming) {
+        if !self.reads_a_commit() {
+            return;
+        }
+        match incoming {
+            Incoming::File { key, path, sha, text } => self.apply_file(key, path.clone(), sha, text),
+            Incoming::Prose { key, base, head, sides, versions } => {
+                self.settle_prose_read(key, base, head, sides, Texts::Ready(Arc::clone(versions)));
+            }
+            Incoming::Failed { what: Failure::Prose { key, base, head, sides }, message } => {
+                self.settle_prose_read(key, base, head, sides, Texts::Failed(message.clone()));
+            }
+            _ => {}
         }
     }
 
@@ -338,14 +354,14 @@ mod tests {
 
     /// The MR's last commit read over the MR, the prose view of the same Markdown file open on both: the same key,
     /// head and sides, and only the base tells the two answers apart.
-    fn prose_on_both_layers() -> (App, Sides) {
+    fn prose_on_both_layers(parent: &str) -> (App, Sides) {
         let diff = "@@ -1 +1 @@\n-old\n+new\n";
         let file =
             DiffFile { diff: diff.into(), old_path: "docs/README.md".into(), new_path: "docs/README.md".into(), ..DiffFile::default() };
         let mut app = with_opened(Review::new(mr(), std::slice::from_ref(&file), vec![], &[]));
         press(&mut app, "v");
         type_text(&mut app, ":commits");
-        let last = crate::forge::Commit { sha: "bbbb".into(), ..commits()[2].clone() };
+        let last = crate::forge::Commit { sha: "bbbb".into(), parent: Some(parent.into()), ..commits()[2].clone() };
         app.apply(Incoming::Commits { key: mr_key(), head: "bbbb".into(), commits: vec![last] });
         let asked = enter(&mut app);
         let [Action::LoadCommitDiff { key, commit, at }] = asked.as_slice() else { panic!("{asked:?}") };
@@ -363,18 +379,58 @@ mod tests {
 
     #[test]
     fn a_markdown_file_read_from_the_parent_of_the_commit_settles_the_commit_view_alone() {
-        let (mut app, sides) = prose_on_both_layers();
-        let base = commits()[1].sha.clone();
-        app.apply(Incoming::Prose { key: mr_key(), base, head: "bbbb".into(), sides, versions: Versions::default() });
+        let (mut app, sides) = prose_on_both_layers("cccc");
+        let versions = Arc::new(Versions::default());
+        app.apply(Incoming::Prose { key: mr_key(), base: "cccc".into(), head: "bbbb".into(), sides, versions });
         assert!(matches!(prose_texts(&app), [Texts::Ready(_), Texts::Waiting]));
     }
 
     #[test]
     fn a_markdown_file_the_mr_could_not_read_fails_the_view_of_the_mr_alone() {
-        let (mut app, sides) = prose_on_both_layers();
+        let (mut app, sides) = prose_on_both_layers("cccc");
         let what = Failure::Prose { key: mr_key(), base: "aaaa".into(), head: "bbbb".into(), sides };
         app.apply(Incoming::Failed { what, message: "HTTP 500".into() });
         assert!(matches!(prose_texts(&app), [Texts::Waiting, Texts::Failed(_)]));
+    }
+
+    #[test]
+    fn a_markdown_file_of_a_one_commit_mr_settles_the_view_of_the_commit_and_of_the_mr() {
+        let (mut app, sides) = prose_on_both_layers("aaaa");
+        let versions = Arc::new(Versions::default());
+        app.apply(Incoming::Prose { key: mr_key(), base: "aaaa".into(), head: "bbbb".into(), sides, versions });
+        assert!(matches!(prose_texts(&app), [Texts::Ready(_), Texts::Ready(_)]));
+    }
+
+    #[test]
+    fn a_diff_that_arrives_under_a_share_box_opened_from_the_commit_pane_is_dropped_and_says_so() {
+        let mut app = with_commits();
+        app.share_targets = vec![share_target(None)];
+        let asked = enter(&mut app);
+        press(&mut app, "Y");
+        app.apply(commit_diff_of(&asked));
+        assert!(app.sharing.is_some() && !app.reads_a_commit());
+        assert_eq!(toast(&app), "commit a1a1a1a1 not opened · enter in the commit pane reads it");
+    }
+
+    #[test]
+    fn a_diff_that_arrives_under_the_help_or_the_palette_shows() {
+        for over in ["?", ":"] {
+            let mut app = with_commits();
+            let asked = enter(&mut app);
+            press(&mut app, over);
+            app.apply(commit_diff_of(&asked));
+            assert!(app.reads_a_commit(), "{over}");
+        }
+    }
+
+    #[test]
+    fn the_finder_and_the_number_of_the_mr_show_its_own_diff() {
+        let mut found = with_commit_diff();
+        found.handle_key(ctrl_k());
+        type_text(&mut found, "42");
+        let mut named = with_commit_diff();
+        type_text(&mut named, ":go !42");
+        assert_eq!((found.reads_a_commit(), named.reads_a_commit()), (false, false));
     }
 
     #[test]
@@ -414,6 +470,23 @@ mod tests {
         let asked = press(&mut app, "hip");
         assert!(asked.contains(&Action::LoadChecks { key: mr_key(), head: "bbbb".into() }), "{asked:?}");
         assert!(!app.reads_a_commit() && app.pipeline_open());
+    }
+
+    #[test]
+    fn l_from_the_queue_goes_back_to_the_commit_diff_and_its_cursor() {
+        let mut app = with_commit_diff();
+        press(&mut app, "]c");
+        let before = app.open.clone();
+        press(&mut app, "hl");
+        assert_eq!((&app.open, app.focus), (&before, Focus::Review));
+    }
+
+    #[test]
+    fn enter_on_the_row_of_the_mr_opens_its_own_diff() {
+        let mut app = with_commit_diff();
+        press(&mut app, "h");
+        enter(&mut app);
+        assert_eq!((app.reads_a_commit(), app.focus), (false, Focus::Review));
     }
 
     #[test]

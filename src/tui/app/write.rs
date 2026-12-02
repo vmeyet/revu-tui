@@ -432,9 +432,7 @@ impl App {
             Failure::Commits { key, head } => self.commits_failed(&key, &head, message),
             Failure::CommitDiff { key, sha } => self.commit_diff_failed(&key, &sha, &message),
             Failure::Prose { key, base, head, sides } => {
-                if self.open.as_ref().is_some_and(|open| open.reads_prose(&key, &base, &head, &sides)) {
-                    self.settle_prose(super::Texts::Failed(message));
-                }
+                self.settle_prose_read(&key, &base, &head, &sides, super::Texts::Failed(message));
             }
             Failure::Apply => self.warn(format!("not applied: {message}")),
             Failure::Merge => self.warn(format!("not merged: {message}")),
