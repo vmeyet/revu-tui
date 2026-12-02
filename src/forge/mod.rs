@@ -119,7 +119,7 @@ pub(crate) struct Hosts {
 }
 
 impl Hosts {
-    /// How a toast names `key`: `!42`, or `#42` on GitHub.
+    /// How a toast or a pane's title names `key`: `!42`, or `#42` on GitHub.
     pub(crate) fn reference(&self, key: &MrKey) -> String {
         format!("{}{}", self.kind_of(key).sigil(), key.number)
     }

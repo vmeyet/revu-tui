@@ -42,6 +42,8 @@ mod taps;
 mod test_support;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod thread_page;
 mod threads;
 #[cfg(test)]
 mod timing;

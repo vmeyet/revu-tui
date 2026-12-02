@@ -63,7 +63,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App) {
     let [queue, review, side] = Layout::horizontal([Constraint::Length(shown.queue), diff, side_width]).areas(main);
     let (shown, review, side) = if app.layout.zen { zen_areas(app, main, shown, [review, side]) } else { (shown, review, side) };
     let side_open = opened == Opened::MrWithPane && shown.side > 0;
-    let split = app.layout.zen && shown.diff && side_open;
+    let seat = shown.thread_pane_seat(app.layout.zen);
     let hidden = Rect::default();
     app.areas = super::app::Areas {
         queue: if shown.queue > 0 { queue } else { hidden },
@@ -82,7 +82,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App) {
     } else if app.open.as_ref().is_some_and(|o| o.tree.is_some()) && side_open {
         super::tree_view::draw(f, app, side);
     } else if side_open {
-        pictures = thread_view::draw(f, app, side, split);
+        pictures = thread_view::draw(f, app, side, seat);
     }
     if app.filtering {
         draw_filter(f, app, input);
@@ -205,6 +205,17 @@ struct Columns {
     queue: u16,
     side: u16,
     diff: bool,
+}
+
+impl Columns {
+    /// Where the thread pane sits: zen stacks it under the diff, and with no diff it is a page of its own.
+    fn thread_pane_seat(self, zen: bool) -> thread_view::Seat {
+        match (self.diff, zen) {
+            (false, _) => thread_view::Seat::Alone,
+            (true, true) => thread_view::Seat::UnderDiff,
+            (true, false) => thread_view::Seat::BesideDiff,
+        }
+    }
 }
 
 /// The right pane's width rules: all three columns from `widths.wide`, the queue steps aside from `widths.narrow`,

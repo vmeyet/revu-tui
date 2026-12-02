@@ -519,7 +519,7 @@ fn a_short_zen_column_opens_the_thread_pane_as_a_page_of_its_own() {
     let screen = render(&mut app, 100, 24);
     assert!(!screen.contains("let client = Client::new()") && screen.contains("on the MR · 1 thread"), "{screen}");
     let first = screen.lines().find(|l| !l.trim().is_empty()).unwrap();
-    assert!(first.starts_with(" on the MR"), "the title starts where the zen header does:\n{screen}");
+    assert!(first.starts_with(" !42 · on the MR"), "the title starts where the zen header does, with the MR's number:\n{screen}");
     assert!(!app.areas.both_shown());
     insta::assert_snapshot!("zen_thread_short", screen);
 }
