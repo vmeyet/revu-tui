@@ -7,6 +7,12 @@ Each entry says what changed, then where, then how to use it.
 
 ## Unreleased
 
+### New
+
+- **The thread pane's title starts with the MR's number, `!42` or `#42`, when the pane is a page of its own.**
+  In a window under 120 columns and in a zen column too short for the diff: no diff shows there to name the MR.
+  Open a thread in the pane, with `enter` on the MR's own threads or `T` for every thread.
+
 ### Fixed
 
 - **`a` opens a stopped session again when its worktree folder is gone, as after `claude stop`.**

@@ -118,11 +118,23 @@ fn fresh_layout(app: &App, width: usize) -> Option<PaneLayout> {
     Some(PaneLayout { inputs: PaneInputs::from_app(app, width)?, laid: lay_out_pane(app, width)? })
 }
 
+/// Where the pane sits on the screen, which says what its title has to carry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Seat {
+    BesideDiff,
+    /// Zen's column: the pane hangs from a rule under the diff.
+    UnderDiff,
+    /// A page of its own: no diff shows, so nothing else names the MR.
+    Alone,
+}
+
 /// The pane, and the pictures it made room for: the caller paints them last, above the fades.
-/// Under zen's diff it hangs from a rule carrying its title.
-pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, under_diff: bool) -> Vec<Placement> {
+/// Under zen's diff it hangs from a rule carrying its title; alone, its title starts with the MR's reference.
+pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, seat: Seat) -> Vec<Placement> {
     let theme = app.theme;
     let (focused, zen) = (app.focus == Focus::Side, app.layout.zen);
+    let under_diff = seat == Seat::UnderDiff;
+    let reference = if seat == Seat::Alone { mr_reference(app) } else { None };
     let block = |title: &str| if under_diff { rule_pane(theme, title) } else { side_pane(theme, title, focused, zen) };
     let inner = block("").inner(area);
     let width = inner.width.saturating_sub(1) as usize;
@@ -130,7 +142,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, under_diff: boo
         app.pane_layout = fresh_layout(app, width);
     }
     let Some(PaneLayout { laid: Laid { title, rows, marks }, .. }) = &app.pane_layout else { return vec![] };
-    f.render_widget(block(title), area);
+    f.render_widget(block(&with_reference(reference, title)), area);
     let compose = app
         .composes_outside_the_diff()
         .then(|| if under_diff { box_rows(&app.buffer, inner.width, COMPOSE_ROWS) } else { box_height(&app.buffer, inner) });
@@ -404,6 +416,20 @@ fn settle(scroll: usize, first: usize, last: usize, height: usize) -> usize {
         return (last + 1).saturating_sub(height).min(first);
     }
     scroll
+}
+
+/// How the forge names the open MR, `!42` or `#42`; a worktree's diff has no MR to name.
+fn mr_reference(app: &App) -> Option<String> {
+    let key = &app.open.as_ref()?.key;
+    (!key.is_local()).then(|| app.hosts.reference(key))
+}
+
+/// `!42 · charge.rs:57 · 2 threads`: the reference first, so a title cut to the pane's width keeps it.
+fn with_reference(reference: Option<String>, title: &str) -> String {
+    match reference {
+        Some(reference) => format!("{reference} · {title}"),
+        None => title.to_owned(),
+    }
 }
 
 /// `charge.rs:57 · 2 threads`, `charge.rs:-13` for the old side, `on the MR`, `charge.rs · outdated`,
