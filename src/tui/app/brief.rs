@@ -339,8 +339,15 @@ mod tests {
     fn the_cover_names_an_approver_who_is_not_a_reviewer() {
         let mut app = cover_reviewed_by(&["tom"], &["lea"]);
         let screen = render(&mut app, 100, 30);
-        assert!(screen.contains("tom  ·  lea ✓"), "{screen}");
-        insta::assert_snapshot!("cover_approver_outside_reviewers", screen);
+        assert!(screen.contains("lea ✓  ·  tom"), "{screen}");
+    }
+
+    #[test]
+    fn the_cover_still_names_an_outside_approver_when_the_reviewers_do_not_fit() {
+        let mut app = cover_reviewed_by(&["tom", "omar", "nina", "sam", "ines", "paul"], &["lea"]);
+        let screen = render(&mut app, 40, 30);
+        let people = screen.lines().find(|line| line.contains("tom")).expect(&screen);
+        assert!(people.contains("lea ✓  ·  tom") && people.contains('…'), "{screen}");
     }
 
     #[test]

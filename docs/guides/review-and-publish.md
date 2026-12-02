@@ -6,7 +6,7 @@ Comment on lines, reply in threads, then publish everything as one review.
 
 `i` opens the MR's cover.
 It shows the description, the pipeline, who reviews and the open threads.
-Everyone who approved has a `✓`, reviewer or not, and the MR header names them after the count when its row has room.
+Everyone who approved comes first with a `✓`, reviewer or not, and the MR header names them after the count when its row has room.
 Each thread reads its comment first, then its file name and line.
 `j` `k` walk the threads, and the bottom line shows the full path of the one you are on.
 `enter` goes there in the diff.
