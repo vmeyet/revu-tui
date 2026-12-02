@@ -19,6 +19,12 @@ The file tree, `t`, lists the files, with `◆n` for the unresolved threads in e
 `L` or `:commits` lists the MR's commits in the right pane, oldest on top: short sha, title, author and age.
 `j` `k` walk them, and the whole message of the one under the cursor shows below the list.
 `^d` `^u`, space and the page keys scroll a message longer than its space.
+`enter` on a commit reads its diff in place of the MR's: what that commit changed against its parent.
+It reads like the MR's diff, with the same folds, file tree, `=` and `D`.
+The header names the commit, with its title and its description, and `esc` goes back to the MR's diff, where you left it.
+A long description is cut at a third of the pane: `l` then `^d` reads the rest in the commit pane.
+One commit is read-only: no comment, draft, suggestion, approval or viewed mark, and the MR's threads are not drawn on it.
+A key that needs the MR says so and does nothing.
 
 ## Comment
 

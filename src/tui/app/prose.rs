@@ -1,6 +1,7 @@
 //! The prose view (`v`): the Markdown file under the cursor drawn rendered in the diff area.
 use super::{Action, App, MrKey, Open};
 use crate::act::{Act, Pane};
+use crate::forge::Sha;
 use crate::review::FileKind;
 use crossterm::event::KeyEvent;
 use std::sync::Arc;
@@ -47,6 +48,15 @@ pub(crate) struct Versions {
 impl Open {
     fn with_prose(self, prose: Option<Prose>) -> Self {
         Self { prose, ..self }
+    }
+}
+
+impl Open {
+    /// Its prose view shows `sides` of the MR `key` between `base` and `head`: an answer about them is its own, and
+    /// not one for another MR, another file, or the other diff of the same MR.
+    pub(super) fn reads_prose(&self, key: &MrKey, base: &Sha, head: &Sha, sides: &Sides) -> bool {
+        let refs = &self.review.mr.refs;
+        self.key == *key && refs.base == *base && refs.head == *head && self.prose.as_ref().is_some_and(|prose| prose.sides == *sides)
     }
 }
 
@@ -117,13 +127,6 @@ impl App {
         vec![]
     }
 
-    /// Both sides of `sides`, unless the reader moved on to another MR or file meanwhile.
-    pub(super) fn apply_prose(&mut self, key: &MrKey, sides: &Sides, versions: Versions) {
-        if self.open.as_ref().is_some_and(|o| &o.key == key && o.prose.as_ref().is_some_and(|p| &p.sides == sides)) {
-            self.settle_prose(Texts::Ready(Arc::new(versions)));
-        }
-    }
-
     /// What was read, or why it could not be; dropped once the view closed.
     pub(super) fn settle_prose(&mut self, texts: Texts) {
         self.update_prose(|prose| Prose { texts, ..prose });
@@ -169,7 +172,8 @@ mod tests {
 
     fn read_texts(app: &mut App, base: &str, head: &str) {
         let versions = Versions { base: base.into(), head: head.into() };
-        app.apply(Incoming::Prose { key: mr_key(), sides: prose(app).unwrap().sides.clone(), versions });
+        let sides = prose(app).unwrap().sides.clone();
+        app.apply(Incoming::Prose { key: mr_key(), base: "aaaa".into(), head: "bbbb".into(), sides, versions });
     }
 
     /// A README with a removed heading, an edited paragraph and an added bullet.
@@ -186,7 +190,8 @@ mod tests {
         let actions = press(&mut app, "v");
         let sides = sides(Some("docs/old.md"), Some("docs/README.md"));
         assert_eq!(actions, vec![Action::LoadProse { key: mr_key(), base: "aaaa".into(), head: "bbbb".into(), sides }]);
-        app.apply(Incoming::Prose { key: mr_key(), sides: self::sides(None, Some("other.md")), versions: Versions::default() });
+        let other = self::sides(None, Some("other.md"));
+        app.apply(Incoming::Prose { key: mr_key(), base: "aaaa".into(), head: "bbbb".into(), sides: other, versions: Versions::default() });
         assert_eq!(prose(&app).unwrap().texts, Texts::Waiting, "an answer for another file is dropped");
         read(&mut app);
         assert!(matches!(prose(&app).unwrap().texts, Texts::Ready(_)));
@@ -216,7 +221,9 @@ mod tests {
     fn a_failure_says_so_and_r_reads_again() {
         let mut app = with_markdown(FileKind::Modified);
         press(&mut app, "v");
-        app.apply(Incoming::Failed { what: Failure::Prose, message: "HTTP 500".into() });
+        let sides = prose(&app).unwrap().sides.clone();
+        let what = Failure::Prose { key: mr_key(), base: "aaaa".into(), head: "bbbb".into(), sides };
+        app.apply(Incoming::Failed { what, message: "HTTP 500".into() });
         assert!(render(&mut app, 120, 20).contains("HTTP 500"));
         assert!(matches!(press(&mut app, "r").as_slice(), [Action::LoadProse { .. }]));
         assert_eq!(prose(&app).unwrap().texts, Texts::Waiting);

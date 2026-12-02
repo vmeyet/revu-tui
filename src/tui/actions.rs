@@ -226,7 +226,10 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
             }
             Action::LoadProse { key, base, head, sides } => {
                 let outcome = backend.files.prose(&key, &base, &head, &sides).await;
-                send(outcome.map_or_else(|e| failed(Failure::Prose, &e), |versions| Incoming::Prose { key, sides, versions }));
+                send(match outcome {
+                    Ok(versions) => Incoming::Prose { key, base, head, sides, versions },
+                    Err(e) => failed(Failure::Prose { key, base, head, sides }, &e),
+                });
             }
             Action::LoadDeployments { key, branch, head } => {
                 if let Ok(deployments) = backend.homes.forge_of(&key).deployments(&key, &branch, &head).await {

@@ -21,7 +21,10 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     let theme = app.theme;
     let Some(commits) = app.open.as_ref().and_then(|open| open.commits.as_ref()) else { return };
     let title = match &commits.listed {
-        Listed::Ready(listed) => format!("Commits · {}", listed.len()),
+        Listed::Ready(listed) => match &commits.opening {
+            Some(sha) => format!("Commits · {} · reading {}", listed.len(), sha.short()),
+            None => format!("Commits · {}", listed.len()),
+        },
         Listed::Waiting | Listed::Failed(_) => "Commits".to_owned(),
     };
     let block = side_pane(theme, &title, app.focus == Focus::Side, app.layout.zen);

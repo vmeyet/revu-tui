@@ -323,8 +323,8 @@ impl App {
             Act::ToggleUncommitted => return self.change_local(crate::forge::local::Change::Uncommitted),
             Act::PageDown => self.review_move(HALF_PAGE),
             Act::PageUp => self.review_move(-HALF_PAGE),
-            Act::FullPageDown => self.review_move(full_page(self.areas.review)),
-            Act::FullPageUp => self.review_move(-full_page(self.areas.review)),
+            Act::FullPageDown => self.review_move(self.diff_page()),
+            Act::FullPageUp => self.review_move(-self.diff_page()),
             Act::SideBySide => return self.toggle_side_by_side(),
             Act::PeekAfter => return self.cycle_peek(Toward::Next),
             Act::PeekBefore => return self.cycle_peek(Toward::Previous),
@@ -364,6 +364,11 @@ impl App {
             _ => self.did_nothing(),
         }
         vec![]
+    }
+
+    /// A full page of the diff: the rows drawn under its header, so no line is skipped under a long one.
+    fn diff_page(&self) -> isize {
+        (full_page(self.areas.review) - self.drawn.diff_header as isize).max(1)
     }
 
     /// `n` and `N` with no search live: `]n` and `[n`, counted as them.
@@ -764,7 +769,7 @@ mod tests {
         let mut app = with_long_review();
         render(&mut app, 120, 30);
         let top = app.open.as_ref().unwrap().selected;
-        let page = usize::from(app.areas.review.height) - 4;
+        let page = usize::from(app.areas.review.height - app.drawn.diff_header) - 4;
         app.handle_key(ctrl('f'));
         assert_eq!(app.open.as_ref().unwrap().selected, top + page);
         app.handle_key(ctrl('b'));

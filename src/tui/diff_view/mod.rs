@@ -16,7 +16,10 @@ use super::ui::{draw_empty, settle_scroll};
 use crate::review::{Review, Row};
 use anchors::{Anchors, focused_range};
 pub(super) use header::pipeline_glyph;
-use header::{deployment_link, header_lines, local_header, local_zen_header, mr_ref, nothing_ahead, pipeline_link, title_link, zen_header};
+use header::{
+    commit_header, deployment_link, header_lines, local_header, local_zen_header, mr_ref, nothing_ahead, pipeline_link, title_link,
+    zen_header,
+};
 use line::number;
 pub(super) use line::{coloured, paint, with_markers};
 use ratatui::Frame;
@@ -40,6 +43,8 @@ const ANCHOR_W: usize = 2;
 const TAB: &str = "→   ";
 /// What sets a thread's rows off from the code, ending in the sign's column.
 const THREAD_RULE: &str = "│ ";
+/// The description of one commit takes at most one row in this many of the pane: the diff keeps the others.
+const COMMIT_SHARE: u16 = 3;
 
 /// The line numbers before the sign: both sides, the one side a line is read on when the window is narrow, or none
 /// in the compact layout, which leaves the sign alone.
@@ -144,13 +149,17 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, gutter: Gutter)
     let composes_at_foot = app.composes_outside_the_diff() && app.areas.side.is_empty();
     let Some(open) = app.open.as_mut() else { return };
     let local = open.key.is_local();
-    let header = match () {
-        () if zen && local => vec![local_zen_header(open, theme, inner.width as usize), Line::default()],
-        () if zen => vec![zen_header(open, sigil, theme, inner.width as usize), Line::default()],
-        () if short => vec![],
-        () if local => local_header(open, theme, today, inner.width as usize),
-        () => header_lines(open, theme, today, inner.width as usize),
+    let header = match &open.one_commit {
+        Some(one) if zen || !short => {
+            commit_header(open, one, theme, today, inner.width as usize, usize::from(inner.height / COMMIT_SHARE))
+        }
+        _ if zen && local => vec![local_zen_header(open, theme, inner.width as usize), Line::default()],
+        _ if zen => vec![zen_header(open, sigil, theme, inner.width as usize), Line::default()],
+        _ if short => vec![],
+        _ if local => local_header(open, theme, today, inner.width as usize),
+        _ => header_lines(open, theme, today, inner.width as usize),
     };
+    app.drawn.diff_header = header.len() as u16;
     let body = Rect { y: inner.y + header.len() as u16, height: inner.height.saturating_sub(header.len() as u16), ..inner };
     let pipeline = if zen { None } else { pipeline_link(&open.review, &header, inner) };
     let deployment = if zen { None } else { deployment_link(open, &header, inner) };
