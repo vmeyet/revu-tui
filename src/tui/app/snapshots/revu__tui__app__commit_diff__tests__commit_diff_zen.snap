@@ -1,0 +1,18 @@
+---
+source: src/tui/app/commit_diff.rs
+expression: "render(&mut app, 100, 14)"
+---
+
+  commit c3c3c3c3 · fix: round half up
+   Nina Okafor-Lindqvist · 3h · +1 −1 · 1 files · esc goes back to the MR
+   The bank rounds half up, so a charge of 10.005 is 10.01.
+
+   Refs: acme/widgets!42
+
+
+ ▎▾ src/pay/round.rs                                                                          +1 −1
+     ▾ @@ -7,3 +7,3 @@ fn round
+       7  fn round(amount: Amount) -> Amount {
+       8 -    amount.half_even()
+       8 +    amount.half_up()
+       9  }

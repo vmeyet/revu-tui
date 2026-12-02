@@ -226,6 +226,14 @@ mod tests {
     }
 
     #[test]
+    fn the_help_of_a_commit_diff_leaves_out_what_writes_on_the_mr() {
+        let mut app = with_commit_diff();
+        press(&mut app, "??");
+        let screen = render(&mut app, 160, 60);
+        assert!(!screen.contains("publish every draft") && screen.contains("file tree"), "{screen}");
+    }
+
+    #[test]
     fn the_keys_of_the_queue_still_act_on_its_mrs() {
         let mut app = with_commit_diff();
         press(&mut app, "h");
@@ -336,5 +344,45 @@ mod tests {
         let mut app = with_commit_diff();
         let screen = render(&mut app, 200, 20);
         assert!(screen.contains("acme/widgets!42 · commit c3c3c3c3 ─"), "{screen}");
+    }
+
+    #[test]
+    fn the_pane_says_which_commit_it_is_reading_until_its_diff_arrives() {
+        let mut app = with_commits();
+        enter(&mut app);
+        assert!(render(&mut app, 150, 20).contains("Commits · 3 · reading a1a1a1a1"));
+    }
+
+    #[test]
+    fn a_long_description_is_cut_so_the_diff_keeps_its_place() {
+        let mut app = with_commits();
+        let head = app.open.as_ref().unwrap().review.mr.refs.head.clone();
+        let reasons: Vec<String> = (1..=30).map(|n| format!("reason {n}")).collect();
+        let message = crate::forge::CommitMessage::parse(&format!("fix: x\n\n{}", reasons.join("\n")));
+        let wordy = crate::forge::Commit { message, ..commits()[0].clone() };
+        app.apply(Incoming::Commits { key: mr_key(), head, commits: vec![wordy] });
+        let asked = enter(&mut app);
+        app.apply(commit_diff_of(&asked));
+        let screen = render(&mut app, 150, 20);
+        assert!(screen.contains("│   …") && screen.contains("amount.half_up()"), "{screen}");
+    }
+
+    #[test]
+    fn snapshot_commit_diff_wide() {
+        let mut app = with_commit_diff();
+        insta::assert_snapshot!("commit_diff_wide", render(&mut app, 200, 20));
+    }
+
+    #[test]
+    fn snapshot_commit_diff_narrow() {
+        let mut app = with_commit_diff();
+        insta::assert_snapshot!("commit_diff_narrow", render(&mut app, 50, 20));
+    }
+
+    #[test]
+    fn snapshot_commit_diff_zen() {
+        let mut app = with_commit_diff();
+        press(&mut app, "zz");
+        insta::assert_snapshot!("commit_diff_zen", render(&mut app, 100, 14));
     }
 }

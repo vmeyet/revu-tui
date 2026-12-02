@@ -1,0 +1,24 @@
+---
+source: src/tui/app/commit_diff.rs
+expression: "render(&mut app, 50, 20)"
+---
+╭ acme/widgets!42 · commit c3c3c3c3 ─────────────╮
+│  commit c3c3c3c3 · fix: round half up          │
+│   Nina Okafor-Lindqvist · 3h · +1 −1 · 1 file… │
+│   The bank rounds half up, so a charge of      │
+│   10.005 is 10.01.                             │
+│                                                │
+│   Refs: acme/widgets!42                        │
+│                                                │
+│                                                │
+│ ▎▾ src/pay/round.rs                      +1 −1 │
+│     ▾ @@ -7,3 +7,3 @@ fn round                 │
+│     fn round(amount: Amount) -> Amount {       │
+│    -    amount.half_even()                     │
+│    +    amount.half_up()                       │
+│     }                                          │
+│                                                │
+│                                                │
+╰────────────────────────────────────────────────╯
+ gitlab.com · nina                         ? help
+    file        thread        back        more

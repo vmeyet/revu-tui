@@ -1,8 +1,10 @@
-//! The review header: the MR's title link, its author, size, pipeline, approvals, progress and review app.
+//! The review header: the MR's title link, its author, size, pipeline, approvals, progress and review app; or the
+//! one commit whose diff shows in its place.
 use crate::forge::{Deployment, Kind, Mr, PipelineStatus};
 use crate::review::{Review, Side};
-use crate::tui::app::{Open, progress_bar};
+use crate::tui::app::{OneCommit, Open, progress_bar};
 use crate::tui::theme::Theme;
+use crate::tui::thread_view::wrap;
 use crate::tui::ui::{DEPLOYED, Link, short_age};
 use chrono::{DateTime, Utc};
 use ratatui::layout::Rect;
@@ -109,6 +111,33 @@ pub(super) fn header_lines<'a>(open: &Open, theme: Theme, today: DateTime<Utc>, 
         return vec![first];
     }
     vec![first, Line::from(second)]
+}
+
+/// One commit's rows in place of the MR's, so no reader takes its diff for the MR's: the commit and its title, who
+/// wrote it, its size and the way back, then its description, cut after `room` rows so the diff keeps its place.
+pub(super) fn commit_header(
+    open: &Open,
+    one: &OneCommit,
+    theme: Theme,
+    today: DateTime<Utc>,
+    width: usize,
+    room: usize,
+) -> Vec<Line<'static>> {
+    let commit = &one.commit;
+    let (adds, dels) = line_totals(open);
+    let age = short_age((today - commit.authored_at).to_std().unwrap_or_default());
+    let name = format!(" commit {} · ", commit.sha.short());
+    let badge = peek_badge(open.review.peek, theme);
+    let title = truncate(&commit.message.title, width.saturating_sub(name.width() + badge.iter().map(Span::width).sum::<usize>()));
+    let named = [Span::styled(name, Style::default().fg(theme.accent)), Span::styled(title, Style::default().add_modifier(Modifier::BOLD))];
+    let size = format!("  {} · {age} · +{adds} −{dels} · {} files · esc goes back to the MR", commit.author, open.review.files.len());
+    let by = Line::from(Span::styled(truncate(&size, width), Style::default().fg(theme.muted)));
+    let indented = |row: Line<'static>| Line::from([vec![Span::raw("  ")], row.spans].concat());
+    let described = commit.message.description.lines().flat_map(|line| wrap(Line::from(line.to_owned()), width.saturating_sub(2)));
+    let described: Vec<Line<'static>> = described.map(indented).collect();
+    let cut = (described.len() > room).then(|| Line::from(Span::styled("  …", Style::default().fg(theme.faded))));
+    let kept = if cut.is_some() { room.saturating_sub(1) } else { described.len() };
+    [Line::from([badge, named.to_vec()].concat()), by].into_iter().chain(described.into_iter().take(kept)).chain(cut).collect()
 }
 
 /// Lines added and removed, in every file.

@@ -20,7 +20,7 @@ The file tree, `t`, lists the files, with `◆n` for the unresolved threads in e
 `^d` `^u`, space and the page keys scroll a message longer than its space.
 `enter` on a commit reads its diff in place of the MR's: what that commit changed against its parent.
 It reads like the MR's diff, with the same folds, file tree, `=` and `D`.
-The title of the diff names the commit, and `esc` goes back to the MR's diff, where you left it.
+The header names the commit, with its title and its description, and `esc` goes back to the MR's diff, where you left it.
 One commit is read-only: no comment, draft, suggestion, approval or viewed mark, and the MR's threads are not drawn on it.
 A key that needs the MR says so and does nothing.
 
