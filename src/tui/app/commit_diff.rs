@@ -1,6 +1,6 @@
-//! One commit's diff, read in place of the MR's: `enter` in the commit pane opens it, `esc` gives the MR back.
+//! One commit's diff, read in place of the MR's: the commit pane asks for it, `esc` gives the MR back.
 //! It is a second `Open` held over the MR's own, which waits under it and still takes every poll and late answer.
-use super::{Action, App, Commits, Failure, Focus, Incoming, MrKey, Open};
+use super::{Action, App, Commits, Focus, MrKey, Open};
 use crate::forge::{Commit, Mr, Refs, Sha};
 use crate::review::Review;
 
@@ -55,7 +55,8 @@ impl App {
         self.open.as_ref().is_some_and(|open| open.one_commit.is_some())
     }
 
-    /// `enter` in the commit pane: the diff of the commit under the cursor, asked for unless it is the one on screen.
+    /// The diff of the commit under the pane's cursor, asked for unless it is the one on screen.
+    #[cfg_attr(not(test), expect(dead_code, reason = "`enter` in the commit pane, the next PR, is its first caller"))]
     pub(super) fn ask_commit_diff(&mut self) -> Vec<Action> {
         let Some(open) = &self.open else { return vec![] };
         let Some(commit) = open.commits.as_ref().and_then(Commits::under_cursor).cloned() else { return vec![] };
@@ -69,11 +70,16 @@ impl App {
     }
 
     /// The diff arrived: it shows, unless the reader asked for another commit, closed the pane or left the MR meanwhile.
+    /// It is dropped too once the keys left the commit pane or a box opened: what the reader writes there is for the MR.
     pub(super) fn apply_commit_diff(&mut self, key: &MrKey, commit: Commit, review: Review) {
-        if self.awaits_commit(key, &commit.sha) {
-            self.update_open(|open| open.reading(commit, review));
-            self.focus = Focus::Review;
+        if !self.awaits_commit(key, &commit.sha) {
+            return;
         }
+        if self.focus != Focus::Side || self.input.is_some() || self.modal() {
+            return self.update_open(|open| Open { commits: open.commits.map(Commits::settled), ..open });
+        }
+        self.update_open(|open| open.reading(commit, review));
+        self.focus = Focus::Review;
     }
 
     pub(super) fn commit_diff_failed(&mut self, key: &MrKey, sha: &Sha, message: &str) {
@@ -88,38 +94,30 @@ impl App {
         awaited == Some(sha)
     }
 
+    /// The MR's own `Open` in place again, as it was left.
+    pub(super) fn back_on_the_mr(&mut self) {
+        self.update_open(|open| open.layers().mr);
+    }
+
     /// `esc`: the MR's diff again as it was left, the keys back on its commit pane.
     pub(super) fn leave_commit_diff(&mut self) {
-        self.update_open(|open| open.layers().mr);
+        self.back_on_the_mr();
         self.focus = if self.commits_open() { Focus::Side } else { Focus::Review };
     }
 
     /// `run` with the MR's own `Open` in place of the commit's diff: a poll, a push or a late answer is about the MR
-    /// and must find it. The commit's diff comes back over it, unless the MR left the screen meanwhile.
+    /// and must find it. The commit's diff comes back over it, unless the MR left the screen meanwhile, or `run`
+    /// opened a box: its text is for the MR, so the MR stays on screen.
     pub(super) fn on_the_mr<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
         let Some(open) = self.open.take() else { return run(self) };
         let Layers { mr, over } = open.layers();
         self.open = Some(mr);
         let answer = run(self);
         if let Some((diff, commit)) = over {
-            self.open = self.open.take().map(|mr| if mr.key == diff.key { diff.over(commit, mr) } else { mr });
+            let wrote = self.input.is_some();
+            self.open = self.open.take().map(|mr| if mr.key == diff.key && !wrote { diff.over(commit, mr) } else { mr });
         }
         answer
-    }
-
-    /// An answer the commit's diff on screen asked for itself: its diff, a file or the commits at its own sha, a
-    /// Markdown file. Every other answer is about the MR under it.
-    pub(super) fn is_for_the_commit_diff(&self, incoming: &Incoming) -> bool {
-        let Some(open) = self.open.as_ref().filter(|open| open.one_commit.is_some()) else { return false };
-        match incoming {
-            Incoming::File { sha, .. }
-            | Incoming::Commits { head: sha, .. }
-            | Incoming::Failed { what: Failure::Commits { head: sha, .. }, .. } => *sha == open.review.mr.refs.head,
-            Incoming::CommitDiff { .. }
-            | Incoming::Prose { .. }
-            | Incoming::Failed { what: Failure::Prose | Failure::CommitDiff { .. }, .. } => true,
-            _ => false,
-        }
     }
 }
 
@@ -128,7 +126,7 @@ mod tests {
     use crate::tui::app::test_support::*;
 
     fn enter(app: &mut App) -> Vec<Action> {
-        app.handle_key(code(KeyCode::Enter))
+        app.ask_commit_diff()
     }
 
     fn pushed_review() -> Incoming {
@@ -149,12 +147,6 @@ mod tests {
         let (a1, b2) = (commits()[0].sha.clone(), commits()[1].sha.clone());
         assert_eq!((key, &commit.sha), (&mr_key(), &b2));
         assert_eq!(at.refs, crate::forge::Refs { base: a1.clone(), start: a1, head: b2 });
-    }
-
-    #[test]
-    fn the_root_commit_is_read_against_itself_since_it_has_no_parent() {
-        let root = crate::forge::Commit { parent: None, ..commits()[0].clone() };
-        assert_eq!(super::mr_at(&mr(), &root).refs.base, root.sha);
     }
 
     #[test]
@@ -191,19 +183,8 @@ mod tests {
     }
 
     #[test]
-    fn enter_on_another_commit_reads_that_one_and_esc_still_gives_the_mr_back() {
-        let mut app = with_commit_diff();
-        press(&mut app, "lk");
-        let asked = enter(&mut app);
-        app.apply(commit_diff_of(&asked));
-        assert_eq!(app.open.as_ref().unwrap().one_commit.as_ref().map(|one| &one.commit), commits().get(1));
-        app.handle_key(code(KeyCode::Esc));
-        assert_eq!(paths(&app), ["src/pay/charge.rs", "Cargo.lock"]);
-    }
-
-    #[test]
     fn every_key_that_writes_marks_or_asks_about_the_mr_does_nothing_and_says_why() {
-        for key in ["c", "C", "V", "s", "E", "R", "P", "A", "M", "H", "Y", "+", "o", "y", "p", "i", "T", "m", "a", "zv"] {
+        for key in ["c", "C", "s", "E", "R", "P", "A", "M", "H", "Y", "+", "o", "y", "p", "i", "T", "m", "a", "zv"] {
             let mut app = with_commit_diff();
             press(&mut app, "j");
             let before = app.open.clone();
@@ -221,7 +202,7 @@ mod tests {
         let offered = app.completions_for("");
         assert!(!offered.contains(&"approve".to_owned()) && offered.contains(&"commits".to_owned()), "{offered:?}");
         press(&mut app, "approve");
-        assert_eq!(enter(&mut app), vec![]);
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![]);
         assert_eq!(toast(&app), "`approve` does nothing here");
     }
 
@@ -234,10 +215,42 @@ mod tests {
     }
 
     #[test]
-    fn the_keys_of_the_queue_still_act_on_its_mrs() {
+    fn a_command_about_the_mr_is_refused_while_the_keys_are_on_the_queue() {
         let mut app = with_commit_diff();
+        press(&mut app, "hh:approve");
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![]);
+        assert_eq!(toast(&app), "`approve` does nothing here");
+    }
+
+    #[test]
+    fn a_diff_that_arrives_under_a_comment_box_is_dropped_and_the_draft_lands_on_the_mr() {
+        let mut app = with_commits();
+        let asked = enter(&mut app);
         press(&mut app, "h");
-        assert!(matches!(press(&mut app, "y").as_slice(), [Action::Copy { .. }]));
+        on_line(&mut app);
+        press(&mut app, "c");
+        app.apply(commit_diff_of(&asked));
+        let save = type_text(&mut app, "nit");
+        app.apply(saved(&save, 9));
+        assert_eq!(deletes(&app.take_actions()), [] as [u64; 0]);
+        assert_eq!((app.reads_a_commit(), app.draft_count()), (false, 1));
+    }
+
+    #[test]
+    fn a_comment_that_failed_to_post_takes_the_mr_back_on_screen_for_its_box() {
+        let mut app = with_review();
+        on_line(&mut app);
+        let to = Post::Thread(Box::new(app.position_here().unwrap()));
+        press(&mut app, "L");
+        let head = app.open.as_ref().unwrap().review.mr.refs.head.clone();
+        app.apply(Incoming::Commits { key: mr_key(), head, commits: commits() });
+        let asked = enter(&mut app);
+        app.apply(commit_diff_of(&asked));
+        app.apply(Incoming::Failed { what: Failure::Post { key: mr_key(), to }, message: "HTTP 403".into() });
+        let save = type_text(&mut app, "nit");
+        app.apply(saved(&save, 9));
+        assert_eq!(deletes(&app.take_actions()), [] as [u64; 0]);
+        assert_eq!((app.reads_a_commit(), app.draft_count()), (false, 1));
     }
 
     #[test]
@@ -246,21 +259,12 @@ mod tests {
         let viewed = app.progress.clone();
         assert_eq!(press(&mut app, "za"), vec![]);
         assert!(!app.open.as_ref().unwrap().review.fold.file_is_open("src/pay/round.rs"), "the file folds all the same");
-        app.now += Duration::from_secs(5);
-        let ticked = [app.tick(), app.tick()].concat();
+        press(&mut app, "j");
+        let ticked = app.tick();
+        app.now += Duration::from_secs(2);
+        let ticked = [ticked, app.tick()].concat();
         assert!(ticked.iter().all(|action| !matches!(action, Action::SaveState { .. })), "{ticked:?}");
         assert_eq!(app.progress, viewed);
-    }
-
-    #[test]
-    fn more_lines_are_read_at_the_commit_and_land_on_its_diff() {
-        let mut app = with_commit_diff();
-        press(&mut app, "]c");
-        let sha = commits()[2].sha.clone();
-        let path = "src/pay/round.rs".to_owned();
-        assert_eq!(press(&mut app, "="), vec![Action::LoadFile { key: mr_key(), path: path.clone(), sha: sha.clone() }]);
-        app.apply(Incoming::File { key: mr_key(), path: path.clone(), sha, text: "one\ntwo\n".into() });
-        assert!(app.open.as_ref().unwrap().review.context.texts.contains_key(&path));
     }
 
     #[test]

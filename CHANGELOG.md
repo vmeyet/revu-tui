@@ -9,6 +9,9 @@ Each entry says what changed, then where, then how to use it.
 
 ### New
 
+- **Who approved an MR, by name.**
+  In the header of an open MR, `1 of 2 approvals · lea ✓`, and on its cover, reviewer or not.
+  Open an MR, or press `i` for its cover; a header row too narrow for every name keeps the count alone.
 - **The commits of an MR, in the order they were made, each with its whole message.**
   In an open MR, on GitLab and GitHub, in the right pane.
   Press `L` or run `:commits`, walk them with `j` `k`, scroll a long message with `^d` `^u`, and `esc` closes the pane.
@@ -22,7 +25,7 @@ Each entry says what changed, then where, then how to use it.
 ### Fixed
 
 - **`esc` and `x` close the file tree on `revu local`.**
-  In the tree of a worktree's diff, where only `t` closed it.
+  In the tree of a worktree's diff, where `esc` and `x` did nothing.
 - **`a` opens a stopped session again when its worktree folder is gone, as after `claude stop`.**
   On an MR with `[agent]` on: revu adds the worktree back and resumes the session there.
   When the folder cannot come back where it was, a new session starts, and the toast says which.

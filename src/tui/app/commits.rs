@@ -1,5 +1,4 @@
-//! The commit pane (`L`): the commits of the MR in the order they were made, the cursor's with its whole message;
-//! `enter` reads the cursor's diff (`commit_diff.rs`).
+//! The commit pane (`L`): the commits of the MR in the order they were made, the cursor's with its whole message.
 use super::keys::moved_row;
 use super::{Action, App, Focus, MrKey, Open};
 use crate::act::{Act, Pane};
@@ -99,7 +98,6 @@ impl App {
         }
         match act {
             Some(Act::Refresh) => self.ask_commits(),
-            Some(Act::Open) => self.ask_commit_diff(),
             Some(Act::Back) if self.reads_a_commit() => {
                 self.leave_commit_diff();
                 vec![]
@@ -283,7 +281,7 @@ mod tests {
     fn a_long_paragraph_scrolls_down_to_its_last_word() {
         let mut app = with_commits();
         let head = pane(&app).head.clone();
-        let words: Vec<String> = (1..=40).map(|n| format!("{}{n}", "w".repeat(28))).collect();
+        let words: Vec<String> = (1..=40).map(|n| format!("{}{n}", "w".repeat(45))).collect();
         let wordy = crate::forge::Commit {
             message: crate::forge::CommitMessage::parse(&format!("fix: x\n\n{}", words.join(" "))),
             ..commits()[0].clone()

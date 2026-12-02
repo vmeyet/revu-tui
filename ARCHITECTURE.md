@@ -18,7 +18,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `forge/local/` | The local backend, `revu local`: a worktree's branch read with `git`, in `git.rs`, cut into files by `split.rs`, with no host and no token |
 | `forge/github/graphql/` | GitHub's GraphQL calls, one file per concern: `queue.rs`, `pr.rs` (one PR, readiness, reactions), `threads.rs` (read page after page), `drafts.rs` (the pending review and replies) |
 | `forge/gitlab/award.rs`, `upload.rs`, `todo.rs`, `merge.rs`, `forge/github/attachment.rs` | GitLab reactions (award emoji), pictures GitLab notes hold as uploads, mentions read from and marked done in the to-do list, the merge and GitLab's verdict on it, pictures in GitHub comments |
-| `forge/gitlab/commits.rs`, `forge/github/commits.rs` | `Forge::commits`: the commits of an MR, every page of them, turned oldest first whatever order the forge lists them in; `Forge::commit_diff`: what one commit changed against its first parent, every page of its files, read as the MR's own diff is; `Reviews::commit_diff` builds a `Review` of it, from the cache when it holds it |
+| `forge/gitlab/commits.rs`, `forge/github/commits.rs` | `Forge::commits`: the commits of an MR, every page of them, turned oldest first whatever order the forge lists them in; `Forge::commit_diff`: what one commit changed against its first parent, every page of its files, read as the MR's own diff is |
 | `forge/http.rs`, `http.rs` | The shared transport: the token goes to one host (and GitHub's web host for attachments), no redirects, TLS on rustls and ring |
 | `sanitize.rs` | Forge text made safe to show: every string of a forge's JSON answer and error body, cleaned with mrk's `sanitize` as the transport decodes it; code shown for review keeps its hidden characters as markers (`code`, `markers`, `unmarked`), and a suggestion revu sends gets them back (`outgoing`) |
 | `forge/queue.rs`, `rules.rs`, `checks.rs`, `budget.rs`, `image.rs` | The queue and its sections, the "needs me" rules, CI runs, the rate limit, pictures in notes |
@@ -32,7 +32,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `tui/app/` | `App`, the pure state machine: keys in, `Action`s out, `Incoming` answers applied |
 | `tui/actions.rs` | The action runner: one task per `Action`, answers sent back as `Incoming` |
 | `tui/backend/mod.rs` | `Backend`: the parts behind the runner, one per concern, and `Homes`, each host's forge and cache |
-| `tui/backend/saves.rs`, `queue.rs`, `reviews.rs` | What the reader keeps (`state.json`, pins, queue view); the queue of every host; opening an MR and loading ahead |
+| `tui/backend/saves.rs`, `queue.rs`, `reviews.rs` | What the reader keeps (`state.json`, pins, queue view); the queue of every host; opening an MR and loading ahead, and `Reviews::commit_diff`, one commit's diff built into a `Review`, from the cache when it holds it |
 | `tui/backend/drafts.rs`, `tui/lanes.rs` | Draft writes and publishing; one lane per MR so they run one at a time |
 | `tui/backend/ai.rs`, `files.rs`, `prune.rs` | Jev's marks; files at a commit and pictures; the daily cache prune |
 | `tui/backend/other_space.rs` | What the palette lists of the other space: the worktrees from the forge, the forge's cached queue from the worktrees |
@@ -106,16 +106,6 @@ Listing the commits of an MR:
 2. `Forge::commits` reads every page and answers oldest first; the messages are forge text, cleaned like any other, and nothing of the list is cached.
 3. `Incoming::Commits` carries the head it was asked for: the pane drops an answer for another head, and a fresh review whose head moved asks again.
 
-Reading the diff of one commit:
-
-1. `enter` in the commit pane (`tui/app/commit_diff.rs`) sends `Action::LoadCommitDiff` with the commit and the MR as that diff reads it: its refs go from the commit's first parent to the commit, so the lines around a hunk and both sides of a file are read at those commits.
-2. `Reviews::commit_diff` reads `Forge::commit_diff`, or the cache, and builds a `Review` with no thread and no draft.
-3. `Incoming::CommitDiff` puts a second `Open` in `App::open`, holding the commit and, under it, the MR's own `Open` as the reader left it (`OneCommit`); an answer the pane no longer waits for is dropped.
-4. While it shows, `App::apply` and `App::tick` run with the MR's `Open` back in place (`App::on_the_mr`): a poll, a push or a late answer changes the MR and never the commit's diff.
-   Only what the commit's diff asked for itself lands on it: its file texts, its Markdown files.
-5. It is read-only: `App::shown` answers `Shown::Commit` to every `Reach`, so the keys, the help and the palette leave out what writes on the MR, marks it or asks about it; `App::save_state` saves nothing of it.
-6. `esc` gives the MR's `Open` back, untouched.
-
 A paste arrives as one `Event::Paste`, not as keys: `App::handle_paste` (`tui/app/paste.rs`) types it whole into the box `App::receiver` (`tui/app/receiver.rs`) says takes the next key, and drops it where no box is open.
 The editing keys of the compose box, the share note and the palette live in vtui: each keeps only its own keys and hands every other one to `Field::press`, or `Palette::press` for the palette.
 
@@ -144,7 +134,7 @@ Switching space, `:local`, `:forge` and the palette:
 ## Boundaries
 
 - Only `src/forge/<backend>/` sees a GitLab or GitHub field; everything else uses `forge/model/`.
-- Only `src/forge/local/` runs the git commands that read a local diff; a key with no use on it says so with `Reach` in `act.rs`, which keys, help and palette read against `act::Shown`, the diff the keys act on (an MR, a worktree, one commit), and `.key.is_local()` says what is not cached.
+- Only `src/forge/local/` runs the git commands that read a local diff; a key with no use on it says so with `Reach` in `act.rs`, which keys, help and palette read against `act::DiffKind`, which diff is open under the keys (an MR, a worktree, one commit), and `.key.is_local()` says what is not cached.
 - Side effects live at the edges: `main.rs`, `commands/`, `tui/mod.rs` (the loop and the terminal), `tui/actions.rs` and `tui/backend/` (network, cache, processes).
 - `tui/app/` is pure: it reads time from `app.now` and `app.today`, set by the loop, and never does I/O; its tests drive it with keys and `Incoming` values.
 - The one exception is `App::new`, which reads the clock once to set `now` and `today` before the loop takes over.
@@ -223,7 +213,6 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | forge | The host's code platform: GitLab or GitHub |
 | file | One changed file in the MR diff |
 | hunk | One `@@` block inside a file |
-| commit diff | What one commit changed against its first parent, read in place of the MR's diff and read-only; `tui::app::OneCommit` |
 | commit | One commit of the MR's branch, as its forge lists it: a sha, its first parent, a message cut in title and description, the author's name as git holds it; `forge::Commit` |
 | change label | How much a hunk or file's change matters: `whitespace`, `formatting`, `edited` or `rewritten`, the worst run deciding; rows draw no word for `edited`, so no label means an ordinary edit; describes the text change only, not its effect, and is display only; `diff::label::ChangeLabel` |
 | prose | A Markdown file drawn rendered, block by block |

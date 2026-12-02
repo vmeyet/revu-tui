@@ -202,7 +202,9 @@ impl App {
         }
     }
 
+    /// A draft is the MR's: one commit's diff gives way to it first.
     fn add_draft(&mut self, draft: Draft) -> Vec<Action> {
+        self.back_on_the_mr();
         let Some(key) = self.open.as_ref().map(|o| o.key.clone()) else { return vec![] };
         let draft = draft.with_local_id(self.new_local_id());
         let save = Action::SaveDraft { key, draft: Box::new(draft.clone()) };

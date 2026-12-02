@@ -37,6 +37,24 @@ fn snapshot_review_open() {
 }
 
 #[test]
+fn the_header_names_the_approver_after_the_count_when_the_row_has_room() {
+    let mut app = with_review();
+    let screen = render(&mut app, 120, 24);
+    assert!(screen.contains("1 of 2 approvals · lea ✓ · 3 threads, 1 unresolved"), "{screen}");
+}
+
+#[test]
+fn the_header_names_every_approver_when_they_all_fit() {
+    let tom = crate::forge::User { id: 4, username: "tom".into(), name: "Tom".into() };
+    let mut app = with_mr(|mut mr| {
+        mr.approvals.approved_by.push(tom);
+        mr
+    });
+    let screen = render(&mut app, 120, 24);
+    assert!(screen.contains("2 of 3 approvals · lea ✓, tom ✓ · 3 threads"), "{screen}");
+}
+
+#[test]
 fn snapshot_thread_open() {
     let mut app = with_review();
     walk_to_any_thread(&mut app, Toward::Next);

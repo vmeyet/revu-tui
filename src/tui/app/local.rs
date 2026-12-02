@@ -1,6 +1,6 @@
 //! What only `revu local` does: `B`, `I`, and the keys a diff has no use for.
 use super::{Action, App, Focus, Open, QueueRow};
-use crate::act::{self, Act, Pane, Shown};
+use crate::act::{self, Act, DiffKind, Pane};
 use crate::forge::Kind;
 use crate::forge::local::Change;
 use crate::tui::palette::{Mode, Palette};
@@ -16,29 +16,38 @@ impl App {
         self.kind() == Kind::Local
     }
 
-    /// What the keys act on: one commit's diff only while the keys are on it, since the queue beside it still lists MRs.
-    pub(crate) fn shown(&self) -> Shown {
+    /// Which diff is open, wherever the keys are: what a command acts on.
+    pub(crate) fn open_diff(&self) -> DiffKind {
         match () {
-            () if self.is_local() => Shown::Local,
-            () if self.focus != Focus::Queue && self.reads_a_commit() => Shown::Commit,
-            () => Shown::Mr,
+            () if self.is_local() => DiffKind::Local,
+            () if self.reads_a_commit() => DiffKind::Commit,
+            () => DiffKind::Mr,
+        }
+    }
+
+    /// Which diff is open under the keys: an MR's while they are on the queue, whose rows are MRs whatever shows beside it.
+    pub(crate) fn diff_kind(&self) -> DiffKind {
+        match self.open_diff() {
+            DiffKind::Commit if self.focus == Focus::Queue => DiffKind::Mr,
+            open => open,
         }
     }
 
     /// Whether `act` does something on the diff the keys act on: the one place an action's reach is read.
     pub(super) fn reaches(&self, act: Act) -> bool {
-        act.row().reach.serves(self.shown())
+        act.row().reach.serves(self.diff_kind())
     }
 
     /// A key out of reach does nothing; on one commit's diff it says why, since the MR's diff under it takes that key.
     pub(super) fn refuse_key(&mut self) -> Vec<Action> {
-        if self.shown() == Shown::Commit {
+        if self.diff_kind() == DiffKind::Commit {
             self.toast("not on one commit's diff · esc goes back to the MR");
         }
         vec![]
     }
 
-    /// `key` stands for an action this diff has no use for.
+    /// `key` stands for an action this diff has no use for. `y` over a `V` selection is none: it copies the selected
+    /// lines, which any diff with a selection has, where `y` alone copies the MR's link.
     pub(super) fn out_of_reach(&self, key: KeyEvent) -> bool {
         let pane = match self.focus {
             Focus::Queue => Pane::Queue,
@@ -46,7 +55,8 @@ impl App {
             Focus::Side => Pane::Threads,
         };
         let act = act::act_in(Pane::Anywhere, key).or_else(|| act::act_in(pane, key));
-        act.is_some_and(|act| !self.reaches(act))
+        let copies_lines = act == Some(Act::CopyLink) && self.open.as_ref().is_some_and(|open| open.select_from.is_some());
+        act.is_some_and(|act| !self.reaches(act)) && !copies_lines
     }
 
     /// Out of zen; on a local diff, on to the worktree screen, the keys on its rows.
@@ -182,11 +192,13 @@ mod tests {
     }
 
     #[test]
-    fn esc_closes_the_file_tree_of_a_local_diff() {
-        let mut app = local_app();
-        press(&mut app, "t");
-        app.handle_key(code(KeyCode::Esc));
-        assert!(app.open.as_ref().unwrap().tree.is_none());
+    fn esc_and_x_close_the_file_tree_of_a_local_diff() {
+        for close in [code(KeyCode::Esc), key('x')] {
+            let mut app = local_app();
+            press(&mut app, "t");
+            app.handle_key(close);
+            assert!(app.open.as_ref().unwrap().tree.is_none(), "{close:?}");
+        }
     }
 
     #[test]
