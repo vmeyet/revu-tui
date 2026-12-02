@@ -48,7 +48,7 @@ Claude Code still lists the session, and it can only start again in the folder i
 | The folder | What opens | The toast says |
 |---|---|---|
 | Comes back at the same place: revu adds the worktree again, on the MR's branch | The same session, with what it knew | `the session of !42, resumed in its worktree added back` |
-| Cannot come back there: the branch now has another folder | A new session in that folder | `a new session for !42, the old one's folder is gone` |
+| Cannot come back there: the branch now has another folder, or the session was started in a folder that was never revu's worktree for the branch | A new session in the branch's folder | `a new session for !42, the old one's folder is gone` |
 
 The folder is found as for a new session, below, with the same words in the toast about the branch.
 A stopped session whose folder is gone is not in the list to pick from; when that leaves none, a new one starts.

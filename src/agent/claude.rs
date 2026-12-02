@@ -76,7 +76,7 @@ pub(super) fn session(agent: &Agent, jobs: &Path, subject: &Subject, kept: Optio
 /// The stopped `session`, whose folder is gone: resumed once that same folder is back, since Claude Code is only
 /// known to resume a session where it was started; when the folder comes back elsewhere, a new session there.
 fn without_its_folder(agent: &Agent, subject: &Subject, session: Session) -> Result<Ready> {
-    let folder = agent.folder(subject)?;
+    let folder = agent.folder_again(subject, &session.name, &session.dir)?;
     if folder.dir != session.dir {
         return start_in(agent, subject, folder, Case::Replaced);
     }
@@ -561,6 +561,38 @@ mod tests {
         let resume = format!("claude --bg --resume {}", resume_id("ab12cd34"));
         assert_eq!(lines[lines.len() - 3..], [ADD_BACK, "git rev-list --left-right --count feat/checkout...origin/feat/checkout", &resume]);
         assert_eq!(script.calls().last().unwrap().dir.as_deref(), Some(Path::new(WORKTREE)), "resumed where it was started");
+    }
+
+    #[test]
+    fn a_running_session_whose_folder_is_gone_is_attached_as_it_is_and_nothing_is_added_or_started() {
+        let jobs = tempfile::tempdir().unwrap();
+        let listed = list(&[item("ab12cd34", "revu: !42 charge cards", WORKTREE, true, 1)]);
+        let (agent, script) = claude(Script::default().says(LIST, &listed).without_folder(WORKTREE), jobs.path(), false);
+        let (_dir, cache) = cache();
+        remembering(&cache, &keys_session(), "revu: !42 charge cards", WORKTREE, "ab12cd34");
+        let handoff = handed(agent.open(&Subject::Mr(mr()), &cache, Choice::Find).unwrap());
+        assert_eq!(
+            (handoff.call, handoff.said.as_str()),
+            (attach("ab12cd34"), "the session revu remembered for !42 · revu: !42 charge cards")
+        );
+        assert_eq!(script.lines(), [LIST]);
+    }
+
+    #[test]
+    fn a_stopped_session_whose_folder_is_gone_and_cannot_come_back_says_the_folder_is_gone_then_why() {
+        let jobs = tempfile::tempdir().unwrap();
+        let gone = "/code/api/.claude/worktrees/feat+checkout";
+        let listed = list(&[item("ab12cd34", "old", gone, false, 1)]);
+        let (agent, script) = claude(Script::default().says(LIST, &listed).without_folder(gone), jobs.path(), false);
+        let (_dir, cache) = cache();
+        remembering(&cache, &keys_session(), "old", gone, "ab12cd34");
+        let no_checkout = Mr { fields: crate::share::Fields { project: "acme/api".into(), ..mr().fields }, ..mr() };
+        let err = format!("{:#}", agent.open(&Subject::Mr(no_checkout), &cache, Choice::Find).unwrap_err());
+        assert!(
+            err.starts_with(&format!("the folder of the stopped session `old`, {gone}, is gone: no checkout of acme/api is known")),
+            "{err}"
+        );
+        assert_eq!(script.lines(), [LIST], "nothing resumes and nothing starts");
     }
 
     #[test]

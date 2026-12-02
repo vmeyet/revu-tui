@@ -25,7 +25,10 @@ pub(super) fn session(agent: &Agent, start: &str, open: Option<&str>, subject: &
     {
         return reopened(open, subject, kept, Case::Remembered, None).map(Step::Ready);
     }
-    let folder = agent.folder(subject)?;
+    let folder = match remembered {
+        Some((kept, _)) => agent.folder_again(subject, &kept.name, &kept.dir)?,
+        None => agent.folder(subject)?,
+    };
     if let Some((kept, open)) = remembered.filter(|(kept, _)| kept.dir == folder.dir) {
         return reopened(open, subject, kept, Case::Restored, folder.notice).map(Step::Ready);
     }

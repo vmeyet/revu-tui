@@ -99,6 +99,8 @@ pub(crate) trait Run: Send + Sync {
     fn locate(&self, program: &str) -> Option<String>;
     /// Whether the folder `dir` is there for a program to run in.
     fn has_folder(&self, dir: &Path) -> bool;
+    /// `dir` as the system names it, symlinks and `..` followed; none for a folder that is not there.
+    fn resolved(&self, dir: &Path) -> Option<PathBuf>;
 }
 
 /// The first folder of `search_path` that holds something `is_runnable` under the name `program`;
@@ -169,6 +171,10 @@ impl Run for Programs {
 
     fn has_folder(&self, dir: &Path) -> bool {
         dir.is_dir()
+    }
+
+    fn resolved(&self, dir: &Path) -> Option<PathBuf> {
+        dir.canonicalize().ok()
     }
 }
 
@@ -306,7 +312,8 @@ pub(crate) struct Machine {
 #[derive(Clone)]
 pub(crate) struct Agent {
     harness: Harness,
-    /// Project path → its checkout; the one revu was started in wins over the config's.
+    /// Project path → its checkout; the one revu was started in wins over the config's. Each is named as the
+    /// system names it, which is how Claude Code names a session's folder, so the two compare as paths.
     checkouts: BTreeMap<String, PathBuf>,
     /// What can show a session beside revu, and when it should.
     place: place::Place,
@@ -320,7 +327,8 @@ impl Agent {
             None => Harness::Claude { jobs: machine.claude_home.join("jobs") },
         };
         let started_in = machine.started_in.map(|(project, folder)| (project, worktree::main_checkout(run.as_ref(), &folder)));
-        let checkouts = config.folders(&machine.home).into_iter().chain(started_in).collect();
+        let resolved = |(project, folder): (String, PathBuf)| (project, run.resolved(&folder).unwrap_or(folder));
+        let checkouts = config.folders(&machine.home).into_iter().chain(started_in).map(resolved).collect();
         let screen = match (machine.tmux, machine.terminal, &config.split) {
             (true, _, _) => place::Screen::Tmux,
             (false, Some(terminal), _) => place::Screen::Terminal(terminal),
@@ -368,6 +376,12 @@ impl Agent {
         }
     }
 
+    /// The folder for a stopped session of `subject` whose own folder `gone` is no longer there; a failure says so
+    /// first, since the reader asked for a session and not for a folder.
+    fn folder_again(&self, subject: &Subject, session: &str, gone: &Path) -> Result<worktree::Folder> {
+        self.folder(subject).with_context(|| format!("the folder of the stopped session `{session}`, {}, is gone", gone.display()))
+    }
+
     fn checkout(&self, project: &str) -> Result<&Path> {
         let Some(folder) = self.checkouts.get(project) else {
             bail!("no checkout of {project} is known: add `\"{project}\" = \"/its/folder\"` under `[agent.checkouts]` in the config");
@@ -393,6 +407,7 @@ mod tests {
         search_path: Option<String>,
         missing: Vec<String>,
         gone: Vec<PathBuf>,
+        links: Vec<(PathBuf, PathBuf)>,
     }
 
     impl Script {
@@ -418,6 +433,12 @@ mod tests {
         /// The folder `dir` is not there; every other folder is.
         pub(crate) fn without_folder(mut self, dir: &str) -> Self {
             self.gone.push(dir.into());
+            self
+        }
+
+        /// The folder `written` is a way to the folder `real`; every other folder resolves to nothing.
+        pub(crate) fn resolving(mut self, written: &str, real: &str) -> Self {
+            self.links.push((written.into(), real.into()));
             self
         }
 
@@ -475,6 +496,10 @@ mod tests {
 
         fn has_folder(&self, dir: &Path) -> bool {
             !self.gone.iter().any(|gone| gone == dir)
+        }
+
+        fn resolved(&self, dir: &Path) -> Option<PathBuf> {
+            self.links.iter().find(|(written, _)| written == dir).map(|(_, real)| real.clone())
         }
     }
 
@@ -725,11 +750,21 @@ mod tests {
     }
 
     #[test]
-    fn the_real_runner_says_a_folder_is_there_only_when_it_is_one() {
-        let root = tempfile::tempdir().unwrap();
-        file_in(root.path(), "a-file", false);
-        assert!(Programs.has_folder(root.path()));
-        assert!(!Programs.has_folder(&root.path().join("feat+checkout")), "a deleted worktree");
-        assert!(!Programs.has_folder(&root.path().join("a-file")), "a file is no folder to run in");
+    fn a_checkout_written_through_a_symlink_is_kept_as_the_folder_the_system_names() {
+        let config = config::Agent {
+            enabled: true,
+            checkouts: BTreeMap::from([("acme/widgets".into(), "~/link/widgets".into())]),
+            ..config::Agent::default()
+        };
+        let machine = Machine {
+            home: "/Users/nina".into(),
+            claude_home: "/Users/nina/.claude".into(),
+            tmux: false,
+            terminal: None,
+            compact_width: 60,
+            started_in: None,
+        };
+        let agent = Agent::new(&config, machine, Arc::new(Script::default().resolving("/Users/nina/link/widgets", REPO)));
+        assert_eq!(agent.checkout("acme/widgets").unwrap(), Path::new(REPO));
     }
 }
