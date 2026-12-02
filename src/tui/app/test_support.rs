@@ -355,6 +355,40 @@ pub(super) fn with_pipeline() -> App {
     app
 }
 
+/// The commits of the fixture MR, oldest first; the last one carries a description.
+pub(super) fn commits() -> Vec<crate::forge::Commit> {
+    let commit = |sha: &str, message: &str, author: &str, at: &str| crate::forge::Commit {
+        sha: sha.into(),
+        message: crate::forge::CommitMessage::parse(message),
+        author: author.into(),
+        authored_at: at.parse().unwrap(),
+    };
+    vec![
+        commit("a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "feat: charge cards at checkout", "Omar", "2026-09-19T12:00:00Z"),
+        commit(
+            "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "test: a card is never charged twice for one order",
+            "Omar",
+            "2026-09-21T12:00:00Z",
+        ),
+        commit(
+            "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+            "fix: round half up\n\nThe bank rounds half up, so a charge of 10.005 is 10.01.\n\nRefs: acme/widgets!42",
+            "Nina Okafor-Lindqvist",
+            "2026-09-22T09:00:00Z",
+        ),
+    ]
+}
+
+/// The commit pane open on the fixture MR's commits.
+pub(super) fn with_commits() -> App {
+    let mut app = with_review();
+    let head = app.open.as_ref().unwrap().review.mr.refs.head.clone();
+    assert_eq!(press(&mut app, "L"), vec![Action::LoadCommits { key: mr_key(), head: head.clone() }]);
+    app.apply(Incoming::Commits { key: mr_key(), head, commits: commits() });
+    app
+}
+
 /// The review with one more thread on added line 13, whose note carries `body` and GitLab's `suggestions`.
 pub(super) fn with_suggestion(body: &str, suggestions: serde_json::Value) -> App {
     let mut app = with_review();

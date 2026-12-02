@@ -15,6 +15,9 @@ When the branch was deployed, the top of the pipeline pane lists its review apps
 The MR header and the cover show the one to try, `⧉ review/…`, which you can click.
 A review app deployed before the last push says `older push`.
 The file tree, `t`, lists the files, with `◆n` for the unresolved threads in each.
+`L` or `:commits` lists the MR's commits in the right pane, oldest on top: short sha, title, author and age.
+`j` `k` walk them, and the whole message of the one under the cursor shows below the list.
+`^d` `^u`, space and the page keys scroll a message longer than its space.
 
 ## Comment
 

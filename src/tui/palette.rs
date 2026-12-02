@@ -69,6 +69,8 @@ pub(crate) enum Command {
     Publish,
     /// `:threads`: every conversation of the MR in the right pane, as `T` does.
     Threads,
+    /// `:commits`: the commits of the MR in the right pane, as `L` does.
+    Commits,
     Set {
         key: String,
         value: String,
@@ -103,6 +105,7 @@ impl Command {
             Self::Approve => Act::ApproveCommand,
             Self::Publish => Act::PublishCommand,
             Self::Threads => Act::ThreadsCommand,
+            Self::Commits => Act::CommitsCommand,
             Self::Set { .. } => Act::SetCommand,
             Self::View(_) => Act::ViewCommand,
             Self::AiOff | Self::AiOn => Act::AiCommand,
@@ -134,6 +137,7 @@ pub(crate) fn parse(line: &str) -> Result<Command, String> {
         "approve" | "a" => Ok(Command::Approve),
         "publish" | "p" => Ok(Command::Publish),
         "threads" => Ok(Command::Threads),
+        "commits" => Ok(Command::Commits),
         "set" => {
             let Some(Setting { key, value }) = typed.setting() else { return Err(":set needs key=value, e.g. theme=nord".into()) };
             Ok(Command::Set { key: key.to_owned(), value: value.to_owned() })
@@ -202,6 +206,7 @@ mod tests {
         assert_eq!(parse("g acme/widgets!42"), Ok(Command::Go("acme/widgets!42".into())));
         assert_eq!(parse("set theme=nord"), Ok(Command::Set { key: "theme".into(), value: "nord".into() }));
         assert_eq!(parse(":threads"), Ok(Command::Threads));
+        assert_eq!(parse(":commits"), Ok(Command::Commits));
         assert_eq!(parse(":news"), Ok(Command::News));
         assert_eq!(parse(":session"), Ok(Command::Session));
         assert_eq!(parse("q"), Ok(Command::Quit));

@@ -2,6 +2,7 @@
 mod apply;
 mod brief;
 mod commands;
+mod commits;
 mod compact;
 mod feedback;
 mod inbox;
@@ -59,6 +60,7 @@ mod zen;
 
 pub(crate) use apply::Confirm;
 pub(crate) use brief::{Brief, ThreadRow};
+pub(crate) use commits::{Commits, Listed};
 pub(crate) use feedback::Toast;
 pub(crate) use inbox::{Spot, progress_bar};
 pub(crate) use input::{Legend, SAVE_KEYS};
@@ -297,6 +299,11 @@ pub(crate) enum Action {
         key: MrKey,
         head: Sha,
     },
+    /// `L`: the commits of the MR, whose head is `head`.
+    LoadCommits {
+        key: MrKey,
+        head: Sha,
+    },
     /// `v`: the Markdown file of `sides`, read at commits `base` and `head`.
     LoadProse {
         key: MrKey,
@@ -428,6 +435,11 @@ pub(crate) enum Failure {
     Approve,
     /// The CI run could not be read; the pipeline pane says why.
     Checks,
+    /// The commits of `key` up to `head` could not be read; the commit pane says why.
+    Commits {
+        key: MrKey,
+        head: Sha,
+    },
     /// The Markdown file could not be read; the prose view says why.
     Prose,
     /// The suggestion was not committed.
@@ -588,6 +600,12 @@ pub(crate) enum Incoming {
     Checks {
         key: MrKey,
         checks: Option<crate::forge::checks::Checks>,
+    },
+    /// The commits of the MR up to `head`, in the order they were made.
+    Commits {
+        key: MrKey,
+        head: Sha,
+        commits: Vec<crate::forge::Commit>,
     },
     /// Both sides of the Markdown file the prose view shows.
     Prose {

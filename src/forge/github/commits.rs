@@ -1,5 +1,4 @@
 //! The commits of a pull request.
-#![cfg_attr(not(test), expect(dead_code, reason = "the commit pane, the next PR, is its first caller"))]
 use super::Client;
 use super::rest::repo_path;
 use crate::forge::{Commit, CommitMessage, MrKey, Sha};

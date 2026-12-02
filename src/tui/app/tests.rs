@@ -338,6 +338,20 @@ fn snapshot_narrow_pane_and_a_three_line_box() {
 }
 
 #[test]
+fn snapshot_commit_pane_wide() {
+    let mut app = with_commits();
+    press(&mut app, "G");
+    insta::assert_snapshot!("commits_wide", render(&mut app, 200, 20));
+}
+
+#[test]
+fn snapshot_commit_pane_narrow() {
+    let mut app = with_commits();
+    press(&mut app, "G");
+    insta::assert_snapshot!("commits_narrow", render(&mut app, 50, 20));
+}
+
+#[test]
 fn snapshot_pipeline_pane() {
     let mut app = with_pipeline();
     insta::assert_snapshot!("pipeline", render(&mut app, 150, 20));

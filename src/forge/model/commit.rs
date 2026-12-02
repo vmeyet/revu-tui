@@ -1,5 +1,4 @@
 //! One commit of an MR, as the commit list shows it.
-#![cfg_attr(not(test), expect(dead_code, reason = "the commit pane, the next PR, is its first caller"))]
 use super::Sha;
 use chrono::{DateTime, Utc};
 

@@ -149,7 +149,7 @@ mod tests {
 
     #[test]
     fn every_forge_key_does_nothing_in_the_diff() {
-        for key in ["c", "C", "V", "s", "E", "R", "P", "A", "M", "H", "Y", "+", "o", "y", "p", "i"] {
+        for key in ["c", "C", "V", "s", "E", "R", "P", "A", "M", "H", "Y", "+", "o", "y", "p", "L", "i"] {
             let mut app = local_app();
             let before = app.open.clone();
             assert_eq!(press(&mut app, key), vec![], "{key}");

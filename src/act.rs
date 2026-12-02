@@ -31,6 +31,7 @@ pub(crate) enum Act {
     Tree,
     EveryThread,
     Pipeline,
+    Commits,
     Prose,
     Wrap,
     Whitespace,
@@ -88,6 +89,7 @@ pub(crate) enum Act {
     ApproveCommand,
     PublishCommand,
     ThreadsCommand,
+    CommitsCommand,
     SetCommand,
     ViewCommand,
     AiCommand,
@@ -166,6 +168,7 @@ pub(crate) enum Pane {
     Threads,
     Tree,
     Pipeline,
+    Commits,
     /// The prose view of a Markdown file, after `Page`.
     Prose,
     /// A page that only scrolls: the prose view, the `?` help, the news.
@@ -175,7 +178,7 @@ pub(crate) enum Pane {
 }
 
 /// Every pane with a cursor or a scroll: where the moving keys work.
-const MOVES: &[Pane] = &[Pane::Queue, Pane::Diff, Pane::Threads, Pane::Tree, Pane::Pipeline, Pane::Page, Pane::Cover];
+const MOVES: &[Pane] = &[Pane::Queue, Pane::Diff, Pane::Threads, Pane::Tree, Pane::Pipeline, Pane::Commits, Pane::Page, Pane::Cover];
 
 /// What an action is called, and who uses the name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -323,6 +326,7 @@ pub(crate) const ROWS: &[Row] = &[
     bound(Act::Tree, "tree", &["t"]).panes(&[Pane::Diff, Pane::Tree]).report(Group::View),
     bound(Act::EveryThread, "every_thread", &["T"]).panes(&[Pane::Diff, Pane::Threads]).report(Group::Thread).reach(Reach::Both),
     bound(Act::Pipeline, "pipeline", &["p"]).panes(&[Pane::Diff, Pane::Pipeline, Pane::Cover]).report(Group::View).reach(Reach::Forge),
+    bound(Act::Commits, "commits", &["L"]).panes(&[Pane::Diff, Pane::Commits]).report(Group::View).reach(Reach::Forge),
     bound(Act::Prose, "prose", &["v"]).panes(&[Pane::Diff, Pane::Prose]).report(Group::View),
     bound(Act::Wrap, "wrap", &["w"]).panes(&[Pane::Diff]).report(Group::View),
     bound(Act::Whitespace, "whitespace", &["W"]).panes(&[Pane::Diff]).report(Group::View),
@@ -370,17 +374,19 @@ pub(crate) const ROWS: &[Row] = &[
     listed(Act::Bottom, "bottom", &["G"]).panes(MOVES).report(Group::Move),
     listed(Act::Open, "open", &["enter"]).panes(&[Pane::Queue, Pane::Diff, Pane::Threads, Pane::Tree, Pane::Cover]).report(Group::Move),
     listed(Act::Back, "back", &["esc"])
-        .panes(&[Pane::Queue, Pane::Diff, Pane::Tree, Pane::Pipeline, Pane::Prose, Pane::Cover, Pane::Page])
+        .panes(&[Pane::Queue, Pane::Diff, Pane::Tree, Pane::Pipeline, Pane::Commits, Pane::Prose, Pane::Cover, Pane::Page])
         .report(Group::Move),
     listed(Act::FocusLeft, "focus_left", &["h", "left"]).panes(&[Pane::Anywhere]).report(Group::Move),
     listed(Act::FocusRight, "focus_right", &["l", "right"]).panes(&[Pane::Anywhere]).report(Group::Move),
-    listed(Act::Refresh, "refresh", &["r"]).panes(&[Pane::Queue, Pane::Diff, Pane::Pipeline, Pane::Prose]).report(Group::Queue),
+    listed(Act::Refresh, "refresh", &["r"])
+        .panes(&[Pane::Queue, Pane::Diff, Pane::Pipeline, Pane::Commits, Pane::Prose])
+        .report(Group::Queue),
     listed(Act::Reply, "reply", &["r", "c"]).panes(&[Pane::ThreadRow]).report(Group::Thread),
     listed(Act::ApplySuggestion, "apply_suggestion", &["S"]).panes(&[Pane::ThreadRow]).report(Group::Thread),
     listed(Act::EditDraft, "edit_draft", &["e"]).panes(&[Pane::ThreadRow]).report(Group::Thread),
     listed(Act::DeleteDraft, "delete_draft", &["d"]).panes(&[Pane::ThreadRow]).report(Group::Thread),
     listed(Act::ClosePane, "close_pane", &["esc", "x"])
-        .panes(&[Pane::Diff, Pane::Threads, Pane::Tree, Pane::Pipeline, Pane::Prose])
+        .panes(&[Pane::Diff, Pane::Threads, Pane::Tree, Pane::Pipeline, Pane::Commits, Pane::Prose])
         .report(Group::Thread),
     listed(Act::OpenLink, "open_link", &["u"]).panes(&[Pane::ThreadRow]).report(Group::Thread),
     listed(Act::CopyFirstLink, "copy_first_link", &["U"]).panes(&[Pane::ThreadRow]).report(Group::Thread),
@@ -390,6 +396,7 @@ pub(crate) const ROWS: &[Row] = &[
     command!(Act::ApproveCommand, "approve", "approve the open MR, or take the approval back").reach(Reach::Forge),
     command!(Act::PublishCommand, "publish", "publish every draft, in the publish modal").reach(Reach::Forge),
     command!(Act::ThreadsCommand, "threads", "every thread of the MR in the right pane"),
+    command!(Act::CommitsCommand, "commits", "the commits of the MR in the right pane").reach(Reach::Forge),
     command!(Act::SetCommand, "set", "change and save a setting: :set theme=nord"),
     command!(Act::ViewCommand, "view", "the file in your program: :view · :view old · :view src/a.rs:42"),
     command!(Act::AiCommand, "ai", "switch AI off or back on for this session: :ai off, :ai on"),
@@ -438,6 +445,7 @@ const HELP: &[Line] = &[
     line(Group::View, "t", "file tree"),
     line(Group::View, "T", "every thread of the MR"),
     line(Group::View, "p", "pipeline").reach(Reach::Forge),
+    line(Group::View, "L", "the commits of the MR").reach(Reach::Forge),
     line(Group::View, "v", "prose: the Markdown file rendered, its blocks marked"),
     line(Group::View, "zz", "zen: the diff alone, quiet"),
     line(Group::View, "zt zb", "scroll the line to the top, the bottom"),

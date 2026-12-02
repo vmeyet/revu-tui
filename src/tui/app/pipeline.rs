@@ -64,7 +64,7 @@ impl App {
             return vec![];
         }
         let action = load(open);
-        self.update_open(|open| Open { pane: None, tree: None, ..open.with_pipeline(Some(Pipeline::waiting())) });
+        self.update_open(|open| open.without_side().with_pipeline(Some(Pipeline::waiting())));
         self.focus = Focus::Side;
         vec![action]
     }

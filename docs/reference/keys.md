@@ -46,6 +46,7 @@ A key like `]n` is two keys in a row: `]`, then `n`.
 | `t` | file tree |
 | `T` | every thread of the MR |
 | `p` | pipeline |
+| `L` | the commits of the MR |
 | `v` | prose: the Markdown file rendered, its blocks marked |
 | `zz` | zen: the diff alone, quiet |
 | `zt` `zb` | scroll the line to the top, the bottom |
@@ -145,6 +146,7 @@ A bound key adds to the default key, it does not replace it.
 | `tree` | `t` |
 | `every_thread` | `T` |
 | `pipeline` | `p` |
+| `commits` | `L` |
 | `prose` | `v` |
 | `wrap` | `w` |
 | `whitespace` | `W` |
