@@ -1,11 +1,10 @@
 ---
 source: src/tui/app/prose.rs
-assertion_line: 278
 expression: "render(&mut app, 180, 26)"
 ---
 ╭ Queue · all ─────────────────────────────╮╭ acme/widgets!42 · feat: charge cards at checkout ────────────────────────────────────────────────────────────────────────────────────╮
 │   ── TO REVIEW · 1 ───────────────────── ││  omar · feat/checkout → main · 2h · +4 −1 · 1 files · ✓ success                                                                      │
-│ ▎ feat charge cards at checkout          ││   1 of 2 approvals                                                                                                                   │
+│ ▎ feat charge cards at checkout          ││   1 of 2 approvals · lea ✓                                                                                                           │
 │ ▎ omar · !42 · +412 −38               2h ││ docs/README.md · prose                                                                                                               │
 │                                          ││                                                                                                                                      │
 │   ── MINE · 1 ────────────────────────── ││   Widgets                                                           Widgets                                                          │

@@ -9,6 +9,9 @@ Each entry says what changed, then where, then how to use it.
 
 ### New
 
+- **Who approved an MR, by name.**
+  In the header of an open MR, `1 of 2 approvals · lea ✓`, and on its cover, reviewer or not.
+  Open an MR, or press `i` for its cover; a header row too narrow for every name keeps the count alone.
 - **The commits of an MR, in the order they were made, each with its whole message.**
   In an open MR, on GitLab and GitHub, in the right pane.
   Press `L` or run `:commits`, walk them with `j` `k`, scroll a long message with `^d` `^u`, and `esc` closes the pane.

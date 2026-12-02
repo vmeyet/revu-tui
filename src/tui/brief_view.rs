@@ -181,21 +181,23 @@ fn review_lines<'a>(brief: &Brief, theme: Theme, width: usize) -> Vec<Line<'a>> 
         Span::styled(me.0, Style::default().fg(me.1)),
     ]);
     let mut lines = vec![first];
-    let reviewers: Vec<String> = review
+    let is_reviewer = |name: &String| review.reviewers.iter().any(|(reviewer, _)| reviewer == name);
+    let other_approvers = review.approved_by.iter().filter(|name| !is_reviewer(name)).map(|name| (name, None));
+    let (approved, others): (Vec<_>, Vec<_>) = review
         .reviewers
         .iter()
-        .map(|(name, state)| {
-            let approved = review.approved_by.contains(name) || *state == Some(ReviewState::Approved);
-            match (approved, state) {
-                (true, _) => format!("{name} ✓"),
-                (false, Some(ReviewState::RequestedChanges)) => format!("{name} ✗ changes asked"),
-                (false, Some(ReviewState::Reviewed | ReviewState::ReviewStarted)) => format!("{name} reviewed"),
-                _ => name.clone(),
-            }
-        })
-        .collect();
-    if !reviewers.is_empty() {
-        lines.push(Line::from(Span::styled(truncate(&reviewers.join("  ·  "), width), Style::default().fg(theme.muted))));
+        .map(|(name, state)| (name, *state))
+        .chain(other_approvers)
+        .partition(|(name, state)| review.approved_by.contains(name) || *state == Some(ReviewState::Approved));
+    let approved = approved.into_iter().map(|(name, _)| format!("{name} ✓"));
+    let others = others.into_iter().map(|(name, state)| match state {
+        Some(ReviewState::RequestedChanges) => format!("{name} ✗ changes asked"),
+        Some(ReviewState::Reviewed | ReviewState::ReviewStarted) => format!("{name} reviewed"),
+        _ => name.clone(),
+    });
+    let people: Vec<String> = approved.chain(others).collect();
+    if !people.is_empty() {
+        lines.push(Line::from(Span::styled(truncate(&people.join("  ·  "), width), Style::default().fg(theme.muted))));
     }
     lines
 }
