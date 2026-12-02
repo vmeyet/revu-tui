@@ -409,7 +409,7 @@ pub(super) fn commit_diff_of(actions: &[Action]) -> Incoming {
 pub(super) fn with_commit_diff() -> App {
     let mut app = with_commits();
     press(&mut app, "G");
-    let asked = app.ask_commit_diff();
+    let asked = app.handle_key(code(KeyCode::Enter));
     app.apply(commit_diff_of(&asked));
     app
 }

@@ -87,6 +87,8 @@ pub(crate) struct Drawn {
     pub(crate) list_rows: Vec<super::ListRow>,
     /// The labels of the tap bar.
     pub(crate) taps: Vec<super::TapSpot>,
+    /// The rows the header takes above the diff, which a page of the diff does not have.
+    pub(crate) diff_header: u16,
 }
 
 #[derive(Debug)]

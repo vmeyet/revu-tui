@@ -4,11 +4,15 @@ use crate::forge::{ApprovalChange, Discussion, Identities, Renamed};
 use crate::review::{Draft, Review, draft};
 
 impl App {
-    /// An answer applied to what it is about: the MR, even while one commit's diff shows over it. Only the diff of a
-    /// commit is for the pane on screen, which waits for it.
+    /// An answer applied to what it is about: the MR, even while one commit's diff shows over it. The diff of a
+    /// commit is for the pane on screen, which waits for it. What was read at a sha is for the diff that sits at that
+    /// sha, the commit's or the MR's: each guards on its own head.
     pub(crate) fn apply(&mut self, incoming: Incoming) {
         if matches!(incoming, Incoming::CommitDiff { .. } | Incoming::Failed { what: Failure::CommitDiff { .. }, .. }) {
             return self.apply_to_the_open(incoming);
+        }
+        if self.reads_a_commit() && is_read_at_a_sha(&incoming) {
+            self.apply_to_the_open(incoming.clone());
         }
         self.on_the_mr(|app| app.apply_to_the_open(incoming));
     }
@@ -104,7 +108,7 @@ impl App {
             Incoming::Checks { key, checks } => self.apply_checks(&key, checks),
             Incoming::Commits { key, head, commits } => self.apply_commits(&key, &head, commits),
             Incoming::CommitDiff { key, commit, review } => self.apply_commit_diff(&key, *commit, *review),
-            Incoming::Prose { key, sides, versions } => self.apply_prose(&key, &sides, versions),
+            Incoming::Prose { key, head, sides, versions } => self.apply_prose(&key, &head, &sides, versions),
             Incoming::Deployments { key, deployments } => {
                 self.update_open_of(&key, |open| Open { deployments: Some(deployments), ..open });
             }
@@ -278,6 +282,12 @@ impl App {
             other => self.apply_write_failure(other, message),
         }
     }
+}
+
+/// A file, a Markdown file or the commits, which carry the sha they were read at.
+fn is_read_at_a_sha(incoming: &Incoming) -> bool {
+    let failed_at_a_sha = matches!(incoming, Incoming::Failed { what: Failure::Prose { .. } | Failure::Commits { .. }, .. });
+    failed_at_a_sha || matches!(incoming, Incoming::File { .. } | Incoming::Prose { .. } | Incoming::Commits { .. })
 }
 
 /// What a poll brought to the open MR, in the words of the status line; nothing when nothing moved.

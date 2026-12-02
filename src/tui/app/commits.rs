@@ -1,4 +1,5 @@
-//! The commit pane (`L`): the commits of the MR in the order they were made, the cursor's with its whole message.
+//! The commit pane (`L`): the commits of the MR in the order they were made, the cursor's with its whole message;
+//! `enter` reads the cursor's diff (`commit_diff.rs`).
 use super::keys::moved_row;
 use super::{Action, App, Focus, MrKey, Open};
 use crate::act::{Act, Pane};
@@ -47,6 +48,18 @@ impl Commits {
     /// No diff is on its way any more: it came, or it failed.
     pub(super) fn settled(self) -> Self {
         Self { opening: None, ..self }
+    }
+
+    /// The cursor on the commit `sha`, where it was when the list no longer holds that commit.
+    pub(super) fn on_commit(self, sha: &Sha) -> Self {
+        let listed = match &self.listed {
+            Listed::Ready(commits) => commits.iter().position(|commit| commit.sha == *sha),
+            Listed::Waiting | Listed::Failed(_) => None,
+        };
+        match listed {
+            Some(index) => self.selecting(index),
+            None => self,
+        }
     }
 
     /// The cursor on `selected`; another commit's message starts from its top.
@@ -98,6 +111,7 @@ impl App {
         }
         match act {
             Some(Act::Refresh) => self.ask_commits(),
+            Some(Act::Open) => self.ask_commit_diff(),
             Some(Act::Back) if self.reads_a_commit() => {
                 self.leave_commit_diff();
                 vec![]

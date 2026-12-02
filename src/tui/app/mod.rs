@@ -453,8 +453,10 @@ pub(crate) enum Failure {
         key: MrKey,
         sha: Sha,
     },
-    /// The Markdown file could not be read; the prose view says why.
-    Prose,
+    /// The Markdown file could not be read at `head`; the prose view says why.
+    Prose {
+        head: Sha,
+    },
     /// The suggestion was not committed.
     Apply,
     /// The forge did not merge the MR.
@@ -626,9 +628,10 @@ pub(crate) enum Incoming {
         commit: Box<crate::forge::Commit>,
         review: Box<Review>,
     },
-    /// Both sides of the Markdown file the prose view shows.
+    /// Both sides of the Markdown file the prose view shows, read up to `head`.
     Prose {
         key: MrKey,
+        head: Sha,
         sides: Sides,
         versions: Versions,
     },

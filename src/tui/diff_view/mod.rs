@@ -159,6 +159,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, gutter: Gutter)
         _ if local => local_header(open, theme, today, inner.width as usize),
         _ => header_lines(open, theme, today, inner.width as usize),
     };
+    app.drawn.diff_header = header.len() as u16;
     let body = Rect { y: inner.y + header.len() as u16, height: inner.height.saturating_sub(header.len() as u16), ..inner };
     let pipeline = if zen { None } else { pipeline_link(&open.review, &header, inner) };
     let deployment = if zen { None } else { deployment_link(open, &header, inner) };

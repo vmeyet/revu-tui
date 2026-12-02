@@ -46,7 +46,7 @@ A key like `]n` is two keys in a row: `]`, then `n`.
 | `t` | file tree |
 | `T` | every thread of the MR |
 | `p` | pipeline |
-| `L` | the commits of the MR |
+| `L` | the commits of the MR; enter reads one |
 | `v` | prose: the Markdown file rendered, its blocks marked |
 | `zz` | zen: the diff alone, quiet |
 | `zt` `zb` | scroll the line to the top, the bottom |

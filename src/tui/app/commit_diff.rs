@@ -1,4 +1,4 @@
-//! One commit's diff, read in place of the MR's: the commit pane asks for it, `esc` gives the MR back.
+//! One commit's diff, read in place of the MR's: `enter` in the commit pane opens it, `esc` gives the MR back.
 //! It is a second `Open` held over the MR's own, which waits under it and still takes every poll and late answer.
 use super::{Action, App, Commits, Focus, MrKey, Open};
 use crate::forge::{Commit, Mr, Refs, Sha};
@@ -19,6 +19,11 @@ struct Layers {
 }
 
 impl Open {
+    /// The MR's own `Open`, whatever shows over it.
+    pub(super) fn mr_layer(&self) -> &Self {
+        self.one_commit.as_ref().map_or(self, |one| &one.mr)
+    }
+
     /// This diff, of `commit`, shown over `mr`.
     fn over(self, commit: Commit, mr: Self) -> Self {
         Self { one_commit: Some(OneCommit { commit, mr: Box::new(mr) }), ..self }
@@ -55,13 +60,16 @@ impl App {
         self.open.as_ref().is_some_and(|open| open.one_commit.is_some())
     }
 
-    /// The diff of the commit under the pane's cursor, asked for unless it is the one on screen.
-    #[cfg_attr(not(test), expect(dead_code, reason = "`enter` in the commit pane, the next PR, is its first caller"))]
+    /// `enter` in the commit pane: the diff of the commit under the cursor, asked for unless it is the one on screen
+    /// or already on its way.
     pub(super) fn ask_commit_diff(&mut self) -> Vec<Action> {
         let Some(open) = &self.open else { return vec![] };
         let Some(commit) = open.commits.as_ref().and_then(Commits::under_cursor).cloned() else { return vec![] };
         if open.one_commit.as_ref().is_some_and(|one| one.commit.sha == commit.sha) {
             self.focus = Focus::Review;
+            return vec![];
+        }
+        if open.commits.as_ref().is_some_and(|pane| pane.opening.as_ref() == Some(&commit.sha)) {
             return vec![];
         }
         let (key, at, sha) = (open.key.clone(), Box::new(mr_at(&open.review.mr, &commit)), commit.sha.clone());
@@ -99,9 +107,14 @@ impl App {
         self.update_open(|open| open.layers().mr);
     }
 
-    /// `esc`: the MR's diff again as it was left, the keys back on its commit pane.
+    /// `esc`: the MR's diff again as it was left, the keys back on its commit pane, whose cursor follows the commit
+    /// the reader walked to meanwhile.
     pub(super) fn leave_commit_diff(&mut self) {
+        let walked_to = self.open.as_ref().and_then(|open| open.commits.as_ref()?.under_cursor()).map(|commit| commit.sha.clone());
         self.back_on_the_mr();
+        if let Some(sha) = walked_to {
+            self.update_open(|open| Open { commits: open.commits.map(|pane| pane.on_commit(&sha)), ..open });
+        }
         self.focus = if self.commits_open() { Focus::Side } else { Focus::Review };
     }
 
@@ -126,7 +139,7 @@ mod tests {
     use crate::tui::app::test_support::*;
 
     fn enter(app: &mut App) -> Vec<Action> {
-        app.ask_commit_diff()
+        app.handle_key(code(KeyCode::Enter))
     }
 
     fn pushed_review() -> Incoming {
@@ -147,6 +160,12 @@ mod tests {
         let (a1, b2) = (commits()[0].sha.clone(), commits()[1].sha.clone());
         assert_eq!((key, &commit.sha), (&mr_key(), &b2));
         assert_eq!(at.refs, crate::forge::Refs { base: a1.clone(), start: a1, head: b2 });
+    }
+
+    #[test]
+    fn the_root_commit_is_read_against_itself_since_it_has_no_parent() {
+        let root = crate::forge::Commit { parent: None, ..commits()[0].clone() };
+        assert_eq!(super::mr_at(&mr(), &root).refs.base, root.sha);
     }
 
     #[test]
@@ -183,6 +202,36 @@ mod tests {
     }
 
     #[test]
+    fn enter_on_another_commit_reads_that_one_and_esc_still_gives_the_mr_back() {
+        let mut app = with_commit_diff();
+        press(&mut app, "lk");
+        let asked = enter(&mut app);
+        app.apply(commit_diff_of(&asked));
+        assert_eq!(app.open.as_ref().unwrap().one_commit.as_ref().map(|one| &one.commit), commits().get(1));
+        app.handle_key(code(KeyCode::Esc));
+        assert_eq!(paths(&app), ["src/pay/charge.rs", "Cargo.lock"]);
+    }
+
+    #[test]
+    fn esc_leaves_the_pane_cursor_on_the_commit_the_reader_walked_to() {
+        let mut app = with_commit_diff();
+        press(&mut app, "lk");
+        let asked = enter(&mut app);
+        app.apply(commit_diff_of(&asked));
+        press(&mut app, "lk");
+        app.handle_key(code(KeyCode::Esc));
+        let pane = app.open.as_ref().unwrap().commits.as_ref().unwrap();
+        assert_eq!(pane.under_cursor(), commits().first());
+    }
+
+    #[test]
+    fn a_second_enter_on_a_commit_on_its_way_asks_nothing() {
+        let mut app = with_commits();
+        enter(&mut app);
+        assert_eq!(enter(&mut app), vec![]);
+    }
+
+    #[test]
     fn every_key_that_writes_marks_or_asks_about_the_mr_does_nothing_and_says_why() {
         for key in ["c", "C", "s", "E", "R", "P", "A", "M", "H", "Y", "+", "o", "y", "p", "i", "T", "m", "a", "zv"] {
             let mut app = with_commit_diff();
@@ -215,11 +264,75 @@ mod tests {
     }
 
     #[test]
+    fn the_keys_of_the_queue_still_act_on_its_mrs() {
+        let mut app = with_commit_diff();
+        press(&mut app, "h");
+        assert!(matches!(press(&mut app, "y").as_slice(), [Action::Copy { .. }]));
+    }
+
+    #[test]
+    fn a_selection_is_copied_and_cannot_be_commented_on() {
+        let mut app = with_commit_diff();
+        press(&mut app, "]cjV");
+        assert_eq!(press(&mut app, "c"), vec![]);
+        assert!(app.input.is_none());
+        assert!(matches!(press(&mut app, "y").as_slice(), [Action::Copy { text, .. }] if text == " fn round(amount: Amount) -> Amount {"));
+    }
+
+    #[test]
     fn a_command_about_the_mr_is_refused_while_the_keys_are_on_the_queue() {
         let mut app = with_commit_diff();
         press(&mut app, "hh:approve");
         assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![]);
         assert_eq!(toast(&app), "`approve` does nothing here");
+    }
+
+    #[test]
+    fn a_draft_the_forge_does_not_hold_yet_still_counts_while_a_commit_is_read() {
+        let mut app = with_review();
+        on_line(&mut app);
+        press(&mut app, "c");
+        type_text(&mut app, "nit");
+        press(&mut app, "L");
+        let head = app.open.as_ref().unwrap().review.mr.refs.head.clone();
+        app.apply(Incoming::Commits { key: mr_key(), head, commits: commits() });
+        let asked = enter(&mut app);
+        app.apply(commit_diff_of(&asked));
+        assert_eq!((app.reads_a_commit(), app.unsaved_drafts()), (true, 1));
+    }
+
+    #[test]
+    fn more_lines_are_read_at_the_commit_and_land_on_its_diff() {
+        let mut app = with_commit_diff();
+        press(&mut app, "]c");
+        let (sha, path) = (commits()[2].sha.clone(), "src/pay/round.rs".to_owned());
+        assert_eq!(press(&mut app, "="), vec![Action::LoadFile { key: mr_key(), path: path.clone(), sha: sha.clone() }]);
+        app.apply(Incoming::File { key: mr_key(), path: path.clone(), sha, text: "one\ntwo\n".into() });
+        assert!(app.open.as_ref().unwrap().review.context.texts.contains_key(&path));
+    }
+
+    #[test]
+    fn a_file_the_mr_asked_for_lands_on_the_mr_while_a_commit_is_read() {
+        let mut app = with_commit_diff();
+        let path = "src/pay/charge.rs".to_owned();
+        app.apply(Incoming::File { key: mr_key(), path: path.clone(), sha: "bbbb".into(), text: "one\n".into() });
+        let open = app.open.as_ref().unwrap();
+        assert!(!open.review.context.texts.contains_key(&path) && open.mr_layer().review.context.texts.contains_key(&path));
+    }
+
+    #[test]
+    fn a_markdown_file_the_mr_asked_for_settles_its_prose_view_while_a_commit_is_read() {
+        let mut app = with_review_of("docs/README.md", "@@ -1 +1 @@\n-old\n+new\n");
+        press(&mut app, "L");
+        app.apply(Incoming::Commits { key: mr_key(), head: "bbbb".into(), commits: commits() });
+        let asked = press(&mut app, "hv");
+        let [Action::LoadProse { sides, head, .. }] = asked.as_slice() else { panic!("{asked:?}") };
+        press(&mut app, "l");
+        let diff = enter(&mut app);
+        app.apply(commit_diff_of(&diff));
+        app.apply(Incoming::Prose { key: mr_key(), head: head.clone(), sides: sides.clone(), versions: Versions::default() });
+        let prose = app.open.as_ref().unwrap().mr_layer().prose.as_ref().unwrap();
+        assert!(matches!(prose.texts, Texts::Ready(_)));
     }
 
     #[test]
@@ -369,6 +482,39 @@ mod tests {
         app.apply(commit_diff_of(&asked));
         let screen = render(&mut app, 150, 20);
         assert!(screen.contains("│   …") && screen.contains("amount.half_up()"), "{screen}");
+        assert_eq!(app.drawn.diff_header, 2 + 5, "two rows for the commit, then a third of the 16 rows of the pane");
+    }
+
+    #[test]
+    fn a_pane_with_room_for_one_row_of_description_draws_none() {
+        let mut app = with_commit_diff();
+        let screen = render(&mut app, 150, 8);
+        assert!(screen.contains("▾ src/pay/round.rs"), "the diff keeps the rows: {screen}");
+        assert_eq!(app.drawn.diff_header, 2);
+    }
+
+    #[test]
+    fn a_commit_without_a_description_has_its_two_rows_alone() {
+        let mut app = with_commits();
+        let asked = enter(&mut app);
+        app.apply(commit_diff_of(&asked));
+        render(&mut app, 150, 20);
+        assert_eq!(app.drawn.diff_header, 2);
+    }
+
+    #[test]
+    fn a_full_page_moves_by_the_rows_drawn_under_the_header_of_the_commit() {
+        let mut app = with_commits();
+        press(&mut app, "G");
+        let asked = enter(&mut app);
+        let [Action::LoadCommitDiff { key, commit, at }] = asked.as_slice() else { panic!("{asked:?}") };
+        let review = Box::new(long_review().with_mr(at.as_ref().clone()));
+        app.apply(Incoming::CommitDiff { key: key.clone(), commit: commit.clone(), review });
+        render(&mut app, 120, 30);
+        let top = app.open.as_ref().unwrap().selected;
+        let drawn = usize::from(app.areas.review.height - 2 - app.drawn.diff_header);
+        app.handle_key(ctrl('f'));
+        assert_eq!(app.open.as_ref().unwrap().selected, top + drawn - 2, "two rows of the last page stay in sight");
     }
 
     #[test]
