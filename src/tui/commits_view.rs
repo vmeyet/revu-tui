@@ -1,7 +1,7 @@
 //! The commit pane: one row per commit, oldest on top, then the whole message of the one under the cursor.
 use super::app::{App, Focus, Listed};
-use super::brief_view::wrapped_rows;
 use super::theme::Theme;
+use super::thread_view::wrap;
 use super::ui::{draw_empty, settle_scroll, short_age, side_pane};
 use crate::forge::Commit;
 use chrono::{DateTime, Utc};
@@ -9,7 +9,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::Paragraph;
 use unicode_width::UnicodeWidthStr;
 use vtui::text::truncate;
 
@@ -39,11 +39,9 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     let under_the_shas = Rect { x: message.x + 1, width: message.width.saturating_sub(1), ..message };
     f.render_widget(Paragraph::new(list_lines(listed, commits.selected, list, app.today, theme)), list);
     f.render_widget(Paragraph::new("─".repeat(usize::from(rule.width))).style(Style::default().fg(theme.border)), rule);
-    let lines = message_lines(selected, app.today, theme);
-    let last_page = wrapped_rows(&lines, under_the_shas.width).saturating_sub(usize::from(under_the_shas.height));
-    let scroll = commits.scroll.min(last_page);
-    let message = Paragraph::new(lines).wrap(Wrap { trim: false }).scroll((u16::try_from(scroll).unwrap_or(u16::MAX), 0));
-    f.render_widget(message, under_the_shas);
+    let rows = message_rows(selected, app.today, theme, usize::from(under_the_shas.width));
+    let scroll = commits.scroll.min(rows.len().saturating_sub(usize::from(under_the_shas.height)));
+    f.render_widget(Paragraph::new(rows).scroll((u16::try_from(scroll).unwrap_or(u16::MAX), 0)), under_the_shas);
     if let Some(pane) = app.open.as_mut().and_then(|open| open.commits.as_mut()) {
         pane.scroll = scroll;
     }
@@ -84,10 +82,12 @@ fn row_line<'a>(commit: &Commit, selected: bool, width: usize, today: DateTime<U
     ])
 }
 
-/// The whole message: the title, who wrote it and when, then the description as git holds it.
-fn message_lines(commit: &Commit, today: DateTime<Utc>, theme: Theme) -> Vec<Line<'_>> {
-    let title = Line::from(Span::styled(commit.message.title.as_str(), Style::default().add_modifier(Modifier::BOLD)));
+/// The whole message: the title, who wrote it and when, then the description as git holds it. One line per row of
+/// a pane `width` wide, cut at words, so the scroll counts the rows that are drawn.
+fn message_rows(commit: &Commit, today: DateTime<Utc>, theme: Theme, width: usize) -> Vec<Line<'static>> {
+    let title = Line::from(Span::styled(commit.message.title.clone(), Style::default().add_modifier(Modifier::BOLD)));
     let by = Line::from(Span::styled(format!("{} · {}", commit.author, age(commit, today)), Style::default().fg(theme.faded)));
-    let description = commit.message.description.lines().map(Line::from);
-    [title, by].into_iter().chain((!commit.message.description.is_empty()).then(Line::default)).chain(description).collect()
+    let description = commit.message.description.lines().map(|line| Line::from(line.to_owned()));
+    let lines = [title, by].into_iter().chain((!commit.message.description.is_empty()).then(Line::default)).chain(description);
+    lines.flat_map(|line| wrap(line, width)).collect()
 }

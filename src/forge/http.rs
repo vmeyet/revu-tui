@@ -184,26 +184,30 @@ impl Transport {
 
     /// Every page of a list, following `Link: rel="next"` until it stops.
     pub(super) async fn get_all<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>> {
-        self.pages(path, None).await
+        Ok(self.pages::<Vec<T>>(path, None).await?.into_iter().flatten().collect())
     }
 
     /// `get_all`, the strings of the fields named `code_field` kept as code shown for review (`sanitize::code`).
     pub(super) async fn get_all_with_code<T: DeserializeOwned>(&self, path: &str, code_field: &str) -> Result<Vec<T>> {
+        Ok(self.pages::<Vec<T>>(path, Some(code_field)).await?.into_iter().flatten().collect())
+    }
+
+    /// `get_all_with_code` for an answer that holds its list inside an object: every page as the forge sent it, one `P` each.
+    pub(super) async fn get_pages_with_code<P: DeserializeOwned>(&self, path: &str, code_field: &str) -> Result<Vec<P>> {
         self.pages(path, Some(code_field)).await
     }
 
-    async fn pages<T: DeserializeOwned>(&self, path: &str, code_field: Option<&str>) -> Result<Vec<T>> {
+    async fn pages<P: DeserializeOwned>(&self, path: &str, code_field: Option<&str>) -> Result<Vec<P>> {
         let mut url = self.url(path)?;
         url.query_pairs_mut().append_pair("per_page", PAGE_SIZE);
-        let mut items = Vec::new();
+        let mut pages = Vec::new();
         loop {
             let response = self.send_to(Method::GET, url, None, None).await?;
             let next = response.headers().get("link").and_then(|h| h.to_str().ok()).and_then(next_link).map(str::to_owned);
-            let page: Vec<T> = decoded(response, code_field).await.with_context(|| format!("GET {path}: unreadable page"))?;
-            items.extend(page);
+            pages.push(decoded(response, code_field).await.with_context(|| format!("GET {path}: unreadable page"))?);
             match next {
                 Some(link) => url = same_origin(&self.base, Url::parse(&link).with_context(|| format!("bad link {link:?}"))?)?,
-                None => return Ok(items),
+                None => return Ok(pages),
             }
         }
     }
@@ -343,6 +347,21 @@ pub(super) fn scrub(err: reqwest::Error) -> anyhow::Error {
     anyhow::anyhow!("{}{timed_out}", err.without_url())
 }
 
+/// A list the forge serves in two pages, for the tests of the calls that read every page.
+#[cfg(test)]
+pub(super) mod paged {
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    /// `first` at `at`, its `Link` header leading to `second`.
+    pub(in crate::forge) async fn serve(server: &MockServer, at: &str, [first, second]: [&str; 2]) {
+        let next = format!("<{}{at}?per_page=100&page=2>; rel=\"next\"", server.uri());
+        let page = |body: &str| ResponseTemplate::new(200).set_body_string(body);
+        Mock::given(method("GET")).and(path(at)).and(query_param("page", "2")).respond_with(page(second)).mount(server).await;
+        Mock::given(method("GET")).and(path(at)).respond_with(page(first).insert_header("link", next.as_str())).mount(server).await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -442,6 +461,24 @@ mod tests {
         Mock::given(method("GET")).respond_with(ResponseTemplate::new(404).set_body_string(said)).mount(&server).await;
         let err = transport(&format!("{}/api/", server.uri())).get::<serde_json::Value>("user").await.unwrap_err();
         assert_eq!(err.to_string(), "GET /api/user: HTTP 404 ]0;ownedNot Found[2J");
+    }
+
+    #[tokio::test]
+    async fn every_page_of_a_plain_list_loses_its_hidden_characters() {
+        let server = MockServer::start().await;
+        paged::serve(&server, "/api/notes", [r#"[{"body": "one\u202e"}]"#, r#"[{"body": "two\u202e"}]"#]).await;
+        let notes: Vec<serde_json::Value> = transport(&format!("{}/api/", server.uri())).get_all("notes").await.unwrap();
+        assert_eq!(notes, [serde_json::json!({"body": "one"}), serde_json::json!({"body": "two"})]);
+    }
+
+    #[tokio::test]
+    async fn a_page_that_is_an_object_marks_its_code_field_and_cleans_the_text_beside_it() {
+        let server = MockServer::start().await;
+        let page = serde_json::json!({"files": [{"filename": "a\u{202e}.rs", "patch": "+if admin\u{202e} {"}]});
+        Mock::given(method("GET")).respond_with(ResponseTemplate::new(200).set_body_json(page)).mount(&server).await;
+        let http = transport(&format!("{}/api/", server.uri()));
+        let pages: Vec<serde_json::Value> = http.get_pages_with_code("commits/c3c3", "patch").await.unwrap();
+        assert_eq!(pages, [serde_json::json!({"files": [{"filename": "a.rs", "patch": "+if admin⟨U+202E⟩ {"}]})]);
     }
 
     #[tokio::test]

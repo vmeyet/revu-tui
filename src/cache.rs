@@ -367,6 +367,11 @@ pub(crate) mod keys {
         format!("{}/{}.{head}.json", dir(key), forge_text("diffs"))
     }
 
+    /// What one commit of the MR changed, under another name than the MR's own diffs.
+    pub(crate) fn commit_diff(key: &MrKey, sha: &Sha) -> String {
+        format!("{}/{}.{sha}.json", dir(key), forge_text("commit"))
+    }
+
     pub(crate) fn discussions(key: &MrKey) -> String {
         format!("{}/{}.json", dir(key), forge_text("discussions"))
     }

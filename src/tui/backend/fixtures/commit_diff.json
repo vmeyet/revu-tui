@@ -1,0 +1,23 @@
+[
+ {
+  "diff": "@@ -7,3 +7,3 @@ fn round\n fn round(amount: Amount) -> Amount {\n-    amount.half_even()\n+    amount.half_up()\n }\n",
+  "old_path": "src/pay/round.rs",
+  "new_path": "src/pay/round.rs",
+  "change": "Modified",
+  "too_large": false
+ },
+ {
+  "diff": "",
+  "old_path": "src/pay/amount.rs",
+  "new_path": "src/pay/money.rs",
+  "change": "Renamed",
+  "too_large": false
+ },
+ {
+  "diff": "",
+  "old_path": "Cargo.lock",
+  "new_path": "Cargo.lock",
+  "change": "Modified",
+  "too_large": true
+ }
+]

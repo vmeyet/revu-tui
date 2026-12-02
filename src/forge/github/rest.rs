@@ -39,7 +39,7 @@ struct PrNumber {
 /// One changed file of `pulls/:n/files`: `patch` is the unified body, absent for binary files and
 /// for diffs GitHub will not send.
 #[derive(Deserialize)]
-struct File {
+pub(super) struct File {
     filename: String,
     #[serde(default)]
     previous_filename: Option<String>,

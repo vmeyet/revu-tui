@@ -1,0 +1,54 @@
+{
+ "sha": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+ "html_url": "https://github.com/acme/widgets/commit/c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+ "commit": {
+  "message": "fix: round half up\n\nBankers did not agree.",
+  "author": {
+   "name": "Nina",
+   "email": "nina@acme.test",
+   "date": "2026-09-22T10:00:00+02:00"
+  },
+  "committer": {
+   "name": "Nina",
+   "email": "nina@acme.test",
+   "date": "2026-09-22T10:00:00+02:00"
+  }
+ },
+ "author": {
+  "login": "nina",
+  "id": 7
+ },
+ "committer": {
+  "login": "nina",
+  "id": 7
+ },
+ "parents": [
+  {
+   "sha": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+  },
+  {
+   "sha": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+  }
+ ],
+ "stats": {
+  "total": 4002,
+  "additions": 2001,
+  "deletions": 2001
+ },
+ "files": [
+  {
+   "filename": "assets/logo.png",
+   "status": "added",
+   "additions": 0,
+   "deletions": 0,
+   "changes": 0
+  },
+  {
+   "filename": "Cargo.lock",
+   "status": "modified",
+   "additions": 2000,
+   "deletions": 2000,
+   "changes": 4000
+  }
+ ]
+}

@@ -355,24 +355,27 @@ pub(super) fn with_pipeline() -> App {
     app
 }
 
-/// The commits of the fixture MR, oldest first; the last one carries a description.
+/// The commits of the fixture MR, oldest first, each on the one before; the last one carries a description.
 pub(super) fn commits() -> Vec<crate::forge::Commit> {
-    let commit = |sha: &str, message: &str, author: &str, at: &str| crate::forge::Commit {
+    let commit = |sha: &str, parent: &str, message: &str, author: &str, at: &str| crate::forge::Commit {
         sha: sha.into(),
+        parent: Some(parent.into()),
         message: crate::forge::CommitMessage::parse(message),
         author: author.into(),
         authored_at: at.parse().unwrap(),
     };
     vec![
-        commit("a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "feat: charge cards at checkout", "Omar", "2026-09-19T12:00:00Z"),
+        commit("a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "aaaa", "feat: charge cards at checkout", "Omar", "2026-09-19T12:00:00Z"),
         commit(
             "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
             "test: a card is never charged twice for one order",
             "Omar",
             "2026-09-21T12:00:00Z",
         ),
         commit(
             "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+            "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
             "fix: round half up\n\nThe bank rounds half up, so a charge of 10.005 is 10.01.\n\nRefs: acme/widgets!42",
             "Nina Okafor-Lindqvist",
             "2026-09-22T09:00:00Z",

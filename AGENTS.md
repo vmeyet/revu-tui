@@ -107,7 +107,7 @@ Fixtures are invented: `acme/widgets!42`, user `nina`, token `glpat-xxxx`.
   A `⟨` that starts what reads as a marker is written as `⟨U+27E8⟩`, so every marker is a real one and `sanitize::unmarked` gives the code back.
   A ```` ```suggestion ```` block is code too: the forge commits it as written, so its lines get markers in any forge string, and `Transport` sends every suggestion block with its markers turned back into their characters (`sanitize::outgoing`).
   Comments, titles, names and paths keep losing those characters: they are text to read, not code to review.
-  A new forge field holding code decodes through `Transport::get_all_with_code`; a new file read passes `Forge::file`.
+  A new forge field holding code decodes through `Transport::get_all_with_code`, or `get_pages_with_code` when the list sits inside an object; a new file read passes `Forge::file`.
 - A cache file holding forge text has `cache::keys::FORGE_TEXT` in its name; bump it when that text is cleaned another way, so older files are fetched again instead of shown.
 - No telemetry and no crash reporting.
 - The repo may go public: no real host other than `gitlab.com` and `github.com`, no real project path, id or MR title, no work email in commits.
