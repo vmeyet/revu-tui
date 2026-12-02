@@ -7,6 +7,8 @@ Each entry says what changed, then where, then how to use it.
 
 ## Unreleased
 
+## 0.19.0 - 2026-12-02
+
 ### New
 
 - **Who approved an MR, by name.**
