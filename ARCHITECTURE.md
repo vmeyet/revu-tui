@@ -18,7 +18,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `forge/local/` | The local backend, `revu local`: a worktree's branch read with `git`, in `git.rs`, cut into files by `split.rs`, with no host and no token |
 | `forge/github/graphql/` | GitHub's GraphQL calls, one file per concern: `queue.rs`, `pr.rs` (one PR, readiness, reactions), `threads.rs` (read page after page), `drafts.rs` (the pending review and replies) |
 | `forge/gitlab/award.rs`, `upload.rs`, `todo.rs`, `merge.rs`, `forge/github/attachment.rs` | GitLab reactions (award emoji), pictures GitLab notes hold as uploads, mentions read from and marked done in the to-do list, the merge and GitLab's verdict on it, pictures in GitHub comments |
-| `forge/gitlab/commits.rs`, `forge/github/commits.rs` | `Forge::commits`: the commits of an MR, every page of them, turned oldest first whatever order the forge lists them in; `Forge::commit_diff`: what one commit changed against its first parent, every page of its files, read as the MR's own diff is; `Reviews::commit_diff` builds a `Review` of it, from the cache when it holds it |
+| `forge/gitlab/commits.rs`, `forge/github/commits.rs` | `Forge::commits`: the commits of an MR, every page of them, turned oldest first whatever order the forge lists them in; `Forge::commit_diff`: what one commit changed against its first parent, every page of its files, read as the MR's own diff is |
 | `forge/http.rs`, `http.rs` | The shared transport: the token goes to one host (and GitHub's web host for attachments), no redirects, TLS on rustls and ring |
 | `sanitize.rs` | Forge text made safe to show: every string of a forge's JSON answer and error body, cleaned with mrk's `sanitize` as the transport decodes it; code shown for review keeps its hidden characters as markers (`code`, `markers`, `unmarked`), and a suggestion revu sends gets them back (`outgoing`) |
 | `forge/queue.rs`, `rules.rs`, `checks.rs`, `budget.rs`, `image.rs` | The queue and its sections, the "needs me" rules, CI runs, the rate limit, pictures in notes |
@@ -32,7 +32,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `tui/app/` | `App`, the pure state machine: keys in, `Action`s out, `Incoming` answers applied |
 | `tui/actions.rs` | The action runner: one task per `Action`, answers sent back as `Incoming` |
 | `tui/backend/mod.rs` | `Backend`: the parts behind the runner, one per concern, and `Homes`, each host's forge and cache |
-| `tui/backend/saves.rs`, `queue.rs`, `reviews.rs` | What the reader keeps (`state.json`, pins, queue view); the queue of every host; opening an MR and loading ahead |
+| `tui/backend/saves.rs`, `queue.rs`, `reviews.rs` | What the reader keeps (`state.json`, pins, queue view); the queue of every host; opening an MR and loading ahead, and `Reviews::commit_diff`, one commit's diff built into a `Review`, from the cache when it holds it |
 | `tui/backend/drafts.rs`, `tui/lanes.rs` | Draft writes and publishing; one lane per MR so they run one at a time |
 | `tui/backend/ai.rs`, `files.rs`, `prune.rs` | Jev's marks; files at a commit and pictures; the daily cache prune |
 | `tui/backend/other_space.rs` | What the palette lists of the other space: the worktrees from the forge, the forge's cached queue from the worktrees |
