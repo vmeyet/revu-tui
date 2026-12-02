@@ -78,7 +78,7 @@ impl Files {
         if let Some(text) = read_cache(&self.homes, move |homes| homes.cache_of(&wanted).read::<String>(&reading)).await {
             return Ok(text);
         }
-        let short = sha.as_str().get(..8).unwrap_or(sha.as_str());
+        let short = sha.short();
         let text = self.homes.forge_of(key).file(key, path, sha).await.with_context(|| format!("{path} at {short} · v tries again"))?;
         anyhow::ensure!(
             text.len() <= crate::open::MAX_BYTES,

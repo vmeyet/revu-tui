@@ -94,6 +94,11 @@ impl Sha {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Its first 8 digits, enough for a reader to tell commits apart.
+    pub(crate) fn short(&self) -> &str {
+        self.0.get(..8).unwrap_or(&self.0)
+    }
 }
 
 parsed_text!(Sha, "a commit sha");
