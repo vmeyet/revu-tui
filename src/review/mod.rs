@@ -282,8 +282,9 @@ impl Review {
             .collect()
     }
 
-    pub(crate) fn outdated(&self, path: &str) -> Vec<&Thread> {
-        self.threads.iter().filter(|t| t.outdated && t.anchor.as_ref().is_some_and(|a| a.path == path)).collect()
+    /// The outdated threads of the file at this index.
+    pub(crate) fn outdated(&self, file: usize) -> Vec<&Thread> {
+        self.threads.iter().filter(|t| t.outdated && t.anchor.as_ref().is_some_and(|a| self.hangs_in(a, file))).collect()
     }
 }
 fn threads_of(discussions: Vec<Discussion>, files: &[File]) -> Vec<Thread> {
@@ -360,6 +361,19 @@ pub(crate) mod tests {
             thread("moved", "b.rs", [1, 2].map(|n| LineRef { old: Some(n), new: None })),
         ];
         [[moved.clone(), added.clone()], [added, moved]].map(|files| Review::new(mr(), &files, threads.to_vec(), &[]))
+    }
+
+    /// `a.rs` renamed to `b.rs`, with the threads of `path_taken_again`, both at `a.rs`.
+    pub(crate) fn renamed() -> Review {
+        let [review, _] = path_taken_again();
+        Review { files: review.files[..1].into(), ..review }
+    }
+
+    /// Every thread moved to line 90 of its file, which the diff does not show.
+    pub(crate) fn with_threads_outdated(review: Review) -> Review {
+        let far = |anchor: &Anchor| Anchor { line: 90, ..anchor.clone() };
+        let threads = review.threads.iter().map(|t| Thread { anchor: t.anchor.as_ref().map(far), outdated: true, ..t.clone() });
+        Review { threads: threads.collect(), ..review }
     }
 
     pub(crate) const FIRST_LINE: LineAt = LineAt { file: 0, hunk: 0, index: 0 };
@@ -453,7 +467,7 @@ pub(crate) mod tests {
         let far = review.thread(&"9f2c0aa1d4e5b6c7".into()).unwrap();
         assert!(far.outdated, "line 57 is not in the diff");
         assert!(!review.thread(&"c0ffee00c0ffee00".into()).unwrap().outdated);
-        assert_eq!(review.outdated("src/pay/charge.rs").len(), 1);
+        assert_eq!(review.outdated(0).len(), 1);
         assert!(review.threads_at("src/pay/charge.rs", Side::New, 57).is_empty(), "outdated threads never hang on a line");
     }
 

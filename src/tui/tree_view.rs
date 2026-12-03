@@ -3,8 +3,8 @@ use super::app::{App, Focus, List, ListRow};
 use super::diff_view::label_span;
 use super::ui::{settle_scroll, side_pane};
 use crate::ai::triage::Risk;
+use crate::review::Review;
 use crate::review::tree::TreeRow;
-use crate::review::{File, Review};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -52,19 +52,17 @@ fn row_line<'a>(app: &App, review: &Review, row: &TreeRow, selected: bool, width
                 Span::styled(count, Style::default().fg(theme.faded)),
             ])
         }
-        TreeRow::File { index, name, depth } => {
-            let file = &review.files[*index];
-            file_line(app, review, file, name, *depth, bar, width)
-        }
+        TreeRow::File { index, name, depth } => file_line(app, review, *index, name, *depth, bar, width),
     }
 }
 
 /// A file: its name, tinted by the risk Jev saw in it, then `+adds −dels`, `◆n` unresolved threads, `✓` once viewed and its label if it fits, right aligned.
-fn file_line<'a>(app: &App, review: &Review, file: &File, name: &str, depth: usize, bar: Span<'a>, width: usize) -> Line<'a> {
+fn file_line<'a>(app: &App, review: &Review, index: usize, name: &str, depth: usize, bar: Span<'a>, width: usize) -> Line<'a> {
+    let file = &review.files[index];
     let theme = app.theme;
     let risk = app.risk(&file.new_path);
     let viewed = review.viewed.contains(&file.new_path);
-    let threads = review.threads.iter().filter(|t| t.unresolved() && t.anchor.as_ref().is_some_and(|a| a.path == file.new_path)).count();
+    let threads = review.threads.iter().filter(|t| t.unresolved() && t.anchor.as_ref().is_some_and(|a| review.hangs_in(a, index))).count();
     let marks = format!("{}{}", if threads > 0 { format!(" ◆{threads}") } else { String::new() }, if viewed { " ✓" } else { "" });
     let counts = format!("+{} −{}", file.additions, file.deletions);
     let indent = "  ".repeat(depth) + "  ";

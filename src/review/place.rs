@@ -209,9 +209,9 @@ impl Review {
         }
     }
 
-    /// The file whose side of the change the anchor names.
+    /// The file the anchor hangs in, on its line or among its outdated threads, also when it was renamed since.
     pub(crate) fn file_of(&self, anchor: &Anchor) -> Option<usize> {
-        self.file_on(anchor.side, &anchor.path)
+        self.file_named(anchor.side, &anchor.path)
     }
 
     /// The file at `path` on `side`, one that exists there first: a file added where another left has its path too.
@@ -240,7 +240,7 @@ impl Review {
     /// of this one file are read before those of all the others.
     pub(crate) fn hangs_in(&self, anchor: &Anchor, file: usize) -> bool {
         let (old_path, new_path) = (&self.files[file].old_path, &self.files[file].new_path);
-        [old_path, new_path].contains(&&anchor.path) && self.file_named(anchor.side, &anchor.path) == Some(file)
+        [old_path, new_path].contains(&&anchor.path) && self.file_of(anchor) == Some(file)
     }
 
     /// The code on the anchor's line, when the diff shows it.
@@ -255,7 +255,7 @@ impl Review {
             Side::New => new,
             Side::Old => old,
         };
-        self.file_of(anchor) == Some(file) && number == Some(anchor.line)
+        number == Some(anchor.line) && self.file_on(anchor.side, &anchor.path) == Some(file)
     }
 
     /// Threads anchored in the diff that `place` does not show: the footer's "n more in this file".
@@ -300,7 +300,7 @@ impl Review {
                 new.into_iter().chain(old).collect()
             }
             Place::Mr => self.threads.iter().filter(|t| t.anchor.is_none()).collect(),
-            Place::Outdated { file } => self.outdated(&self.files[*file].new_path),
+            Place::Outdated { file } => self.outdated(*file),
             Place::All => self.threads.iter().collect(),
         }
     }
@@ -328,8 +328,9 @@ impl Review {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{path_taken_again, review};
+    use super::super::tests::{path_taken_again, renamed, review, with_threads_outdated};
     use super::*;
+    use crate::forge::{DiffFile, LineRef};
     use crate::review::Anchor;
 
     fn old_13() -> Anchor {
@@ -478,17 +479,17 @@ mod tests {
     fn a_note_covers_the_text_of_its_lines_on_its_side() {
         let review = review();
         let refs = review.mr.refs.clone();
-        let at = |line: crate::forge::LineRef, start: Option<crate::forge::LineRef>| Position {
+        let at = |line: LineRef, start: Option<LineRef>| Position {
             refs: refs.clone(),
             old_path: "src/pay/charge.rs".into(),
             new_path: "src/pay/charge.rs".into(),
             line,
             start,
         };
-        let new = |n| crate::forge::LineRef { old: None, new: Some(n) };
+        let new = |n| LineRef { old: None, new: Some(n) };
         assert_eq!(review.text_at(&at(new(13), None)), ["    let client = Client::with_key(idempotency_key(card));"]);
         assert_eq!(review.text_at(&at(new(14), Some(new(13)))).len(), 2);
-        let old = crate::forge::LineRef { old: Some(13), new: None };
+        let old = LineRef { old: Some(13), new: None };
         assert_eq!(review.text_at(&at(old, None)), ["    let client = Client::new();"]);
     }
 
@@ -521,5 +522,35 @@ mod tests {
                 assert_eq!(review.others_in_file(&Place::Line { file, new: Some(3), old: None }), 1);
             }
         }
+    }
+
+    #[test]
+    fn the_outdated_threads_of_a_renamed_file_are_listed_under_its_new_path() {
+        let review = with_threads_outdated(renamed());
+        let listed = review.conversations(&Place::Outdated { file: 0 });
+        let on = |id: &str| Conversation { thread: Some(id.into()), drafts: vec![] };
+        assert_eq!(listed, [on("added"), on("moved")], "one on each side of a.rs");
+    }
+
+    #[test]
+    fn the_outdated_threads_of_a_moved_file_are_not_listed_under_the_one_added_at_its_path() {
+        for review in path_taken_again().map(with_threads_outdated) {
+            for (file, changed) in review.files.iter().enumerate() {
+                let id = if changed.new_path == "a.rs" { "added" } else { "moved" };
+                let listed = review.conversations(&Place::Outdated { file });
+                assert_eq!(listed, [Conversation { thread: Some(id.into()), drafts: vec![] }]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_note_on_a_renamed_file_keeps_its_text_once_the_diff_shows_the_file_as_added() {
+        let [review, _] = path_taken_again();
+        let on_the_rename = Position { line: LineRef { old: None, new: Some(1) }, start: None, ..hung(&review, "moved").1 };
+        let file =
+            |path: &str, diff: &str| DiffFile { diff: diff.into(), old_path: path.into(), new_path: path.into(), ..DiffFile::default() };
+        let files = [file("a.rs", "@@ -1 +1 @@\n-one\n+x\n"), file("b.rs", "@@ -0,0 +1 @@\n+both\n")];
+        let review = Review::new((*review.mr).clone(), &files, vec![], &[]);
+        assert_eq!(review.text_at(&on_the_rename), ["both"]);
     }
 }

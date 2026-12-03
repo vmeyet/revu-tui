@@ -139,7 +139,7 @@ fn file_spans<'a>(review: &Review, index: usize, open: bool, gutter: Gutter, wid
     let resolved = on_lines.iter().filter(|t| t.resolved).count();
     let unresolved = on_lines.len() - resolved;
     let drafts = review.drafts.iter().filter(|d| d.reply_to.is_none() && d.anchor.as_ref().is_some_and(in_file)).count();
-    let outdated = review.outdated(&file.new_path).len();
+    let outdated = review.outdated(index).len();
     let (warn, faded) = (Style::default().fg(theme.warn), Style::default().fg(theme.faded));
     let anchors: Vec<(String, Style)> = [
         (unresolved > 0).then(|| (format!("◆{unresolved}"), warn)),
@@ -453,5 +453,11 @@ mod tests {
                 assert!(drawn.contains("◆1"), "{drawn}");
             }
         }
+    }
+
+    #[test]
+    fn the_row_of_a_renamed_file_counts_its_outdated_threads() {
+        let drawn = spans_text(&file_row(&crate::review::tests::with_threads_outdated(crate::review::tests::renamed())));
+        assert!(drawn.contains("2 outdated"), "{drawn}");
     }
 }

@@ -142,6 +142,7 @@ fn is_first_stop(files: &[File], unviewed: &[bool], row: &Row) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use crate::review::tests::path_taken_again;
     use crate::tui::app::test_support::*;
 
     fn tree_row(app: &App) -> usize {
@@ -287,5 +288,16 @@ mod tests {
         assert!(charge_row(&mut app).contains("+4 −2 ◆1"), "the resolved thread is left out");
         resolve_the_diff_note(&mut app);
         assert!(!charge_row(&mut app).contains('◆'), "no mark once all are resolved");
+    }
+
+    #[test]
+    fn the_tree_counts_the_threads_on_removed_lines_of_a_renamed_file() {
+        for review in path_taken_again() {
+            let mut app = with_opened(review);
+            press(&mut app, "t");
+            let screen = render(&mut app, 160, 30);
+            let rows: Vec<&str> = screen.lines().filter(|line| line.contains("+1 −2 ◆1") || line.contains("+3 −0 ◆1")).collect();
+            assert_eq!(rows.len(), 2, "one thread on each file:\n{screen}");
+        }
     }
 }

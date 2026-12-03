@@ -25,9 +25,13 @@ Each entry says what changed, then where, then how to use it.
   In the diff, when the search had opened a folded file or hunk above that line.
 - **`enter` on a search shows the threads of the line it lands on.**
   In the diff with the thread pane open, which kept showing the threads of the line before.
-- **A comment goes with its own file when a renamed file had the same path before.**
-  In the diff of an MR: `^v`, replies, a file's thread count and the lines of a suggestion could take the other file.
-  `:view` with that path opens the file there now, on `revu local` too.
+- **The outdated threads of a renamed file open under its new name.**
+  In the diff of an MR: one at the old path opened an empty pane or nothing, and the file's row left it out.
+  The file tree also counts the unresolved threads on the removed lines of a renamed file.
+- **A suggestion on a renamed file shows the lines it replaces when the diff no longer pairs the two paths.**
+  In the threads of a GitLab MR, after a push that adds a file at the old path: it could show that file's lines.
+- **`:view` with a path opens the file there, not the one renamed from it.**
+  On `revu local` with uncommitted work shown, when a new untracked file has the old path of a renamed one.
 
 ## 0.19.0 - 2026-12-02
 

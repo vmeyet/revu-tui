@@ -300,6 +300,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::review::tests::{renamed, with_threads_outdated};
     use crate::tui::app::test_support::*;
 
     #[test]
@@ -454,5 +455,16 @@ mod tests {
         assert_eq!(app.brief, None);
         assert!(app.pipeline_open());
         assert_eq!(actions.len(), 1, "the pipeline loads");
+    }
+
+    #[test]
+    fn going_to_an_outdated_thread_of_a_renamed_file_opens_it() {
+        for id in ["added", "moved"] {
+            let mut app = with_opened(with_threads_outdated(renamed()));
+            app.show_thread(&id.into());
+            let open = app.open.as_ref().unwrap();
+            assert_eq!(open.pane.as_ref().map(|pane| &pane.place), Some(&Place::Outdated { file: 0 }), "{id}");
+            assert!(matches!(open.row(), Some(Row::File { index: 0, .. })), "{id}");
+        }
     }
 }

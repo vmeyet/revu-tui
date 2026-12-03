@@ -28,7 +28,7 @@ impl App {
             self.toast("this thread is on the MR, not on a file");
             return vec![];
         };
-        let Some(file) = open.review.file_named(anchor.side, &anchor.path) else {
+        let Some(file) = open.review.file_of(&anchor) else {
             self.toast("this thread's file is no longer in the MR");
             return vec![];
         };

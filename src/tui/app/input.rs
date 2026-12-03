@@ -292,7 +292,7 @@ fn place_of_position(review: &Review, position: &Position) -> Option<Place> {
 fn place_of_thread(review: &Review, id: &ThreadId) -> Place {
     let Some(thread) = review.thread(id) else { return Place::Mr };
     let Some(anchor) = &thread.anchor else { return Place::Mr };
-    let Some(file) = review.file_named(anchor.side, &anchor.path) else { return Place::Mr };
+    let Some(file) = review.file_of(anchor) else { return Place::Mr };
     match (thread.outdated, anchor.side) {
         (true, _) => Place::Outdated { file },
         (false, crate::review::Side::New) => Place::Line { file, new: Some(anchor.line), old: None },
