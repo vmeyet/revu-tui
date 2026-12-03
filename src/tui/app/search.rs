@@ -4,6 +4,7 @@
 use super::file_lines::{FileLines, files_matching};
 use super::{App, Open, Toast};
 use crate::act::Act;
+use crate::diff::fold::FoldState;
 use crate::review::{Review, Row};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Style;
@@ -17,6 +18,13 @@ pub(crate) struct Search {
     pub(crate) typing: bool,
     /// Its last `enter`, `n` or `N` sought lines of a file, not text.
     on_lines: bool,
+}
+
+/// The cursor's row and the folds when `/` was pressed.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct SearchStart {
+    pub(super) row: usize,
+    pub(super) fold: FoldState,
 }
 
 /// Where a match sits: a file's path, or one line of one of its hunks. Ordered as the diff reads:
@@ -44,7 +52,7 @@ impl App {
     /// `/`: the search line opens, empty, where the cursor is.
     pub(super) fn start_search(&mut self) {
         self.drop_searched_range();
-        self.update_open(|open| Open { search_from: Some(open.selected), ..open });
+        self.update_open(Open::starting_search);
         self.search = Some(Search { query: String::new(), typing: true, on_lines: false });
     }
 
@@ -53,8 +61,12 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             KeyCode::Esc => self.cancel_search(),
-            KeyCode::Enter if search.query.is_empty() => self.search = None,
+            KeyCode::Enter if search.query.is_empty() => {
+                self.search = None;
+                self.update_open(Open::without_search_start);
+            }
             KeyCode::Enter => {
+                self.update_open(Open::without_search_start);
                 self.search = Some(Search { typing: false, ..search });
                 self.start_on_lines();
                 if self.matches().is_empty() {
@@ -152,31 +164,23 @@ impl App {
         }
     }
 
-    /// Each key typed looks again from where the search started, so the cursor follows the word.
+    /// Each key typed looks again from where the search started, so the cursor follows the word and
+    /// only the match it is on stays open.
     fn retype(&mut self, search: &Search, query: String) {
         self.search = Some(Search { query, ..search.clone() });
+        self.update_open(Open::starting_search);
         let Some(open) = &self.open else { return };
-        let start = open.search_from.and_then(|from| open.rows.get(from)).and_then(|row| hit_of(&open.review, row));
+        let start = open.search_from.as_ref().and_then(|from| open.rows.get(from.row)).and_then(|row| hit_of(&open.review, row));
         let hits = self.matches();
         let by_file = self.sought_lines().is_some();
         let place = |hit: Hit| if by_file { Hit::of_file(hit.file) } else { hit };
         let first = hits.iter().find(|hit| Some(place(**hit)) >= start).or(hits.first()).copied();
-        match first {
-            Some(hit) => self.reveal(hit),
-            None => self.back_to_search_start(),
-        }
+        self.update_open(|open| open.seeking(first));
     }
 
     fn cancel_search(&mut self) {
         self.search = None;
-        self.back_to_search_start();
-    }
-
-    fn back_to_search_start(&mut self) {
-        self.update_open(|open| match open.search_from {
-            Some(from) => open.move_to(from),
-            None => open,
-        });
+        self.update_open(|open| open.seeking(None).without_search_start());
     }
 
     /// The cursor on the match, its file and hunk opened first when folded.
@@ -186,12 +190,38 @@ impl App {
 }
 
 impl Open {
+    /// Keeps the line and the folds a search starts from, unless one is already being typed here.
+    fn starting_search(self) -> Self {
+        let here = SearchStart { row: self.selected, fold: self.review.fold.clone() };
+        Self { search_from: self.search_from.or(Some(here)), ..self }
+    }
+
+    /// Typing ended: what shows is what the reader keeps.
+    fn without_search_start(self) -> Self {
+        Self { search_from: None, ..self }
+    }
+
+    /// The diff as the search found it, with the cursor on `hit` and only its file and hunk opened.
+    /// The cursor goes back before anything folds: a selection goes when one of its ends is hidden.
+    fn seeking(self, hit: Option<Hit>) -> Self {
+        let Some(SearchStart { row, fold }) = self.search_from.clone() else { return self };
+        let opened = hit.and_then(|hit| Some(fold.with_opened(&self.review.files.get(hit.file)?.new_path, hit.hunk.as_slice())));
+        let back = self.move_to(row).with_fold(opened.unwrap_or(fold));
+        match hit {
+            Some(hit) => back.on_hit(hit),
+            None => back,
+        }
+    }
+
     fn revealing(self, hit: Hit) -> Self {
-        let opened = self.unfolding(hit.file, hit.hunk);
-        let row = opened.rows.iter().position(|row| shows(row, hit)).or_else(|| opened.rows.iter().position(|row| shows_hunk(row, hit)));
+        self.unfolding(hit.file, hit.hunk.as_slice()).on_hit(hit)
+    }
+
+    fn on_hit(self, hit: Hit) -> Self {
+        let row = self.rows.iter().position(|row| shows(row, hit)).or_else(|| self.rows.iter().position(|row| shows_hunk(row, hit)));
         match row {
-            Some(at) => opened.move_to(at),
-            None => opened,
+            Some(at) => self.move_to(at),
+            None => self,
         }
     }
 }
@@ -309,6 +339,7 @@ pub(crate) fn mark(line: &Line<'static>, query: &str, from: usize, style: Style)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diff::fold::Fold;
     use crate::review::Place;
     use crate::tui::app::test_support::*;
     use ratatui::style::Modifier;
@@ -426,7 +457,7 @@ mod tests {
     #[test]
     fn a_match_inside_a_folded_file_or_hunk_opens_it() {
         let mut app = with_review();
-        fold_every_file(&mut app, crate::diff::fold::Fold::Closed);
+        fold_every_file(&mut app, Fold::Closed);
         press(&mut app, "/line 43");
         assert!(text_here(&app).contains("line 43 is new"), "{}", text_here(&app));
         app.handle_key(code(KeyCode::Enter));
@@ -447,6 +478,157 @@ mod tests {
         press(&mut app, "/CLIENT");
         app.handle_key(code(KeyCode::Enter));
         assert_eq!(app.live_toast().map(|t| t.text.clone()).as_deref(), Some("no match"));
+    }
+
+    const CHARGE: &str = "src/pay/charge.rs";
+
+    fn open(app: &App) -> &Open {
+        app.open.as_ref().unwrap()
+    }
+
+    fn is_unfolded(app: &App, path: &str) -> bool {
+        open(app).review.fold.file_is_open(path)
+    }
+
+    /// The cursor on `Cargo.lock`, folded by default, and `/c` typed: its path matches, so it opened.
+    fn typed_onto_the_lock() -> App {
+        let mut app = with_review();
+        app.review_jump_to(|row| matches!(row, Row::File { index: 1, .. }));
+        press(&mut app, "/c");
+        assert!(is_unfolded(&app, "Cargo.lock"));
+        app
+    }
+
+    #[test]
+    fn typing_past_a_match_folds_its_file_again() {
+        let mut app = typed_onto_the_lock();
+        press(&mut app, "harge");
+        assert!(!is_unfolded(&app, "Cargo.lock"));
+        assert_eq!(text_here(&app), CHARGE);
+    }
+
+    #[test]
+    fn enter_keeps_open_the_file_the_search_landed_in() {
+        let mut app = typed_onto_the_lock();
+        app.handle_key(code(KeyCode::Enter));
+        app.handle_key(code(KeyCode::Esc));
+        assert!(is_unfolded(&app, "Cargo.lock"), "esc on a kept search only clears it");
+    }
+
+    #[test]
+    fn n_and_capital_n_keep_open_the_file_they_land_in() {
+        for step in ["n", "N"] {
+            let mut app = with_review();
+            type_text(&mut app, "/.lock");
+            app.set_file_fold("Cargo.lock", Fold::Closed);
+            press(&mut app, step);
+            app.handle_key(code(KeyCode::Esc));
+            assert!(is_unfolded(&app, "Cargo.lock"), "{step}");
+        }
+    }
+
+    #[test]
+    fn deleting_the_query_gives_back_the_folds_and_the_line_from_before() {
+        let mut app = typed_onto_the_lock();
+        app.handle_key(code(KeyCode::Backspace));
+        assert!(!is_unfolded(&app, "Cargo.lock"));
+        assert_eq!(text_here(&app), "Cargo.lock");
+    }
+
+    #[test]
+    fn esc_while_typing_folds_again_a_file_and_a_hunk_folded_by_hand() {
+        let mut app = with_review();
+        app.update_open(|open| {
+            let fold = open.review.fold.with_hunk(CHARGE, 1, Fold::Closed).with_file(CHARGE, Fold::Closed);
+            open.with_fold(fold)
+        });
+        let before = open(&app).clone();
+        press(&mut app, "/line 43");
+        assert!(text_here(&app).contains("line 43 is new"));
+        app.handle_key(code(KeyCode::Esc));
+        assert_eq!((&open(&app).review.fold, open(&app).selected), (&before.review.fold, before.selected));
+    }
+
+    #[test]
+    fn after_a_push_while_typing_esc_gives_back_old_folds_only_for_unchanged_files() {
+        let mut app = typed_onto_the_lock();
+        let mut pushed = diffs();
+        pushed[0].diff = "@@ -1 +1 @@\n-a\n+c\n".into();
+        let fresh = Review::new(mr(), &pushed, vec![], &["*.lock".into()]);
+        let fold = fresh.fold.with_file(CHARGE, Fold::Closed);
+        app.apply(Incoming::Review { key: mr_key(), review: Box::new(fresh.with_fold(fold)), cached: None });
+        assert!(is_unfolded(&app, "Cargo.lock"), "the match stays in view");
+        app.handle_key(code(KeyCode::Esc));
+        assert_eq!([CHARGE, "Cargo.lock"].map(|path| is_unfolded(&app, path)), [false, false]);
+    }
+
+    /// How many saves two seconds of rest bring.
+    fn saves_at_rest(app: &mut App) -> usize {
+        app.tick();
+        app.now += Duration::from_secs(2);
+        app.tick().into_iter().filter(|action| matches!(action, Action::SaveState { .. })).count()
+    }
+
+    #[test]
+    fn a_cursor_resting_on_a_match_saves_nothing_while_typing() {
+        let mut app = with_review();
+        press(&mut app, "/line 43");
+        assert_eq!(saves_at_rest(&mut app), 0);
+    }
+
+    #[test]
+    fn a_cursor_resting_on_a_match_is_saved_after_enter() {
+        let mut app = with_review();
+        type_text(&mut app, "/line 43");
+        assert_eq!(saves_at_rest(&mut app), 1);
+    }
+
+    #[test]
+    fn a_file_opened_by_a_click_while_typing_is_saved_without_the_match_and_outlives_esc() {
+        let mut app = with_review();
+        app.set_file_fold(CHARGE, Fold::Closed);
+        app.review_jump_to(|row| matches!(row, Row::File { index: 1, .. }));
+        press(&mut app, "/c");
+        let actions = app.show_file(0);
+        let [Action::SaveState { fold, .. }] = actions.as_slice() else { panic!("{actions:?}") };
+        assert_eq!([CHARGE, "Cargo.lock"].map(|path| fold.file_is_open(path)), [true, false]);
+        app.handle_key(code(KeyCode::Esc));
+        assert_eq!([CHARGE, "Cargo.lock"].map(|path| is_unfolded(&app, path)), [true, false]);
+    }
+
+    #[test]
+    fn typing_on_inside_the_same_fold_lays_nothing_out_again() {
+        let mut app = typed_onto_the_lock();
+        let rows = open(&app).rows.as_ptr();
+        press(&mut app, "argo");
+        assert_eq!((open(&app).rows.as_ptr(), text_here(&app).as_str()), (rows, "Cargo.lock"));
+    }
+
+    #[test]
+    fn a_selection_outlives_a_match_typed_past_in_a_folded_hunk() {
+        let mut app = with_review();
+        app.update_open(|open| {
+            let fold = open.review.fold.with_hunk(CHARGE, 1, Fold::Closed);
+            open.with_fold(fold)
+        });
+        on_line(&mut app);
+        press(&mut app, "V");
+        let selection = open(&app).select_from;
+        assert!(selection.is_some());
+        press(&mut app, "/line 43");
+        assert!(text_here(&app).contains("line 43 is new"));
+        press(&mut app, "x");
+        assert_eq!(open(&app).select_from, selection);
+    }
+
+    #[test]
+    fn a_search_typed_on_into_another_mr_gives_back_the_folds_of_that_mr() {
+        let mut app = typed_onto_the_lock();
+        app.open = Some(Open::new(mr_key(), review(), None));
+        press(&mut app, "argo");
+        assert!(is_unfolded(&app, "Cargo.lock"));
+        app.handle_key(code(KeyCode::Esc));
+        assert!(!is_unfolded(&app, "Cargo.lock"));
     }
 
     #[test]

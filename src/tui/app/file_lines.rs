@@ -24,7 +24,7 @@ pub(super) struct NewLine {
 impl Open {
     /// A selection as `V` makes it, but the search's own, from the cursor to the one of `lines` closest to `to`; none without lines.
     pub(super) fn selecting_lines(self, file: usize, lines: &[NewLine], to: u32) -> Self {
-        let opened = self.unfolding(file, lines.iter().map(|line| line.hunk));
+        let opened = self.unfolding(file, &lines.iter().map(|line| line.hunk).collect::<Vec<_>>());
         let end = lines.iter().min_by_key(|line| line.number.abs_diff(to)).and_then(|line| line.hit(&opened.review, file));
         let row = end.and_then(|end| opened.rows.iter().position(|row| shows(row, end)));
         Self { select_from: row.map(|row| SelectionStart { row, by: SelectedBy::Search }), ..opened }

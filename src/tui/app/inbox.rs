@@ -114,9 +114,9 @@ impl App {
         }
     }
 
-    /// The open MR's state with the cursor's place, unless that place is already saved.
+    /// The open MR's state with the cursor's place, unless that place is already saved or a search is being typed.
     pub(super) fn save_spot_now(&mut self) -> Option<Action> {
-        let key = self.open.as_ref()?.key.clone();
+        let key = self.open.as_ref().filter(|open| open.search_from.is_none())?.key.clone();
         let spot = self.spot()?;
         let saved = (key, spot.clone());
         if self.spot_saved.as_ref() == Some(&saved) {

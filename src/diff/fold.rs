@@ -95,6 +95,11 @@ impl FoldState {
         }
         Self { files: self.files.clone(), hunks }
     }
+
+    /// The file at `path` and its `hunks` open, the other hunks as they were.
+    pub(crate) fn with_opened(&self, path: &str, hunks: &[usize]) -> Self {
+        hunks.iter().fold(self.with_file(path, Fold::Open), |fold, &hunk| fold.with_hunk(path, hunk, Fold::Open))
+    }
 }
 
 #[cfg(test)]

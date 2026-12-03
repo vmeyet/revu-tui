@@ -1,7 +1,9 @@
+use super::search::SearchStart;
 use super::{App, Failure, Incoming, Open};
 use crate::auth::Source;
+use crate::diff::fold::FoldState;
 use crate::forge::{ApprovalChange, Discussion, Identities, Renamed};
-use crate::review::{Draft, Review, draft};
+use crate::review::{Draft, File, Review, draft};
 
 impl App {
     /// An answer applied to what it is about: the MR, even while one commit's diff shows over it. The diff of a
@@ -195,8 +197,10 @@ impl App {
         let fresh_open = current.is_none();
         let pushed = current.as_ref().is_some_and(|o| o.review.mr.refs.head != review.mr.refs.head);
         let next = if let Some(open) = current {
+            let fold_kept = |fold: &FoldState| carried_fold(&open.review.files, fold, &review);
+            let search_from = open.search_from.as_ref().map(|from| SearchStart { fold: fold_kept(&from.fold), ..*from });
             let carried = carry_over(&open.review, review);
-            open.with_review(carried)
+            Open { search_from, ..open }.with_review(carried)
         } else {
             let link_base = self.link_base(&key, &review.mr);
             Open::new(key.clone(), review, link_base)
@@ -297,22 +301,28 @@ fn news(old: &Review, fresh: &Review) -> Option<String> {
 /// Fresh data keeps the folds of every file that did not change, so a poll never unfolds what was read,
 /// and the drafts the forge does not hold yet, so a poll never loses one.
 fn carry_over(old: &Review, fresh: Review) -> Review {
+    let fold = carried_fold(&old.files, &old.fold, &fresh);
+    let viewed = fresh.still_viewed(&old.viewed_fingerprints());
+    let drafts = draft::carry(&fresh.drafts, &old.drafts);
+    fresh.with_fold(fold).with_viewed(viewed).with_drafts(drafts).with_colours_kept(&old.files)
+}
+
+/// The folds of `fresh`, and over them those `kept` holds for the `files` that did not change.
+fn carried_fold(files: &[File], kept: &FoldState, fresh: &Review) -> FoldState {
     let mut fold = fresh.fold.clone();
-    for file in old.files.iter() {
+    for file in files {
         let unchanged = fresh.files.iter().any(|f| f.new_path == file.new_path && f.hunks == file.hunks);
         if !unchanged {
             continue;
         }
-        if let Some(state) = old.fold.files.get(&file.new_path) {
+        if let Some(state) = kept.files.get(&file.new_path) {
             fold.files.insert(file.new_path.clone(), *state);
         }
-        if let Some(hunks) = old.fold.hunks.get(&file.new_path) {
+        if let Some(hunks) = kept.hunks.get(&file.new_path) {
             fold.hunks.insert(file.new_path.clone(), hunks.clone());
         }
     }
-    let viewed = fresh.still_viewed(&old.viewed_fingerprints());
-    let drafts = draft::carry(&fresh.drafts, &old.drafts);
-    fresh.with_fold(fold).with_viewed(viewed).with_drafts(drafts).with_colours_kept(&old.files)
+    fold
 }
 
 #[cfg(test)]
