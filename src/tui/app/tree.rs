@@ -83,7 +83,7 @@ impl App {
         let Some(open) = &self.open else { return vec![] };
         let path = open.review.files[index].new_path.clone();
         let actions = if open.review.fold.file_is_open(&path) { vec![] } else { self.set_file_fold(&path, Fold::Open) };
-        self.review_jump_to(|row| matches!(row, Row::File { index: i, .. } if *i == index));
+        self.update_open(|open| open.on_file_row(index));
         self.focus = Focus::Review;
         actions
     }
@@ -107,7 +107,7 @@ impl App {
         }
         self.update_open(|open| open.relaid(|review| review.with_viewed(viewed)));
         let actions = self.set_file_fold(&path, if now_viewed { Fold::Closed } else { Fold::Open });
-        self.review_jump_to(|row| matches!(row, Row::File { index: i, .. } if *i == index));
+        self.update_open(|open| open.on_file_row(index));
         actions
     }
 
