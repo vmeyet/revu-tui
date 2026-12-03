@@ -1,7 +1,8 @@
 //! `/` in the diff: find text anywhere in the MR, in folded files and hunks too, and `n` `N` to
 //! walk the matches; a match inside a fold opens it, as vim's search does.
-//! `charge.rs:70` or `charge.rs:70-84`, text the diff does not hold but whose path it does, goes to those lines.
-use super::file_lines::{FileLines, files_matching};
+//! A reference to a file and its lines, `charge.rs:70-84`, goes there when the diff does not hold it as text.
+use super::file_lines::FileLines;
+use super::file_reference::FileReference;
 use super::{App, Open, Toast};
 use crate::act::Act;
 use crate::diff::fold::FoldState;
@@ -9,6 +10,7 @@ use crate::review::{Review, Row};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
+use std::borrow::Cow;
 use vtui::toward::Toward;
 
 /// What `/` looks for; `typing` while the line at the bottom takes the keys.
@@ -130,8 +132,10 @@ impl App {
         self.live_toast().filter(|_| self.search.as_ref().is_some_and(|search| search.on_lines))
     }
 
-    fn sought_lines(&self) -> Option<FileLines<'_>> {
-        FileLines::sought(&self.open.as_ref()?.review, &self.search.as_ref()?.query)
+    /// The lines the query refers to; none when the diff holds it as text.
+    fn sought_lines(&self) -> Option<FileLines> {
+        let (review, query) = (&self.open.as_ref()?.review, &self.search.as_ref()?.query);
+        FileReference::find(review, query)?.lines.filter(|_| text_hits(review, query).is_empty())
     }
 
     /// Before `enter`, `n` or `N` moves to lines of a file: the toast of the lines before goes, text searches keep theirs.
@@ -227,30 +231,28 @@ impl Open {
 }
 
 /// Every match in the MR, in reading order. A query the diff does not hold as text, `charge.rs:70` or its start
-/// `charge.rs:`, finds one place in each file its path matches.
+/// `charge.rs:`, finds one place in each file it refers to.
 fn hits(review: &Review, query: &str) -> Vec<Hit> {
     let found = text_hits(review, query);
     if !found.is_empty() {
         return found;
     }
-    match (FileLines::parse(query), query.strip_suffix(':')) {
-        (Some(lines), _) => files_matching(review, lines.path).map(|file| lines.hit(review, file)).collect(),
-        (None, Some(path)) => files_matching(review, path).map(Hit::of_file).collect(),
-        (None, None) => found,
-    }
+    let Some(FileReference { files, lines }) = FileReference::find(review, query) else { return found };
+    files.into_iter().map(|file| lines.map_or(Hit::of_file(file), |lines| lines.hit(review, file))).collect()
 }
 
 /// A file's path first, then the lines the view can show.
-pub(super) fn text_hits(review: &Review, query: &str) -> Vec<Hit> {
+fn text_hits(review: &Review, query: &str) -> Vec<Hit> {
+    let sought = SmartCase::new(query);
     let mut found = vec![];
     for (f, file) in review.files.iter().enumerate() {
-        if finds(&file.new_path, query) {
+        if sought.is_in(&file.new_path) {
             found.push(Hit::of_file(f));
         }
-        let holding_a_match = file.hunks.iter().enumerate().filter(|(_, hunk)| hunk.lines.iter().any(|line| finds(&line.text, query)));
+        let holding_a_match = file.hunks.iter().enumerate().filter(|(_, hunk)| hunk.lines.iter().any(|line| sought.is_in(&line.text)));
         for (h, hunk) in holding_a_match {
             let reading = review.lines_in_reading_order(f, h, hunk);
-            let matching = reading.into_iter().enumerate().filter(|&(_, index)| finds(&hunk.lines[index].text, query));
+            let matching = reading.into_iter().enumerate().filter(|&(_, index)| sought.is_in(&hunk.lines[index].text));
             found.extend(matching.map(|(read_at, index)| Hit { file: f, hunk: Some(h), line: Some(HitLine { read_at, index }) }));
         }
     }
@@ -297,9 +299,28 @@ fn shows_hunk(row: &Row, hit: Hit) -> bool {
     matches!(row, &Row::Hunk { file, index, .. } if file == hit.file && Some(index) == hit.hunk)
 }
 
-/// Smart case, as vim's `smartcase`: all lowercase matches any case, a capital asks for the exact one.
-pub(super) fn finds(text: &str, query: &str) -> bool {
-    !query.is_empty() && (if exact_case(query) { text.contains(query) } else { text.to_lowercase().contains(&query.to_lowercase()) })
+/// A query read once for many texts in smart case, as vim's `smartcase`: all lowercase matches any case, a capital asks
+/// for the exact one.
+pub(super) struct SmartCase<'a> {
+    query: Cow<'a, str>,
+    exact: bool,
+}
+
+impl<'a> SmartCase<'a> {
+    pub(super) fn new(query: &'a str) -> Self {
+        let exact = exact_case(query);
+        Self { query: if exact { query.into() } else { query.to_lowercase().into() }, exact }
+    }
+
+    pub(super) fn is_in(&self, text: &str) -> bool {
+        let query = self.query.as_ref();
+        !query.is_empty() && if self.exact { text.contains(query) } else { text.to_lowercase().contains(query) }
+    }
+}
+
+/// How smart case compares two characters when `query` is sought.
+pub(super) fn same_char(query: &str) -> fn(char, char) -> bool {
+    if exact_case(query) { |a, b| a == b } else { |a, b| a == b || a.to_lowercase().eq(b.to_lowercase()) }
 }
 
 fn exact_case(query: &str) -> bool {
@@ -314,7 +335,7 @@ fn last_len(text: &str) -> usize {
 pub(crate) fn mark(line: &Line<'static>, query: &str, from: usize, style: Style) -> Line<'static> {
     let chars: Vec<(char, Style)> = line.spans.iter().flat_map(|s| s.content.chars().map(move |c| (c, s.style))).collect();
     let wanted: Vec<char> = query.chars().collect();
-    let same = |a: char, b: char| if exact_case(query) { a == b } else { a.to_lowercase().eq(b.to_lowercase()) };
+    let same = same_char(query);
     let mut marked = vec![false; chars.len()];
     let mut column = 0;
     for at in 0..chars.len() {
@@ -352,10 +373,10 @@ mod tests {
 
     #[test]
     fn smart_case_matches_any_case_until_a_capital_is_typed() {
-        assert!(finds("let Client = x", "client"));
-        assert!(finds("let client = x", "client"));
-        assert!(!finds("let client = x", "Client"));
-        assert!(!finds("anything", ""));
+        assert!(SmartCase::new("client").is_in("let Client = x"));
+        assert!(SmartCase::new("client").is_in("let client = x"));
+        assert!(!SmartCase::new("Client").is_in("let client = x"));
+        assert!(!SmartCase::new("").is_in("anything"));
     }
 
     #[test]
