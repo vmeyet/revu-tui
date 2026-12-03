@@ -400,7 +400,6 @@ mod tests {
     #[test]
     fn a_thread_is_outdated_when_github_says_so_even_with_a_line_and_when_it_has_none() {
         let mut prs = threads();
-        prs.review_threads.nodes[0].anchor.is_outdated = true;
         prs.review_threads.nodes[1].anchor.line = None;
         let lines: Vec<_> = prs.discussions().iter().map(|d| d.notes[0].lines).collect();
         assert_eq!(lines, [None, Some(forge::NoteLines::Outdated), None, Some(forge::NoteLines::Outdated)]);
@@ -409,8 +408,8 @@ mod tests {
     #[test]
     fn a_thread_moved_by_a_push_above_it_is_current() {
         let mut prs = threads();
-        prs.review_threads.nodes[0].anchor.line = Some(60);
-        assert_eq!(prs.discussions()[3].notes[0].lines, Some(forge::NoteLines::Current));
+        prs.review_threads.nodes[1].anchor.line = Some(60);
+        assert_eq!(prs.discussions()[1].notes[0].lines, Some(forge::NoteLines::Current));
     }
 
     #[test]
@@ -459,6 +458,7 @@ mod tests {
             Mock::given(method("POST"))
                 .and(path("/graphql"))
                 .and(body_string_contains("query Threads"))
+                .and(body_string_contains("isResolved isOutdated path"))
                 .and(body_partial_json(json!({"variables": after})))
                 .respond_with(ResponseTemplate::new(200).set_body_json(answer))
                 .expect(1)
