@@ -445,6 +445,18 @@ mod tests {
     }
 
     #[test]
+    fn a_push_keeps_open_an_unchanged_file_folded_by_default_that_the_reader_opened() {
+        let mut app = with_review();
+        app.review_jump_to(|row| matches!(row, Row::File { index: 1, open: false }));
+        press(&mut app, "zo");
+        let pushed = Mr { refs: crate::forge::Refs { head: "cccc".into(), ..mr().refs }, ..mr() };
+        app.apply(Incoming::Review { key: mr_key(), review: Box::new(review().with_mr(pushed)), cached: None });
+        let open = app.open.as_ref().unwrap();
+        assert_eq!(open.review.mr.refs.head.as_str(), "cccc");
+        assert!(open.review.fold.file_is_open("Cargo.lock"));
+    }
+
+    #[test]
     fn a_poll_at_the_same_head_changes_the_mr_and_keeps_the_diff_and_the_cursor() {
         let mut app = with_review();
         press(&mut app, "]cj");

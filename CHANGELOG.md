@@ -32,6 +32,9 @@ Each entry says what changed, then where, then how to use it.
   In the threads of a GitLab MR, after a push that adds a file at the old path: it could show that file's lines.
 - **`:view` with a path opens the file there, not the one renamed from it.**
   On `revu local` with uncommitted work shown, when a new untracked file has the old path of a renamed one.
+- **A file that starts folded stays open once you open it.**
+  In the diff of an MR and on `revu local`, for the files the `fold` setting names.
+  They folded again when you reopened the MR, or after a push.
 
 ## 0.19.0 - 2026-12-02
 
