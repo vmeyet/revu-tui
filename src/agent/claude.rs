@@ -2,7 +2,7 @@
 //! opened is read from that session's `state.json`, a file Claude Code keeps for itself and documents
 //! nowhere, so whatever cannot be read there means "not found" and never an error.
 use super::subject::shortened;
-use super::worktree::Folder;
+use super::worktree::{self, Folder};
 use super::{Agent, Branch, Call, Case, Choice, Kept, Mr, Ready, Run, Session, Step, Subject};
 use anyhow::{Context, Result};
 use chrono::DateTime;
@@ -49,19 +49,22 @@ fn session_of(item: Listed) -> Session {
     }
 }
 
+/// The background sessions Claude Code knows, the stopped ones too.
+fn every_session(run: &dyn Run) -> Result<Vec<Session>> {
+    Ok(sessions(&run.output(&Call::new(&[PROGRAM, "agents", "--json", "--all"]))?))
+}
+
 pub(super) fn session(agent: &Agent, jobs: &Path, subject: &Subject, kept: Option<&Kept>, choice: Choice) -> Result<Step> {
     let run = agent.run.as_ref();
     let (session, case) = match choice {
         Choice::New => return start(agent, subject).map(Step::Ready),
         Choice::Session(session) => (*session, Case::Picked),
-        Choice::Find => {
-            let known = sessions(&run.output(&Call::new(&[PROGRAM, "agents", "--json", "--all"]))?);
-            match find(agent, jobs, &known, kept, subject) {
-                Found::Session(session, case) => (session, case),
-                Found::Pick(sessions) => return Ok(Step::Pick(sessions)),
-                Found::New => return start(agent, subject).map(Step::Ready),
-            }
-        }
+        Choice::List => return Ok(Step::Pick(full_list(agent, subject)?)),
+        Choice::Find => match find(agent, jobs, &every_session(run)?, kept, subject)? {
+            Found::Session(session, case) => (session, case),
+            Found::Pick(sessions) => return Ok(Step::Pick(sessions)),
+            Found::New => return start(agent, subject).map(Step::Ready),
+        },
     };
     if session.live {
         return Ok(Step::Ready(ready(session, case)));
@@ -97,24 +100,22 @@ enum Found {
 /// The session of `subject` among the `known` ones: the one revu remembers, then for an MR the one that opened it,
 /// then a pick among those started in the project's checkout; for a branch, the ones started in its worktree, picked
 /// among when several; then a new one. The openers are read only once nothing is remembered.
-fn find(agent: &Agent, jobs: &Path, known: &[Session], kept: Option<&Kept>, subject: &Subject) -> Found {
-    let run = agent.run.as_ref();
+fn find(agent: &Agent, jobs: &Path, known: &[Session], kept: Option<&Kept>, subject: &Subject) -> Result<Found> {
     if let Some(session) = remembered(known, kept) {
-        return Found::Session(session.clone(), Case::Remembered);
+        return Ok(Found::Session(session.clone(), Case::Remembered));
     }
-    match subject {
+    Ok(match subject {
         Subject::Mr(mr) => {
             if let Some(session) = opened_by(known, &openers(jobs, &mr.fields.url)) {
-                return Found::Session(session.clone(), Case::Opener);
+                return Ok(Found::Session(session.clone(), Case::Opener));
             }
-            let checkout = agent.checkouts.get(&mr.fields.project);
-            pick(run, known.iter().filter(|session| checkout.is_some_and(|root| session.dir.starts_with(root))))
+            pick(started_under(agent.run.as_ref(), known, &[agent.checkout(&mr.fields.project)?]))
         }
-        Subject::Branch(branch) => match pick(run, in_worktree(known, branch)) {
+        Subject::Branch(branch) => match pick(offered(agent.run.as_ref(), in_worktree(known, branch))) {
             Found::Pick(mut one) if one.len() == 1 => Found::Session(one.remove(0), Case::Worktree),
             found => found,
         },
-    }
+    })
 }
 
 fn remembered<'a>(known: &'a [Session], kept: Option<&Kept>) -> Option<&'a Session> {
@@ -133,15 +134,41 @@ fn in_worktree<'a>(known: &'a [Session], branch: &Branch) -> impl Iterator<Item 
     known.iter().filter(|session| session.dir == branch.dir)
 }
 
-/// The `candidates` to pick among, live then newest first; none is a new session. A stopped one whose folder is
-/// gone is not offered, even where its worktree could be added back: the list holds what opens as it is.
-fn pick<'a>(run: &dyn Run, candidates: impl Iterator<Item = &'a Session>) -> Found {
-    let mut candidates: Vec<Session> = candidates.filter(|session| session.live || run.has_folder(&session.dir)).cloned().collect();
-    if candidates.is_empty() {
-        return Found::New;
+/// The sessions `:session pick` lists. A branch's are those of the main checkout, since a session started there may have
+/// moved into the worktree, and of the worktree itself, which may live outside it. Those started in the worktree come
+/// first: the list on screen is cut, and they are the likely ones.
+fn full_list(agent: &Agent, subject: &Subject) -> Result<Vec<Session>> {
+    let run = agent.run.as_ref();
+    match subject {
+        Subject::Mr(mr) => {
+            let checkout = agent.checkout(&mr.fields.project)?;
+            Ok(started_under(run, &every_session(run)?, &[checkout]))
+        }
+        Subject::Branch(branch) => {
+            let main = worktree::main_checkout(run, &branch.dir)?;
+            let mut listed = started_under(run, &every_session(run)?, &[&main, &branch.dir]);
+            listed.sort_by_key(|session| session.dir != branch.dir);
+            Ok(listed)
+        }
     }
-    candidates.sort_by_key(|session| std::cmp::Reverse((session.live, session.started)));
-    Found::Pick(candidates)
+}
+
+/// The sessions to offer among those started anywhere under one of `folders`.
+fn started_under(run: &dyn Run, known: &[Session], folders: &[&Path]) -> Vec<Session> {
+    offered(run, known.iter().filter(|session| folders.iter().any(|folder| session.dir.starts_with(folder))))
+}
+
+/// The `offered` sessions to pick among; none is a new session.
+fn pick(offered: Vec<Session>) -> Found {
+    if offered.is_empty() { Found::New } else { Found::Pick(offered) }
+}
+
+/// The `candidates` as the list shows them, live then newest first. A stopped one whose folder is gone is not
+/// offered, even where its worktree could be added back: the list holds what opens as it is.
+fn offered<'a>(run: &dyn Run, candidates: impl Iterator<Item = &'a Session>) -> Vec<Session> {
+    let mut offered: Vec<Session> = candidates.filter(|session| session.live || run.has_folder(&session.dir)).cloned().collect();
+    offered.sort_by_key(|session| std::cmp::Reverse((session.live, session.started)));
+    offered
 }
 
 /// The ids of the background sessions whose `state.json` lists the page `url` among the links they produced.
@@ -378,6 +405,12 @@ mod tests {
         assert!(!same_page("https://github.com/acme/widgets/pull/42", "https://github.com/acme/widgets/pull/4"));
     }
 
+    /// The ids of the sessions `choice` offers the reader, in the order of the list.
+    fn offered_ids(agent: &Agent, subject: &Subject, cache: &crate::cache::Cache, choice: Choice) -> Vec<String> {
+        let Outcome::Pick(offered) = agent.open(subject, cache, choice).unwrap() else { panic!("no pick") };
+        offered.into_iter().map(|session| session.id).collect()
+    }
+
     #[test]
     fn with_nothing_remembered_or_opened_the_sessions_of_the_checkout_are_offered_live_and_newest_first() {
         let jobs = tempfile::tempdir().unwrap();
@@ -389,8 +422,7 @@ mod tests {
         ]);
         let (agent, script) = claude(Script::default().says(LIST, &listed), jobs.path(), true);
         let (_dir, cache) = cache();
-        let Outcome::Pick(offered) = agent.open(&Subject::Mr(mr()), &cache, Choice::Find).unwrap() else { panic!("no pick") };
-        assert_eq!(offered.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["11ve0000", "new00000", "01d00000"]);
+        assert_eq!(offered_ids(&agent, &Subject::Mr(mr()), &cache, Choice::Find), ["11ve0000", "new00000", "01d00000"]);
         assert_eq!(script.lines(), [LIST], "nothing starts, nothing shows, until the reader picks");
         assert!(cache.read::<Kept>(&keys_session()).is_none());
     }
@@ -405,6 +437,89 @@ mod tests {
         assert_eq!((handoff.call, handoff.said.as_str()), (attach("01d00000"), "the session picked for !42 · old"));
         assert_eq!(script.lines(), [format!("claude --bg --resume {}", resume_id("01d00000"))]);
         assert_eq!(cache.read::<Kept>(&keys_session()).unwrap().id, Some(resume_id("01d00000")));
+    }
+
+    #[test]
+    fn asking_for_the_list_shows_the_checkouts_sessions_over_the_remembered_one_and_the_opener() {
+        let jobs = tempfile::tempdir().unwrap();
+        job(jobs.path(), "0pener00", &["https://gitlab.com/acme/widgets/-/merge_requests/42"]);
+        let listed = list(&[
+            item("e1sewher", "another repo", "/code/api", true, 9),
+            item("g0ne0000", "stopped, folder gone", ELSEWHERE, false, 8),
+            item("0pener00", "opened it", REPO, false, 3),
+            item("ab12cd34", "remembered", WORKTREE, true, 1),
+        ]);
+        let (agent, script) = claude(Script::default().says(LIST, &listed).without_folder(ELSEWHERE), jobs.path(), false);
+        let (_dir, cache) = cache();
+        remembering(&cache, &keys_session(), "remembered", WORKTREE, "ab12cd34");
+        assert_eq!(offered_ids(&agent, &Subject::Mr(mr()), &cache, Choice::List), ["ab12cd34", "0pener00"]);
+        assert_eq!(script.lines(), [LIST], "nothing starts until the reader picks");
+        assert_eq!(cache.read::<Kept>(&keys_session()).unwrap().id, Some(resume_id("ab12cd34")), "the remembered one stays until then");
+    }
+
+    #[test]
+    fn asking_for_the_list_with_no_session_to_show_gives_an_empty_one_and_starts_nothing() {
+        let jobs = tempfile::tempdir().unwrap();
+        let (agent, script) = claude(Script::default().says(LIST, "[]"), jobs.path(), false);
+        let (_dir, cache) = cache();
+        assert_eq!(offered_ids(&agent, &Subject::Mr(mr()), &cache, Choice::List), [] as [String; 0]);
+        assert_eq!(script.lines(), [LIST]);
+    }
+
+    #[test]
+    fn asking_for_the_list_of_a_project_with_no_known_checkout_names_the_setting_and_asks_claude_nothing() {
+        let jobs = tempfile::tempdir().unwrap();
+        let (agent, script) = claude(Script::default().says(LIST, "[]"), jobs.path(), false);
+        let (_dir, cache) = cache();
+        let elsewhere = Mr { fields: crate::share::Fields { project: "acme/api".into(), ..mr().fields }, ..mr() };
+        let err = agent.open(&Subject::Mr(elsewhere), &cache, Choice::List).unwrap_err().to_string();
+        assert!(err.contains("[agent.checkouts]") && err.contains("acme/api"), "{err}");
+        assert_eq!(script.lines(), [] as [String; 0]);
+    }
+
+    #[test]
+    fn asking_for_the_list_of_a_branch_whose_main_checkout_git_does_not_give_says_why_and_lists_nothing() {
+        let jobs = tempfile::tempdir().unwrap();
+        let broken = Script::default().fails("git worktree list", "`git worktree` failed: fatal: broken");
+        let (agent, script) = claude(broken, jobs.path(), false);
+        let (_dir, cache) = cache();
+        let err = agent.open(&Subject::Branch(branch()), &cache, Choice::List).unwrap_err();
+        assert_eq!(format!("{err:#}"), "`git worktree` failed: fatal: broken");
+        assert_eq!(script.lines(), ["git worktree list --porcelain"]);
+    }
+
+    #[test]
+    fn a_branchs_list_holds_the_sessions_of_the_main_checkout_and_of_its_worktree_outside_it() {
+        let jobs = tempfile::tempdir().unwrap();
+        let outside = "/elsewhere/feat+checkout";
+        let listed = list(&[
+            item("e1sewher", "another repo", "/code/api", true, 9),
+            item("ne1ghbor", "a folder named alike", "/code/widgets-old", true, 8),
+            item("0uts1de0", "in the worktree", outside, true, 3),
+            item("ma1n0000", "on main", REPO, true, 2),
+            item("0therw0r", "in another worktree", ELSEWHERE, false, 1),
+        ]);
+        let worktrees = format!("worktree {REPO}\nHEAD aaaa\nbranch refs/heads/main\n\nworktree {outside}\nHEAD bbbb\n");
+        let script = Script::default().says(LIST, &listed).says("git worktree list", &worktrees);
+        let (agent, script) = claude(script, jobs.path(), false);
+        let (_dir, cache) = cache();
+        let subject = Subject::Branch(Branch { dir: outside.into(), ..branch() });
+        assert_eq!(offered_ids(&agent, &subject, &cache, Choice::List), ["0uts1de0", "ma1n0000", "0therw0r"]);
+        assert_eq!(script.calls()[0].dir.as_deref(), Some(Path::new(outside)), "git is asked from the worktree");
+    }
+
+    #[test]
+    fn a_session_picked_for_a_branch_replaces_the_remembered_one() {
+        let jobs = tempfile::tempdir().unwrap();
+        let listed = list(&[item("01d00000", "old", WORKTREE, true, 1), item("ma1n0000", "on main", REPO, true, 2)]);
+        let (agent, _script) = claude(Script::default().says(LIST, &listed), jobs.path(), false);
+        let (_dir, cache) = cache();
+        let subject = Subject::Branch(branch());
+        remembering(&cache, &subject.cache_key(), "old", WORKTREE, "01d00000");
+        let picked = sessions(&listed).remove(1);
+        agent.open(&subject, &cache, Choice::Session(Box::new(picked))).unwrap();
+        let handoff = handed(agent.open(&subject, &cache, Choice::Find).unwrap());
+        assert_eq!((handoff.call, handoff.said.as_str()), (attach("ma1n0000"), "the session revu remembered for feat/checkout · on main"));
     }
 
     fn starting(listed_before: &str) -> Script {
@@ -636,8 +751,7 @@ mod tests {
         ]);
         let (agent, _script) = claude(Script::default().says(LIST, &listed).without_folder(ELSEWHERE), jobs.path(), false);
         let (_dir, cache) = cache();
-        let Outcome::Pick(offered) = agent.open(&Subject::Mr(mr()), &cache, Choice::Find).unwrap() else { panic!("no pick") };
-        assert_eq!(offered.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["11ve0000", "01d00000"]);
+        assert_eq!(offered_ids(&agent, &Subject::Mr(mr()), &cache, Choice::Find), ["11ve0000", "01d00000"]);
     }
 
     #[test]
@@ -694,8 +808,7 @@ mod tests {
         let (agent, _script) = claude(Script::default().says(LIST, &listed), jobs.path(), false);
         let (_dir, cache) = cache();
         let subject = Subject::Branch(branch());
-        let Outcome::Pick(offered) = agent.open(&subject, &cache, Choice::Find).unwrap() else { panic!("no pick") };
-        assert_eq!(offered.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["11ve0000", "01d00000"]);
+        assert_eq!(offered_ids(&agent, &subject, &cache, Choice::Find), ["11ve0000", "01d00000"]);
         let kept = Kept { name: "old".into(), dir: WORKTREE.into(), id: Some(resume_id("01d00000")), pane: None };
         cache.write(&crate::cache::keys::branch_session(&branch().key, "feat/checkout"), &kept).unwrap();
         let handoff = handed(agent.open(&subject, &cache, Choice::Find).unwrap());

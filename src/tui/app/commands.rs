@@ -1,5 +1,6 @@
 //! The palette: MRs, the open MR's files, or commands, typed instead of walked to.
 use super::{Action, App, Focus};
+use crate::agent::Choice;
 use crate::forge::{MrKey, QueueMr};
 use crate::query::Query;
 use crate::tui::palette::{self, Candidate, Command, Mode, Palette, Slot, Target};
@@ -166,6 +167,7 @@ impl App {
                 let files = self.open.iter().flat_map(|o| o.review.files.iter()).map(|f| f.new_path.clone());
                 std::iter::once("old".to_owned()).chain(files).collect()
             }
+            Slot::Session => vec!["pick".to_owned()],
             Slot::Free => vec![],
         }
     }
@@ -198,7 +200,8 @@ impl App {
                 self.start_share(target.as_deref());
                 vec![]
             }
-            Command::Session => self.open_session(),
+            Command::Session => self.open_session(Choice::Find),
+            Command::SessionPick => self.open_session(Choice::List),
             Command::News => {
                 self.open_whats_new();
                 vec![]
@@ -458,10 +461,6 @@ mod tests {
         let mut app = with_queue();
         press_keys(&mut app, &[ctrl_k(), ctrl('n'), ctrl('n'), ctrl('p')]);
         assert_eq!(app.palette.as_ref().unwrap().selected, 1);
-    }
-
-    fn palette_labels(app: &App) -> Vec<String> {
-        app.palette_candidates(app.palette.as_ref().unwrap()).into_iter().map(|c| c.label).collect()
     }
 
     #[test]

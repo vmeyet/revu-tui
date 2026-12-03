@@ -90,8 +90,8 @@ fn call(command: &str, subject: &Subject, name: &str, dir: &Path) -> Result<Call
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{ELSEWHERE, Script, WORKTREE, agent, branch, cache, handed, mr};
-    use super::super::{Choice, Handoff, Harness, Outcome};
+    use super::super::tests::{ELSEWHERE, Script, WORKTREE, agent, branch, cache, handed, mr, on_screen};
+    use super::super::{Choice, Handoff, Harness, Outcome, Terminal, place};
     use super::*;
     use std::path::PathBuf;
 
@@ -173,6 +173,15 @@ mod tests {
         assert_eq!((call.argv[0].as_str(), call.dir), ("aider", Some(PathBuf::from(WORKTREE))));
         assert_eq!(call.argv[1], "--message", "start runs, not open");
         assert_eq!(said, "a new session for !42, the old one's folder is gone · revu: !42 charge cards at checkout");
+    }
+
+    #[test]
+    fn asking_for_the_list_says_there_is_none_and_runs_nothing() {
+        let (agent, script) = on_screen(custom(Some(OPEN)), Script::default(), place::Screen::Terminal(Terminal::Ghostty));
+        let (_dir, cache) = remembered_in(WORKTREE);
+        let err = agent.open(&Subject::Mr(mr()), &cache, Choice::List).unwrap_err().to_string();
+        assert_eq!(err, "no list of sessions: revu cannot ask the agent of `[agent] start` which ones it has");
+        assert_eq!(script.lines(), [] as [String; 0]);
     }
 
     #[test]

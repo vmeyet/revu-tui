@@ -211,6 +211,8 @@ pub(crate) struct Kept {
 pub(crate) enum Choice {
     /// The one that belongs to the MR or the branch, wherever it is found.
     Find,
+    /// None yet: the reader asked for the list, even when revu would find the session.
+    List,
     /// The one the reader picked in the list.
     Session(Box<Session>),
     New,
@@ -271,7 +273,7 @@ pub(crate) struct Handoff {
 /// What `a` led to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
-    /// Several sessions could be the one: the reader picks, or starts a new one.
+    /// The reader picks among these, or starts a new one: several could be the one, or the reader asked for the list.
     Pick(Vec<Session>),
     /// The session is on show beside revu or in a tmux window; the text says which.
     Shown(String),
@@ -326,7 +328,12 @@ impl Agent {
             Some(start) => Harness::Custom { start: start.clone(), open: config.open.clone() },
             None => Harness::Claude { jobs: machine.claude_home.join("jobs") },
         };
-        let started_in = machine.started_in.map(|(project, folder)| (project, worktree::main_checkout(run.as_ref(), &folder)));
+        let main_checkout = |folder: PathBuf| {
+            worktree::main_checkout(run.as_ref(), &folder)
+                .inspect_err(|error| tracing::warn!("{error:#}: {} is taken as the checkout", folder.display()))
+                .unwrap_or(folder)
+        };
+        let started_in = machine.started_in.map(|(project, folder)| (project, main_checkout(folder)));
         let resolved = |(project, folder): (String, PathBuf)| (project, run.resolved(&folder).unwrap_or(folder));
         let checkouts = config.folders(&machine.home).into_iter().chain(started_in).map(resolved).collect();
         let screen = match (machine.tmux, machine.terminal, &config.split) {
@@ -342,6 +349,9 @@ impl Agent {
     /// Finds or starts the session of `subject`, remembers it in `cache`, and shows it beside revu where
     /// something can split. Where nothing can, the caller owns the terminal, so the program comes back.
     pub(crate) fn open(&self, subject: &Subject, cache: &Cache, choice: Choice) -> Result<Outcome> {
+        if choice == Choice::List && matches!(self.harness, Harness::Custom { .. }) {
+            bail!("no list of sessions: revu cannot ask the agent of `[agent] start` which ones it has");
+        }
         let run = self.run.as_ref();
         let key = subject.cache_key();
         let before = cache.read::<Kept>(&key);
@@ -391,7 +401,7 @@ impl Agent {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::cache::keys;
     use crate::forge::MrKey;
@@ -400,7 +410,7 @@ mod tests {
 
     /// Programs that answer from a list instead of running: the first entry whose words start the call's.
     #[derive(Default)]
-    pub(super) struct Script {
+    pub(crate) struct Script {
         answers: Vec<(String, Result<String, String>)>,
         calls: Mutex<Vec<Call>>,
         width: Option<u16>,
@@ -520,12 +530,12 @@ mod tests {
         }
     }
 
-    pub(super) const REPO: &str = "/code/widgets";
-    pub(super) const WORKTREE: &str = "/code/widgets/.claude/worktrees/feat+checkout";
+    pub(crate) const REPO: &str = "/code/widgets";
+    pub(crate) const WORKTREE: &str = "/code/widgets/.claude/worktrees/feat+checkout";
     /// A folder Claude Code made for a session of its own: not where revu puts the MR's branch.
     pub(super) const ELSEWHERE: &str = "/code/widgets/.claude/worktrees/agent-0pener00";
 
-    pub(super) fn branch() -> Branch {
+    pub(crate) fn branch() -> Branch {
         Branch {
             key: MrKey { host: Some("local".into()), ..MrKey::new("local/feat-checkout", 7) },
             name: "feat/checkout".into(),
@@ -534,7 +544,7 @@ mod tests {
         }
     }
 
-    pub(super) fn claude(script: Script, jobs: &Path, tmux: bool) -> (Agent, Arc<Script>) {
+    pub(crate) fn claude(script: Script, jobs: &Path, tmux: bool) -> (Agent, Arc<Script>) {
         let harness = Harness::Claude { jobs: jobs.to_owned() };
         agent(harness, script, tmux)
     }
@@ -556,7 +566,7 @@ mod tests {
         handoff
     }
 
-    pub(super) fn cache() -> (tempfile::TempDir, Cache) {
+    pub(crate) fn cache() -> (tempfile::TempDir, Cache) {
         let dir = tempfile::tempdir().unwrap();
         let cache = Cache::in_dir(dir.path());
         (dir, cache)
@@ -619,6 +629,24 @@ mod tests {
     }
 
     #[test]
+    fn started_where_git_does_not_list_the_worktrees_the_folder_is_the_checkout_and_the_log_says_why() {
+        crate::log::capture::start();
+        let machine = Machine {
+            home: "/Users/nina".into(),
+            claude_home: "/Users/nina/.claude".into(),
+            tmux: false,
+            terminal: None,
+            compact_width: 60,
+            started_in: Some(("acme/widgets".into(), WORKTREE.into())),
+        };
+        let script = Script::default().fails("git worktree list", "`git worktree` failed: fatal: broken");
+        let agent = Agent::new(&config::Agent::default(), machine, Arc::new(script));
+        assert_eq!(agent.checkout("acme/widgets").unwrap(), Path::new(WORKTREE));
+        let text = crate::log::capture::text();
+        assert!(text.contains("WARN") && text.contains("fatal: broken") && text.contains(WORKTREE), "{text}");
+    }
+
+    #[test]
     fn the_pane_a_session_was_shown_in_is_remembered_with_it_and_forgotten_once_gone() {
         let jobs = tempfile::tempdir().unwrap();
         let item = |live: &str| {
@@ -664,6 +692,30 @@ mod tests {
         let handoff = handed(agent.open(&Subject::Mr(mr()), &cache, Choice::Find).unwrap());
         assert!(handoff.said.contains("Ghostty did not split"), "{}", handoff.said);
         assert_eq!(kept().pane, None, "a session lent the terminal is in no pane");
+    }
+
+    #[test]
+    fn a_session_picked_in_place_of_the_remembered_one_gets_a_pane_of_its_own() {
+        let on_ghostty = Script::default().wide(200).says("osascript -e tell application", "A1\n").says("osascript", "C3\n");
+        let harness = Harness::Claude { jobs: "/revu-no-such-folder/jobs".into() };
+        let (agent, script) = on_screen(harness, on_ghostty, place::Screen::Terminal(Terminal::Ghostty));
+        let (_dir, cache) = cache();
+        let key = keys::session(&mr().key);
+        let before = Kept { name: "revu: nxt".into(), dir: REPO.into(), id: Some("01d00000-0000".into()), pane: Some("B2".into()) };
+        cache.write(&key, &before).unwrap();
+        let picked = Session {
+            id: "11ve0000".into(),
+            resume_id: "11ve0000-0000".into(),
+            name: before.name.clone(),
+            dir: REPO.into(),
+            live: true,
+            started: None,
+        };
+        let shown = agent.open(&Subject::Mr(mr()), &cache, Choice::Session(Box::new(picked))).unwrap();
+        assert_eq!(shown, Outcome::Shown("the session picked for !42 · revu: nxt · in a pane beside revu".into()));
+        assert!(!script.calls().iter().any(|call| call.argv.iter().any(|word| word == "B2")), "the old pane is left alone");
+        let after = Kept { id: Some("11ve0000-0000".into()), pane: Some("C3".into()), ..before };
+        assert_eq!(cache.read::<Kept>(&key), Some(after));
     }
 
     /// A file named `program` in `folder`, runnable or not.

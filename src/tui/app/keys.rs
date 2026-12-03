@@ -131,7 +131,7 @@ impl App {
                 self.start_share(None);
                 vec![]
             }
-            Act::Session if !self.key_is_held() => self.open_session(),
+            Act::Session if !self.key_is_held() => self.open_session(crate::agent::Choice::Find),
             Act::FocusLeft => self.focus_left(),
             Act::FocusRight => self.focus_right(),
             _ => {

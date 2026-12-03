@@ -1,7 +1,7 @@
 //! The folder a session works in, new or back after its folder went: a git worktree on the MR's own branch,
 //! never a new branch.
 use super::{Call, Run};
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use std::path::{Path, PathBuf};
 
 /// Where revu adds worktrees, under the checkout's root.
@@ -68,10 +68,10 @@ fn notice(run: &dyn Run, repo: &Path, branch: &str) -> Option<String> {
 }
 
 /// The main checkout of the repository `dir` is in, which git lists first: started in a worktree,
-/// revu still adds the next one beside it and not inside it. `dir` itself when git does not say.
-pub(super) fn main_checkout(run: &dyn Run, dir: &Path) -> PathBuf {
-    let listed = git(run, dir, &["worktree", "list", "--porcelain"]).unwrap_or_default();
-    listed.lines().find_map(|line| line.strip_prefix("worktree ")).map_or_else(|| dir.to_owned(), PathBuf::from)
+/// revu still adds the next one beside it and not inside it.
+pub(super) fn main_checkout(run: &dyn Run, dir: &Path) -> Result<PathBuf> {
+    let listed = git(run, dir, &["worktree", "list", "--porcelain"])?;
+    listed.lines().find_map(|line| line.strip_prefix("worktree ")).map(PathBuf::from).context("`git worktree list` named no worktree")
 }
 
 fn git_call(repo: &Path, args: &[&str]) -> Call {
@@ -220,13 +220,13 @@ mod tests {
     }
 
     #[test]
-    fn a_worktree_gives_the_main_checkout_and_a_folder_git_does_not_know_gives_itself() {
+    fn a_worktree_gives_the_main_checkout_and_a_folder_git_does_not_know_gives_gits_reason() {
         let script = listed();
         let worktree = Path::new("/code/widgets/.claude/worktrees/fix+cache");
-        assert_eq!(main_checkout(&script, worktree), PathBuf::from(REPO));
+        assert_eq!(main_checkout(&script, worktree).unwrap(), PathBuf::from(REPO));
         assert_eq!(script.calls()[0].dir.as_deref(), Some(worktree));
         let unknown = Script::default().fails("git worktree list", "not a git repository");
-        assert_eq!(main_checkout(&unknown, Path::new("/tmp/elsewhere")), PathBuf::from("/tmp/elsewhere"));
+        assert_eq!(main_checkout(&unknown, Path::new("/tmp/elsewhere")).unwrap_err().to_string(), "not a git repository");
     }
 
     #[test]

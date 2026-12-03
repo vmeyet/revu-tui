@@ -1,5 +1,5 @@
 //! `a` and `:session`: the agent session of the MR, or on `revu local` the branch, under the cursor. The runner finds
-//! or starts it; when several could be the one, the search box lists them, a new one first.
+//! or starts it; when several could be the one, or on `:session pick`, the search box lists them, a new one first.
 use super::{Action, App, Focus};
 use crate::agent::{Branch, Choice, Mr, Session, Subject};
 use crate::forge::QueueMr;
@@ -16,7 +16,7 @@ pub(crate) struct SessionPick {
 }
 
 impl App {
-    pub(super) fn open_session(&mut self) -> Vec<Action> {
+    pub(super) fn open_session(&mut self, choice: Choice) -> Vec<Action> {
         if !self.agent {
             self.toast("agent sessions are off: set `[agent] enabled = true` in the config (docs/guides/agent.md)");
             return vec![];
@@ -26,7 +26,7 @@ impl App {
             return vec![];
         };
         self.toast(format!("looking for the session of {}…", subject.reference()));
-        vec![Action::Session { subject: Box::new(subject), choice: Choice::Find }]
+        vec![Action::Session { subject: Box::new(subject), choice }]
     }
 
     /// What is under the cursor: the queue's row, or the open MR or worktree.
@@ -111,7 +111,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use crate::agent::{Call, Choice, Handoff, Session, Subject};
+    use crate::agent::tests::{REPO, Script, WORKTREE, branch, cache, claude};
+    use crate::agent::{Call, Choice, Handoff, Outcome, Session, Subject};
     use crate::tui::app::test_support::*;
     use std::sync::Arc;
 
@@ -245,11 +246,56 @@ mod tests {
     fn typing_narrows_the_sessions_and_keeps_the_new_one_and_esc_asks_for_nothing() {
         let mut app = picking();
         press(&mut app, "cache");
-        let labels: Vec<String> = app.palette_candidates(app.palette.as_ref().unwrap()).into_iter().map(|c| c.label).collect();
+        let labels = palette_labels(&app);
         assert_eq!(labels.len(), 2, "{labels:?}");
         assert_eq!(labels[1], "widgets: cache");
         assert_eq!(app.handle_key(code(KeyCode::Esc)), [] as [Action; 0]);
         assert!(app.palette.is_none());
+    }
+
+    #[test]
+    fn session_pick_asks_for_the_list_of_the_open_mr() {
+        let mut app = with_agent(with_review());
+        press(&mut app, ":session pick");
+        let actions = app.handle_key(code(KeyCode::Enter));
+        let (mr, choice) = asked_mr(&actions);
+        assert_eq!((&mr.key, choice), (&mr_key(), &Choice::List));
+    }
+
+    #[test]
+    fn tab_completes_session_pick() {
+        let mut app = with_agent(with_queue());
+        press(&mut app, ":session ");
+        app.handle_key(code(KeyCode::Tab));
+        assert_eq!(*asked(&app.handle_key(code(KeyCode::Enter))).1, Choice::List);
+    }
+
+    #[test]
+    fn a_list_with_no_session_shows_only_the_new_one() {
+        let mut app = picking();
+        let subject = app.session_pick.take().unwrap().subject;
+        let new = format!("new session for {}", subject.reference());
+        app.apply(Incoming::SessionPick { subject: Box::new(subject), sessions: vec![] });
+        let labels = palette_labels(&app);
+        assert_eq!(labels, [new]);
+    }
+
+    #[test]
+    fn the_session_of_a_branchs_own_worktree_is_on_screen_under_many_newer_ones_of_the_main_checkout() {
+        let item = |id: &str, dir: &str, started: usize| json!({"id": id, "sessionId": id, "name": id, "cwd": dir, "kind": "background", "status": "idle", "startedAt": started});
+        let newer = (1..=20).map(|n| item(&format!("main-{n}"), REPO, n));
+        let listed: Vec<_> = std::iter::once(item("in-the-worktree", WORKTREE, 0)).chain(newer).collect();
+        let script = Script::default()
+            .says("claude agents", &json!(listed).to_string())
+            .says("git worktree list", &format!("worktree {REPO}\nHEAD aaaa\n"));
+        let (agent, _script) = claude(script, std::path::Path::new("/revu-no-such-folder/jobs"), false);
+        let (_dir, cache) = cache();
+        let subject = Subject::Branch(branch());
+        let Outcome::Pick(sessions) = agent.open(&subject, &cache, Choice::List).unwrap() else { panic!("no list") };
+        let mut app = with_agent(with_queue());
+        app.apply(Incoming::SessionPick { subject: Box::new(subject), sessions });
+        assert_eq!(palette_labels(&app)[..4], ["new session for feat/checkout", "in-the-worktree", "main-20", "main-19"]);
+        assert!(render(&mut app, 120, 30).contains("● in-the-worktree"));
     }
 
     #[test]

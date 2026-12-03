@@ -40,6 +40,22 @@ Type to narrow it, `enter` opens the row, `esc` leaves.
 A running session opens as it is.
 A stopped one starts again first, with what it knew.
 
+## Change the session
+
+revu keeps opening the session it remembers, even after you handed the work to another one.
+Type `:session pick` to choose again: it always shows the list, whatever revu remembers.
+
+| On | The list holds the background sessions started in |
+|---|---|
+| An MR | The project's checkout, the worktrees under it included |
+| A branch, on `revu local` | The main checkout, the worktrees under it included, and the branch's own worktree wherever it is |
+
+On a branch, the sessions started in its own worktree come first.
+`enter` opens the row, and `a` opens that session from then on.
+`esc` changes nothing.
+With no session to show, the list holds only the new one.
+The old session keeps running, in its own pane if it has one.
+
 ## A stopped session whose folder is gone
 
 `claude stop` removes a session's worktree when it holds no change, so this is common.
@@ -51,7 +67,8 @@ Claude Code still lists the session, and it can only start again in the folder i
 | Cannot come back there: the branch now has another folder, or the session was started in a folder that was never revu's worktree for the branch | A new session in the branch's folder | `a new session for !42, the old one's folder is gone` |
 
 The folder is found as for a new session, below, with the same words in the toast about the branch.
-A stopped session whose folder is gone is not in the list to pick from; when that leaves none, a new one starts.
+A stopped session whose folder is gone is not in the list to pick from.
+When that leaves none, `a` starts a new one, and `:session pick` lists only the new one.
 
 ## A new session
 
@@ -255,7 +272,7 @@ open = "aider --restore"
 `start` runs in the folder on the MR's branch, the first time.
 `open` runs there the next times; without it, `start` runs again.
 Both run without a shell, in a tmux pane or window, or on the terminal.
-revu cannot ask another agent which sessions it has, so there is no list and no search.
+revu cannot ask another agent which sessions it has, so there is no list and no search: `:session pick` says so and opens nothing.
 The session is the remembered one, or a new one.
 When the remembered folder is gone, revu adds the worktree back and runs `open` there.
 When it cannot come back at the same place, `start` runs in the new folder.
@@ -288,6 +305,7 @@ A `start` that hands `{title}` to `sh -c` lets an MR title run commands on your 
 - A pane runs the agent by its full path, with the `PATH` revu was started with, and the terminal's own environment for the rest.
 - An agent that is not on revu's `PATH` opens no pane: the toast names the program.
 - revu finds a session's pane by a mark it sets on it, so only a pane revu opened is found again.
+- In Ghostty, iTerm2 and WezTerm, revu keeps one split per MR or branch: pick another session, then the first again, and it opens twice.
 - In Ghostty, switch to another tab right after `a` and the split may open there: revu cannot ask Ghostty which terminal it runs in.
 - revu does not send the line or the thread under the cursor to the session, and shows no session state in the queue.
 - revu remembers one session per MR or branch, in its cache, for as long as it keeps the MR or the worktree there.
