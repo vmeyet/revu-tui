@@ -57,7 +57,7 @@ A selection you made with `V` stays, unless you search for another range.
 
 A part of the path is enough, and `n` and `N` walk the files that match.
 A full path goes to that file alone.
-Quotes, brackets and emphasis around a reference are ignored, and so is the punctuation after it.
+Quotes, brackets, `*` and one pair of `_` around a reference are ignored, and so is the punctuation after it.
 There, in a sentence, with a column or with `#`, give the whole file name: `charge.rs:70:12`, not `charge:70:12`.
 In a sentence the line number is needed too.
 A longer path may land on another file with the same ending: `node_modules/x/README.md:3` goes to your `README.md`.

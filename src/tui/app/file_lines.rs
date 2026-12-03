@@ -526,6 +526,23 @@ mod tests {
     }
 
     #[test]
+    fn esc_on_a_reference_typed_or_pasted_gives_back_the_folds_and_the_line_from_before() {
+        let ways: [fn(&mut App, &str) -> Vec<Action>; 2] = [press, App::handle_paste];
+        for give in ways {
+            let mut app = with_three_files();
+            app.set_file_fold("src/pay/charge.rs", Fold::Closed);
+            app.review_jump_to(|row| matches!(row, Row::File { index: 2, .. }));
+            let before = app.open.clone().unwrap();
+            press(&mut app, "/");
+            give(&mut app, "see `charge.rs#L75-L84`");
+            assert_eq!(app.cursor_line(), Some(75));
+            app.handle_key(code(KeyCode::Esc));
+            let after = app.open.unwrap();
+            assert_eq!((after.review.fold, after.selected), (before.review.fold, before.selected));
+        }
+    }
+
+    #[test]
     fn typing_on_looks_from_where_the_search_started_after_a_fold_opened_above() {
         let mut app = typed_over_a_fold();
         press_keys(&mut app, &[code(KeyCode::Backspace); 5]);

@@ -11,8 +11,8 @@ const FORMATS: [fn(&str) -> Option<Written<'_>>; 3] = [after_colon_with_column, 
 /// What can stand before a path that is not part of it; a path may also start with one, as `@scope/` does.
 const OPENING: [char; 11] = ['`', '"', '\'', '“', '‘', '(', '[', '{', '<', '*', '@'];
 
-/// More than anyone wraps a path in; each one costs a look at every file.
-const MOST_OPENING: usize = 8;
+/// How many `OPENING` characters are dropped at most, more than anyone wraps a path in: each one costs a look at every file.
+const MOST_DROPPED: usize = 7;
 
 /// What can stand after the last line number.
 const CLOSING: [char; 18] = ['`', '"', '\'', '”', '’', ')', ']', '}', '>', '*', '_', ',', ';', ':', '.', '…', '!', '?'];
@@ -110,7 +110,7 @@ fn files_meant(review: &Review, path: &str) -> Vec<usize> {
 
 /// The files `path` names in full, read with as few of its `OPENING` characters dropped as finds one.
 fn files_named(review: &Review, path: &str) -> Vec<usize> {
-    let unwrapped = successors(Some(path), |path| path.strip_prefix(OPENING)).take(MOST_OPENING);
+    let unwrapped = successors(Some(path), |path| path.strip_prefix(OPENING)).take(MOST_DROPPED + 1);
     unwrapped.map(|path| files_ending_with(review, path)).find(|files| !files.is_empty()).unwrap_or_default()
 }
 
@@ -131,7 +131,7 @@ fn exact_or_matching(review: &Review, path: &str, matches: impl Fn(&str) -> bool
 /// A `path` with spaces is most often a sentence, whose words are read one by one: only a file with spaces needs it whole.
 fn longest_file_ending(review: &Review, path: &str) -> Vec<usize> {
     let (same, in_words) = (same_char(path), path.contains(' '));
-    let starts_a_path = |c| matches!(c, '/' | '=' | ':') || OPENING.contains(&c);
+    let starts_a_path = |c| matches!(c, '/' | '=' | ':' | ',' | ';' | '|') || OPENING.contains(&c);
     let ending = |file: &str| (!in_words || file.contains(' ')) && ends_after(path, file, same, starts_a_path);
     let files = review.files.iter().enumerate().filter(|(_, file)| ending(&file.new_path));
     files.max_by_key(|(_, file)| file.new_path.len()).map(|(index, _)| index).into_iter().collect()
@@ -260,6 +260,10 @@ mod tests {
             "file=docs/README.md:3",
             "error:docs/README.md:3",
             "\"file\":\"docs/README.md:3\"",
+            "x,docs/README.md:3",
+            "a;docs/README.md:3",
+            "x|docs/README.md:3",
+            "src/a.rs:3,docs/README.md:3",
             "docs/README.md#L3: broken",
             "docs/README.md:3):",
             "docs/README.md:3…",
@@ -291,8 +295,8 @@ mod tests {
     #[test]
     fn only_so_many_opening_characters_are_dropped() {
         let wrapped = |count: usize| format!("{}pay/charge.rs:7", "(".repeat(count));
-        assert_eq!(found(&["src/pay/charge.rs"], &wrapped(MOST_OPENING - 1)), ["src/pay/charge.rs"]);
-        assert_eq!(found(&["src/pay/charge.rs"], &wrapped(MOST_OPENING)), [""; 0]);
+        assert_eq!(found(&["src/pay/charge.rs"], &wrapped(MOST_DROPPED)), ["src/pay/charge.rs"]);
+        assert_eq!(found(&["src/pay/charge.rs"], &wrapped(MOST_DROPPED + 1)), [""; 0]);
     }
 
     #[test]
