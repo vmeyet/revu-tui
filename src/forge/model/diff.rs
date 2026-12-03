@@ -76,6 +76,13 @@ impl Position {
             Side::Old => &self.old_path,
         }
     }
+
+    /// How many lines of the new side the note covers above `line`; `None` when it starts or ends on a removed line.
+    pub(crate) fn new_lines_above(&self) -> Option<u32> {
+        let last = self.line.new?;
+        let first = self.start.map_or(Some(last), |start| start.new)?;
+        last.checked_sub(first)
+    }
 }
 
 #[cfg(test)]

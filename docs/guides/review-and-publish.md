@@ -34,8 +34,13 @@ A key that needs the MR says so and does nothing.
 | `c` | Comment on the line under the cursor; on a thread, reply to it |
 | `V`, then `j` `k`, then `c` | Comment on a range of lines |
 | `C` | Comment on the old side of a line shown inline or side by side |
-| `s` | Suggest a change: the box starts with the lines to edit |
+| `s` | Suggest a change: the box starts with the lines to edit, the cursor's or a `V` range |
 | `E` | Write the comment in `$EDITOR` |
+
+A suggestion replaces the selected lines still in the file: removed lines are left out.
+It stays in one file, skips no line between two hunks, and holds no line starting with three backticks.
+GitLab also stops at 101 lines.
+Anything else is refused with a toast that says why.
 
 The box of a new comment opens in the diff, under the line you comment, so the code around it stays in view.
 The right pane does not open for it, and one already open stays as it is.

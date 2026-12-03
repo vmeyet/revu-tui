@@ -35,6 +35,17 @@ pub(crate) struct Note {
     /// None on a note cached by a revu that did not read it yet: the next refresh brings it.
     #[serde(default)]
     pub(crate) kind: Option<NoteKind>,
+    /// None on GitLab, whose `Applicable` says it, off the diff, and on a note cached by a revu that did not read it yet.
+    #[serde(default)]
+    pub(crate) lines: Option<NoteLines>,
+}
+
+/// Whether the lines a note covers on the head are still those it was written on, wherever a push moved them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum NoteLines {
+    Current,
+    Outdated,
 }
 
 impl Note {
@@ -66,6 +77,15 @@ pub(crate) struct Suggestion {
     pub(crate) above: u32,
     pub(crate) below: u32,
     pub(crate) text: String,
+}
+
+/// Where a forge reads which lines a suggestion replaces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SuggestionSpan {
+    /// In the block's first line, `suggestion:-A+B`, counted from the line the note sits on.
+    InBlock,
+    /// On the note: the block replaces the lines it covers, and its first line says no span.
+    LinesOfNote,
 }
 
 /// A suggestion the forge applies itself when asked by its id.

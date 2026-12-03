@@ -16,9 +16,9 @@ pub(crate) use budget::RateLimit;
 pub(crate) use identity::{Identities, Me, Renamed};
 pub(crate) use model::{
     Applicable, Approval, ApprovalChange, Approvals, Commit, CommitMessage, Deployment, DiffFile, Discussion, Draft, Emoji, FileKind,
-    LineRef, Mention, MentionId, MergeMethod, MergePlan, MergeVerdict, Mr, MrKey, MrState, NewDraft, Note, NoteKind, Pipeline,
+    LineRef, Mention, MentionId, MergeMethod, MergePlan, MergeVerdict, Mr, MrKey, MrState, NewDraft, Note, NoteKind, NoteLines, Pipeline,
     PipelineStatus, Position, ProjectPath, Reaction, ReactionChange, Readiness, Refs, ReviewKind, Sha, Side, Standing, Suggestion,
-    ThreadId, Title, User, tally, toggled,
+    SuggestionSpan, ThreadId, Title, User, tally, toggled,
 };
 pub(crate) use queue::{Fetched, Queue, QueueMr, ReviewState, ReviewerState, Sections, Size, WorktreeRow};
 
@@ -68,6 +68,14 @@ impl Kind {
         match self {
             Kind::GitLab => true,
             Kind::GitHub | Kind::Local => false,
+        }
+    }
+
+    /// Where the forge reads which lines a suggestion replaces; GitHub is only known to read a plain block.
+    pub(crate) fn suggestion_span(self) -> SuggestionSpan {
+        match self {
+            Kind::GitLab | Kind::Local => SuggestionSpan::InBlock,
+            Kind::GitHub => SuggestionSpan::LinesOfNote,
         }
     }
 

@@ -91,6 +91,7 @@ impl PostedComment {
             system: false,
             resolvable,
             resolved: false,
+            lines: position.as_ref().map(|_| forge::NoteLines::Current),
             position,
             suggestions: vec![],
             reactions: vec![],

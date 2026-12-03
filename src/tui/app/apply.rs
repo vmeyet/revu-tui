@@ -1,7 +1,7 @@
 //! `S` and `d` in the thread pane, `M` in the review: a change others see, which waits for the reader's `y`.
 use super::pane::Stop;
 use super::{Action, App, EntryKind, Open};
-use crate::forge::{MergePlan, MrKey, Note, Side, Suggestion, ThreadId};
+use crate::forge::{MergePlan, MrKey, Note, NoteLines, Side, Suggestion, SuggestionSpan, ThreadId};
 use crate::render::truncate;
 use crate::review::suggestion;
 use crossterm::event::{KeyCode, KeyEvent};
@@ -50,7 +50,7 @@ impl App {
     /// `S`: the note's suggestion, anchored where its thread is, waits for `y`.
     pub(super) fn apply_here(&mut self) {
         let Some(open) = &self.open else { return };
-        match suggestion_here(open, self.stop_here()) {
+        match suggestion_here(open, self.stop_here(), self.hosts.kind_of(&open.key).suggestion_span()) {
             Ok(suggestion) => self.confirm = Some(Confirm::Apply { suggestion, branch: open.review.mr.source_branch.clone() }),
             Err(reason) => self.toast(reason),
         }
@@ -80,7 +80,7 @@ impl App {
 }
 
 /// The suggestion of the note at `stop`, the cursor's, or why there is none to apply.
-fn suggestion_here(open: &Open, stop: Option<Stop>) -> Result<Suggestion, &'static str> {
+fn suggestion_here(open: &Open, stop: Option<Stop>, span: SuggestionSpan) -> Result<Suggestion, &'static str> {
     let stop = stop.ok_or("open a thread first")?;
     let EntryKind::Note(index) = stop.kind else { return Err("a draft is not published yet: nothing to apply") };
     let thread = stop.thread.as_ref().and_then(|id| open.review.thread(id)).ok_or("open a thread first")?;
@@ -90,6 +90,10 @@ fn suggestion_here(open: &Open, stop: Option<Stop>) -> Result<Suggestion, &'stat
     if anchor.side == Side::Old {
         return Err("this suggestion is on a removed line: nothing left to change");
     }
+    if span == SuggestionSpan::LinesOfNote {
+        check_lines_current(thread.first())?;
+    }
+    let proposal = proposal.spanning(thread.first().position.as_ref(), span)?;
     let applicable = note_applicable(note)?;
     Ok(Suggestion {
         id: applicable,
@@ -99,6 +103,14 @@ fn suggestion_here(open: &Open, stop: Option<Stop>) -> Result<Suggestion, &'stat
         below: proposal.below,
         text: proposal.text,
     })
+}
+
+fn check_lines_current(note: &Note) -> Result<(), &'static str> {
+    match note.lines {
+        Some(NoteLines::Current) => Ok(()),
+        Some(NoteLines::Outdated) => Err("the lines of this suggestion changed: o opens it on the web"),
+        None => Err("not known yet if these lines changed: try again once the MR is refreshed"),
+    }
 }
 
 /// GitLab's own id for the suggestion when it lists one; it also says when it cannot apply.
@@ -113,6 +125,7 @@ fn note_applicable(note: &Note) -> Result<Option<u64>, &'static str> {
 
 #[cfg(test)]
 mod tests {
+    use super::NoteLines;
     use crate::tui::app::test_support::*;
 
     #[test]
@@ -129,7 +142,7 @@ mod tests {
         let actions = press(&mut app, "y");
         let [Action::Apply { branch, suggestion, .. }] = actions.as_slice() else { panic!("{actions:?}") };
         let branch = branch.clone();
-        assert_eq!((branch.as_str(), suggestion.text.as_str()), ("feat/checkout", "    let client = Client::default();"));
+        assert_eq!((branch.as_str(), suggestion.text.as_str()), ("feat/checkout", "    let client = Client::default();\n"));
         app.apply(Incoming::Applied { key: mr_key(), branch });
         assert_eq!(app.take_actions(), vec![Action::RefreshMr(mr_key())], "the diff reads the new commit");
         assert!(app.live_toast().unwrap().text.contains("committed on feat/checkout"));
@@ -149,5 +162,50 @@ mod tests {
         press(&mut github, "S");
         let Some(Confirm::Apply { suggestion, .. }) = &github.confirm else { panic!("a question waits") };
         assert_eq!(suggestion.id, None, "GitHub lists no id: revu builds the commit");
+    }
+
+    /// `S` on a GitHub note on added line 13, or from `start` to it, its block naming a span GitHub does not document.
+    fn apply_on_github(start: Option<crate::forge::LineRef>, lines: Option<NoteLines>) -> App {
+        let mut app = with_review();
+        app.hosts = crate::forge::Hosts::one("github.com", Kind::GitHub);
+        let mut thread = thread_on_line_13("aaa", 1);
+        thread.notes[0].body = "```suggestion:-0+2\nx\n```".into();
+        thread.notes[0].position.as_mut().unwrap().start = start;
+        thread.notes[0].lines = lines;
+        app.apply(Incoming::Discussions { key: mr_key(), discussions: vec![thread] });
+        app.open_pane(Place::Line { file: 0, new: Some(13), old: None });
+        app.focus = Focus::Side;
+        press(&mut app, "S");
+        app
+    }
+
+    #[test]
+    fn on_github_a_suggestion_replaces_the_lines_its_note_covers() {
+        let app = apply_on_github(Some(crate::forge::LineRef { old: None, new: Some(12) }), Some(NoteLines::Current));
+        let Some(Confirm::Apply { suggestion, .. }) = &app.confirm else { panic!("a question waits") };
+        assert_eq!((suggestion.line, suggestion.above, suggestion.below), (13, 1, 0));
+    }
+
+    #[test]
+    fn on_github_a_suggestion_starting_on_a_removed_line_is_left_to_the_web() {
+        let app = apply_on_github(Some(crate::forge::LineRef { old: Some(13), new: None }), Some(NoteLines::Current));
+        assert_eq!((toast(&app), app.confirm.is_none()), ("this suggestion starts on a removed line: o opens it on the web", true));
+    }
+
+    #[test]
+    fn on_github_a_suggestion_whose_lines_are_not_known_on_the_head_is_refused() {
+        let changed = "the lines of this suggestion changed: o opens it on the web";
+        let unread = "not known yet if these lines changed: try again once the MR is refreshed";
+        for (lines, why) in [(Some(NoteLines::Outdated), changed), (None, unread)] {
+            let app = apply_on_github(Some(crate::forge::LineRef { old: None, new: Some(12) }), lines);
+            assert_eq!((toast(&app), app.confirm.is_none()), (why, true));
+        }
+    }
+
+    #[test]
+    fn on_github_a_span_typed_in_a_one_line_note_is_left_to_the_web() {
+        let app = apply_on_github(None, Some(NoteLines::Current));
+        let why = "this suggestion names lines its comment does not cover: o opens it on the web";
+        assert_eq!((toast(&app), app.confirm.is_none()), (why, true));
     }
 }

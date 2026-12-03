@@ -290,6 +290,8 @@ pub(super) fn side_of(line: LineRef) -> Option<(&'static str, u32)> {
 pub(crate) struct Anchor {
     pub(crate) path: String,
     #[serde(default)]
+    pub(crate) is_outdated: bool,
+    #[serde(default)]
     pub(crate) line: Option<u32>,
     #[serde(default)]
     pub(crate) original_line: Option<u32>,
@@ -304,6 +306,11 @@ pub(crate) struct Anchor {
 }
 
 impl Anchor {
+    /// GitHub may still give an outdated thread a `line`, over code that changed.
+    pub(crate) fn lines(&self) -> forge::NoteLines {
+        if self.is_outdated || self.line.is_none() { forge::NoteLines::Outdated } else { forge::NoteLines::Current }
+    }
+
     pub(crate) fn position(&self, refs: &Refs) -> Option<Position> {
         let side = self.diff_side.as_deref().unwrap_or("RIGHT");
         let line = line_on(side, self.line.or(self.original_line)?);
