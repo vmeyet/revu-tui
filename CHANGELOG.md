@@ -7,6 +7,12 @@ Each entry says what changed, then where, then how to use it.
 
 ## Unreleased
 
+### New
+
+- **`/` goes to a file and line you paste, and selects a range of lines.**
+  In the diff of an MR, of one commit, and of `revu local`, where a range only moves the cursor since `V` does nothing there.
+  Press `/`, paste `charge.rs:70` or `src/pay/charge.rs:70-84`, then press `enter`; `y` copies the range, and on an MR `c` comments on it.
+
 ## 0.19.0 - 2026-12-02
 
 ### New
