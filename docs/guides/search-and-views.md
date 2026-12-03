@@ -31,7 +31,9 @@ The line has a cursor, and what you type goes in where it is.
 
 `/` in the diff finds text anywhere in the MR, not only on screen.
 It looks in every file, folded ones too, and opens the fold where it lands.
+As you type, a fold it opened on the way folds again.
 Type lowercase to match any case; a capital letter matches that case only.
+`esc` while typing goes back to the line and the folds you had.
 `enter` keeps the search, then `n` and `N` go to the next and previous match.
 `esc` clears it.
 Your terminal's `⌘F` only sees the screen, so use `/` instead.
