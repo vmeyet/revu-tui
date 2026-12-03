@@ -61,6 +61,7 @@ impl App {
                     self.toast("no match");
                 }
                 self.settle_on_lines();
+                self.follow_cursor();
             }
             KeyCode::Backspace if search.query.is_empty() => self.cancel_search(),
             KeyCode::Backspace => self.retype(&search, search.query[..search.query.len() - last_len(&search.query)].to_owned()),
@@ -324,6 +325,7 @@ pub(crate) fn mark(line: &Line<'static>, query: &str, from: usize, style: Style)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::review::Place;
     use crate::tui::app::test_support::*;
     use ratatui::style::Modifier;
 
@@ -546,5 +548,63 @@ mod tests {
         }
         assert_eq!(seen, ["1/3", "2/3", "3/3"], "the removed `let client` line is hidden, so n skips it");
         assert!(text_here(&app).contains("let response"), "{}", text_here(&app));
+    }
+
+    /// The pane open on the MR's own thread, the diff's cursor on the header, one more thread on added line 13.
+    fn beside_the_mr_thread() -> App {
+        let mut app = on_the_mr_thread();
+        let threads = discussions().into_iter().chain([thread_on_line_13("beef", 1)]).collect();
+        app.apply(Incoming::Discussions { key: mr_key(), discussions: threads });
+        app.focus = Focus::Review;
+        app
+    }
+
+    fn row_and_pane(app: &App) -> (Option<&Row>, Option<Place>) {
+        (app.open.as_ref().unwrap().row(), listed_place(app))
+    }
+
+    const AT_ADDED_LINE_13: Place = Place::Line { file: 0, new: Some(13), old: None };
+
+    #[test]
+    fn enter_on_a_text_search_takes_the_pane_to_the_thread_of_the_line() {
+        let mut app = beside_the_mr_thread();
+        type_text(&mut app, "/Client::with_key");
+        assert_eq!(row_and_pane(&app), (Some(&ADDED_LINE_13), Some(AT_ADDED_LINE_13)));
+    }
+
+    #[test]
+    fn enter_on_a_file_and_line_takes_the_pane_to_the_thread_of_the_line() {
+        let mut app = beside_the_mr_thread();
+        type_text(&mut app, "/charge.rs:13");
+        assert_eq!(row_and_pane(&app), (Some(&ADDED_LINE_13), Some(AT_ADDED_LINE_13)));
+    }
+
+    #[test]
+    fn enter_on_a_range_of_lines_takes_the_pane_to_the_thread_of_its_first_line() {
+        let mut app = beside_the_mr_thread();
+        type_text(&mut app, "/charge.rs:13-14");
+        assert_eq!(row_and_pane(&app), (Some(&ADDED_LINE_13), Some(AT_ADDED_LINE_13)));
+    }
+
+    #[test]
+    fn enter_on_a_line_with_no_thread_keeps_what_the_pane_shows() {
+        let mut app = beside_the_mr_thread();
+        type_text(&mut app, "/charge.rs:14");
+        assert_eq!(row_and_pane(&app), (Some(&Row::Line { file: 0, hunk: 0, index: 3 }), Some(Place::Mr)));
+    }
+
+    #[test]
+    fn typing_a_search_keeps_what_the_pane_shows() {
+        let mut app = beside_the_mr_thread();
+        press(&mut app, "/Client::with_key");
+        assert_eq!(row_and_pane(&app), (Some(&ADDED_LINE_13), Some(Place::Mr)));
+    }
+
+    #[test]
+    fn esc_while_typing_a_search_keeps_what_the_pane_shows() {
+        let mut app = beside_the_mr_thread();
+        press(&mut app, "/Client::with_key");
+        app.handle_key(code(KeyCode::Esc));
+        assert_eq!(row_and_pane(&app), (Some(&Row::Header), Some(Place::Mr)));
     }
 }
