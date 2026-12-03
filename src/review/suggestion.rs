@@ -119,20 +119,45 @@ fn parse_span(rest: &str) -> (u32, u32) {
     (above.trim().parse().unwrap_or(0), below.trim().parse().unwrap_or(0))
 }
 
-/// `file` with the lines around `line` (1-based) replaced by the proposal, its final newline kept.
+/// `file` with the lines around `line` (1-based) replaced by the proposal, every other line kept byte for byte.
+/// The new lines end as the last replaced one does.
+/// A file without a final newline stays without one: deleting its last line takes the ending of the line above too.
 pub(crate) fn apply_to(file: &str, line: u32, proposal: &Proposal) -> Result<String> {
-    let lines: Vec<&str> = file.lines().collect();
+    let lines: Vec<&str> = file.split_inclusive('\n').collect();
     let Some(first) = line.checked_sub(proposal.above).filter(|&first| first >= 1) else { bail!("the suggestion starts above the file") };
     let last = line + proposal.below;
     if last as usize > lines.len() {
         bail!("the suggestion ends below the file: the lines moved since it was written");
     }
-    let (first, last) = (first as usize - 1, last as usize);
-    let mut out: Vec<&str> = lines[..first].to_vec();
-    out.extend(proposal.text.lines());
-    out.extend(&lines[last..]);
-    let ending = if file.ends_with('\n') { "\n" } else { "" };
-    Ok(format!("{}{ending}", out.join("\n")))
+    let (above, below) = (lines[..first as usize - 1].concat(), lines[last as usize..].concat());
+    if proposal.text.is_empty() {
+        return Ok(without_lines_between(&above, &below, file.ends_with('\n')));
+    }
+    Ok(format!("{above}{}{below}", with_endings_of(&lines[..last as usize], &proposal.text)))
+}
+
+/// `above` then `below`, the lines between them deleted: a file that had no final newline gets none.
+fn without_lines_between(above: &str, below: &str, had_final_newline: bool) -> String {
+    let above = if below.is_empty() && !had_final_newline { split_ending(above).0 } else { above };
+    format!("{above}{below}")
+}
+
+/// `text` with its last line ending as the last of `lines` does.
+/// When that one has no newline, the lines before it take the nearest newline above.
+/// Only the `\n` of `text` is a line ending: `parse` dropped the CR before it, so one still there is code.
+fn with_endings_of(lines: &[&str], text: &str) -> String {
+    let endings = || lines.iter().rev().map(|line| split_ending(line).1);
+    let newline = endings().find(|ending| ending.ends_with('\n')).unwrap_or("\n");
+    let last_ending = endings().next().unwrap_or_default();
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    format!("{}{last_ending}", text.replace('\n', newline))
+}
+
+/// `text` cut before its line ending, `\n`, `\r\n` or none; a CR that ends the file is one too, as `sanitize::code` reads it.
+fn split_ending(text: &str) -> (&str, &str) {
+    let without_newline = text.strip_suffix('\n').unwrap_or(text);
+    let content = without_newline.strip_suffix('\r').unwrap_or(without_newline);
+    text.split_at(content.len())
 }
 
 #[cfg(test)]
@@ -174,11 +199,14 @@ mod tests {
                 let lines = lines_of(&review);
                 let selected: Vec<_> = lines[start.index(lines.len())..].iter().copied().take(length).collect();
                 let file = new_file(&review);
+                let crlf_file = file.replace('\n', "\r\n");
                 for span in [SuggestionSpan::InBlock, SuggestionSpan::LinesOfNote] {
                     let Ok(Prefilled { position, body }) = prefill(&review, &selected, span) else { continue };
                     let proposal = parse(&body).unwrap().spanning(Some(&position), span).unwrap();
                     let is_lone_blank_line = proposal.text.is_empty();
-                    prop_assert!(is_lone_blank_line || apply_to(&file, position.line.new.unwrap(), &proposal).unwrap() == file);
+                    for file in [&file, &crlf_file] {
+                        prop_assert!(is_lone_blank_line || &apply_to(file, position.line.new.unwrap(), &proposal).unwrap() == file);
+                    }
                 }
             }
         }
@@ -296,5 +324,65 @@ mod tests {
         assert_eq!(apply_to("a\nb", 2, &gone).unwrap(), "a");
         assert!(apply_to(file, 4, &Proposal { above: 0, below: 3, text: "z".into() }).is_err());
         assert!(apply_to(file, 1, &Proposal { above: 1, below: 0, text: "z".into() }).is_err());
+    }
+
+    /// `file` once the suggestion block holding `lines`, over line `line` and the `above` ones, is applied.
+    fn applied(file: &str, line: u32, above: u32, lines: &str) -> String {
+        apply_to(file, line, &parse(&format!("```suggestion:-{above}+0\n{lines}```")).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn applying_keeps_the_crlf_of_every_line() {
+        assert_eq!(applied("a\r\nold\r\nb\r\n", 2, 0, "new\n"), "a\r\nnew\r\nb\r\n");
+        assert_eq!(applied("a\r\nold\r\nb\r\n", 2, 0, "x\n\ny\n"), "a\r\nx\r\n\r\ny\r\nb\r\n");
+    }
+
+    #[test]
+    fn in_a_file_of_mixed_endings_the_new_lines_end_as_the_last_replaced_one() {
+        assert_eq!(applied("a\r\nb\nc\r\nd\n", 3, 1, "x\ny\n"), "a\r\nx\r\ny\r\nd\n");
+        assert_eq!(applied("a\nb\r\nc\nd\r\n", 3, 1, "x\ny\n"), "a\nx\ny\nd\r\n");
+    }
+
+    #[test]
+    fn a_file_without_a_final_newline_stays_without_one() {
+        assert_eq!(applied("a\r\nb\r\nc", 2, 0, "x\n"), "a\r\nx\r\nc", "above its last line");
+        assert_eq!(applied("a\r\nb", 2, 0, "x\ny\n"), "a\r\nx\r\ny", "on its last line");
+        assert_eq!(applied("a\r\nb", 2, 1, "x\ny\n"), "x\r\ny", "on every line");
+        assert_eq!(applied("a", 1, 0, "x\ny\n"), "x\ny", "on its only line");
+    }
+
+    #[test]
+    fn a_cr_that_ends_the_file_stays() {
+        assert_eq!(applied("a\r\nb\r", 2, 0, "x\ny\n"), "a\r\nx\r\ny\r");
+    }
+
+    #[test]
+    fn deleting_lines_leaves_the_others_as_they_were() {
+        assert_eq!(applied("a\r\nb\nc\r\n", 2, 0, ""), "a\r\nc\r\n", "in the middle");
+        assert_eq!(applied("a\r\nb\r\n", 2, 0, ""), "a\r\n", "the last line");
+        assert_eq!(applied("a\r\nb", 2, 0, ""), "a", "the last line, without a final newline");
+    }
+
+    #[test]
+    fn deleting_every_line_leaves_an_empty_file() {
+        for (file, line) in [("a\n", 1), ("a\r\n", 1), ("a", 1), ("a\nb\n", 2), ("a\r\nb", 2)] {
+            assert_eq!(applied(file, line, line - 1, ""), "", "{file:?}");
+        }
+    }
+
+    #[test]
+    fn a_note_written_with_crlf_takes_the_endings_of_the_file() {
+        let proposal = parse("Nit:\r\n```suggestion\r\nx\r\ny\r\n```\r\n").unwrap();
+        assert_eq!(apply_to("a\nb\n", 2, &proposal).unwrap(), "a\nx\ny\n");
+        assert_eq!(apply_to("a\r\nb\r\n", 2, &proposal).unwrap(), "a\r\nx\r\ny\r\n");
+        assert_eq!(parse("```suggestion\r\n\r\n```\r\n").unwrap().text, "", "a lone blank line deletes");
+    }
+
+    #[test]
+    fn a_cr_the_reader_saw_as_a_marker_stays_in_the_code() {
+        let shown = parse(&format!("```suggestion\n{}```", crate::sanitize::code("x\r\r\n"))).unwrap();
+        assert_eq!(shown.text, "x⟨U+000D⟩\n");
+        let proposal = Proposal { text: crate::sanitize::unmarked(&shown.text), ..shown };
+        assert_eq!(apply_to("x\r\r\nb\r\n", 1, &proposal).unwrap(), "x\r\r\nb\r\n");
     }
 }

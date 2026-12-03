@@ -86,18 +86,22 @@ fn suggestion_here(open: &Open, stop: Option<Stop>, span: SuggestionSpan) -> Res
     let thread = stop.thread.as_ref().and_then(|id| open.review.thread(id)).ok_or("open a thread first")?;
     let note = thread.notes.get(index).ok_or("open a thread first")?;
     let proposal = suggestion::parse(&note.body).ok_or("this note has no suggestion")?;
-    let anchor = thread.anchor.as_ref().ok_or("this thread is on the MR, not on a line")?;
+    let first = thread.first();
+    let (Some(anchor), Some(position)) = (&thread.anchor, &first.position) else {
+        return Err("this thread is on the MR, not on a line");
+    };
     if anchor.side == Side::Old {
         return Err("this suggestion is on a removed line: nothing left to change");
     }
     if span == SuggestionSpan::LinesOfNote {
-        check_lines_current(thread.first())?;
+        check_lines_current(first)?;
     }
-    let proposal = proposal.spanning(thread.first().position.as_ref(), span)?;
+    let proposal = proposal.spanning(Some(position), span)?;
     let applicable = note_applicable(note)?;
     Ok(Suggestion {
         id: applicable,
         path: anchor.path.clone(),
+        head: position.refs.head.clone(),
         line: anchor.line,
         above: proposal.above,
         below: proposal.below,
@@ -184,6 +188,20 @@ mod tests {
         let app = apply_on_github(Some(crate::forge::LineRef { old: None, new: Some(12) }), Some(NoteLines::Current));
         let Some(Confirm::Apply { suggestion, .. }) = &app.confirm else { panic!("a question waits") };
         assert_eq!((suggestion.line, suggestion.above, suggestion.below), (13, 1, 0));
+    }
+
+    #[test]
+    fn a_suggestion_carries_the_head_its_thread_was_read_at_not_the_diffs() {
+        let mut app = with_review();
+        let mut thread = thread_on_line_13("aaa", 1);
+        thread.notes[0].body = "```suggestion:-0+0\nx\n```".into();
+        thread.notes[0].position.as_mut().unwrap().refs.head = "f00d".into();
+        app.apply(Incoming::Discussions { key: mr_key(), discussions: vec![thread] });
+        app.open_pane(Place::Line { file: 0, new: Some(13), old: None });
+        app.focus = Focus::Side;
+        press(&mut app, "S");
+        let Some(Confirm::Apply { suggestion, .. }) = &app.confirm else { panic!("a question waits") };
+        assert_eq!(suggestion.head, "f00d".into());
     }
 
     #[test]

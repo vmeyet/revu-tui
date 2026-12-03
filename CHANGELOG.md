@@ -18,6 +18,12 @@ Each entry says what changed, then where, then how to use it.
 - **A suggestion on a range of lines replaces those lines, not the ones below them.**
   In the diff of an MR, inline and side by side, with `V` then `s`, and on GitHub with `S` too.
   Removed lines are left out; a toast says why `s` cannot replace a selection, or why `S` on GitHub refuses, as when the lines changed.
+- **`S` no longer replaces the wrong lines after a push.**
+  In the threads of a GitHub PR, when someone pushed since revu read the thread.
+  Nothing is committed and a toast says the branch moved: press `S` again once the MR is refreshed.
+- **Applying a suggestion keeps the line endings of the file.**
+  On GitHub, with `S`, which turned every CRLF of the file into LF.
+  The new lines end as the last line they replace, and deleting the only line of a file leaves it empty.
 - **A selection stays on its lines when the diff changes around it.**
   In the diff of an MR and of one commit: after a refresh, `=`, `W` or a fold, it could cover other lines.
   The selection goes when one of its ends is hidden, when a push changes the MR, or when a new target changes its file's diff.
