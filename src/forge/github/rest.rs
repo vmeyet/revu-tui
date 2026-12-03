@@ -414,7 +414,7 @@ fn merge_refused(err: anyhow::Error) -> anyhow::Error {
 fn commit_refused(err: anyhow::Error) -> anyhow::Error {
     match err.downcast_ref::<HttpError>() {
         Some(refused) if refused.status == StatusCode::CONFLICT => {
-            anyhow!("if the branch moved, try again once the MR is refreshed; GitHub says: {}", refused.message)
+            anyhow!("GitHub refused: {} · if the branch moved, try again once the MR is refreshed", refused.message)
         }
         _ => err,
     }
@@ -826,7 +826,7 @@ mod tests {
             .mount(&server)
             .await;
         let err = client(&server).apply(&key(), "feat/sum", &suggestion()).await.unwrap_err().to_string();
-        assert_eq!(err, "if the branch moved, try again once the MR is refreshed; GitHub says: src/a.rs does not match blob1");
+        assert_eq!(err, "GitHub refused: src/a.rs does not match blob1 · if the branch moved, try again once the MR is refreshed");
     }
 
     #[tokio::test]
