@@ -15,7 +15,7 @@ query Threads($owner: String!, $name: String!, $number: Int!, $threads: String, 
       id baseRefOid headRefOid
       reviewThreads(first: 100, after: $threads) {
         nodes {
-          id isResolved path line originalLine startLine originalStartLine diffSide startDiffSide
+          id isResolved isOutdated path line originalLine startLine originalStartLine diffSide startDiffSide
           comments(first: 100) { nodes { ...comment state } pageInfo { ...page } }
         }
         pageInfo { ...page }
@@ -202,7 +202,7 @@ impl Comment {
                 .collect(),
             node: Some(self.id.clone()),
             kind: Some(kind),
-            placement: None,
+            lines: None,
         }
     }
 }
@@ -247,7 +247,7 @@ impl PrThreads {
                 .iter()
                 .enumerate()
                 .map(|(i, c)| c.thread_note(thread.is_resolved, if i == 0 { position.clone() } else { None }))
-                .map(|note| Note { placement: note.position.as_ref().map(|_| thread.anchor.placement()), ..note })
+                .map(|note| Note { lines: note.position.as_ref().map(|_| thread.anchor.lines()), ..note })
                 .collect();
             (!notes.is_empty()).then(|| Discussion { id: thread.id.clone(), notes })
         });
@@ -398,11 +398,19 @@ mod tests {
     }
 
     #[test]
-    fn a_thread_github_no_longer_places_on_the_head_says_so() {
+    fn a_thread_is_outdated_when_github_says_so_even_with_a_line_and_when_it_has_none() {
         let mut prs = threads();
-        prs.review_threads.nodes[0].anchor.line = None;
-        let placements: Vec<_> = prs.discussions().iter().map(|d| d.notes[0].placement).collect();
-        assert_eq!(placements, [None, Some(forge::Placement::OnHead), None, Some(forge::Placement::AsWritten)]);
+        prs.review_threads.nodes[0].anchor.is_outdated = true;
+        prs.review_threads.nodes[1].anchor.line = None;
+        let lines: Vec<_> = prs.discussions().iter().map(|d| d.notes[0].lines).collect();
+        assert_eq!(lines, [None, Some(forge::NoteLines::Outdated), None, Some(forge::NoteLines::Outdated)]);
+    }
+
+    #[test]
+    fn a_thread_moved_by_a_push_above_it_is_current() {
+        let mut prs = threads();
+        prs.review_threads.nodes[0].anchor.line = Some(60);
+        assert_eq!(prs.discussions()[3].notes[0].lines, Some(forge::NoteLines::Current));
     }
 
     #[test]

@@ -47,7 +47,7 @@
           }
         ],
         "node": "gid://gitlab/DiffNote/101",
-        "placement": "on_head",
+        "lines": "current",
         "kind": "inline"
       },
       {
@@ -79,7 +79,7 @@
           }
         ],
         "node": "gid://gitlab/DiffNote/102",
-        "placement": "as_written",
+        "lines": "outdated",
         "kind": "inline"
       }
     ]

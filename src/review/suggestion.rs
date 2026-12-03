@@ -56,8 +56,7 @@ fn block(lines: &[&Line], span: SuggestionSpan) -> String {
 }
 
 /// A suggestion read from a note: how many lines above and below the anchored one it replaces
-/// (`suggestion:-A+B`, both 0 when absent), and the text that takes their place,
-/// each line with its newline.
+/// (`suggestion:-A+B`, both 0 when absent), and the text that takes their place, each line with its newline.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Proposal {
     pub(crate) above: u32,
@@ -68,17 +67,15 @@ pub(crate) struct Proposal {
 impl Proposal {
     /// The proposal over the lines it replaces in a thread at `position`, or why it cannot be told.
     pub(crate) fn spanning(self, position: Option<&Position>, span: SuggestionSpan) -> Result<Self, &'static str> {
-        match span {
-            SuggestionSpan::InBlock => Ok(self),
-            SuggestionSpan::LinesOfNote => {
-                let above = position.and_then(Position::new_lines_above);
-                let above = above.ok_or("this suggestion starts on a removed line: o opens it on the web")?;
-                if above == 0 && (self.above, self.below) != (0, 0) {
-                    return Err("this suggestion names lines its comment does not cover: o opens it on the web");
-                }
-                Ok(Self { above, below: 0, ..self })
-            }
+        if span == SuggestionSpan::InBlock {
+            return Ok(self);
         }
+        let above = position.and_then(Position::new_lines_above);
+        let above = above.ok_or("this suggestion starts on a removed line: o opens it on the web")?;
+        if above == 0 && (self.above, self.below) != (0, 0) {
+            return Err("this suggestion names lines its comment does not cover: o opens it on the web");
+        }
+        Ok(Self { above, below: 0, ..self })
     }
 }
 

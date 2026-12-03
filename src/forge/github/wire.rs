@@ -290,6 +290,8 @@ pub(super) fn side_of(line: LineRef) -> Option<(&'static str, u32)> {
 pub(crate) struct Anchor {
     pub(crate) path: String,
     #[serde(default)]
+    pub(crate) is_outdated: bool,
+    #[serde(default)]
     pub(crate) line: Option<u32>,
     #[serde(default)]
     pub(crate) original_line: Option<u32>,
@@ -304,10 +306,9 @@ pub(crate) struct Anchor {
 }
 
 impl Anchor {
-    /// `AsWritten` once `position` falls back for either end.
-    pub(crate) fn placement(&self) -> forge::Placement {
-        let start_lost = self.start_line.is_none() && self.original_start_line.is_some();
-        if self.line.is_none() || start_lost { forge::Placement::AsWritten } else { forge::Placement::OnHead }
+    /// GitHub may still give an outdated thread a `line`, over code that changed.
+    pub(crate) fn lines(&self) -> forge::NoteLines {
+        if self.is_outdated || self.line.is_none() { forge::NoteLines::Outdated } else { forge::NoteLines::Current }
     }
 
     pub(crate) fn position(&self, refs: &Refs) -> Option<Position> {
@@ -404,8 +405,6 @@ mod tests {
         assert_eq!(range.position(&refs()).unwrap().start, Some(LineRef { old: Some(7), new: None }));
         let outdated: Anchor = serde_json::from_value(serde_json::json!({"path": "x", "line": null, "originalLine": 4})).unwrap();
         assert_eq!(outdated.position(&refs()).unwrap().line.new, Some(4));
-        let half = Anchor { line: Some(4), original_start_line: Some(2), ..outdated };
-        assert_eq!(half.placement(), forge::Placement::AsWritten, "its first line is gone");
         let nowhere: Anchor = serde_json::from_value(serde_json::json!({"path": "x"})).unwrap();
         assert!(nowhere.position(&refs()).is_none());
     }
