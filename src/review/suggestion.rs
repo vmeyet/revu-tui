@@ -57,7 +57,7 @@ fn block(lines: &[&Line], span: SuggestionSpan) -> String {
 
 /// A suggestion read from a note: how many lines above and below the anchored one it replaces
 /// (`suggestion:-A+B`, both 0 when absent), and the text that takes their place,
-/// each line with its newline: a blank line is not an empty text.
+/// each line with its newline.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Proposal {
     pub(crate) above: u32,
@@ -73,19 +73,22 @@ impl Proposal {
             SuggestionSpan::LinesOfNote => {
                 let above = position.and_then(Position::new_lines_above);
                 let above = above.ok_or("this suggestion starts on a removed line: o opens it on the web")?;
+                if above == 0 && (self.above, self.below) != (0, 0) {
+                    return Err("this suggestion names lines its comment does not cover: o opens it on the web");
+                }
                 Ok(Self { above, below: 0, ..self })
             }
         }
     }
 }
 
-/// The first suggestion block of `body`, if it has one.
+/// The first suggestion block of `body`, if it has one. A lone blank line reads as no text: the forges delete there.
 pub(crate) fn parse(body: &str) -> Option<Proposal> {
     let mut lines = body.lines();
     let opener = lines.by_ref().find(|l| opens(l))?;
     let (above, below) = parse_span(opener.trim_start().trim_start_matches(OPENER));
-    let text: Vec<&str> = lines.take_while(|l| !closes(l)).flat_map(|l| [l, "\n"]).collect();
-    Some(Proposal { above, below, text: text.concat() })
+    let text = lines.take_while(|l| !closes(l)).flat_map(|l| [l, "\n"]).collect::<String>();
+    Some(Proposal { above, below, text: if text == "\n" { String::new() } else { text } })
 }
 
 /// `body` with each line inside a suggestion block through `code` and every other line, fences included, through
@@ -178,7 +181,8 @@ mod tests {
                 for span in [SuggestionSpan::InBlock, SuggestionSpan::LinesOfNote] {
                     let Ok(Prefilled { position, body }) = prefill(&review, &selected, span) else { continue };
                     let proposal = parse(&body).unwrap().spanning(Some(&position), span).unwrap();
-                    prop_assert_eq!(apply_to(&file, position.line.new.unwrap(), &proposal).unwrap(), file.as_str());
+                    let is_lone_blank_line = proposal.text.is_empty();
+                    prop_assert!(is_lone_blank_line || apply_to(&file, position.line.new.unwrap(), &proposal).unwrap() == file);
                 }
             }
         }
@@ -257,11 +261,17 @@ mod tests {
     }
 
     #[test]
-    fn a_blank_line_in_a_block_is_a_line_and_an_empty_block_deletes() {
-        let applied = |body: &str| apply_to("a\n\nb\n", 2, &parse(body).unwrap()).unwrap();
-        assert_eq!(applied("```suggestion\n\n```"), "a\n\nb\n");
-        assert_eq!(applied("```suggestion:-1+0\na\n\n```"), "a\n\nb\n", "a blank line ending the block stays");
-        assert_eq!(applied("```suggestion\n```"), "a\nb\n");
+    fn a_block_of_one_blank_line_deletes_as_an_empty_one_does() {
+        for body in ["```suggestion\n\n```", "```suggestion\n```"] {
+            assert_eq!(apply_to("a\nx\nb\n", 2, &parse(body).unwrap()).unwrap(), "a\nb\n", "{body}");
+        }
+    }
+
+    #[test]
+    fn blank_lines_next_to_another_line_stay() {
+        for (body, text) in [("```suggestion\n\n\n```", "\n\n"), ("```suggestion\nx\n\n```", "x\n\n")] {
+            assert_eq!(apply_to("a\nx\nb\n", 2, &parse(body).unwrap()).unwrap(), format!("a\n{text}b\n"));
+        }
     }
 
     #[test]

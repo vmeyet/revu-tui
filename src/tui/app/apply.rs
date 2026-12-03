@@ -152,13 +152,13 @@ mod tests {
         assert_eq!(suggestion.id, None, "GitHub lists no id: revu builds the commit");
     }
 
-    /// A GitHub note from `start` to added line 13, its block naming a span GitHub does not read.
-    fn on_a_github_range(start: crate::forge::LineRef) -> App {
+    /// A GitHub note on added line 13, or from `start` to it, its block naming a span GitHub does not document.
+    fn on_a_github_note(start: Option<crate::forge::LineRef>) -> App {
         let mut app = with_review();
         app.hosts = crate::forge::Hosts::one("github.com", Kind::GitHub);
         let mut thread = thread_on_line_13("aaa", 1);
         thread.notes[0].body = "```suggestion:-0+2\nx\n```".into();
-        thread.notes[0].position.as_mut().unwrap().start = Some(start);
+        thread.notes[0].position.as_mut().unwrap().start = start;
         app.apply(Incoming::Discussions { key: mr_key(), discussions: vec![thread] });
         app.open_pane(Place::Line { file: 0, new: Some(13), old: None });
         app.focus = Focus::Side;
@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn on_github_a_suggestion_replaces_the_lines_its_note_covers() {
-        let mut app = on_a_github_range(crate::forge::LineRef { old: None, new: Some(12) });
+        let mut app = on_a_github_note(Some(crate::forge::LineRef { old: None, new: Some(12) }));
         press(&mut app, "S");
         let Some(Confirm::Apply { suggestion, .. }) = &app.confirm else { panic!("a question waits") };
         assert_eq!((suggestion.line, suggestion.above, suggestion.below), (13, 1, 0));
@@ -175,9 +175,17 @@ mod tests {
 
     #[test]
     fn on_github_a_suggestion_starting_on_a_removed_line_is_left_to_the_web() {
-        let mut app = on_a_github_range(crate::forge::LineRef { old: Some(13), new: None });
+        let mut app = on_a_github_note(Some(crate::forge::LineRef { old: Some(13), new: None }));
         press(&mut app, "S");
         assert_eq!(toast(&app), "this suggestion starts on a removed line: o opens it on the web");
+        assert!(app.confirm.is_none());
+    }
+
+    #[test]
+    fn on_github_a_span_typed_in_a_one_line_note_is_left_to_the_web() {
+        let mut app = on_a_github_note(None);
+        press(&mut app, "S");
+        assert_eq!(toast(&app), "this suggestion names lines its comment does not cover: o opens it on the web");
         assert!(app.confirm.is_none());
     }
 }
