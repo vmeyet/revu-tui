@@ -781,7 +781,8 @@ mod tests {
             .expect(1)
             .mount(&server)
             .await;
-        let suggestion = forge::Suggestion { id: Some(77), path: "src/a.rs".into(), line: 3, above: 0, below: 0, text: "x".into() };
+        let suggestion =
+            forge::Suggestion { id: Some(77), path: "src/a.rs".into(), head: "beef".into(), line: 3, above: 0, below: 0, text: "x".into() };
         client(&server).apply(&suggestion).await.unwrap();
         let unlisted = forge::Suggestion { id: None, ..suggestion };
         assert!(client(&server).apply(&unlisted).await.unwrap_err().to_string().contains("appliable"));
