@@ -84,6 +84,9 @@ A line with a conversation has a mark left of its numbers.
 | `S` | Apply the suggestion under the cursor, after a `y` |
 | `+` | React to the note under the cursor; in the diff, to the first note of the line's thread |
 
+On GitHub, `S` commits nothing when the branch moved since revu read the thread: the suggestion could land on the wrong lines.
+A toast says so; try again once the MR is refreshed, which revu does on its own.
+
 ## Edit or delete a published comment
 
 `e` on a comment you published opens the comment box with its text, where a reply is written.

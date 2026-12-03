@@ -4,7 +4,7 @@ use super::Client;
 use super::wire::{self, RestUser};
 use crate::forge::checks::{Checks, Found, Job, JobState};
 use crate::forge::http::{self, HttpError};
-use crate::forge::{self, DiffFile, Discussion, FileKind, MrKey, Note, Position, ProjectPath, ThreadId};
+use crate::forge::{self, DiffFile, Discussion, FileKind, MrKey, Note, Position, ProjectPath, Sha, ThreadId};
 use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine as _;
 use chrono::{DateTime, Utc};
@@ -224,6 +224,7 @@ struct PullHead {
 
 #[derive(Deserialize)]
 struct HeadRef {
+    sha: Sha,
     #[serde(default)]
     repo: Option<Repo>,
 }
@@ -238,6 +239,8 @@ struct Contents {
 impl Client {
     /// GitHub has no API to apply a suggestion: the commit is built here, on the PR's own branch,
     /// and only when I can push to it; a fork's branch or a read-only repo is left to the web.
+    /// The file is read at the suggestion's head, not on the branch: its blob sha then makes GitHub refuse the write
+    /// when a push changed the file after the head was checked.
     pub(crate) async fn apply(&self, key: &MrKey, branch: &str, suggestion: &forge::Suggestion) -> Result<()> {
         let repo = repo_path(&key.project);
         let pull_path = format!("{repo}/pulls/{}", key.number);
@@ -246,8 +249,11 @@ impl Client {
         if !own_branch || !access.permissions.is_some_and(|p| p.push) {
             bail!("GitHub has no API to apply this suggestion here: o opens it on the web");
         }
+        if pull.head.sha != suggestion.head {
+            bail!("the branch moved since you read it: try again once the MR is refreshed");
+        }
         let path = contents_path(&key.project, &suggestion.path);
-        let file: Contents = self.http.get(&format!("{path}?ref={}", encode(branch))).await?;
+        let file: Contents = self.http.get(&format!("{path}?ref={}", suggestion.head)).await?;
         let text = decode(&file.content)?;
         let proposal = crate::review::suggestion::Proposal {
             above: suggestion.above,
@@ -261,7 +267,7 @@ impl Client {
             "sha": file.sha,
             "branch": branch,
         });
-        self.http.put_json::<serde_json::Value>(&path, &body).await.map(|_| ())
+        self.http.put_json::<serde_json::Value>(&path, &body).await.map(|_| ()).map_err(commit_refused)
     }
 
     /// The check runs on `head`, grouped by workflow; `None` when nothing ran on it.
@@ -400,6 +406,16 @@ fn merge_refused(err: anyhow::Error) -> anyhow::Error {
         StatusCode::CONFLICT => anyhow!("the branch moved since you read it: refresh with r and look at the new commits"),
         StatusCode::METHOD_NOT_ALLOWED => anyhow!("GitHub will not merge it yet: {}", refused.message),
         StatusCode::FORBIDDEN => anyhow!("you are not allowed to merge into this branch"),
+        _ => err,
+    }
+}
+
+/// GitHub answers 409 when the file changed since it was read, and when a rule of the branch refuses: its message says which.
+fn commit_refused(err: anyhow::Error) -> anyhow::Error {
+    match err.downcast_ref::<HttpError>() {
+        Some(refused) if refused.status == StatusCode::CONFLICT => {
+            anyhow!("if the branch moved, try again once the MR is refreshed; GitHub says: {}", refused.message)
+        }
         _ => err,
     }
 }
@@ -723,7 +739,7 @@ mod tests {
     }
 
     fn suggestion() -> forge::Suggestion {
-        forge::Suggestion { id: None, path: "src/a.rs".into(), line: 2, above: 0, below: 0, text: "B".into() }
+        forge::Suggestion { id: None, path: "src/a.rs".into(), head: "beef".into(), line: 2, above: 0, below: 0, text: "B".into() }
     }
 
     async fn repo_and_pull(server: &MockServer, push: bool, head_repo: &str) {
@@ -734,7 +750,7 @@ mod tests {
             .await;
         Mock::given(method("GET"))
             .and(path("/repos/acme/widgets/pulls/42"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"head": {"repo": {"full_name": head_repo}}})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"head": {"sha": "beef", "repo": {"full_name": head_repo}}})))
             .mount(server)
             .await;
     }
@@ -745,7 +761,7 @@ mod tests {
         repo_and_pull(&server, true, "acme/widgets").await;
         Mock::given(method("GET"))
             .and(path("/repos/acme/widgets/contents/src/a.rs"))
-            .and(query_param("ref", "fix/#123-login"))
+            .and(query_param("ref", "beef"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"content": "YQpi\nCmMK\n", "sha": "blob1"})))
             .mount(&server)
             .await;
@@ -778,6 +794,39 @@ mod tests {
             .await;
         let marked = forge::Suggestion { text: "B⟨U+202E⟩".into(), ..suggestion() };
         client(&server).apply(&key(), "main", &marked).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_suggestion_read_before_a_push_is_refused_and_nothing_is_written() {
+        let server = MockServer::start().await;
+        repo_and_pull(&server, true, "acme/widgets").await;
+        let pushed = base64::engine::general_purpose::STANDARD.encode("new 1\nnew 2\nnew 3\na\nb\nc\n");
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/widgets/contents/src/a.rs"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"content": pushed, "sha": "blob2"})))
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT")).respond_with(ResponseTemplate::new(200).set_body_json(json!({}))).expect(0).mount(&server).await;
+        let read_before = forge::Suggestion { head: "a01d".into(), ..suggestion() };
+        let err = client(&server).apply(&key(), "feat/sum", &read_before).await.unwrap_err().to_string();
+        assert_eq!(err, "the branch moved since you read it: try again once the MR is refreshed");
+    }
+
+    #[tokio::test]
+    async fn a_file_pushed_between_the_check_and_the_commit_says_to_try_again() {
+        let server = MockServer::start().await;
+        repo_and_pull(&server, true, "acme/widgets").await;
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/widgets/contents/src/a.rs"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"content": "YQpiCmMK", "sha": "blob1"})))
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT"))
+            .respond_with(ResponseTemplate::new(409).set_body_json(json!({"message": "src/a.rs does not match blob1"})))
+            .mount(&server)
+            .await;
+        let err = client(&server).apply(&key(), "feat/sum", &suggestion()).await.unwrap_err().to_string();
+        assert_eq!(err, "if the branch moved, try again once the MR is refreshed; GitHub says: src/a.rs does not match blob1");
     }
 
     #[tokio::test]

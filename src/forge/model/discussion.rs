@@ -1,5 +1,5 @@
 //! Threads and their notes, suggestions, and my drafts not yet published.
-use super::{Position, Reaction, ThreadId, User};
+use super::{Position, Reaction, Sha, ThreadId, User};
 use crate::forge::Me;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -73,6 +73,8 @@ pub(crate) enum NoteKind {
 pub(crate) struct Suggestion {
     pub(crate) id: Option<u64>,
     pub(crate) path: String,
+    /// The head `line` counts on: the one its thread was read at, which may not be the diff's.
+    pub(crate) head: Sha,
     pub(crate) line: u32,
     pub(crate) above: u32,
     pub(crate) below: u32,
