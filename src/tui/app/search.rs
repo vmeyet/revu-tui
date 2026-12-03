@@ -2,6 +2,7 @@
 //! walk the matches; a match inside a fold opens it, as vim's search does.
 //! `charge.rs:70` or `charge.rs:70-84`, text the diff does not hold but whose path it does, goes to those lines.
 use super::{App, Open, Toast};
+use crate::act::Act;
 use crate::review::{Review, Row};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Style;
@@ -16,6 +17,10 @@ pub(crate) struct Search {
     pub(crate) query: String,
     pub(crate) typing: bool,
     from: usize,
+    /// Its last `enter`, `n` or `N` sought lines of a file, not text.
+    on_lines: bool,
+    /// The `Open::select_from` of the range it selected, to tell that selection from one made with `V`.
+    range_from: Option<usize>,
 }
 
 /// Where a match sits: a file's path, or one line of one of its hunks. Ordered as the diff reads:
@@ -59,7 +64,11 @@ impl App {
     /// `/`: the search line opens, empty, where the cursor is.
     pub(super) fn start_search(&mut self) {
         let from = self.open.as_ref().map_or(0, |o| o.selected);
-        self.search = Some(Search { query: String::new(), typing: true, from });
+        let range_from = self.search.as_ref().and_then(|search| search.range_from);
+        if range_from.is_some() && self.open.as_ref().is_some_and(|open| open.select_from == range_from) {
+            self.drop_select();
+        }
+        self.search = Some(Search { query: String::new(), typing: true, from, on_lines: false, range_from: None });
     }
 
     pub(super) fn handle_search_key(&mut self, key: KeyEvent) {
@@ -70,6 +79,7 @@ impl App {
             KeyCode::Enter if search.query.is_empty() => self.search = None,
             KeyCode::Enter => {
                 self.search = Some(Search { typing: false, ..search });
+                self.start_on_lines();
                 if self.matches().is_empty() {
                     self.toast("no match");
                 }
@@ -90,6 +100,7 @@ impl App {
 
     /// `n` and `N`: the next or previous match, around the end of the MR back to its start.
     pub(super) fn search_step(&mut self, toward: Toward) {
+        self.start_on_lines();
         let Some(open) = &self.open else { return };
         let forward = toward == Toward::Next;
         let hits = self.matches();
@@ -125,22 +136,32 @@ impl App {
 
     /// The toast a kept search for lines shows beside its query, since the query holds the row toasts show on.
     pub(crate) fn search_toast(&self) -> Option<&Toast> {
-        let kept = self.search.as_ref().is_some_and(|search| !search.typing);
-        self.live_toast().filter(|_| kept && self.sought_lines().is_some())
+        self.live_toast().filter(|_| self.search.as_ref().is_some_and(|search| search.on_lines))
     }
 
     fn sought_lines(&self) -> Option<FileLines<'_>> {
         FileLines::sought(&self.open.as_ref()?.review, &self.search.as_ref()?.query)
     }
 
-    /// Once `enter`, `n` or `N` lands on lines of a file: selects the range, and warns when the diff lacks some of it.
+    /// Before `enter`, `n` or `N` moves to lines of a file: the toast of the lines before goes, text searches keep theirs.
+    fn start_on_lines(&mut self) {
+        let on_lines = self.sought_lines().is_some();
+        self.search = self.search.take().map(|search| Search { on_lines, ..search });
+        if on_lines {
+            self.toast = None;
+        }
+    }
+
+    /// Once `enter`, `n` or `N` lands on lines of a file: selects the range where `V` may, and warns when the diff lacks some.
     fn settle_on_lines(&mut self) {
         let Some((open, sought)) = self.open.as_ref().zip(self.sought_lines()) else { return };
         let Some(file) = open.row().and_then(Row::file) else { return };
         let held = sought.held(&open.review, file);
         let warning = sought.warning(&held, sought.nearest(&open.review, file));
-        if let Some(to) = sought.to {
+        if let Some(to) = sought.to.filter(|_| self.reaches(Act::Select)) {
             self.update_open(|open| open.selecting_lines(file, &held, to));
+            let range_from = self.open.as_ref().and_then(|open| open.select_from);
+            self.search = self.search.take().map(|search| Search { range_from, ..search });
         }
         if let Some(warning) = warning {
             self.warn(warning);
@@ -299,8 +320,11 @@ fn hits(review: &Review, query: &str) -> Vec<Hit> {
     }
 }
 
+/// The file at exactly `path`, else every file whose path holds it.
 fn files_matching(review: &Review, path: &str) -> impl Iterator<Item = usize> {
-    review.files.iter().enumerate().filter(move |(_, file)| finds(&file.new_path, path)).map(|(index, _)| index)
+    let exact = review.files.iter().position(|file| file.new_path == path);
+    let matching = move |index: &usize| exact.map_or_else(|| finds(&review.files[*index].new_path, path), |exact| exact == *index);
+    (0..review.files.len()).filter(matching)
 }
 
 /// A file's path first, then the lines the view can show.
@@ -840,5 +864,50 @@ mod tests {
     fn a_file_and_line_are_found_in_the_diff_of_one_commit() {
         let app = entered(with_commit_diff(), "round.rs:8");
         assert_eq!((path_here(&app).as_str(), app.cursor_line()), ("src/pay/round.rs", Some(8)));
+    }
+
+    #[test]
+    fn n_onto_a_line_the_diff_holds_drops_the_warning_of_the_file_before() {
+        let mut app = entered(with_three_files(), "mod.rs:7");
+        assert_eq!(toast(&app), "line 7 is not in the diff · nearest is 1");
+        press(&mut app, "n");
+        assert_eq!((app.cursor_line(), app.live_toast()), (Some(7), None));
+    }
+
+    #[test]
+    fn a_line_the_diff_holds_drops_the_warning_of_the_search_before() {
+        let app = entered(entered(with_three_files(), "charge.rs:60"), "charge.rs:75");
+        assert_eq!((app.cursor_line(), app.live_toast()), (Some(75), None));
+    }
+
+    #[test]
+    fn the_next_search_drops_the_range_the_kept_one_selected() {
+        for query in ["charge.rs:10", "queue/mod.rs:7", "step_90"] {
+            let app = entered(entered(with_three_files(), "charge.rs:75-84"), query);
+            assert_eq!(app.open.unwrap().select_from, None, "{query}");
+        }
+    }
+
+    #[test]
+    fn a_text_search_extends_a_selection_made_by_hand_even_after_a_range() {
+        let mut app = entered(with_three_files(), "charge.rs:75-84");
+        press(&mut app, "V");
+        assert_eq!(selected_lines(&entered(app, "step_90")), Some((75, 90)));
+    }
+
+    #[test]
+    fn an_exact_path_wins_over_the_paths_that_hold_it() {
+        let files = ["crates/a/src/lib.rs", "src/lib.rs"].map(|path| file_of(path, "@@ -70 +70 @@\n-a\n+b\n"));
+        for query in ["src/lib.rs:", "src/lib.rs:70"] {
+            let app = entered(with_opened(Review::new(mr(), &files, vec![], &[])), query);
+            assert_eq!((path_here(&app).as_str(), app.search_count().as_deref()), ("src/lib.rs", Some("1/1")), "{query}");
+        }
+    }
+
+    #[test]
+    fn a_range_on_a_local_diff_only_moves_and_still_warns() {
+        let app = entered(local_opened(local_mr(0, "bbbb"), &[file_of("a.rs", "@@ -0,0 +1,2 @@\n+a\n+b\n")]), "a.rs:2-5");
+        assert_eq!((app.cursor_line(), app.open.as_ref().unwrap().select_from), (Some(2), None));
+        assert_eq!(toast(&app), "2-5 is only partly in the diff");
     }
 }
