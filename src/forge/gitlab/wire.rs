@@ -259,6 +259,7 @@ impl From<Note> for forge::Note {
             reactions: vec![],
             node: None,
             kind: Some(if n.kind.as_deref() == Some("DiffNote") { forge::NoteKind::Inline } else { forge::NoteKind::General }),
+            placement: None,
         }
     }
 }

@@ -91,6 +91,7 @@ impl PostedComment {
             system: false,
             resolvable,
             resolved: false,
+            placement: position.as_ref().map(|_| forge::Placement::OnHead),
             position,
             suggestions: vec![],
             reactions: vec![],

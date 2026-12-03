@@ -35,6 +35,18 @@ pub(crate) struct Note {
     /// None on a note cached by a revu that did not read it yet: the next refresh brings it.
     #[serde(default)]
     pub(crate) kind: Option<NoteKind>,
+    /// None on GitLab, whose `Applicable` says it, off the diff, and on a note cached by a revu that did not read it yet.
+    #[serde(default)]
+    pub(crate) placement: Option<Placement>,
+}
+
+/// Which commit the lines of a note's `position` count on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Placement {
+    OnHead,
+    /// The commit it was written on: the forge no longer finds all its lines on the head.
+    AsWritten,
 }
 
 impl Note {

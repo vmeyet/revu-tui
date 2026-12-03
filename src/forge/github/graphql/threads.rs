@@ -202,6 +202,7 @@ impl Comment {
                 .collect(),
             node: Some(self.id.clone()),
             kind: Some(kind),
+            placement: None,
         }
     }
 }
@@ -246,6 +247,7 @@ impl PrThreads {
                 .iter()
                 .enumerate()
                 .map(|(i, c)| c.thread_note(thread.is_resolved, if i == 0 { position.clone() } else { None }))
+                .map(|note| Note { placement: note.position.as_ref().map(|_| thread.anchor.placement()), ..note })
                 .collect();
             (!notes.is_empty()).then(|| Discussion { id: thread.id.clone(), notes })
         });
@@ -393,6 +395,14 @@ mod tests {
         let range = resolved.notes[0].position.as_ref().unwrap();
         assert_eq!((range.line, range.start), (LineRef { old: Some(13), new: None }, Some(LineRef { old: Some(11), new: None })));
         assert!(!discussions[0].notes[0].resolvable);
+    }
+
+    #[test]
+    fn a_thread_github_no_longer_places_on_the_head_says_so() {
+        let mut prs = threads();
+        prs.review_threads.nodes[0].anchor.line = None;
+        let placements: Vec<_> = prs.discussions().iter().map(|d| d.notes[0].placement).collect();
+        assert_eq!(placements, [None, Some(forge::Placement::OnHead), None, Some(forge::Placement::AsWritten)]);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! `S` and `d` in the thread pane, `M` in the review: a change others see, which waits for the reader's `y`.
 use super::pane::Stop;
 use super::{Action, App, EntryKind, Open};
-use crate::forge::{MergePlan, MrKey, Note, Side, Suggestion, SuggestionSpan, ThreadId};
+use crate::forge::{MergePlan, MrKey, Note, Placement, Side, Suggestion, SuggestionSpan, ThreadId};
 use crate::render::truncate;
 use crate::review::suggestion;
 use crossterm::event::{KeyCode, KeyEvent};
@@ -90,6 +90,9 @@ fn suggestion_here(open: &Open, stop: Option<Stop>, span: SuggestionSpan) -> Res
     if anchor.side == Side::Old {
         return Err("this suggestion is on a removed line: nothing left to change");
     }
+    if span == SuggestionSpan::LinesOfNote {
+        check_on_head(thread.first())?;
+    }
     let proposal = proposal.spanning(thread.first().position.as_ref(), span)?;
     let applicable = note_applicable(note)?;
     Ok(Suggestion {
@@ -100,6 +103,14 @@ fn suggestion_here(open: &Open, stop: Option<Stop>, span: SuggestionSpan) -> Res
         below: proposal.below,
         text: proposal.text,
     })
+}
+
+fn check_on_head(note: &Note) -> Result<(), &'static str> {
+    match note.placement {
+        Some(Placement::OnHead) => Ok(()),
+        Some(Placement::AsWritten) => Err("the lines of this suggestion moved: o opens it on the web"),
+        None => Err("this comment was read by an older revu: refresh with r first"),
+    }
 }
 
 /// GitLab's own id for the suggestion when it lists one; it also says when it cannot apply.
@@ -114,6 +125,7 @@ fn note_applicable(note: &Note) -> Result<Option<u64>, &'static str> {
 
 #[cfg(test)]
 mod tests {
+    use super::Placement;
     use crate::tui::app::test_support::*;
 
     #[test]
@@ -153,12 +165,13 @@ mod tests {
     }
 
     /// A GitHub note on added line 13, or from `start` to it, its block naming a span GitHub does not document.
-    fn on_a_github_note(start: Option<crate::forge::LineRef>) -> App {
+    fn on_a_github_note(start: Option<crate::forge::LineRef>, placement: Option<Placement>) -> App {
         let mut app = with_review();
         app.hosts = crate::forge::Hosts::one("github.com", Kind::GitHub);
         let mut thread = thread_on_line_13("aaa", 1);
         thread.notes[0].body = "```suggestion:-0+2\nx\n```".into();
         thread.notes[0].position.as_mut().unwrap().start = start;
+        thread.notes[0].placement = placement;
         app.apply(Incoming::Discussions { key: mr_key(), discussions: vec![thread] });
         app.open_pane(Place::Line { file: 0, new: Some(13), old: None });
         app.focus = Focus::Side;
@@ -167,7 +180,7 @@ mod tests {
 
     #[test]
     fn on_github_a_suggestion_replaces_the_lines_its_note_covers() {
-        let mut app = on_a_github_note(Some(crate::forge::LineRef { old: None, new: Some(12) }));
+        let mut app = on_a_github_note(Some(crate::forge::LineRef { old: None, new: Some(12) }), Some(Placement::OnHead));
         press(&mut app, "S");
         let Some(Confirm::Apply { suggestion, .. }) = &app.confirm else { panic!("a question waits") };
         assert_eq!((suggestion.line, suggestion.above, suggestion.below), (13, 1, 0));
@@ -175,15 +188,26 @@ mod tests {
 
     #[test]
     fn on_github_a_suggestion_starting_on_a_removed_line_is_left_to_the_web() {
-        let mut app = on_a_github_note(Some(crate::forge::LineRef { old: Some(13), new: None }));
+        let mut app = on_a_github_note(Some(crate::forge::LineRef { old: Some(13), new: None }), Some(Placement::OnHead));
         press(&mut app, "S");
         assert_eq!(toast(&app), "this suggestion starts on a removed line: o opens it on the web");
         assert!(app.confirm.is_none());
     }
 
     #[test]
+    fn on_github_a_suggestion_whose_lines_are_not_known_on_the_head_is_refused() {
+        let moved = "the lines of this suggestion moved: o opens it on the web";
+        let unread = "this comment was read by an older revu: refresh with r first";
+        for (placement, why) in [(Some(Placement::AsWritten), moved), (None, unread)] {
+            let mut app = on_a_github_note(Some(crate::forge::LineRef { old: None, new: Some(12) }), placement);
+            press(&mut app, "S");
+            assert_eq!((toast(&app), app.confirm.is_none()), (why, true));
+        }
+    }
+
+    #[test]
     fn on_github_a_span_typed_in_a_one_line_note_is_left_to_the_web() {
-        let mut app = on_a_github_note(None);
+        let mut app = on_a_github_note(None, Some(Placement::OnHead));
         press(&mut app, "S");
         assert_eq!(toast(&app), "this suggestion names lines its comment does not cover: o opens it on the web");
         assert!(app.confirm.is_none());
