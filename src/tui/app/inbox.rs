@@ -23,11 +23,9 @@ pub(crate) struct Spot {
 /// Where the row at `index` sits, when it is a file or a line.
 fn spot_at(review: &Review, row: &Row) -> Option<Spot> {
     let at = |file: usize, old: Option<u32>, new: Option<u32>| Some(Spot { path: review.files.get(file)?.new_path.clone(), old, new });
-    let line = |file: usize, hunk: usize, index: usize| review.files.get(file)?.hunks.get(hunk)?.lines.get(index);
     match *row {
         Row::File { index, .. } | Row::Hunk { file: index, .. } => at(index, None, None),
-        Row::Line { file, hunk, index } => line(file, hunk, index).and_then(|l| at(file, l.old, l.new)),
-        Row::Pair { file, hunk, added, .. } => line(file, hunk, added).and_then(|l| at(file, l.old, l.new)),
+        Row::Line { file, .. } | Row::Pair { file, .. } => review.line(row.line()?).and_then(|line| at(file, line.old, line.new)),
         Row::Context { file, old, new, .. } => at(file, Some(old), Some(new)),
         Row::Thread { file, old, new, .. } => at(file, old, new),
         _ => None,

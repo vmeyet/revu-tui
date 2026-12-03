@@ -1,29 +1,25 @@
 //! Where a note hangs, built from where the cursor is: one line, or the lines of a `V` selection.
-use super::Review;
+use super::{LineAt, Review};
 use crate::diff::{Line, LineKind};
 use crate::forge::{LineRef, Position};
 
-/// A note on one line. `None` when the indexes point outside the diff.
-pub(crate) fn for_line(review: &Review, file: usize, hunk: usize, line: usize) -> Option<Position> {
-    let target = review.files.get(file)?;
-    let end = target.hunks.get(hunk)?.lines.get(line)?;
-    Some(position(review, file, end, None))
+/// A note on one line. `None` when `at` points outside the diff.
+pub(crate) fn for_line(review: &Review, at: LineAt) -> Option<Position> {
+    Some(position(review, at.file, review.line(at)?, None))
 }
 
-/// A note on the selected lines from `start` to `end`, each `(file, hunk, line)`: one line is no range.
-pub(crate) fn for_selection(review: &Review, start: (usize, usize, usize), end: (usize, usize, usize)) -> Option<Position> {
-    if start == end { for_line(review, end.0, end.1, end.2) } else { for_range(review, start, end) }
+/// A note on the selected lines from `start` to `end`: one line is no range.
+pub(crate) fn for_selection(review: &Review, start: LineAt, end: LineAt) -> Option<Position> {
+    if start == end { for_line(review, end) } else { for_range(review, start, end) }
 }
 
-/// A note on the lines from `start` to `end`, each `(file, hunk, line)`, inside one file.
-pub(crate) fn for_range(review: &Review, start: (usize, usize, usize), end: (usize, usize, usize)) -> Option<Position> {
-    if start.0 != end.0 {
+/// A note on the lines from `start` to `end`, inside one file.
+pub(crate) fn for_range(review: &Review, start: LineAt, end: LineAt) -> Option<Position> {
+    if start.file != end.file {
         return None;
     }
-    let target = review.files.get(start.0)?;
-    let first = target.hunks.get(start.1)?.lines.get(start.2)?;
-    let last = target.hunks.get(end.1)?.lines.get(end.2)?;
-    Some(position(review, start.0, last, Some(line_ref(first))))
+    let (first, last) = (review.line(start)?, review.line(end)?);
+    Some(position(review, end.file, last, Some(line_ref(first))))
 }
 
 fn position(review: &Review, file: usize, end: &Line, start: Option<LineRef>) -> Position {
@@ -46,7 +42,7 @@ fn line_ref(line: &Line) -> LineRef {
 mod tests {
     use super::*;
     use crate::forge::Refs;
-    use crate::review::tests::review;
+    use crate::review::tests::{FIRST_LINE, review};
 
     fn at(old: Option<u32>, new: Option<u32>) -> LineRef {
         LineRef { old, new }
@@ -55,7 +51,7 @@ mod tests {
     mod properties {
         use super::super::*;
         use crate::diff::arbitrary;
-        use crate::review::tests::{lines_of, review_of};
+        use crate::review::tests::{FIRST_LINE, lines_of, review_of};
         use proptest::prelude::*;
 
         fn expected(line: &Line) -> LineRef {
@@ -72,9 +68,9 @@ mod tests {
             #[test]
             fn every_line_gets_the_numbers_of_the_sides_it_lives_on(generated in arbitrary::diff()) {
                 let review = review_of(&generated.text());
-                for (h, l) in lines_of(&review) {
-                    let line = &review.files[0].hunks[h].lines[l];
-                    let position = for_line(&review, 0, h, l).unwrap();
+                for at in lines_of(&review) {
+                    let line = &review.files[0].hunks[at.hunk].lines[at.index];
+                    let position = for_line(&review, at).unwrap();
                     prop_assert_eq!(position.line, expected(line));
                     prop_assert!(position.line.number().is_some());
                     prop_assert_eq!(position.start, None);
@@ -89,11 +85,11 @@ mod tests {
                 let lines = lines_of(&review);
                 let (a, b) = (pick.0.index(lines.len()), pick.1.index(lines.len()));
                 let (first, last) = (lines[a.min(b)], lines[a.max(b)]);
-                let position = for_range(&review, (0, first.0, first.1), (0, last.0, last.1)).unwrap();
+                let position = for_range(&review, first, last).unwrap();
                 let hunks = &review.files[0].hunks;
-                prop_assert_eq!(position.line, expected(&hunks[last.0].lines[last.1]));
-                prop_assert_eq!(position.start, Some(expected(&hunks[first.0].lines[first.1])));
-                prop_assert_eq!(for_range(&review, (0, first.0, first.1), (1, 0, 0)), None);
+                prop_assert_eq!(position.line, expected(&hunks[last.hunk].lines[last.index]));
+                prop_assert_eq!(position.start, Some(expected(&hunks[first.hunk].lines[first.index])));
+                prop_assert_eq!(for_range(&review, first, LineAt { file: 1, ..FIRST_LINE }), None);
             }
         }
     }
@@ -102,13 +98,13 @@ mod tests {
     fn one_line_positions_follow_the_line_kind() {
         let review = review();
         let cases = [
-            ((0, 0, 0), at(Some(12), Some(12)), "context carries both"),
-            ((0, 0, 1), at(Some(13), None), "removed carries old only"),
-            ((0, 0, 2), at(None, Some(13)), "added carries new only"),
-            ((0, 1, 3), at(None, Some(43)), "second hunk, added"),
+            (FIRST_LINE, at(Some(12), Some(12)), "context carries both"),
+            (LineAt { index: 1, ..FIRST_LINE }, at(Some(13), None), "removed carries old only"),
+            (LineAt { index: 2, ..FIRST_LINE }, at(None, Some(13)), "added carries new only"),
+            (LineAt { hunk: 1, index: 3, ..FIRST_LINE }, at(None, Some(43)), "second hunk, added"),
         ];
-        for ((file, hunk, line), expected, why) in cases {
-            let position = for_line(&review, file, hunk, line).unwrap();
+        for (line, expected, why) in cases {
+            let position = for_line(&review, line).unwrap();
             assert_eq!(position.line, expected, "{why}");
             assert_eq!(position.start, None, "{why}");
             assert_eq!(position.refs, Refs { base: "aaaa".into(), start: "aaaa".into(), head: "bbbb".into() });
@@ -119,16 +115,16 @@ mod tests {
     #[test]
     fn out_of_range_indexes_give_nothing() {
         let review = review();
-        assert_eq!(for_line(&review, 9, 0, 0), None);
-        assert_eq!(for_line(&review, 0, 9, 0), None);
-        assert_eq!(for_line(&review, 0, 0, 99), None);
-        assert_eq!(for_range(&review, (0, 0, 0), (0, 0, 99)), None);
+        assert_eq!(for_line(&review, LineAt { file: 9, ..FIRST_LINE }), None);
+        assert_eq!(for_line(&review, LineAt { hunk: 9, ..FIRST_LINE }), None);
+        assert_eq!(for_line(&review, LineAt { index: 99, ..FIRST_LINE }), None);
+        assert_eq!(for_range(&review, FIRST_LINE, LineAt { index: 99, ..FIRST_LINE }), None);
     }
 
     #[test]
     fn a_range_ends_where_the_selection_ends_and_names_both_edges() {
         let review = review();
-        let position = for_range(&review, (0, 0, 1), (0, 0, 3)).unwrap();
+        let position = for_range(&review, LineAt { index: 1, ..FIRST_LINE }, LineAt { index: 3, ..FIRST_LINE }).unwrap();
         assert_eq!(position.line, at(None, Some(14)), "the end line is an added one");
         assert_eq!(position.start, Some(at(Some(13), None)), "the start line is a removed one");
     }
@@ -136,16 +132,17 @@ mod tests {
     #[test]
     fn a_range_may_cross_hunks_but_not_files() {
         let review = review();
-        let across = for_range(&review, (0, 0, 4), (0, 1, 0)).unwrap();
+        let across = for_range(&review, LineAt { index: 4, ..FIRST_LINE }, LineAt { hunk: 1, ..FIRST_LINE }).unwrap();
         assert_eq!(across.start, Some(at(Some(14), Some(15))), "context start");
         assert_eq!(across.line, at(Some(40), Some(41)));
-        assert_eq!(for_range(&review, (0, 0, 0), (1, 0, 0)), None);
+        assert_eq!(for_range(&review, FIRST_LINE, LineAt { file: 1, ..FIRST_LINE }), None);
     }
 
     #[test]
     fn a_one_line_range_is_a_range_all_the_same() {
         let review = review();
-        let position = for_range(&review, (0, 0, 2), (0, 0, 2)).unwrap();
+        let line = LineAt { index: 2, ..FIRST_LINE };
+        let position = for_range(&review, line, line).unwrap();
         assert_eq!(position.start, Some(position.line));
         assert_eq!(position.line, at(None, Some(13)));
     }
