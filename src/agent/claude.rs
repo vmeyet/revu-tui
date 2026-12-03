@@ -59,7 +59,7 @@ pub(super) fn session(agent: &Agent, jobs: &Path, subject: &Subject, kept: Optio
     let (session, case) = match choice {
         Choice::New => return start(agent, subject).map(Step::Ready),
         Choice::Session(session) => (*session, Case::Picked),
-        Choice::List => return Ok(Step::Pick(full_list(agent, &every_session(run)?, subject)?)),
+        Choice::List => return Ok(Step::Pick(full_list(agent, subject)?)),
         Choice::Find => match find(agent, jobs, &every_session(run)?, kept, subject)? {
             Found::Session(session, case) => (session, case),
             Found::Pick(sessions) => return Ok(Step::Pick(sessions)),
@@ -109,7 +109,7 @@ fn find(agent: &Agent, jobs: &Path, known: &[Session], kept: Option<&Kept>, subj
             if let Some(session) = opened_by(known, &openers(jobs, &mr.fields.url)) {
                 return Ok(Found::Session(session.clone(), Case::Opener));
             }
-            pick(full_list(agent, known, subject)?)
+            pick(started_under(agent.run.as_ref(), known, &[agent.checkout(&mr.fields.project)?]))
         }
         Subject::Branch(branch) => match pick(offered(agent.run.as_ref(), in_worktree(known, branch))) {
             Found::Pick(mut one) if one.len() == 1 => Found::Session(one.remove(0), Case::Worktree),
@@ -134,16 +134,28 @@ fn in_worktree<'a>(known: &'a [Session], branch: &Branch) -> impl Iterator<Item 
     known.iter().filter(|session| session.dir == branch.dir)
 }
 
-/// The sessions `:session pick` lists, and `a` too for an MR. An MR's are those started anywhere in the project's
-/// checkout. A branch's are those of the main checkout, since a session started there may have moved into the worktree,
-/// and of the worktree itself, which may live outside it.
-fn full_list(agent: &Agent, known: &[Session], subject: &Subject) -> Result<Vec<Session>> {
+/// The sessions `:session pick` lists. A branch's are those of the main checkout, since a session started there may have
+/// moved into the worktree, and of the worktree itself, which may live outside it. Those started in the worktree come
+/// first: the list on screen is cut, and they are the likely ones.
+fn full_list(agent: &Agent, subject: &Subject) -> Result<Vec<Session>> {
     let run = agent.run.as_ref();
-    let folders = match subject {
-        Subject::Mr(mr) => vec![agent.checkout(&mr.fields.project)?.to_owned()],
-        Subject::Branch(branch) => vec![worktree::main_checkout(run, &branch.dir), branch.dir.clone()],
-    };
-    Ok(offered(run, known.iter().filter(|session| folders.iter().any(|folder| session.dir.starts_with(folder)))))
+    match subject {
+        Subject::Mr(mr) => {
+            let checkout = agent.checkout(&mr.fields.project)?;
+            Ok(started_under(run, &every_session(run)?, &[checkout]))
+        }
+        Subject::Branch(branch) => {
+            let main = worktree::main_checkout(run, &branch.dir)?;
+            let mut listed = started_under(run, &every_session(run)?, &[&main, &branch.dir]);
+            listed.sort_by_key(|session| session.dir != branch.dir);
+            Ok(listed)
+        }
+    }
+}
+
+/// The sessions to offer among those started anywhere under one of `folders`.
+fn started_under(run: &dyn Run, known: &[Session], folders: &[&Path]) -> Vec<Session> {
+    offered(run, known.iter().filter(|session| folders.iter().any(|folder| session.dir.starts_with(folder))))
 }
 
 /// The `offered` sessions to pick among; none is a new session.
@@ -455,13 +467,25 @@ mod tests {
     }
 
     #[test]
-    fn asking_for_the_list_of_a_project_with_no_known_checkout_says_which_setting_is_missing() {
+    fn asking_for_the_list_of_a_project_with_no_known_checkout_names_the_setting_and_asks_claude_nothing() {
         let jobs = tempfile::tempdir().unwrap();
-        let (agent, _script) = claude(Script::default().says(LIST, "[]"), jobs.path(), false);
+        let (agent, script) = claude(Script::default().says(LIST, "[]"), jobs.path(), false);
         let (_dir, cache) = cache();
         let elsewhere = Mr { fields: crate::share::Fields { project: "acme/api".into(), ..mr().fields }, ..mr() };
         let err = agent.open(&Subject::Mr(elsewhere), &cache, Choice::List).unwrap_err().to_string();
         assert!(err.contains("[agent.checkouts]") && err.contains("acme/api"), "{err}");
+        assert_eq!(script.lines(), [] as [String; 0]);
+    }
+
+    #[test]
+    fn asking_for_the_list_of_a_branch_whose_main_checkout_git_does_not_give_says_why_and_lists_nothing() {
+        let jobs = tempfile::tempdir().unwrap();
+        let broken = Script::default().fails("git worktree list", "`git worktree` failed: fatal: broken");
+        let (agent, script) = claude(broken, jobs.path(), false);
+        let (_dir, cache) = cache();
+        let err = agent.open(&Subject::Branch(branch()), &cache, Choice::List).unwrap_err();
+        assert_eq!(format!("{err:#}"), "`git worktree` failed: fatal: broken");
+        assert_eq!(script.lines(), ["git worktree list --porcelain"]);
     }
 
     #[test]
@@ -481,7 +505,7 @@ mod tests {
         let (_dir, cache) = cache();
         let subject = Subject::Branch(Branch { dir: outside.into(), ..branch() });
         assert_eq!(offered_ids(&agent, &subject, &cache, Choice::List), ["0uts1de0", "ma1n0000", "0therw0r"]);
-        assert_eq!(script.calls()[1].dir.as_deref(), Some(Path::new(outside)), "git is asked from the worktree");
+        assert_eq!(script.calls()[0].dir.as_deref(), Some(Path::new(outside)), "git is asked from the worktree");
     }
 
     #[test]

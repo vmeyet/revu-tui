@@ -328,7 +328,12 @@ impl Agent {
             Some(start) => Harness::Custom { start: start.clone(), open: config.open.clone() },
             None => Harness::Claude { jobs: machine.claude_home.join("jobs") },
         };
-        let started_in = machine.started_in.map(|(project, folder)| (project, worktree::main_checkout(run.as_ref(), &folder)));
+        let main_checkout = |folder: PathBuf| {
+            worktree::main_checkout(run.as_ref(), &folder)
+                .inspect_err(|error| tracing::warn!("{error:#}: {} is taken as the checkout", folder.display()))
+                .unwrap_or(folder)
+        };
+        let started_in = machine.started_in.map(|(project, folder)| (project, main_checkout(folder)));
         let resolved = |(project, folder): (String, PathBuf)| (project, run.resolved(&folder).unwrap_or(folder));
         let checkouts = config.folders(&machine.home).into_iter().chain(started_in).map(resolved).collect();
         let screen = match (machine.tmux, machine.terminal, &config.split) {
@@ -344,13 +349,16 @@ impl Agent {
     /// Finds or starts the session of `subject`, remembers it in `cache`, and shows it beside revu where
     /// something can split. Where nothing can, the caller owns the terminal, so the program comes back.
     pub(crate) fn open(&self, subject: &Subject, cache: &Cache, choice: Choice) -> Result<Outcome> {
+        if choice == Choice::List && matches!(self.harness, Harness::Custom { .. }) {
+            bail!("no list of sessions: revu cannot ask the agent of `[agent] start` which ones it has");
+        }
         let run = self.run.as_ref();
         let key = subject.cache_key();
         let before = cache.read::<Kept>(&key);
         let origin = self.place.origin(run);
         let step = match &self.harness {
             Harness::Claude { jobs } => claude::session(self, jobs, subject, before.as_ref(), choice)?,
-            Harness::Custom { start, open } => custom::session(self, start, open.as_deref(), subject, before.as_ref(), &choice)?,
+            Harness::Custom { start, open } => custom::session(self, start, open.as_deref(), subject, before.as_ref())?,
         };
         let ready = match step {
             Step::Pick(sessions) => return Ok(Outcome::Pick(sessions)),
@@ -393,7 +401,7 @@ impl Agent {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::cache::keys;
     use crate::forge::MrKey;
@@ -402,7 +410,7 @@ mod tests {
 
     /// Programs that answer from a list instead of running: the first entry whose words start the call's.
     #[derive(Default)]
-    pub(super) struct Script {
+    pub(crate) struct Script {
         answers: Vec<(String, Result<String, String>)>,
         calls: Mutex<Vec<Call>>,
         width: Option<u16>,
@@ -522,12 +530,12 @@ mod tests {
         }
     }
 
-    pub(super) const REPO: &str = "/code/widgets";
-    pub(super) const WORKTREE: &str = "/code/widgets/.claude/worktrees/feat+checkout";
+    pub(crate) const REPO: &str = "/code/widgets";
+    pub(crate) const WORKTREE: &str = "/code/widgets/.claude/worktrees/feat+checkout";
     /// A folder Claude Code made for a session of its own: not where revu puts the MR's branch.
     pub(super) const ELSEWHERE: &str = "/code/widgets/.claude/worktrees/agent-0pener00";
 
-    pub(super) fn branch() -> Branch {
+    pub(crate) fn branch() -> Branch {
         Branch {
             key: MrKey { host: Some("local".into()), ..MrKey::new("local/feat-checkout", 7) },
             name: "feat/checkout".into(),
@@ -536,7 +544,7 @@ mod tests {
         }
     }
 
-    pub(super) fn claude(script: Script, jobs: &Path, tmux: bool) -> (Agent, Arc<Script>) {
+    pub(crate) fn claude(script: Script, jobs: &Path, tmux: bool) -> (Agent, Arc<Script>) {
         let harness = Harness::Claude { jobs: jobs.to_owned() };
         agent(harness, script, tmux)
     }
@@ -558,7 +566,7 @@ mod tests {
         handoff
     }
 
-    pub(super) fn cache() -> (tempfile::TempDir, Cache) {
+    pub(crate) fn cache() -> (tempfile::TempDir, Cache) {
         let dir = tempfile::tempdir().unwrap();
         let cache = Cache::in_dir(dir.path());
         (dir, cache)
@@ -618,6 +626,24 @@ mod tests {
         let custom = config::Agent { start: Some("aider".into()), open: Some("aider --restore".into()), ..config };
         let agent = Agent::new(&custom, machine(), Arc::new(Script::default()));
         assert_eq!(agent.harness, Harness::Custom { start: "aider".into(), open: Some("aider --restore".into()) });
+    }
+
+    #[test]
+    fn started_where_git_does_not_list_the_worktrees_the_folder_is_the_checkout_and_the_log_says_why() {
+        crate::log::capture::start();
+        let machine = Machine {
+            home: "/Users/nina".into(),
+            claude_home: "/Users/nina/.claude".into(),
+            tmux: false,
+            terminal: None,
+            compact_width: 60,
+            started_in: Some(("acme/widgets".into(), WORKTREE.into())),
+        };
+        let script = Script::default().fails("git worktree list", "`git worktree` failed: fatal: broken");
+        let agent = Agent::new(&config::Agent::default(), machine, Arc::new(script));
+        assert_eq!(agent.checkout("acme/widgets").unwrap(), Path::new(WORKTREE));
+        let text = crate::log::capture::text();
+        assert!(text.contains("WARN") && text.contains("fatal: broken") && text.contains(WORKTREE), "{text}");
     }
 
     #[test]

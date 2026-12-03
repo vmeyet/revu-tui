@@ -50,6 +50,7 @@ Type `:session pick` to choose again: it always shows the list, whatever revu re
 | An MR | The project's checkout, the worktrees under it included |
 | A branch, on `revu local` | The main checkout, the worktrees under it included, and the branch's own worktree wherever it is |
 
+On a branch, the sessions started in its own worktree come first.
 `enter` opens the row, and `a` opens that session from then on.
 `esc` changes nothing.
 With no session to show, the list holds only the new one.
@@ -66,7 +67,8 @@ Claude Code still lists the session, and it can only start again in the folder i
 | Cannot come back there: the branch now has another folder, or the session was started in a folder that was never revu's worktree for the branch | A new session in the branch's folder | `a new session for !42, the old one's folder is gone` |
 
 The folder is found as for a new session, below, with the same words in the toast about the branch.
-A stopped session whose folder is gone is not in the list to pick from; when that leaves none, a new one starts.
+A stopped session whose folder is gone is not in the list to pick from.
+When that leaves none, `a` starts a new one, and `:session pick` lists only the new one.
 
 ## A new session
 
@@ -303,6 +305,7 @@ A `start` that hands `{title}` to `sh -c` lets an MR title run commands on your 
 - A pane runs the agent by its full path, with the `PATH` revu was started with, and the terminal's own environment for the rest.
 - An agent that is not on revu's `PATH` opens no pane: the toast names the program.
 - revu finds a session's pane by a mark it sets on it, so only a pane revu opened is found again.
+- In Ghostty, iTerm2 and WezTerm, revu keeps one split per MR or branch: pick another session, then the first again, and it opens twice.
 - In Ghostty, switch to another tab right after `a` and the split may open there: revu cannot ask Ghostty which terminal it runs in.
 - revu does not send the line or the thread under the cursor to the session, and shows no session state in the queue.
 - revu remembers one session per MR or branch, in its cache, for as long as it keeps the MR or the worktree there.

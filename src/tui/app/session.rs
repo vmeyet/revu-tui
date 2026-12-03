@@ -111,7 +111,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use crate::agent::{Call, Choice, Handoff, Session, Subject};
+    use crate::agent::tests::{REPO, Script, WORKTREE, branch, cache, claude};
+    use crate::agent::{Call, Choice, Handoff, Outcome, Session, Subject};
     use crate::tui::app::test_support::*;
     use std::sync::Arc;
 
@@ -277,6 +278,24 @@ mod tests {
         app.apply(Incoming::SessionPick { subject: Box::new(subject), sessions: vec![] });
         let labels = palette_labels(&app);
         assert_eq!(labels, [new]);
+    }
+
+    #[test]
+    fn the_session_of_a_branchs_own_worktree_is_on_screen_under_many_newer_ones_of_the_main_checkout() {
+        let item = |id: &str, dir: &str, started: usize| json!({"id": id, "sessionId": id, "name": id, "cwd": dir, "kind": "background", "status": "idle", "startedAt": started});
+        let newer = (1..=20).map(|n| item(&format!("main-{n}"), REPO, n));
+        let listed: Vec<_> = std::iter::once(item("in-the-worktree", WORKTREE, 0)).chain(newer).collect();
+        let script = Script::default()
+            .says("claude agents", &json!(listed).to_string())
+            .says("git worktree list", &format!("worktree {REPO}\nHEAD aaaa\n"));
+        let (agent, _script) = claude(script, std::path::Path::new("/revu-no-such-folder/jobs"), false);
+        let (_dir, cache) = cache();
+        let subject = Subject::Branch(branch());
+        let Outcome::Pick(sessions) = agent.open(&subject, &cache, Choice::List).unwrap() else { panic!("no list") };
+        let mut app = with_agent(with_queue());
+        app.apply(Incoming::SessionPick { subject: Box::new(subject), sessions });
+        assert_eq!(palette_labels(&app)[..4], ["new session for feat/checkout", "in-the-worktree", "main-20", "main-19"]);
+        assert!(render(&mut app, 120, 30).contains("● in-the-worktree"));
     }
 
     #[test]
