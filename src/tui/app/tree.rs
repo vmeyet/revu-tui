@@ -82,7 +82,7 @@ impl App {
     pub(super) fn show_file(&mut self, index: usize) -> Vec<Action> {
         let Some(open) = &self.open else { return vec![] };
         let path = open.review.files[index].new_path.clone();
-        let actions = if open.review.fold.file_is_open(&path) { vec![] } else { self.set_file_fold(&path, Fold::Open) };
+        let actions = self.unfold_file(&path);
         self.update_open(|open| open.on_file_row(index));
         self.focus = Focus::Review;
         actions
@@ -200,6 +200,26 @@ mod tests {
         press(&mut app, "zv");
         assert!(!app.open.as_ref().unwrap().review.viewed.contains(&path));
         assert!(app.open.as_ref().unwrap().review.fold.file_is_open(&path));
+    }
+
+    #[test]
+    fn zv_on_a_file_already_folded_still_saves_it_as_viewed() {
+        let mut app = with_review();
+        press(&mut app, "zc");
+        let actions = press(&mut app, "zv");
+        assert!(
+            matches!(actions.as_slice(), [Action::SaveState { viewed, .. }] if viewed.contains_key("src/pay/charge.rs")),
+            "{actions:?}"
+        );
+    }
+
+    #[test]
+    fn showing_a_file_saves_only_when_it_was_folded() {
+        let mut app = with_review();
+        press(&mut app, "zc");
+        let actions = app.show_file(0);
+        assert!(matches!(actions.as_slice(), [Action::SaveState { fold, .. }] if fold.file_is_open("src/pay/charge.rs")), "{actions:?}");
+        assert_eq!(app.show_file(0), [], "already open");
     }
 
     fn viewed(app: &App) -> Vec<String> {

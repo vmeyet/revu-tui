@@ -194,22 +194,6 @@ impl Open {
             None => opened,
         }
     }
-
-    /// The file at `index` and its `hunks`, opened where folded.
-    pub(super) fn unfolding(self, index: usize, hunks: impl IntoIterator<Item = usize>) -> Self {
-        let Some(file) = self.review.files.get(index) else { return self };
-        let path = file.new_path.clone();
-        let mut fold = self.review.fold.clone();
-        if !fold.file_is_open(&path) {
-            fold = fold.toggle_file(&path);
-        }
-        for hunk in hunks {
-            if !fold.hunk_is_open(&path, hunk) {
-                fold = fold.toggle_hunk(&path, hunk);
-            }
-        }
-        if fold == self.review.fold { self } else { self.with_fold(fold) }
-    }
 }
 
 /// Every match in the MR, in reading order. A query the diff does not hold as text, `charge.rs:70` or its start

@@ -239,9 +239,12 @@ impl App {
     /// The cursor on `target`; its folded file or hunk opens, and stays open like one opened by hand.
     fn jump_to_row(&mut self, target: &Row) -> Vec<Action> {
         let Some(open) = self.open.take() else { return vec![] };
-        let fold = unfolded_for(&open, target);
-        let changed = fold != open.review.fold;
-        let laid = if changed { open.with_fold(fold) } else { open };
+        let before = open.review.fold.clone();
+        let laid = match target.file() {
+            Some(file) => open.unfolding(file, target.hunk().map(|(_, hunk)| hunk)),
+            None => open,
+        };
+        let changed = laid.review.fold != before;
         let index = laid.rows.iter().position(|row| super::relaid::same_place(row, target)).unwrap_or(laid.selected);
         let next = laid.move_to(index);
         let actions = if changed {
@@ -419,18 +422,6 @@ fn row_of(review: &Review, spot: Spot<'_>) -> Option<Row> {
         Spot::Line(anchor) => {
             review.clone().with_fold(crate::diff::fold::FoldState::default()).rows().into_iter().find(|row| review.row_holds(row, anchor))
         }
-    }
-}
-
-/// The fold state with the target's file and hunk open; the rest as the reader left it.
-fn unfolded_for(open: &Open, target: &Row) -> crate::diff::fold::FoldState {
-    let fold = open.review.fold.clone();
-    let Some(file) = target.file() else { return fold };
-    let path = &open.review.files[file].new_path;
-    let fold = if fold.file_is_open(path) { fold } else { fold.toggle_file(path) };
-    match target.hunk() {
-        Some((_, hunk)) if !fold.hunk_is_open(path, hunk) => fold.toggle_hunk(path, hunk),
-        _ => fold,
     }
 }
 
@@ -622,6 +613,14 @@ mod tests {
         assert!(open.review.fold.file_is_open("src/pay/charge.rs"), "the file opened on the way");
         assert_eq!(open.row(), Some(&LINE_13));
         assert!(is_saved_fold(&actions), "the unfold is kept like one done by hand");
+    }
+
+    #[test]
+    fn bracket_n_saves_nothing_when_no_fold_is_in_the_way() {
+        let mut app = with_open_thread();
+        let actions = press(&mut app, "]n");
+        assert_eq!(app.open.as_ref().unwrap().row(), Some(&LINE_13));
+        assert!(!is_saved_fold(&actions), "{actions:?}");
     }
 
     #[test]

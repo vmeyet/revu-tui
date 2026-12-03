@@ -1,6 +1,7 @@
 use super::receiver::Receiver;
 use super::{Action, App, Focus};
 use crate::act::{self, Act, Pane};
+use crate::diff::fold::FoldMove;
 use crate::review::Row;
 use crate::tui::help;
 use crate::tui::palette::Mode;
@@ -418,29 +419,29 @@ impl App {
 
     fn queue_prefixed(&mut self, act: Act) -> Vec<Action> {
         self.did(act);
-        let open = match act {
+        let fold_move = match act {
             Act::NextMr | Act::PrevMr => return self.step_mr(Toward::next_if(act == Act::NextMr)),
-            Act::FoldOpen => Some(true),
-            Act::FoldClose => Some(false),
-            Act::FoldToggle => None,
+            Act::FoldOpen => FoldMove::Open,
+            Act::FoldClose => FoldMove::Close,
+            Act::FoldToggle => FoldMove::Toggle,
             Act::Zen => return self.toggle_zen(),
             _ => {
                 self.did_nothing();
                 return vec![];
             }
         };
-        if let Some(actions) = self.fold_stack(open) {
+        if let Some(actions) = self.fold_stack(fold_move) {
             return actions;
         }
-        self.fold_section(open)
+        self.fold_section(fold_move)
     }
 
     fn diff_prefixed(&mut self, act: Act) -> Vec<Action> {
         self.did(act);
         match act {
-            Act::FoldToggle => return self.fold_at_cursor(None),
-            Act::FoldOpen => return self.fold_at_cursor(Some(true)),
-            Act::FoldClose => return self.fold_at_cursor(Some(false)),
+            Act::FoldToggle => return self.fold_at_cursor(FoldMove::Toggle),
+            Act::FoldOpen => return self.fold_at_cursor(FoldMove::Open),
+            Act::FoldClose => return self.fold_at_cursor(FoldMove::Close),
             Act::Zen => return self.toggle_zen(),
             Act::LineToTop => self.update_open(|open| super::Open { scroll: open.selected, ..open }),
             Act::LineToBottom => self.update_open(|open| super::Open { scroll: 0, ..open }),
