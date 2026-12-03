@@ -792,3 +792,7 @@ pub(super) fn shown(app: &App) -> Vec<String> {
         })
         .collect()
 }
+
+pub(super) fn palette_labels(app: &App) -> Vec<String> {
+    app.palette_candidates(app.palette.as_ref().unwrap()).into_iter().map(|c| c.label).collect()
+}

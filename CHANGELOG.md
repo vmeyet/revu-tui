@@ -12,6 +12,9 @@ Each entry says what changed, then where, then how to use it.
 - **`/` goes to a file and line you paste, and selects a range of lines.**
   In the diff of an MR, of one commit, and of `revu local`, where a range only moves the cursor since `V` does nothing there.
   Press `/`, paste `charge.rs:70-84`, `charge.rs#L70`, a full path or a sentence holding one, then `enter`; `y` copies the range, and on an MR `c` comments.
+- **`:session pick` changes which agent session belongs to an MR or a branch.**
+  On an MR and on `revu local`, with `[agent] enabled = true` and Claude Code as the agent.
+  Type `:session pick`, choose a session and press `enter`: `a` opens that one from then on.
 
 ### Fixed
 

@@ -420,7 +420,7 @@ pub(crate) const ROWS: &[Row] = &[
     command!(Act::ViewCommand, "view", "the file in your program: :view · :view old · :view src/a.rs:42"),
     command!(Act::AiCommand, "ai", "switch AI off or back on for this session: :ai off, :ai on"),
     command!(Act::ShareCommand, "share", "post the MR through a [share] command: :share · :share review").reach(Reach::Forge),
-    command!(Act::SessionCommand, "session", "open the agent session of the MR or branch, or start one").reach(Reach::Whole),
+    command!(Act::SessionCommand, "session", "open the agent session, or change it: :session · :session pick").reach(Reach::Whole),
     command!(Act::NewsCommand, "news", "what changed in revu, the newest version first"),
     command!(Act::TargetCommand, "target", "compare a local diff against this branch: :target main").reach(Reach::Local),
     command!(Act::TitleCommand, "title", "a new title for your MR: :title Count the widgets").reach(Reach::Forge),

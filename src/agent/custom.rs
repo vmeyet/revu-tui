@@ -1,7 +1,7 @@
 //! Another agent than Claude Code: two commands of the reader's, with the MR or the branch filled in.
 //! revu cannot ask such an agent what it runs, so a session is either the one revu remembers or a new one.
 //! A remembered one whose folder is gone opens again only once that same folder is back.
-use super::{Agent, Call, Case, Kept, Ready, Step, Subject};
+use super::{Agent, Call, Case, Choice, Kept, Ready, Step, Subject};
 use anyhow::{Context, Result, bail};
 use std::path::Path;
 
@@ -18,7 +18,17 @@ pub(crate) fn check(command: &str, key: &str) -> Result<()> {
     crate::share::check_placeholders(command, key, &PLACEHOLDERS)
 }
 
-pub(super) fn session(agent: &Agent, start: &str, open: Option<&str>, subject: &Subject, kept: Option<&Kept>) -> Result<Step> {
+pub(super) fn session(
+    agent: &Agent,
+    start: &str,
+    open: Option<&str>,
+    subject: &Subject,
+    kept: Option<&Kept>,
+    choice: &Choice,
+) -> Result<Step> {
+    if *choice == Choice::List {
+        bail!("no list of sessions: revu cannot ask the agent of `[agent] start` which ones it has");
+    }
     let remembered = kept.zip(open);
     if let Some((kept, open)) = remembered
         && agent.run.has_folder(&kept.dir)
@@ -91,7 +101,7 @@ fn call(command: &str, subject: &Subject, name: &str, dir: &Path) -> Result<Call
 #[cfg(test)]
 mod tests {
     use super::super::tests::{ELSEWHERE, Script, WORKTREE, agent, branch, cache, handed, mr};
-    use super::super::{Choice, Handoff, Harness, Outcome};
+    use super::super::{Handoff, Harness, Outcome};
     use super::*;
     use std::path::PathBuf;
 
@@ -173,6 +183,15 @@ mod tests {
         assert_eq!((call.argv[0].as_str(), call.dir), ("aider", Some(PathBuf::from(WORKTREE))));
         assert_eq!(call.argv[1], "--message", "start runs, not open");
         assert_eq!(said, "a new session for !42, the old one's folder is gone · revu: !42 charge cards at checkout");
+    }
+
+    #[test]
+    fn asking_for_the_list_says_there_is_none_and_opens_nothing() {
+        let (agent, script) = agent(custom(Some(OPEN)), Script::default(), false);
+        let (_dir, cache) = remembered_in(WORKTREE);
+        let err = agent.open(&Subject::Mr(mr()), &cache, Choice::List).unwrap_err().to_string();
+        assert_eq!(err, "no list of sessions: revu cannot ask the agent of `[agent] start` which ones it has");
+        assert_eq!(script.lines(), [] as [String; 0]);
     }
 
     #[test]

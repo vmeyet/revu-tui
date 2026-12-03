@@ -40,6 +40,21 @@ Type to narrow it, `enter` opens the row, `esc` leaves.
 A running session opens as it is.
 A stopped one starts again first, with what it knew.
 
+## Change the session
+
+revu keeps opening the session it remembers, even after you handed the work to another one.
+Type `:session pick` to choose again: it always shows the list, whatever revu remembers.
+
+| On | The list holds the background sessions started in |
+|---|---|
+| An MR | The project's checkout, the worktrees under it included |
+| A branch, on `revu local` | The main checkout, the worktrees under it included, and the branch's own worktree wherever it is |
+
+`enter` opens the row, and `a` opens that session from then on.
+`esc` changes nothing.
+With no session to show, the list holds only the new one.
+The old session keeps running, in its own pane if it has one.
+
 ## A stopped session whose folder is gone
 
 `claude stop` removes a session's worktree when it holds no change, so this is common.
@@ -255,7 +270,7 @@ open = "aider --restore"
 `start` runs in the folder on the MR's branch, the first time.
 `open` runs there the next times; without it, `start` runs again.
 Both run without a shell, in a tmux pane or window, or on the terminal.
-revu cannot ask another agent which sessions it has, so there is no list and no search.
+revu cannot ask another agent which sessions it has, so there is no list and no search: `:session pick` says so and opens nothing.
 The session is the remembered one, or a new one.
 When the remembered folder is gone, revu adds the worktree back and runs `open` there.
 When it cannot come back at the same place, `start` runs in the new folder.

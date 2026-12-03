@@ -211,6 +211,8 @@ pub(crate) struct Kept {
 pub(crate) enum Choice {
     /// The one that belongs to the MR or the branch, wherever it is found.
     Find,
+    /// None yet: the reader asked for the list, even when revu would find the session.
+    List,
     /// The one the reader picked in the list.
     Session(Box<Session>),
     New,
@@ -271,7 +273,7 @@ pub(crate) struct Handoff {
 /// What `a` led to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
-    /// Several sessions could be the one: the reader picks, or starts a new one.
+    /// The reader picks among these, or starts a new one: several could be the one, or the reader asked for the list.
     Pick(Vec<Session>),
     /// The session is on show beside revu or in a tmux window; the text says which.
     Shown(String),
@@ -348,7 +350,7 @@ impl Agent {
         let origin = self.place.origin(run);
         let step = match &self.harness {
             Harness::Claude { jobs } => claude::session(self, jobs, subject, before.as_ref(), choice)?,
-            Harness::Custom { start, open } => custom::session(self, start, open.as_deref(), subject, before.as_ref())?,
+            Harness::Custom { start, open } => custom::session(self, start, open.as_deref(), subject, before.as_ref(), &choice)?,
         };
         let ready = match step {
             Step::Pick(sessions) => return Ok(Outcome::Pick(sessions)),
@@ -664,6 +666,30 @@ mod tests {
         let handoff = handed(agent.open(&Subject::Mr(mr()), &cache, Choice::Find).unwrap());
         assert!(handoff.said.contains("Ghostty did not split"), "{}", handoff.said);
         assert_eq!(kept().pane, None, "a session lent the terminal is in no pane");
+    }
+
+    #[test]
+    fn a_session_picked_in_place_of_the_remembered_one_gets_a_pane_of_its_own() {
+        let on_ghostty = Script::default().wide(200).says("osascript -e tell application", "A1\n").says("osascript", "C3\n");
+        let harness = Harness::Claude { jobs: "/revu-no-such-folder/jobs".into() };
+        let (agent, script) = on_screen(harness, on_ghostty, place::Screen::Terminal(Terminal::Ghostty));
+        let (_dir, cache) = cache();
+        let key = keys::session(&mr().key);
+        let before = Kept { name: "revu: nxt".into(), dir: REPO.into(), id: Some("01d00000-0000".into()), pane: Some("B2".into()) };
+        cache.write(&key, &before).unwrap();
+        let picked = Session {
+            id: "11ve0000".into(),
+            resume_id: "11ve0000-0000".into(),
+            name: before.name.clone(),
+            dir: REPO.into(),
+            live: true,
+            started: None,
+        };
+        let shown = agent.open(&Subject::Mr(mr()), &cache, Choice::Session(Box::new(picked))).unwrap();
+        assert_eq!(shown, Outcome::Shown("the session picked for !42 · revu: nxt · in a pane beside revu".into()));
+        assert!(!script.calls().iter().any(|call| call.argv.iter().any(|word| word == "B2")), "the old pane is left alone");
+        let after = Kept { id: Some("11ve0000-0000".into()), pane: Some("C3".into()), ..before };
+        assert_eq!(cache.read::<Kept>(&key), Some(after));
     }
 
     /// A file named `program` in `folder`, runnable or not.

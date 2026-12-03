@@ -85,6 +85,8 @@ pub(crate) enum Command {
     Share(Option<String>),
     /// `:session`: the agent session of the MR, as `a` does.
     Session,
+    /// `:session pick`: the list of sessions, to change which one belongs to the MR or the branch.
+    SessionPick,
     /// `:news`: what changed in revu, version by version.
     News,
     /// `:target main`: a local diff compares against this.
@@ -110,7 +112,7 @@ impl Command {
             Self::View(_) => Act::ViewCommand,
             Self::AiOff | Self::AiOn => Act::AiCommand,
             Self::Share(_) => Act::ShareCommand,
-            Self::Session => Act::SessionCommand,
+            Self::Session | Self::SessionPick => Act::SessionCommand,
             Self::News => Act::NewsCommand,
             Self::Target(_) => Act::TargetCommand,
             Self::Title(_) => Act::TitleCommand,
@@ -147,7 +149,9 @@ pub(crate) fn parse(line: &str) -> Result<Command, String> {
         "ai" if rest == "on" => Ok(Command::AiOn),
         "ai" => Err(":ai off or :ai on".into()),
         "share" => Ok(Command::Share((!rest.is_empty()).then(|| rest.to_owned()))),
-        "session" => Ok(Command::Session),
+        "session" if rest.is_empty() => Ok(Command::Session),
+        "session" if rest == "pick" => Ok(Command::SessionPick),
+        "session" => Err(":session or :session pick".into()),
         "news" => Ok(Command::News),
         "target" if rest.is_empty() => Err(":target needs a branch, like main".into()),
         "target" => Ok(Command::Target(rest.to_owned())),
@@ -166,6 +170,8 @@ pub(super) enum Slot {
     Theme,
     /// `old` or a file of the open MR.
     File,
+    /// `pick`.
+    Session,
     Free,
 }
 
@@ -177,6 +183,7 @@ pub(crate) fn slot(line: &str) -> Slot {
         ("set", 0) if line.contains("theme=") => Slot::Theme,
         ("set", 0) => Slot::Setting,
         ("view" | "v", 0) => Slot::File,
+        ("session", 0) => Slot::Session,
         _ => Slot::Free,
     }
 }
@@ -209,6 +216,8 @@ mod tests {
         assert_eq!(parse(":commits"), Ok(Command::Commits));
         assert_eq!(parse(":news"), Ok(Command::News));
         assert_eq!(parse(":session"), Ok(Command::Session));
+        assert_eq!(parse("session "), Ok(Command::Session));
+        assert_eq!(parse("session pick"), Ok(Command::SessionPick));
         assert_eq!(parse("q"), Ok(Command::Quit));
         assert_eq!(parse("view old"), Ok(Command::View("old".into())));
         assert_eq!(parse("v src/a.rs:42"), Ok(Command::View("src/a.rs:42".into())));
@@ -228,6 +237,7 @@ mod tests {
         assert_eq!(parse("go"), Err(":go needs an MR, like !42".into()));
         assert!(parse("aprove").unwrap_err().contains("did you mean :approve"));
         assert_eq!(parse("set theme"), Err(":set needs key=value, e.g. theme=nord".into()));
+        assert_eq!(parse("session pikc"), Err(":session or :session pick".into()));
         assert_eq!(parse("title   "), Err(":title needs the new title".into()));
     }
 
@@ -237,6 +247,7 @@ mod tests {
         assert_eq!(slot("go "), Slot::Mr);
         assert_eq!(slot("set "), Slot::Setting);
         assert_eq!(slot("set theme=to"), Slot::Theme);
+        assert_eq!(slot("session "), Slot::Session);
         assert_eq!(slot("go !42 more"), Slot::Free);
     }
 

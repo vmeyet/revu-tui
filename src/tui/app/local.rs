@@ -772,6 +772,17 @@ mod tests {
     }
 
     #[test]
+    fn session_pick_asks_for_the_list_of_the_branch_under_the_cursor() {
+        let mut app = on_the_screen();
+        app.agent = true;
+        let name = app.selected_mr().unwrap().source_branch.clone();
+        press(&mut app, ":session pick");
+        let actions = app.handle_key(code(KeyCode::Enter));
+        assert_eq!(asked_branch(&actions).name, name);
+        assert!(matches!(actions.as_slice(), [Action::Session { choice: crate::agent::Choice::List, .. }]), "{actions:?}");
+    }
+
+    #[test]
     fn a_asks_for_the_session_of_the_branch_under_the_cursor_in_its_worktree_and_of_the_open_one_in_the_diff() {
         let mut app = on_the_screen();
         app.agent = true;
