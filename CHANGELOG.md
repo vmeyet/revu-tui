@@ -13,6 +13,14 @@ Each entry says what changed, then where, then how to use it.
   In the diff of an MR, of one commit, and of `revu local`, where a range only moves the cursor since `V` does nothing there.
   Press `/`, paste `charge.rs:70` or `src/pay/charge.rs:70-84`, then press `enter`; `y` copies the range, and on an MR `c` comments on it.
 
+### Fixed
+
+- **A selection stays on its lines when the diff changes around it.**
+  In the diff of an MR and of one commit: after a refresh, `=`, `W` or a fold, it could cover other lines.
+  The selection goes when one of its ends is hidden, or when a push changes the MR.
+- **`esc` while typing a search goes back to the line you started on.**
+  In the diff, when the search had opened a folded file or hunk above that line.
+
 ## 0.19.0 - 2026-12-02
 
 ### New

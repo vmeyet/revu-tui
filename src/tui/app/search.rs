@@ -10,13 +10,11 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use vtui::toward::Toward;
 
-/// What `/` looks for; `typing` while the line at the bottom takes the keys, `from` the row the
-/// search started on, where `esc` puts the cursor back.
+/// What `/` looks for; `typing` while the line at the bottom takes the keys.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Search {
     pub(crate) query: String,
     pub(crate) typing: bool,
-    from: usize,
     /// Its last `enter`, `n` or `N` sought lines of a file, not text.
     on_lines: bool,
 }
@@ -45,16 +43,16 @@ impl Hit {
 impl App {
     /// `/`: the search line opens, empty, where the cursor is.
     pub(super) fn start_search(&mut self) {
-        let from = self.open.as_ref().map_or(0, |o| o.selected);
         self.drop_searched_range();
-        self.search = Some(Search { query: String::new(), typing: true, from, on_lines: false });
+        self.update_open(|open| Open { search_from: Some(open.selected), ..open });
+        self.search = Some(Search { query: String::new(), typing: true, on_lines: false });
     }
 
     pub(super) fn handle_search_key(&mut self, key: KeyEvent) {
         let Some(search) = self.search.clone() else { return };
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
-            KeyCode::Esc => self.cancel_search(&search),
+            KeyCode::Esc => self.cancel_search(),
             KeyCode::Enter if search.query.is_empty() => self.search = None,
             KeyCode::Enter => {
                 self.search = Some(Search { typing: false, ..search });
@@ -64,7 +62,7 @@ impl App {
                 }
                 self.settle_on_lines();
             }
-            KeyCode::Backspace if search.query.is_empty() => self.cancel_search(&search),
+            KeyCode::Backspace if search.query.is_empty() => self.cancel_search(),
             KeyCode::Backspace => self.retype(&search, search.query[..search.query.len() - last_len(&search.query)].to_owned()),
             KeyCode::Char(c) if !ctrl && !c.is_control() => self.retype(&search, format!("{}{c}", search.query)),
             _ => {}
@@ -157,20 +155,27 @@ impl App {
     fn retype(&mut self, search: &Search, query: String) {
         self.search = Some(Search { query, ..search.clone() });
         let Some(open) = &self.open else { return };
-        let start = open.rows.get(search.from).and_then(|row| hit_of(&open.review, row));
+        let start = open.search_from.and_then(|from| open.rows.get(from)).and_then(|row| hit_of(&open.review, row));
         let hits = self.matches();
         let by_file = self.sought_lines().is_some();
         let place = |hit: Hit| if by_file { Hit::of_file(hit.file) } else { hit };
         let first = hits.iter().find(|hit| Some(place(**hit)) >= start).or(hits.first()).copied();
         match first {
             Some(hit) => self.reveal(hit),
-            None => self.update_open(|open| open.move_to(search.from)),
+            None => self.back_to_search_start(),
         }
     }
 
-    fn cancel_search(&mut self, search: &Search) {
+    fn cancel_search(&mut self) {
         self.search = None;
-        self.update_open(|open| open.move_to(search.from));
+        self.back_to_search_start();
+    }
+
+    fn back_to_search_start(&mut self) {
+        self.update_open(|open| match open.search_from {
+            Some(from) => open.move_to(from),
+            None => open,
+        });
     }
 
     /// The cursor on the match, its file and hunk opened first when folded.
