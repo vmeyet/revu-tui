@@ -2,7 +2,8 @@
 use super::{Action, App, EntryKind, Failure, Input, MrKey, Open};
 use crate::act::{self, Act, Pane};
 use crate::forge::{Approval, ApprovalChange, Position, ReviewKind, ThreadId};
-use crate::review::{Draft, Row, position, suggestion};
+use crate::review::suggestion::{self, Prefilled};
+use crate::review::{Draft, Row, position};
 use crossterm::event::{KeyCode, KeyEvent};
 
 /// The publish modal: the cursor walks the drafts and ends on the publish row.
@@ -90,36 +91,23 @@ impl App {
     /// The position for a note here: the cursor's line, or the `V` range around it.
     pub(super) fn position_here(&self) -> Option<Position> {
         let open = self.open.as_ref()?;
-        let lines: Vec<(usize, usize, usize)> = open
-            .selection()
-            .filter_map(|i| match open.rows.get(i) {
-                Some(Row::Line { file, hunk, index } | Row::Pair { file, hunk, added: index, .. }) => Some((*file, *hunk, *index)),
-                _ => None,
-            })
-            .collect();
-        match (lines.first(), lines.last(), open.select_from) {
-            (Some(&at), _, None) => position::for_line(&open.review, at.0, at.1, at.2),
-            (Some(&first), Some(&last), Some(_)) if first == last => position::for_line(&open.review, first.0, first.1, first.2),
-            (Some(&first), Some(&last), Some(_)) => position::for_range(&open.review, first, last),
-            _ => None,
-        }
+        let lines = selected_line_indexes(open);
+        position::for_selection(&open.review, *lines.first()?, *lines.last()?)
     }
 
-    /// The diff lines the selection covers, sign included, as `y` and `s` see them.
+    /// The diff lines the selection covers, sign included, as `y` copies them.
     fn selected_lines(&self) -> Vec<String> {
         let Some(open) = &self.open else { return vec![] };
-        open.selection()
-            .filter_map(|i| match open.rows.get(i) {
-                Some(Row::Line { file, hunk, index } | Row::Pair { file, hunk, added: index, .. }) => {
-                    let line = &open.review.files[*file].hunks[*hunk].lines[*index];
-                    let sign = match line.kind {
-                        crate::diff::LineKind::Added => '+',
-                        crate::diff::LineKind::Removed => '-',
-                        crate::diff::LineKind::Context => ' ',
-                    };
-                    Some(format!("{sign}{}", line.text))
-                }
-                _ => None,
+        selected_line_indexes(open)
+            .into_iter()
+            .map(|(file, hunk, index)| {
+                let line = &open.review.files[file].hunks[hunk].lines[index];
+                let sign = match line.kind {
+                    crate::diff::LineKind::Added => '+',
+                    crate::diff::LineKind::Removed => '-',
+                    crate::diff::LineKind::Context => ' ',
+                };
+                format!("{sign}{}", line.text)
             })
             .collect()
     }
@@ -188,14 +176,25 @@ impl App {
         vec![Action::Compose { input, draft: String::new() }]
     }
 
-    /// `s`: the box opens with a suggestion block for the selected lines.
+    /// `s`: the box opens with a suggestion block for the selected lines, or a toast says why none can replace them.
     fn compose_suggestion(&mut self) -> Vec<Action> {
-        let Some(input) = self.new_thread_here() else { return vec![] };
-        let lines = self.selected_lines();
-        let draft = suggestion::prefill(&lines.iter().map(String::as_str).collect::<Vec<_>>());
-        self.drop_select();
-        self.open_input(input, &draft);
+        match self.prefilled_here() {
+            Ok(Prefilled { position, body }) => {
+                self.drop_select();
+                self.open_input(Input::Comment { position: Box::new(position) }, &body);
+            }
+            Err(why) => self.toast(why),
+        }
         vec![]
+    }
+
+    fn prefilled_here(&self) -> Result<Prefilled, &'static str> {
+        let open = self.open.as_ref().ok_or("move onto a line first")?;
+        let lines = selected_line_indexes(open);
+        if lines.is_empty() {
+            return Err("move onto a line first");
+        }
+        suggestion::prefill(&open.review, &lines, self.hosts.kind_of(&open.key).suggestion_span())
     }
 
     pub(super) fn toggle_approval(&self) -> Vec<Action> {
@@ -452,6 +451,16 @@ impl App {
             }
         }
     }
+}
+
+/// Where the diff lines of the selection are, each `(file, hunk, line)`; a pair counts as its added line.
+fn selected_line_indexes(open: &Open) -> Vec<(usize, usize, usize)> {
+    open.selection()
+        .filter_map(|i| match open.rows.get(i) {
+            Some(Row::Line { file, hunk, index } | Row::Pair { file, hunk, added: index, .. }) => Some((*file, *hunk, *index)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The text the forge should hold once the note sent as `sent` reads `now`: on GitHub a note on the PR itself
@@ -800,13 +809,10 @@ mod tests {
         let [Action::Compose { input: Input::Comment { position }, draft }] = actions.as_slice() else { panic!("{actions:?}") };
         assert!(draft.is_empty() && position.line.new == Some(12));
         assert_eq!(press(&mut app, "Vjs"), vec![], "s opens the compose box, prefilled");
-        assert_eq!(app.input_label(), "new thread · charge.rs:12–-13");
+        assert_eq!(app.input_label(), "new thread · charge.rs:12");
         let actions = app.handle_key(ctrl('o'));
         let [Action::Compose { draft, .. }] = actions.as_slice() else { panic!("{actions:?}") };
-        assert_eq!(
-            draft,
-            "```suggestion:-0+1\npub async fn charge(card: &Card, amount: Money) -> Result<Receipt> {\n    let client = Client::new();\n```\n"
-        );
+        assert_eq!(draft, "```suggestion:-0+0\npub async fn charge(card: &Card, amount: Money) -> Result<Receipt> {\n```\n");
         assert!(app.input.is_none(), "the editor takes the text over");
         let input = Input::Comment { position: position.clone() };
         app.apply(Incoming::Composed { input: input.clone(), edited: Edited::Cancelled });
@@ -822,6 +828,39 @@ mod tests {
         assert!(
             matches!(actions.as_slice(), [Action::Compose { input: Input::EditDraft { draft: crate::review::DraftId::Local(1) }, draft }] if draft == "from the editor")
         );
+    }
+
+    #[test]
+    fn s_on_a_range_side_by_side_takes_the_new_half_of_a_pair() {
+        let mut app = with_review();
+        render(&mut app, 180, 40);
+        press(&mut app, "D]cjVjj");
+        let open = app.open.as_ref().unwrap();
+        assert!(open.selection().any(|i| matches!(open.rows[i], Row::Pair { .. })), "{:?}", open.rows);
+        press(&mut app, "s");
+        let Some(Input::Comment { position }) = &app.input else { panic!("{:?}", app.input) };
+        assert_eq!((position.start.and_then(|start| start.new), position.line.new), (Some(12), Some(14)));
+        let text = app.buffer.text();
+        assert!(text.starts_with("```suggestion:-2+0\npub async fn charge") && text.contains("Client::with_key"), "{text}");
+        assert!(!text.contains("Client::new()"), "{text}");
+    }
+
+    #[test]
+    fn s_on_github_leaves_the_span_to_the_lines_of_the_note() {
+        let mut app = with_review();
+        app.hosts = crate::forge::Hosts::one("github.com", Kind::GitHub);
+        on_line(&mut app);
+        press(&mut app, "Vjjs");
+        assert!(app.buffer.text().starts_with("```suggestion\npub async fn charge"), "{}", app.buffer.text());
+    }
+
+    #[test]
+    fn s_on_a_removed_line_says_why_and_keeps_the_selection() {
+        let mut app = with_review();
+        on_line(&mut app);
+        press(&mut app, "jVs");
+        assert_eq!(toast(&app), "only removed lines here: a suggestion changes lines still in the file");
+        assert!(app.input.is_none() && app.open.as_ref().unwrap().select_from.is_some());
     }
 
     #[test]

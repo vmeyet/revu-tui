@@ -10,6 +10,11 @@ pub(crate) fn for_line(review: &Review, file: usize, hunk: usize, line: usize) -
     Some(position(review, file, end, None))
 }
 
+/// A note on the selected lines from `start` to `end`, each `(file, hunk, line)`: one line is no range.
+pub(crate) fn for_selection(review: &Review, start: (usize, usize, usize), end: (usize, usize, usize)) -> Option<Position> {
+    if start == end { for_line(review, end.0, end.1, end.2) } else { for_range(review, start, end) }
+}
+
 /// A note on the lines from `start` to `end`, each `(file, hunk, line)`, inside one file.
 pub(crate) fn for_range(review: &Review, start: (usize, usize, usize), end: (usize, usize, usize)) -> Option<Position> {
     if start.0 != end.0 {
