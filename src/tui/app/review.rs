@@ -1,3 +1,4 @@
+use super::search::SearchStart;
 use super::{Action, App, MrKey, SelectionStart};
 use crate::diff::fold::{Fold, FoldMove, FoldState};
 use crate::forge::{Kind, LineRef, Sha};
@@ -21,8 +22,8 @@ pub(crate) struct Open {
     pub(crate) cached: Option<(Instant, Duration)>,
     /// Where the selection starts, when there is one.
     pub(crate) select_from: Option<SelectionStart>,
-    /// The row the last search started on: `esc` while typing goes back to it.
-    pub(super) search_from: Option<usize>,
+    /// Where the search being typed started: `esc` goes back to it, and its folds are the ones saved meanwhile.
+    pub(super) search_from: Option<SearchStart>,
     /// The file tree, when it holds the right pane.
     pub(crate) tree: Option<super::Tree>,
     /// The CI run, when it holds the right pane.
@@ -155,17 +156,22 @@ impl Open {
         Some((file.new_path.clone(), row.hunk().map(|(_, hunk)| hunk)))
     }
 
+    /// Laid out again only when `fold` is not the one showing.
     pub(super) fn with_fold(self, fold: FoldState) -> Self {
-        self.relaid(|review| review.with_fold(fold))
+        if fold == self.review.fold { self } else { self.relaid(|review| review.with_fold(fold)) }
+    }
+
+    /// The folds as the reader changes them, which a search being typed gives back changed too.
+    fn folding(self, change: impl Fn(&FoldState) -> FoldState) -> Self {
+        let fold = change(&self.review.fold);
+        let search_from = self.search_from.map(|from| SearchStart { fold: change(&from.fold), ..from });
+        Self { search_from, ..self }.with_fold(fold)
     }
 
     /// The file at `index` and its `hunks`, opened where folded.
-    pub(super) fn unfolding(self, index: usize, hunks: impl IntoIterator<Item = usize>) -> Self {
-        let Some(file) = self.review.files.get(index) else { return self };
-        let path = &file.new_path;
-        let file_open = self.review.fold.with_file(path, Fold::Open);
-        let fold = hunks.into_iter().fold(file_open, |fold, hunk| fold.with_hunk(path, hunk, Fold::Open));
-        if fold == self.review.fold { self } else { self.with_fold(fold) }
+    pub(super) fn unfolding(self, index: usize, hunks: &[usize]) -> Self {
+        let Some(path) = self.review.files.get(index).map(|file| file.new_path.clone()) else { return self };
+        self.folding(|fold| fold.with_opened(&path, hunks))
     }
 
     fn with_quiet_whitespace(self, quiet: bool) -> Self {
@@ -277,11 +283,15 @@ impl App {
         let Some(open) = &self.open else { return vec![] };
         let Some((path, hunk)) = open.fold_target() else { return vec![] };
         let fold = &open.review.fold;
-        let next = match hunk {
-            Some(index) => fold.with_hunk(&path, index, fold_move.after(fold.hunk_fold(&path, index))),
-            None => fold.with_file(&path, fold_move.after(fold.file_fold(&path))),
-        };
-        if next == *fold { vec![] } else { self.apply_fold(next) }
+        let now = hunk.map_or_else(|| fold.file_fold(&path), |index| fold.hunk_fold(&path, index));
+        let next = fold_move.after(now);
+        if next == now {
+            return vec![];
+        }
+        self.apply_fold(|fold| match hunk {
+            Some(index) => fold.with_hunk(&path, index, next),
+            None => fold.with_file(&path, next),
+        })
     }
 
     /// Folds the sticky file and puts the cursor on its row, when the cursor sits inside it on a
@@ -303,9 +313,7 @@ impl App {
 
     /// One file open or folded, whatever it was, and saved even when its fold was already that one.
     pub(super) fn set_file_fold(&mut self, path: &str, fold: Fold) -> Vec<Action> {
-        let Some(open) = &self.open else { return vec![] };
-        let next = open.review.fold.with_file(path, fold);
-        self.apply_fold(next)
+        self.apply_fold(|folds| folds.with_file(path, fold))
     }
 
     /// One file opened and saved when it was folded; nothing to do or save when it was open.
@@ -316,9 +324,9 @@ impl App {
         }
     }
 
-    fn apply_fold(&mut self, fold: FoldState) -> Vec<Action> {
+    fn apply_fold(&mut self, change: impl Fn(&FoldState) -> FoldState) -> Vec<Action> {
         let Some(open) = self.open.take() else { return vec![] };
-        self.show_and_save(open.with_fold(fold))
+        self.show_and_save(open.folding(change))
     }
 
     /// `D`: changed words inline, or the old file beside the new one.
@@ -420,7 +428,7 @@ impl App {
         Some(Action::SaveState {
             key: open.key.clone(),
             order: self.next_save,
-            fold: review.fold.clone(),
+            fold: open.search_from.as_ref().map_or(&review.fold, |from| &from.fold).clone(),
             viewed: review.viewed_fingerprints(),
             auto_folded: Arc::clone(&review.auto_folded),
             side_by_side: review.side_by_side,

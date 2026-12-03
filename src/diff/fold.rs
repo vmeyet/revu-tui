@@ -35,7 +35,9 @@ pub(crate) struct FileMeta {
     pub(crate) binary: bool,
 }
 
-/// A missing key means open, so the maps only hold what differs from a fresh view.
+/// A missing key means open.
+/// A closed file the reader opens is kept as `Open`, which wins over `initial` closing it again.
+/// Hunks always start open, so only closed ones have a key.
 /// Hunks nest under their file path because JSON has no tuple keys.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct FoldState {
@@ -70,10 +72,13 @@ impl FoldState {
         self.hunk_fold(path, index) == Fold::Open
     }
 
-    /// The file at `path` open or closed, whatever it was.
+    /// The file at `path` open or closed, whatever it was; one already so adds no key.
     pub(crate) fn with_file(&self, path: &str, fold: Fold) -> Self {
+        if self.file_fold(path) == fold {
+            return self.clone();
+        }
         let mut files = self.files.clone();
-        set_or_forget(&mut files, path.to_owned(), fold);
+        files.insert(path.to_owned(), fold);
         Self { files, hunks: self.hunks.clone() }
     }
 
@@ -81,22 +86,19 @@ impl FoldState {
     pub(crate) fn with_hunk(&self, path: &str, index: usize, fold: Fold) -> Self {
         let mut hunks = self.hunks.clone();
         let mut in_file = hunks.remove(path).unwrap_or_default();
-        set_or_forget(&mut in_file, index, fold);
+        match fold {
+            Fold::Open => in_file.remove(&index),
+            Fold::Closed => in_file.insert(index, fold),
+        };
         if !in_file.is_empty() {
             hunks.insert(path.to_owned(), in_file);
         }
         Self { files: self.files.clone(), hunks }
     }
-}
 
-fn set_or_forget<K: Ord>(map: &mut BTreeMap<K, Fold>, key: K, fold: Fold) {
-    match fold {
-        Fold::Open => {
-            map.remove(&key);
-        }
-        Fold::Closed => {
-            map.insert(key, fold);
-        }
+    /// The file at `path` and its `hunks` open, the other hunks as they were.
+    pub(crate) fn with_opened(&self, path: &str, hunks: &[usize]) -> Self {
+        hunks.iter().fold(self.with_file(path, Fold::Open), |fold, &hunk| fold.with_hunk(path, hunk, Fold::Open))
     }
 }
 
@@ -135,13 +137,21 @@ mod tests {
     }
 
     #[test]
-    fn closing_then_opening_returns_to_the_same_value_and_leaves_no_key() {
-        let state = FoldState::default();
-        let closed = state.with_file("a", Fold::Closed);
-        assert!(!closed.file_is_open("a"));
-        assert!(state.file_is_open("a"), "the source is untouched");
+    fn opening_a_closed_file_is_kept_as_open() {
+        let closed = FoldState::default().with_file("a", Fold::Closed);
         let reopened = closed.with_file("a", Fold::Open);
-        assert_eq!(reopened, state);
+        assert_eq!(reopened.files, BTreeMap::from([("a".to_owned(), Fold::Open)]));
+        assert!(!closed.file_is_open("a"), "the source is untouched");
+    }
+
+    #[test]
+    fn opening_a_file_already_open_adds_no_key() {
+        assert_eq!(FoldState::default().with_file("a", Fold::Open), FoldState::default());
+    }
+
+    #[test]
+    fn closing_then_opening_a_hunk_returns_to_the_same_value_and_leaves_no_key() {
+        let state = FoldState::default();
         let hunk_closed = state.with_hunk("a", 2, Fold::Closed);
         assert!(!hunk_closed.hunk_is_open("a", 2));
         assert!(hunk_closed.hunk_is_open("a", 1));

@@ -241,7 +241,7 @@ impl App {
         let Some(open) = self.open.take() else { return vec![] };
         let before = open.review.fold.clone();
         let laid = match target.file() {
-            Some(file) => open.unfolding(file, target.hunk().map(|(_, hunk)| hunk)),
+            Some(file) => open.unfolding(file, target.hunk().map(|(_, hunk)| hunk).as_slice()),
             None => open,
         };
         let changed = laid.review.fold != before;

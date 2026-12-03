@@ -1,4 +1,5 @@
 //! The diff laid out again, after a refresh, a fold or another view of it: every row the reader was on is found again.
+use super::search::SearchStart;
 use super::selection::{end_of_selection, hunks_unchanged};
 use super::{Open, SelectionStart};
 use crate::review::{File, Review, Row};
@@ -24,7 +25,7 @@ impl Open {
         let ends = self.select_from.and_then(|start| Some((still_shown(start.row)?, still_shown(self.selected)?)));
         let select_from = self.select_from.zip(ends).map(|(start, (row, _))| SelectionStart { row, ..start });
         let selected = ends.map_or_else(|| closest(self.selected), |(_, cursor)| cursor);
-        let search_from = self.search_from.map(closest);
+        let search_from = self.search_from.map(|from| SearchStart { row: closest(from.row), ..from });
         Self { review, rows, selected, select_from, search_from, ..self }
     }
 }

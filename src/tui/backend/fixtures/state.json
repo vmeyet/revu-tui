@@ -1,7 +1,8 @@
 {
   "fold": {
     "files": {
-      "Cargo.lock": "Closed"
+      "Cargo.lock": "Closed",
+      "yarn.lock": "Open"
     },
     "hunks": {
       "src/cart.rs": {

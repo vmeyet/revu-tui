@@ -29,6 +29,9 @@ Each entry says what changed, then where, then how to use it.
   The selection goes when one of its ends is hidden, when a push changes the MR, or when a new target changes its file's diff.
 - **`esc` while typing a search goes back to the line you started on.**
   In the diff, when the search had opened a folded file or hunk above that line.
+- **A search folds again what it opened on the way to its match.**
+  In the diff, as you type after `/`: only the file and hunk of the match under the cursor stay open.
+  `esc`, or deleting what you typed, folds that one again too; `enter` keeps it open.
 - **`enter` on a search shows the threads of the line it lands on.**
   In the diff with the thread pane open, which kept showing the threads of the line before.
 - **The outdated threads of a renamed file open under its new name.**
@@ -38,6 +41,9 @@ Each entry says what changed, then where, then how to use it.
   In the threads of a GitLab MR, after a push that adds a file at the old path: it could show that file's lines.
 - **`:view` with a path opens the file there, not the one renamed from it.**
   On `revu local` with uncommitted work shown, when a new untracked file has the old path of a renamed one.
+- **A file that starts folded stays open once you open it.**
+  In the diff of an MR and on `revu local`, for the files the `fold` setting names.
+  They folded again when you reopened the MR, or after a push.
 
 ## 0.19.0 - 2026-12-02
 

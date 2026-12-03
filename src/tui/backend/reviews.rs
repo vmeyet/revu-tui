@@ -259,7 +259,8 @@ mod tests {
     use super::*;
     use crate::diff::fold::Fold;
     use crate::forge::gitlab::fixture::key;
-    use crate::tui::backend::test_support::{homes_on, mount_mr};
+    use crate::tui::backend::MrState;
+    use crate::tui::backend::test_support::{homes_in, homes_on, mount_mr};
 
     fn reviews(homes: Homes) -> Reviews {
         let homes = Arc::new(homes);
@@ -279,6 +280,41 @@ mod tests {
         let merged = merged_fold(initial, saved);
         assert!(!merged.file_is_open("Cargo.lock"));
         assert!(!merged.file_is_open("src/a.rs"));
+    }
+
+    const LOCK_DIFF: &str = "@@ -1 +1 @@\n-a\n+b\n";
+
+    /// A review of `Cargo.lock` alone, its change being `diff`, built over the saved state.
+    fn built_with_lock(reviews: &Reviews, diff: &str) -> Review {
+        let mr = serde_json::from_str::<Entry<Mr>>(include_str!("fixtures/mr.json")).unwrap().value;
+        let lock = DiffFile { diff: diff.into(), old_path: "Cargo.lock".into(), new_path: "Cargo.lock".into(), ..DiffFile::default() };
+        reviews.build(&key(), mr, &[lock], vec![], &[])
+    }
+
+    /// The reader opened `Cargo.lock`, folded by default, when its change was `LOCK_DIFF`.
+    fn reviews_with_lock_opened(dir: &std::path::Path) -> Reviews {
+        let reviews = Reviews { fold_globs: vec!["*.lock".into()], ..reviews(homes_in(dir)) };
+        let folded = built_with_lock(&reviews, LOCK_DIFF).fold;
+        assert!(!folded.file_is_open("Cargo.lock"));
+        let opened = MrState { fold: folded.with_file("Cargo.lock", Fold::Open), ..MrState::default() };
+        reviews.saves.save_state(&key(), 1, opened).unwrap();
+        reviews
+    }
+
+    #[test]
+    fn a_file_folded_by_default_and_opened_by_the_reader_reopens_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let reviews = reviews_with_lock_opened(dir.path());
+        let reopened = built_with_lock(&reviews, LOCK_DIFF);
+        assert!(reopened.fold.file_is_open("Cargo.lock"));
+        assert!(reopened.auto_folded.contains("Cargo.lock"), "it still counts as folded by default");
+    }
+
+    #[test]
+    fn a_file_opened_by_the_reader_stays_open_when_a_push_changes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let reviews = reviews_with_lock_opened(dir.path());
+        assert!(built_with_lock(&reviews, "@@ -1 +1 @@\n-a\n+c\n").fold.file_is_open("Cargo.lock"));
     }
 
     #[tokio::test]
