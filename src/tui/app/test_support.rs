@@ -295,6 +295,21 @@ pub(super) fn walk_to(app: &mut App, wanted: impl Fn(&Row) -> bool) {
     panic!("no such row");
 }
 
+/// What the row under the cursor reads: a line's text (the new side of a pair), or a file's path.
+pub(super) fn text_here(app: &App) -> String {
+    let open = app.open.as_ref().unwrap();
+    let files = &open.review.files;
+    match open.row().unwrap() {
+        Row::Line { file, hunk, index } => files[*file].hunks[*hunk].lines[*index].text.clone(),
+        Row::Pair { file, hunk, removed, added } => {
+            let lines = &files[*file].hunks[*hunk].lines;
+            format!("{} / {}", lines[*removed].text, lines[*added].text)
+        }
+        Row::File { index, .. } => files[*index].new_path.clone(),
+        other => format!("{other:?}"),
+    }
+}
+
 pub(super) fn on_pair(app: &mut App) {
     walk_to(app, |r| matches!(r, Row::Pair { .. }));
 }
