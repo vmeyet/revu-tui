@@ -153,7 +153,7 @@ impl App {
     pub(super) fn open_outdated_here(&mut self) -> bool {
         let Some(open) = &self.open else { return false };
         let Some(Row::File { index, .. }) = open.row() else { return false };
-        if open.review.outdated(&open.review.files[*index].new_path).is_empty() {
+        if open.review.outdated(*index).is_empty() {
             return false;
         }
         self.open_pane(Place::Outdated { file: *index });

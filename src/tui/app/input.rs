@@ -284,7 +284,7 @@ impl Post {
 
 /// The pane place a position hangs on: its end line, with both numbers it carries.
 fn place_of_position(review: &Review, position: &Position) -> Option<Place> {
-    let file = review.files.iter().position(|f| f.new_path == position.new_path || f.old_path == position.old_path)?;
+    let file = review.file_at(position)?;
     Some(Place::Line { file, new: position.line.new, old: position.line.old })
 }
 
@@ -292,7 +292,7 @@ fn place_of_position(review: &Review, position: &Position) -> Option<Place> {
 fn place_of_thread(review: &Review, id: &ThreadId) -> Place {
     let Some(thread) = review.thread(id) else { return Place::Mr };
     let Some(anchor) = &thread.anchor else { return Place::Mr };
-    let Some(file) = review.files.iter().position(|f| f.new_path == anchor.path || f.old_path == anchor.path) else { return Place::Mr };
+    let Some(file) = review.file_of(anchor) else { return Place::Mr };
     match (thread.outdated, anchor.side) {
         (true, _) => Place::Outdated { file },
         (false, crate::review::Side::New) => Place::Line { file, new: Some(anchor.line), old: None },
@@ -315,6 +315,7 @@ pub(super) fn target_key(input: &Input) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::review::tests::path_taken_again;
     use crate::tui::app::test_support::*;
 
     #[test]
@@ -514,5 +515,35 @@ mod tests {
         app.handle_key(code(KeyCode::Down));
         press(&mut app, "y");
         assert_eq!(app.buffer.text(), "abx\ncdy");
+    }
+
+    /// The path of the file `place` is in.
+    fn path_of<'r>(review: &'r Review, place: &Place) -> Option<&'r str> {
+        let (Place::Line { file, .. } | Place::Outdated { file }) = place else { return None };
+        Some(&review.files[*file].new_path)
+    }
+
+    #[test]
+    fn a_reply_goes_to_the_file_of_its_thread_when_another_had_its_path() {
+        for review in path_taken_again() {
+            let path = |id: &str| path_of(&review, &super::place_of_thread(&review, &id.into()));
+            assert_eq!((path("added"), path("moved")), (Some("a.rs"), Some("b.rs")));
+        }
+    }
+
+    #[test]
+    fn a_new_thread_goes_to_the_file_of_its_line_when_another_had_its_path() {
+        for review in path_taken_again() {
+            let position = |id: &str| review.thread(&id.into()).unwrap().first().position.clone().unwrap();
+            let path = |id| path_of(&review, &super::place_of_position(&review, &position(id)).unwrap());
+            assert_eq!((path("added"), path("moved")), (Some("a.rs"), Some("b.rs")));
+        }
+    }
+
+    #[test]
+    fn a_reply_to_a_thread_written_before_a_rename_goes_to_the_renamed_file() {
+        let [review, _] = path_taken_again();
+        let moved = Review { files: review.files[..1].into(), ..review };
+        assert_eq!(path_of(&moved, &super::place_of_thread(&moved, &"added".into())), Some("b.rs"));
     }
 }

@@ -45,7 +45,7 @@ pub(super) fn focused_range(review: &Review, pane: Option<&ConversationList>) ->
     let side = position.line.side();
     let number = |line: crate::forge::LineRef| if side == Side::New { line.new } else { line.old };
     let (first, last) = (number(position.start?)?, number(position.line)?);
-    let file = review.files.iter().position(|f| f.new_path == position.new_path || f.old_path == position.old_path)?;
+    let file = review.file_at(&position)?;
     Some(Stretch { file, side, first, last })
 }
 
@@ -68,4 +68,24 @@ pub(super) fn anchor_spans<'a>(marker: Option<Marker>, theme: Theme) -> Vec<Span
         _ => "+".to_owned(),
     };
     vec![Span::styled(glyph, Style::default().fg(colour)), Span::styled(count, Style::default().fg(colour))]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::review::tests::path_taken_again;
+    use crate::review::{Conversation, Entry};
+
+    #[test]
+    fn a_range_marks_the_file_of_its_thread_when_another_had_its_path() {
+        for review in path_taken_again() {
+            let path = |id: &str| {
+                let focused = Some(Entry { conversation: 0, kind: EntryKind::Note(0) });
+                let conversations = vec![Conversation { thread: Some(id.into()), drafts: vec![] }];
+                let pane = ConversationList { conversations, entries: vec![], focused };
+                focused_range(&review, Some(&pane)).map(|stretch| review.files[stretch.file].new_path.as_str())
+            };
+            assert_eq!((path("added"), path("moved")), (Some("a.rs"), Some("b.rs")));
+        }
+    }
 }

@@ -282,8 +282,9 @@ impl Review {
             .collect()
     }
 
-    pub(crate) fn outdated(&self, path: &str) -> Vec<&Thread> {
-        self.threads.iter().filter(|t| t.outdated && t.anchor.as_ref().is_some_and(|a| a.path == path)).collect()
+    /// The outdated threads of the file at this index.
+    pub(crate) fn outdated(&self, file: usize) -> Vec<&Thread> {
+        self.threads.iter().filter(|t| t.outdated && t.anchor.as_ref().is_some_and(|a| self.hangs_in(a, file))).collect()
     }
 }
 fn threads_of(discussions: Vec<Discussion>, files: &[File]) -> Vec<Thread> {
@@ -303,6 +304,7 @@ fn threads_of(discussions: Vec<Discussion>, files: &[File]) -> Vec<Thread> {
 pub(crate) mod tests {
     use super::*;
     use crate::forge::gitlab::fixture;
+    use crate::forge::{LineRef, Position};
     use serde_json::json;
 
     pub(crate) fn mr() -> Mr {
@@ -333,6 +335,45 @@ pub(crate) mod tests {
         let other =
             DiffFile { diff: "@@ -1 +1 @@\n-a\n+b\n".into(), old_path: "b.rs".into(), new_path: "b.rs".into(), ..DiffFile::default() };
         Review::new(mr(), &[renamed, other], vec![], &[])
+    }
+
+    /// `a.rs` moved to `b.rs` and a new `a.rs` in its place, with the two files in either order. Thread `added` covers
+    /// the first two lines of the new `a.rs`, thread `moved` the two lines removed from the one that moved.
+    pub(crate) fn path_taken_again() -> [Review; 2] {
+        let file = |diff: &str, old: &str, new: &str, change| DiffFile {
+            diff: diff.into(),
+            old_path: old.into(),
+            new_path: new.into(),
+            change,
+            ..DiffFile::default()
+        };
+        let moved = file("@@ -1,3 +1,2 @@\n-one\n-two\n+both\n three\n", "a.rs", "b.rs", FileKind::Renamed);
+        let added = file("@@ -0,0 +1,3 @@\n+x\n+y\n+z\n", "a.rs", "a.rs", FileKind::Added);
+        let thread = |id: &str, new_path: &str, [first, last]: [LineRef; 2]| {
+            let mut thread = fixture::discussion(include_str!("../forge/gitlab/fixtures/diff_note.json"));
+            let position = Position { refs: mr().refs, old_path: "a.rs".into(), new_path: new_path.into(), line: last, start: Some(first) };
+            thread.id = id.into();
+            thread.notes[0].position = Some(position);
+            thread
+        };
+        let threads = [
+            thread("added", "a.rs", [1, 2].map(|n| LineRef { old: None, new: Some(n) })),
+            thread("moved", "b.rs", [1, 2].map(|n| LineRef { old: Some(n), new: None })),
+        ];
+        [[moved.clone(), added.clone()], [added, moved]].map(|files| Review::new(mr(), &files, threads.to_vec(), &[]))
+    }
+
+    /// `a.rs` renamed to `b.rs`, with the threads of `path_taken_again`, both at `a.rs`.
+    pub(crate) fn renamed() -> Review {
+        let [review, _] = path_taken_again();
+        Review { files: review.files[..1].into(), ..review }
+    }
+
+    /// Every thread moved to line 90 of its file, which the diff does not show.
+    pub(crate) fn with_threads_outdated(review: Review) -> Review {
+        let far = |anchor: &Anchor| Anchor { line: 90, ..anchor.clone() };
+        let threads = review.threads.iter().map(|t| Thread { anchor: t.anchor.as_ref().map(far), outdated: true, ..t.clone() });
+        Review { threads: threads.collect(), ..review }
     }
 
     pub(crate) const FIRST_LINE: LineAt = LineAt { file: 0, hunk: 0, index: 0 };
@@ -426,7 +467,7 @@ pub(crate) mod tests {
         let far = review.thread(&"9f2c0aa1d4e5b6c7".into()).unwrap();
         assert!(far.outdated, "line 57 is not in the diff");
         assert!(!review.thread(&"c0ffee00c0ffee00".into()).unwrap().outdated);
-        assert_eq!(review.outdated("src/pay/charge.rs").len(), 1);
+        assert_eq!(review.outdated(0).len(), 1);
         assert!(review.threads_at("src/pay/charge.rs", Side::New, 57).is_empty(), "outdated threads never hang on a line");
     }
 

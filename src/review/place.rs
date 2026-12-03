@@ -1,7 +1,7 @@
 //! Where conversations live: the anchor column's marks per line, and what the right pane lists
 //! for one place (a line, the MR itself, a file's outdated threads, or all of them).
-use super::{Anchor, Draft, Review, Row, Side, Thread};
-use crate::forge::ThreadId;
+use super::{Anchor, Draft, File, Review, Row, Side, Thread};
+use crate::forge::{Position, ThreadId};
 use std::collections::BTreeMap;
 
 /// The most pressing thing on a line, in rising order: an unresolved thread outranks my draft,
@@ -209,12 +209,38 @@ impl Review {
         }
     }
 
-    /// The file whose side of the change the anchor names.
+    /// The file the anchor hangs in, on its line or among its outdated threads, also when it was renamed since.
     pub(crate) fn file_of(&self, anchor: &Anchor) -> Option<usize> {
-        self.files.iter().position(|file| match anchor.side {
-            Side::New => file.new_path == anchor.path,
-            Side::Old => file.old_path == anchor.path,
-        })
+        self.file_named(anchor.side, &anchor.path)
+    }
+
+    /// The file at `path` on `side`, one that exists there first: a file added where another left has its path too.
+    fn file_on(&self, side: Side, path: &str) -> Option<usize> {
+        let at_path = |file: &File| file.path_on(side) == path;
+        let exact = self.files.iter().position(|file| at_path(file) && file.exists_on(side));
+        exact.or_else(|| self.files.iter().position(at_path))
+    }
+
+    /// The file at `path` on `side`, else the one at `path` on the other side: a file renamed since is still found.
+    pub(crate) fn file_named(&self, side: Side, path: &str) -> Option<usize> {
+        let other = match side {
+            Side::New => Side::Old,
+            Side::Old => Side::New,
+        };
+        self.file_on(side, path).or_else(|| self.file_on(other, path))
+    }
+
+    /// The file a position is in, else the one that still has one of its two paths.
+    pub(crate) fn file_at(&self, position: &Position) -> Option<usize> {
+        let still_named = |file: &File| file.new_path == position.new_path || file.old_path == position.old_path;
+        self.file_on(position.line.side(), position.path()).or_else(|| self.files.iter().position(still_named))
+    }
+
+    /// Whether the anchor hangs in the file at this index. Every file row drawn asks it of every thread, so the paths
+    /// of this one file are read before those of all the others.
+    pub(crate) fn hangs_in(&self, anchor: &Anchor, file: usize) -> bool {
+        let (old_path, new_path) = (&self.files[file].old_path, &self.files[file].new_path);
+        [old_path, new_path].contains(&&anchor.path) && self.file_of(anchor) == Some(file)
     }
 
     /// The code on the anchor's line, when the diff shows it.
@@ -229,27 +255,24 @@ impl Review {
             Side::New => new,
             Side::Old => old,
         };
-        self.file_of(anchor) == Some(file) && number == Some(anchor.line)
+        number == Some(anchor.line) && self.file_on(anchor.side, &anchor.path) == Some(file)
     }
 
     /// Threads anchored in the diff that `place` does not show: the footer's "n more in this file".
     pub(crate) fn others_in_file(&self, place: &Place) -> usize {
         let Place::Line { file, .. } = place else { return 0 };
         let here: Vec<&str> = self.threads_in(place).iter().map(|t| t.id.as_str()).collect();
-        let file = &self.files[*file];
         self.threads
             .iter()
             .filter(|t| !t.outdated && !here.contains(&t.id.as_str()))
-            .filter(|t| t.anchor.as_ref().is_some_and(|a| a.path == file.new_path || a.path == file.old_path))
+            .filter(|t| t.anchor.as_ref().is_some_and(|a| self.hangs_in(a, *file)))
             .count()
     }
 
     /// The text of the lines a note covers, first to last, on the side it hangs on:
     /// what a suggestion in that note replaces.
-    pub(crate) fn text_at(&self, position: &crate::forge::Position) -> Vec<String> {
-        let Some(file) = self.files.iter().find(|f| f.new_path == position.new_path || f.old_path == position.old_path) else {
-            return vec![];
-        };
+    pub(crate) fn text_at(&self, position: &Position) -> Vec<String> {
+        let Some(file) = self.file_at(position).map(|index| &self.files[index]) else { return vec![] };
         let side = position.line.side();
         let number = |line: crate::forge::LineRef| match side {
             Side::New => line.new,
@@ -277,7 +300,7 @@ impl Review {
                 new.into_iter().chain(old).collect()
             }
             Place::Mr => self.threads.iter().filter(|t| t.anchor.is_none()).collect(),
-            Place::Outdated { file } => self.outdated(&self.files[*file].new_path),
+            Place::Outdated { file } => self.outdated(*file),
             Place::All => self.threads.iter().collect(),
         }
     }
@@ -305,8 +328,9 @@ impl Review {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::review;
+    use super::super::tests::{path_taken_again, renamed, review, with_threads_outdated};
     use super::*;
+    use crate::forge::{DiffFile, LineRef};
     use crate::review::Anchor;
 
     fn old_13() -> Anchor {
@@ -455,17 +479,78 @@ mod tests {
     fn a_note_covers_the_text_of_its_lines_on_its_side() {
         let review = review();
         let refs = review.mr.refs.clone();
-        let at = |line: crate::forge::LineRef, start: Option<crate::forge::LineRef>| crate::forge::Position {
+        let at = |line: LineRef, start: Option<LineRef>| Position {
             refs: refs.clone(),
             old_path: "src/pay/charge.rs".into(),
             new_path: "src/pay/charge.rs".into(),
             line,
             start,
         };
-        let new = |n| crate::forge::LineRef { old: None, new: Some(n) };
+        let new = |n| LineRef { old: None, new: Some(n) };
         assert_eq!(review.text_at(&at(new(13), None)), ["    let client = Client::with_key(idempotency_key(card));"]);
         assert_eq!(review.text_at(&at(new(14), Some(new(13)))).len(), 2);
-        let old = crate::forge::LineRef { old: Some(13), new: None };
+        let old = LineRef { old: Some(13), new: None };
         assert_eq!(review.text_at(&at(old, None)), ["    let client = Client::new();"]);
+    }
+
+    /// The anchor and the position of the thread `id`.
+    fn hung(review: &Review, id: &str) -> (Anchor, Position) {
+        let thread = review.thread(&id.into()).unwrap();
+        (thread.anchor.clone().unwrap(), thread.first().position.clone().unwrap())
+    }
+
+    #[test]
+    fn a_removed_line_is_in_the_file_that_moved_not_in_the_one_added_at_its_path() {
+        for review in path_taken_again() {
+            let file = review.file_of(&hung(&review, "moved").0).unwrap();
+            assert_eq!(review.files[file].new_path, "b.rs");
+        }
+    }
+
+    #[test]
+    fn a_note_covers_the_text_of_its_own_file_when_another_had_its_path() {
+        for review in path_taken_again() {
+            let text = |id| review.text_at(&hung(&review, id).1);
+            assert_eq!((text("added"), text("moved")), (vec!["x".into(), "y".into()], vec!["one".into(), "two".into()]));
+        }
+    }
+
+    #[test]
+    fn the_other_threads_of_a_file_leave_out_those_of_the_file_that_had_its_path() {
+        for review in path_taken_again() {
+            for file in 0..2 {
+                assert_eq!(review.others_in_file(&Place::Line { file, new: Some(3), old: None }), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn the_outdated_threads_of_a_renamed_file_are_listed_under_its_new_path() {
+        let review = with_threads_outdated(renamed());
+        let listed = review.conversations(&Place::Outdated { file: 0 });
+        let on = |id: &str| Conversation { thread: Some(id.into()), drafts: vec![] };
+        assert_eq!(listed, [on("added"), on("moved")], "one on each side of a.rs");
+    }
+
+    #[test]
+    fn the_outdated_threads_of_a_moved_file_are_not_listed_under_the_one_added_at_its_path() {
+        for review in path_taken_again().map(with_threads_outdated) {
+            for (file, changed) in review.files.iter().enumerate() {
+                let id = if changed.new_path == "a.rs" { "added" } else { "moved" };
+                let listed = review.conversations(&Place::Outdated { file });
+                assert_eq!(listed, [Conversation { thread: Some(id.into()), drafts: vec![] }]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_note_on_a_renamed_file_keeps_its_text_once_the_diff_shows_the_file_as_added() {
+        let [review, _] = path_taken_again();
+        let on_the_rename = Position { line: LineRef { old: None, new: Some(1) }, start: None, ..hung(&review, "moved").1 };
+        let file =
+            |path: &str, diff: &str| DiffFile { diff: diff.into(), old_path: path.into(), new_path: path.into(), ..DiffFile::default() };
+        let files = [file("a.rs", "@@ -1 +1 @@\n-one\n+x\n"), file("b.rs", "@@ -0,0 +1 @@\n+both\n")];
+        let review = Review::new((*review.mr).clone(), &files, vec![], &[]);
+        assert_eq!(review.text_at(&on_the_rename), ["both"]);
     }
 }

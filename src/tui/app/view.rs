@@ -28,7 +28,7 @@ impl App {
             self.toast("this thread is on the MR, not on a file");
             return vec![];
         };
-        let Some(file) = open.review.files.iter().position(|f| f.new_path == anchor.path || f.old_path == anchor.path) else {
+        let Some(file) = open.review.file_of(&anchor) else {
             self.toast("this thread's file is no longer in the MR");
             return vec![];
         };
@@ -48,7 +48,7 @@ impl App {
             "old" => self.view_here(Side::Old),
             place => {
                 let (path, line) = place.rsplit_once(':').and_then(|(path, line)| Some((path, line.parse().ok()?))).unwrap_or((place, 1));
-                let file = self.open.as_ref().and_then(|o| o.review.files.iter().position(|f| f.new_path == path || f.old_path == path));
+                let file = self.open.as_ref().and_then(|o| o.review.file_named(Side::New, path));
                 let Some(file) = file else {
                     self.warn(format!("{path} is not a file of this MR"));
                     return vec![];
@@ -111,6 +111,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::review::tests::path_taken_again;
     use crate::tui::app::test_support::*;
 
     fn view(path: &str, sha: &str, line: u32, note: Option<&str>) -> Action {
@@ -203,5 +204,29 @@ mod tests {
         assert_eq!(app.live_toast().unwrap().text, "back from hx · charge.rs:12");
         app.apply(Incoming::Viewed { view, outcome: Err("hx not found · set [open] default in config".into()) });
         assert!(app.live_toast().unwrap().danger);
+    }
+
+    #[test]
+    fn ctrl_v_on_a_thread_opens_its_own_file_when_another_had_its_path() {
+        for review in path_taken_again() {
+            let added = review.files.iter().position(|file| file.new_path == "a.rs").unwrap();
+            let mut app = with_opened(review);
+            app.open_pane(Place::Line { file: added, new: Some(2), old: None });
+            assert_eq!(app.handle_key(ctrl('v')), vec![view("a.rs", "bbbb", 2, None)]);
+        }
+    }
+
+    #[test]
+    fn view_path_opens_the_file_at_that_path_before_the_one_that_left_it() {
+        for review in path_taken_again() {
+            assert_eq!(type_palette(&mut with_opened(review), "view a.rs:2"), vec![view("a.rs", "bbbb", 2, None)]);
+        }
+    }
+
+    #[test]
+    fn view_path_opens_a_renamed_file_by_its_old_path() {
+        let [review, _] = path_taken_again();
+        let moved = Review { files: review.files[..1].into(), ..review };
+        assert_eq!(type_palette(&mut with_opened(moved), "view a.rs"), vec![view("b.rs", "bbbb", 1, None)]);
     }
 }

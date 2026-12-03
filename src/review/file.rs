@@ -115,12 +115,23 @@ impl File {
         FileMeta { path: self.new_path.clone(), too_large: self.too_large, binary: self.binary }
     }
 
-    pub(super) fn line_at(&self, anchor: &Anchor) -> Option<&diff::Line> {
-        let path = match anchor.side {
+    pub(super) fn path_on(&self, side: Side) -> &str {
+        match side {
             Side::New => &self.new_path,
             Side::Old => &self.old_path,
-        };
-        if path != &anchor.path {
+        }
+    }
+
+    /// Whether the file exists on `side`: an added or a deleted one has a path on both all the same.
+    pub(super) fn exists_on(&self, side: Side) -> bool {
+        match side {
+            Side::New => self.kind != FileKind::Deleted,
+            Side::Old => self.kind != FileKind::Added,
+        }
+    }
+
+    pub(super) fn line_at(&self, anchor: &Anchor) -> Option<&diff::Line> {
+        if self.path_on(anchor.side) != anchor.path {
             return None;
         }
         self.hunks.iter().flat_map(|h| &h.lines).find(|l| match anchor.side {
