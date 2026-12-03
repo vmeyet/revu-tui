@@ -23,6 +23,8 @@ Each entry says what changed, then where, then how to use it.
   The selection goes when one of its ends is hidden, when a push changes the MR, or when a new target changes its file's diff.
 - **`esc` while typing a search goes back to the line you started on.**
   In the diff, when the search had opened a folded file or hunk above that line.
+- **`enter` on a search shows the threads of the line it lands on.**
+  In the diff with the thread pane open, which kept showing the threads of the line before.
 
 ## 0.19.0 - 2026-12-02
 
