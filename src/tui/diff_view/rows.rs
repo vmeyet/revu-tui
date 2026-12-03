@@ -42,7 +42,7 @@ pub(super) fn row_line<'a>(
     match row {
         Row::Gap | Row::Thread { .. } => {}
         Row::Header => spans.extend(on_the_mr_spans(review, theme)),
-        Row::File { index, open } => spans.extend(file_spans(review, &review.files[*index], *open, gutter, body, theme)),
+        Row::File { index, open } => spans.extend(file_spans(review, *index, *open, gutter, body, theme)),
         Row::Hunk { file, index, open } => spans.extend(hunk_spans(&review.files[*file], *index, *open, body, theme)),
         Row::Line { file, hunk, index } => {
             let file = &review.files[*file];
@@ -125,14 +125,15 @@ fn on_the_mr_spans<'a>(review: &Review, theme: Theme) -> Vec<Span<'a>> {
     ]
 }
 
-fn file_spans<'a>(review: &Review, file: &File, open: bool, gutter: Gutter, width: usize, theme: Theme) -> Vec<Span<'a>> {
+fn file_spans<'a>(review: &Review, index: usize, open: bool, gutter: Gutter, width: usize, theme: Theme) -> Vec<Span<'a>> {
+    let file = &review.files[index];
     let mark = if open { "▾ " } else { "▸ " };
     let (dir, base) = match file.new_path.rsplit_once('/') {
         Some((dir, base)) => (format!("{dir}/"), base.to_owned()),
         None => (String::new(), file.new_path.clone()),
     };
     let counts = format!("+{} −{}", file.additions, file.deletions);
-    let in_file = |a: &crate::review::Anchor| a.path == file.new_path || a.path == file.old_path;
+    let in_file = |a: &crate::review::Anchor| review.hangs_in(a, index);
     let on_lines: Vec<&crate::review::Thread> =
         review.threads.iter().filter(|t| !t.outdated && t.anchor.as_ref().is_some_and(in_file)).collect();
     let resolved = on_lines.iter().filter(|t| t.resolved).count();
@@ -253,7 +254,7 @@ mod tests {
     }
 
     fn file_row(review: &Review) -> Vec<Span<'static>> {
-        file_spans(review, &review.files[0], true, Gutter::Both, 120, Theme::default())
+        file_spans(review, 0, true, Gutter::Both, 120, Theme::default())
     }
 
     #[test]
@@ -379,8 +380,8 @@ mod tests {
     }
 
     fn drawn_file_row(file: &File, width: usize) -> String {
-        let review = Review::new((*crate::review::tests::review().mr).clone(), &[], vec![], &[]);
-        spans_text(&file_spans(&review, file, true, Gutter::Both, width, Theme::default()))
+        let review = Review { files: [file.clone()].into(), ..Review::new(crate::review::tests::mr(), &[], vec![], &[]) };
+        spans_text(&file_spans(&review, 0, true, Gutter::Both, width, Theme::default()))
     }
 
     #[test]
@@ -442,5 +443,15 @@ mod tests {
         assert_eq!(open, "   ▾ @@ -12,4 +12,5 @@ pub async fn charge");
         let closed = spans_text(&hunk_spans(&file, 0, false, 80, Theme::default()));
         assert!(closed.ends_with("(1 lines)"), "{closed}");
+    }
+
+    #[test]
+    fn a_file_row_leaves_out_the_threads_of_the_file_that_had_its_path() {
+        for review in crate::review::tests::path_taken_again() {
+            for file in 0..2 {
+                let drawn = spans_text(&file_spans(&review, file, true, Gutter::Both, 80, Theme::default()));
+                assert!(drawn.contains("◆1"), "{drawn}");
+            }
+        }
     }
 }

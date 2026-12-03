@@ -303,6 +303,7 @@ fn threads_of(discussions: Vec<Discussion>, files: &[File]) -> Vec<Thread> {
 pub(crate) mod tests {
     use super::*;
     use crate::forge::gitlab::fixture;
+    use crate::forge::{LineRef, Position};
     use serde_json::json;
 
     pub(crate) fn mr() -> Mr {
@@ -333,6 +334,32 @@ pub(crate) mod tests {
         let other =
             DiffFile { diff: "@@ -1 +1 @@\n-a\n+b\n".into(), old_path: "b.rs".into(), new_path: "b.rs".into(), ..DiffFile::default() };
         Review::new(mr(), &[renamed, other], vec![], &[])
+    }
+
+    /// `a.rs` moved to `b.rs` and a new `a.rs` in its place, with the two files in either order. Thread `added` covers
+    /// the first two lines of the new `a.rs`, thread `moved` the two lines removed from the one that moved.
+    pub(crate) fn path_taken_again() -> [Review; 2] {
+        let file = |diff: &str, old: &str, new: &str, change| DiffFile {
+            diff: diff.into(),
+            old_path: old.into(),
+            new_path: new.into(),
+            change,
+            ..DiffFile::default()
+        };
+        let moved = file("@@ -1,3 +1,2 @@\n-one\n-two\n+both\n three\n", "a.rs", "b.rs", FileKind::Renamed);
+        let added = file("@@ -0,0 +1,3 @@\n+x\n+y\n+z\n", "a.rs", "a.rs", FileKind::Added);
+        let thread = |id: &str, new_path: &str, [first, last]: [LineRef; 2]| {
+            let mut thread = fixture::discussion(include_str!("../forge/gitlab/fixtures/diff_note.json"));
+            let position = Position { refs: mr().refs, old_path: "a.rs".into(), new_path: new_path.into(), line: last, start: Some(first) };
+            thread.id = id.into();
+            thread.notes[0].position = Some(position);
+            thread
+        };
+        let threads = [
+            thread("added", "a.rs", [1, 2].map(|n| LineRef { old: None, new: Some(n) })),
+            thread("moved", "b.rs", [1, 2].map(|n| LineRef { old: Some(n), new: None })),
+        ];
+        [[moved.clone(), added.clone()], [added, moved]].map(|files| Review::new(mr(), &files, threads.to_vec(), &[]))
     }
 
     /// Every `(hunk, line)` of the review's first file, in diff order.

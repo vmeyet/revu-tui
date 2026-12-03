@@ -25,6 +25,9 @@ Each entry says what changed, then where, then how to use it.
   In the diff, when the search had opened a folded file or hunk above that line.
 - **`enter` on a search shows the threads of the line it lands on.**
   In the diff with the thread pane open, which kept showing the threads of the line before.
+- **A comment goes with its own file when a renamed file had the same path before.**
+  In the diff of an MR: `^v`, replies, a file's thread count and the lines of a suggestion could take the other file.
+  `:view` with that path opens the file there now, on `revu local` too.
 
 ## 0.19.0 - 2026-12-02
 
