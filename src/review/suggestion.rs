@@ -1,6 +1,6 @@
 //! The ```suggestion``` block both forges turn into an "apply" button: written prefilled with the
 //! selected lines, read back from a note, and applied to a file.
-use super::{Review, position};
+use super::{LineAt, Review, position};
 use crate::diff::{Line, LineKind};
 use crate::forge::{Position, SuggestionSpan};
 use anyhow::{Result, bail};
@@ -18,16 +18,15 @@ pub(crate) struct Prefilled {
     pub(crate) body: String,
 }
 
-/// A suggestion for the `selected` lines, each `(file, hunk, line)` in reading order, or why no block can replace them.
+/// A suggestion for the `selected` lines, in reading order, or why no block can replace them.
 /// Removed lines are left out: only lines still in the file can be replaced.
-pub(crate) fn prefill(review: &Review, selected: &[(usize, usize, usize)], span: SuggestionSpan) -> Result<Prefilled, &'static str> {
-    let line_at = |&(file, hunk, line): &(usize, usize, usize)| &review.files[file].hunks[hunk].lines[line];
-    let kept: Vec<(usize, usize, usize)> = selected.iter().copied().filter(|at| line_at(at).kind != LineKind::Removed).collect();
+pub(crate) fn prefill(review: &Review, selected: &[LineAt], span: SuggestionSpan) -> Result<Prefilled, &'static str> {
+    let still_in_file = |&at: &LineAt| review.line(at).filter(|line| line.kind != LineKind::Removed).map(|line| (at, line));
+    let (kept, lines): (Vec<LineAt>, Vec<&Line>) = selected.iter().filter_map(still_in_file).unzip();
     let (Some(&first), Some(&last)) = (kept.first(), kept.last()) else {
         return Err("only removed lines here: a suggestion changes lines still in the file");
     };
     let position = position::for_selection(review, first, last).ok_or("a suggestion stays in one file")?;
-    let lines: Vec<&Line> = kept.iter().map(line_at).collect();
     check_replaceable(&lines, span)?;
     Ok(Prefilled { position, body: block(&lines, span) })
 }
@@ -139,13 +138,13 @@ pub(crate) fn apply_to(file: &str, line: u32, proposal: &Proposal) -> Result<Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::review::tests::{review, review_of};
+    use crate::review::tests::{FIRST_LINE, review, review_of};
 
     const IN_BLOCK: SuggestionSpan = SuggestionSpan::InBlock;
 
     /// Lines `from` to `to` of the first hunk of charge.rs: context 12, removed 13, added 13 and 14, context 15 and 16.
-    fn charge_lines(from: usize, to: usize) -> Vec<(usize, usize, usize)> {
-        (from..=to).map(|line| (0, 0, line)).collect()
+    fn charge_lines(from: usize, to: usize) -> Vec<LineAt> {
+        (from..=to).map(|index| LineAt { index, ..FIRST_LINE }).collect()
     }
 
     fn charge_block(from: usize, to: usize) -> String {
@@ -173,7 +172,7 @@ mod tests {
             fn a_block_applied_as_prefilled_leaves_the_file_unchanged(generated in arbitrary::diff(), start in any::<prop::sample::Index>(), length in 1usize..12) {
                 let review = review_of(&generated.text());
                 let lines = lines_of(&review);
-                let selected: Vec<_> = lines[start.index(lines.len())..].iter().take(length).map(|&(h, l)| (0, h, l)).collect();
+                let selected: Vec<_> = lines[start.index(lines.len())..].iter().copied().take(length).collect();
                 let file = new_file(&review);
                 for span in [SuggestionSpan::InBlock, SuggestionSpan::LinesOfNote] {
                     let Ok(Prefilled { position, body }) = prefill(&review, &selected, span) else { continue };
@@ -227,25 +226,31 @@ mod tests {
 
     #[test]
     fn two_hunks_with_lines_between_them_make_no_block() {
-        let refused = prefill(&review(), &[(0, 0, 5), (0, 1, 0)], IN_BLOCK);
+        let refused = prefill(&review(), &[LineAt { index: 5, ..FIRST_LINE }, LineAt { hunk: 1, ..FIRST_LINE }], IN_BLOCK);
         assert_eq!(refused, Err("a suggestion cannot skip lines: select inside one hunk"));
     }
 
     #[test]
     fn two_hunks_that_touch_make_one_block() {
         let review = review_of("@@ -1 +1 @@\n a\n@@ -2 +2 @@\n b\n");
-        assert_eq!(prefill(&review, &[(0, 0, 0), (0, 1, 0)], IN_BLOCK).unwrap().body, "```suggestion:-1+0\na\nb\n```\n");
+        assert_eq!(
+            prefill(&review, &[FIRST_LINE, LineAt { hunk: 1, ..FIRST_LINE }], IN_BLOCK).unwrap().body,
+            "```suggestion:-1+0\na\nb\n```\n"
+        );
     }
 
     #[test]
     fn two_files_make_no_block() {
-        assert_eq!(prefill(&review(), &[(0, 0, 0), (1, 0, 1)], IN_BLOCK), Err("a suggestion stays in one file"));
+        assert_eq!(
+            prefill(&review(), &[FIRST_LINE, LineAt { file: 1, index: 1, ..FIRST_LINE }], IN_BLOCK),
+            Err("a suggestion stays in one file")
+        );
     }
 
     #[test]
     fn a_span_the_forge_would_cut_makes_no_block() {
         let review = review_of(&format!("@@ -0,0 +1,102 @@\n{}", "+x\n".repeat(102)));
-        let selected: Vec<_> = (0..102).map(|line| (0, 0, line)).collect();
+        let selected: Vec<_> = (0..102).map(|index| LineAt { index, ..FIRST_LINE }).collect();
         assert!(prefill(&review, &selected[..101], IN_BLOCK).unwrap().body.starts_with("```suggestion:-100+0\n"));
         assert_eq!(prefill(&review, &selected, IN_BLOCK), Err("a suggestion replaces 101 lines at most"));
         assert!(prefill(&review, &selected, SuggestionSpan::LinesOfNote).is_ok(), "no span to cut");
@@ -254,7 +259,7 @@ mod tests {
     #[test]
     fn a_fence_among_the_lines_makes_no_block() {
         let review = review_of("@@ -0,0 +1 @@\n+```rust\n");
-        assert_eq!(prefill(&review, &[(0, 0, 0)], IN_BLOCK), Err("a suggestion cannot hold a line starting with ```"));
+        assert_eq!(prefill(&review, &[FIRST_LINE], IN_BLOCK), Err("a suggestion cannot hold a line starting with ```"));
     }
 
     #[test]
