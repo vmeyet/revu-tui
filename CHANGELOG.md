@@ -18,6 +18,11 @@ Each entry says what changed, then where, then how to use it.
 - **A suggestion on a range of lines replaces those lines, not the ones below them.**
   In the diff of an MR, inline and side by side, with `V` then `s`, and on GitHub with `S` too.
   Removed lines are no longer in the block, and a toast says why when no block can replace the selection.
+- **A selection stays on its lines when the diff changes around it.**
+  In the diff of an MR and of one commit: after a refresh, `=`, `W` or a fold, it could cover other lines.
+  The selection goes when one of its ends is hidden, when a push changes the MR, or when a new target changes its file's diff.
+- **`esc` while typing a search goes back to the line you started on.**
+  In the diff, when the search had opened a folded file or hunk above that line.
 
 ## 0.19.0 - 2026-12-02
 

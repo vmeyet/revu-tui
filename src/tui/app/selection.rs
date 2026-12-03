@@ -1,5 +1,7 @@
 //! The lines selected in the diff, and who selected them: `V`, or a search for a range like `charge.rs:70-84`.
+use super::review::same_place;
 use super::{App, Open};
+use crate::review::{File, Row};
 
 /// Where a selection starts; it runs from there to the cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +29,22 @@ impl Open {
     pub(crate) fn is_selected(&self, index: usize) -> bool {
         self.select_from.is_some() && self.selection().contains(&index)
     }
+}
+
+/// The file of `row`, a row over `after`, has the hunks it had in `before`: its line indexes still name the same lines.
+pub(super) fn hunks_unchanged(before: &[File], after: &[File], row: &Row) -> bool {
+    let Some(file) = row.file().and_then(|index| after.get(index)) else { return true };
+    std::ptr::eq(before, after) || before.iter().any(|was| was.new_path == file.new_path && was.hunks == file.hunks)
+}
+
+/// Where the end of a selection that was on `row` sits in `rows`, none once it is hidden or gone. A pair stands for its
+/// added line, the one a comment on it goes to.
+pub(super) fn end_of_selection(rows: &[Row], row: &Row) -> Option<usize> {
+    let line = match *row {
+        Row::Pair { file, hunk, added, .. } => Row::Line { file, hunk, index: added },
+        _ => row.clone(),
+    };
+    rows.iter().position(|shown| same_place(shown, &line))
 }
 
 impl App {

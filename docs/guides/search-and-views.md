@@ -46,7 +46,8 @@ Your terminal's `⌘F` only sees the screen, so use `/` instead.
 On an MR, `c` comments on the selected lines and `y` copies them.
 One commit's diff is read-only, so only `y` works there.
 `revu local` has no `V`, so a range only moves the cursor.
-The next `/`, or the `esc` that clears the search, drops the range; one you selected with `V` stays.
+The next `/`, or the `esc` that clears the search, drops the range.
+A selection you made with `V` stays, unless you search for another range.
 
 A part of the path is enough, and `n` and `N` walk the files that match.
 A full path goes to that file alone.

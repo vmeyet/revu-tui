@@ -405,4 +405,111 @@ mod tests {
         assert_eq!((app.cursor_line(), app.open.as_ref().unwrap().select_from), (Some(2), None));
         assert_eq!(toast(&app), "2-5 is only partly in the diff");
     }
+
+    #[test]
+    fn lines_read_around_a_hunk_leave_the_selection_on_its_lines() {
+        let mut app = entered(with_three_files(), "charge.rs:75-77");
+        press(&mut app, "=");
+        let text = (1..=110).map(|n| format!("line {n}\n")).collect();
+        app.apply(Incoming::File { key: mr_key(), path: "src/pay/charge.rs".into(), sha: "bbbb".into(), text });
+        assert!(app.open.as_ref().unwrap().rows.iter().any(|row| matches!(row, Row::Context { .. })));
+        assert_eq!(selected_lines(&app), Some((75, 77)));
+    }
+
+    /// The same MR read again at `head`, with one more file above the others.
+    fn refreshed(mut app: App, head: &str) -> App {
+        let open = with_three_files().open.unwrap();
+        let more = Review::new(mr(), &[file_of("a.rs", "@@ -1 +1 @@\n-a\n+b\n")], vec![], &[]);
+        let files = more.files.iter().chain(open.review.files.iter()).cloned().collect();
+        let refs = crate::forge::Refs { head: head.into(), ..mr().refs };
+        let review = Review { files, mr: Mr { refs, ..mr() }.into(), ..open.review };
+        app.apply(Incoming::Review { key: mr_key(), review: Box::new(review), cached: None });
+        app
+    }
+
+    #[test]
+    fn a_refresh_adding_a_file_above_leaves_the_selection_on_its_lines() {
+        let app = refreshed(entered(with_three_files(), "charge.rs:75-77"), "bbbb");
+        assert_eq!((path_here(&app).as_str(), selected_lines(&app)), ("src/pay/charge.rs", Some((75, 77))));
+    }
+
+    #[test]
+    fn a_push_drops_the_selection() {
+        let app = refreshed(entered(with_three_files(), "charge.rs:75-77"), "cccc");
+        assert_eq!((path_here(&app).as_str(), app.open.unwrap().select_from), ("src/pay/charge.rs", None));
+    }
+
+    const TWO_LINES: &str = "@@ -0,0 +1,2 @@\n+one\n+two\n";
+
+    /// `TWO_LINES` selected, then the MR read again at the same head against another base, its file now changed by `diff`.
+    fn retargeted(diff: &str) -> App {
+        let mut app = entered(with_review_of("a.rs", TWO_LINES), "a.rs:1-2");
+        assert_eq!(selected_lines(&app), Some((1, 2)));
+        let refs = crate::forge::Refs { base: "dddd".into(), ..mr().refs };
+        let review = Review::new(Mr { refs, ..mr() }, &[file_of("a.rs", diff)], vec![], &[]);
+        app.apply(Incoming::Review { key: mr_key(), review: Box::new(review), cached: None });
+        app
+    }
+
+    #[test]
+    fn other_hunks_at_the_same_head_drop_the_selection() {
+        let app = retargeted("@@ -0,0 +1,4 @@\n+zero\n+x\n+one\n+two\n");
+        assert_eq!(app.open.unwrap().select_from, None);
+    }
+
+    #[test]
+    fn a_new_base_with_the_same_hunks_keeps_the_selection() {
+        assert_eq!(selected_lines(&retargeted(TWO_LINES)), Some((1, 2)));
+    }
+
+    #[test]
+    fn a_selection_goes_when_a_peek_hides_the_line_at_either_end() {
+        for keys in ["jjVj", "jjjVk"] {
+            let mut app = with_review_of("a.rs", "@@ -1,2 +1 @@\n-gone\n kept\n");
+            press(&mut app, keys);
+            assert_eq!(app.open.as_ref().unwrap().selection().count(), 2, "{keys}");
+            press(&mut app, ">");
+            assert_eq!(app.open.unwrap().select_from, None, "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_selection_ending_on_a_pair_keeps_its_added_line_when_the_pair_splits() {
+        for keys in ["Vk", "kVj"] {
+            let mut app = with_sum_review();
+            press(&mut app, "D");
+            walk_to(&mut app, |row| matches!(row, Row::Pair { removed: 5, .. }));
+            press(&mut app, keys);
+            let before = selected_lines(&app);
+            press(&mut app, "D");
+            assert_eq!((before, selected_lines(&app)), (Some((4, 5)), Some((4, 5))), "{keys}");
+        }
+    }
+
+    /// `charge.rs` folded, the cursor on the row of `queue/mod.rs` and `/step_5` typed, which opens `charge.rs`.
+    fn typed_over_a_fold() -> App {
+        let mut app = with_three_files();
+        app.update_open(|open| {
+            let fold = open.review.fold.toggle_file("src/pay/charge.rs");
+            open.with_fold(fold)
+        });
+        app.review_jump_to(|row| matches!(row, Row::File { index: 2, .. }));
+        press(&mut app, "/step_5");
+        assert_eq!(path_here(&app), "src/pay/charge.rs");
+        app
+    }
+
+    #[test]
+    fn esc_goes_back_to_where_the_search_started_after_a_fold_opened_above() {
+        let mut app = typed_over_a_fold();
+        app.handle_key(code(KeyCode::Esc));
+        assert_eq!(text_here(&app), "src/queue/mod.rs");
+    }
+
+    #[test]
+    fn typing_on_looks_from_where_the_search_started_after_a_fold_opened_above() {
+        let mut app = typed_over_a_fold();
+        press_keys(&mut app, &[code(KeyCode::Backspace); 5]);
+        assert_eq!((app.search.as_ref().unwrap().query.as_str(), text_here(&app).as_str()), ("s", "src/queue/mod.rs"));
+    }
 }

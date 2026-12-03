@@ -1,3 +1,4 @@
+use super::selection::{end_of_selection, hunks_unchanged};
 use super::{Action, App, MrKey, SelectionStart};
 use crate::diff::fold::FoldState;
 use crate::forge::{Kind, LineRef, Sha};
@@ -21,6 +22,8 @@ pub(crate) struct Open {
     pub(crate) cached: Option<(Instant, Duration)>,
     /// Where the selection starts, when there is one.
     pub(crate) select_from: Option<SelectionStart>,
+    /// The row the last search started on: `esc` while typing goes back to it.
+    pub(super) search_from: Option<usize>,
     /// The file tree, when it holds the right pane.
     pub(crate) tree: Option<super::Tree>,
     /// The CI run, when it holds the right pane.
@@ -54,6 +57,7 @@ impl Open {
             pane: None,
             cached: None,
             select_from: None,
+            search_from: None,
             tree: None,
             pipeline: None,
             commits: None,
@@ -67,10 +71,12 @@ impl Open {
     }
 
     /// Fresh data under the same cursor: the row it was on is found again, else the index is kept.
-    /// The reader's inline or side by side choice outlives the refresh; the lines read around hunks only while the head stays.
+    /// The reader's inline or side by side choice outlives the refresh; the lines read around hunks and
+    /// the selection only while the head stays.
     pub(super) fn with_review(self, review: Review) -> Self {
         let same_head = review.mr.refs.head == self.review.mr.refs.head;
-        self.relaid(|old| Review {
+        let select_from = self.select_from.filter(|_| same_head);
+        Self { select_from, ..self }.relaid(|old| Review {
             side_by_side: old.side_by_side,
             wide: old.wide,
             peek: old.peek,
@@ -151,15 +157,25 @@ impl Open {
 
     /// The review changed by `change` and laid out again, the cursor kept on what it pointed at: the same file by
     /// its path, whatever files came or went before it; once that file is gone, the nearest row of a file.
+    /// The row a search started on moves the same way; a selection stays only while both its ends still show,
+    /// in files whose hunks did not change.
     pub(super) fn relaid(self, change: impl FnOnce(Review) -> Review) -> Self {
-        let anchor = self.row().filter(|row| **row != Row::Gap).cloned();
         let before = Arc::clone(&self.review.files);
         let review = change(self.review);
         let rows = review.rows();
-        let moved = anchor.and_then(|row| row_after_refresh(&row, &before, &review.files));
-        let found = moved.and_then(|row| find_again(&review, &rows, &row));
-        let selected = found.unwrap_or_else(|| nearest_of_a_file(&rows, self.selected));
-        Self { review, rows, selected, ..self }
+        let moved = |at: usize| {
+            let row = self.rows.get(at).filter(|row| **row != Row::Gap)?;
+            row_after_refresh(row, &before, &review.files)
+        };
+        let closest =
+            |at: usize| moved(at).and_then(|row| find_again(&review, &rows, &row)).unwrap_or_else(|| nearest_of_a_file(&rows, at));
+        let same_hunks = |row: &Row| hunks_unchanged(&before, &review.files, row);
+        let still_shown = |at: usize| moved(at).filter(same_hunks).and_then(|row| end_of_selection(&rows, &row));
+        let ends = self.select_from.and_then(|start| Some((still_shown(start.row)?, still_shown(self.selected)?)));
+        let select_from = self.select_from.zip(ends).map(|(start, (row, _))| SelectionStart { row, ..start });
+        let selected = ends.map_or_else(|| closest(self.selected), |(_, cursor)| cursor);
+        let search_from = self.search_from.map(closest);
+        Self { review, rows, selected, select_from, search_from, ..self }
     }
 
     /// The drafts `change` makes of the current ones, laid out again.
