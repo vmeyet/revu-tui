@@ -1,4 +1,4 @@
-use super::{Action, App, MrKey};
+use super::{Action, App, MrKey, SelectionStart};
 use crate::diff::fold::FoldState;
 use crate::forge::{Kind, LineRef, Sha};
 use crate::review::{Draft, Review, Row, Side};
@@ -19,8 +19,8 @@ pub(crate) struct Open {
     pub(crate) pane: Option<super::pane::Pane>,
     /// How old the painted data was when it came from the cache, and when that was.
     pub(crate) cached: Option<(Instant, Duration)>,
-    /// Where `V` started; the selection runs from there to the cursor.
-    pub(crate) select_from: Option<usize>,
+    /// Where the selection starts, when there is one.
+    pub(crate) select_from: Option<SelectionStart>,
     /// The file tree, when it holds the right pane.
     pub(crate) tree: Option<super::Tree>,
     /// The CI run, when it holds the right pane.
@@ -64,16 +64,6 @@ impl Open {
             look_failed: None,
             link_base,
         }
-    }
-
-    /// The rows the selection covers, the cursor included; just the cursor without `V`.
-    pub(crate) fn selection(&self) -> std::ops::RangeInclusive<usize> {
-        let from = self.select_from.unwrap_or(self.selected);
-        from.min(self.selected)..=from.max(self.selected)
-    }
-
-    pub(crate) fn is_selected(&self, index: usize) -> bool {
-        self.select_from.is_some() && self.selection().contains(&index)
     }
 
     /// Fresh data under the same cursor: the row it was on is found again, else the index is kept.

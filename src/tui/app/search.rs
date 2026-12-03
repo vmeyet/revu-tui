@@ -19,8 +19,6 @@ pub(crate) struct Search {
     from: usize,
     /// Its last `enter`, `n` or `N` sought lines of a file, not text.
     on_lines: bool,
-    /// The `Open::select_from` of the range it selected, to tell that selection from one made with `V`.
-    range_from: Option<usize>,
 }
 
 /// Where a match sits: a file's path, or one line of one of its hunks. Ordered as the diff reads:
@@ -48,11 +46,8 @@ impl App {
     /// `/`: the search line opens, empty, where the cursor is.
     pub(super) fn start_search(&mut self) {
         let from = self.open.as_ref().map_or(0, |o| o.selected);
-        let range_from = self.search.as_ref().and_then(|search| search.range_from);
-        if range_from.is_some() && self.open.as_ref().is_some_and(|open| open.select_from == range_from) {
-            self.drop_select();
-        }
-        self.search = Some(Search { query: String::new(), typing: true, from, on_lines: false, range_from: None });
+        self.drop_searched_range();
+        self.search = Some(Search { query: String::new(), typing: true, from, on_lines: false });
     }
 
     pub(super) fn handle_search_key(&mut self, key: KeyEvent) {
@@ -103,8 +98,9 @@ impl App {
         self.settle_on_lines();
     }
 
-    /// `esc` with a search kept: its marks go away.
+    /// `esc` with a search kept: its marks go away, and the range it selected.
     pub(super) fn clear_search(&mut self) {
+        self.drop_searched_range();
         self.search = None;
     }
 
@@ -144,8 +140,6 @@ impl App {
         let warning = sought.warning(&held, sought.nearest(&open.review, file));
         if let Some(to) = sought.to.filter(|_| self.reaches(Act::Select)) {
             self.update_open(|open| open.selecting_lines(file, &held, to));
-            let range_from = self.open.as_ref().and_then(|open| open.select_from);
-            self.search = self.search.take().map(|search| Search { range_from, ..search });
         }
         if let Some(warning) = warning {
             self.warn(warning);
