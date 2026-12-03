@@ -9,11 +9,20 @@ pub(crate) enum Fold {
     Closed,
 }
 
-impl Fold {
-    fn flipped(self) -> Self {
-        match self {
-            Fold::Open => Fold::Closed,
-            Fold::Closed => Fold::Open,
+/// What the reader asks of a fold: `zo`, `zc` or `za`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FoldMove {
+    Open,
+    Close,
+    Toggle,
+}
+
+impl FoldMove {
+    /// The fold this move leaves where `now` was.
+    pub(crate) fn after(self, now: Fold) -> Fold {
+        match (self, now) {
+            (FoldMove::Open, _) | (FoldMove::Toggle, Fold::Closed) => Fold::Open,
+            (FoldMove::Close, _) | (FoldMove::Toggle, Fold::Open) => Fold::Closed,
         }
     }
 }
@@ -45,26 +54,34 @@ impl FoldState {
         Self { files, hunks: BTreeMap::new() }
     }
 
+    pub(crate) fn file_fold(&self, path: &str) -> Fold {
+        self.files.get(path).copied().unwrap_or_default()
+    }
+
+    pub(crate) fn hunk_fold(&self, path: &str, index: usize) -> Fold {
+        self.hunks.get(path).and_then(|h| h.get(&index)).copied().unwrap_or_default()
+    }
+
     pub(crate) fn file_is_open(&self, path: &str) -> bool {
-        self.files.get(path).copied().unwrap_or_default() == Fold::Open
+        self.file_fold(path) == Fold::Open
     }
 
     pub(crate) fn hunk_is_open(&self, path: &str, index: usize) -> bool {
-        self.hunks.get(path).and_then(|h| h.get(&index)).copied().unwrap_or_default() == Fold::Open
+        self.hunk_fold(path, index) == Fold::Open
     }
 
-    pub(crate) fn toggle_file(&self, path: &str) -> Self {
+    /// The file at `path` open or closed, whatever it was.
+    pub(crate) fn with_file(&self, path: &str, fold: Fold) -> Self {
         let mut files = self.files.clone();
-        let next = files.get(path).copied().unwrap_or_default().flipped();
-        set_or_forget(&mut files, path.to_owned(), next);
+        set_or_forget(&mut files, path.to_owned(), fold);
         Self { files, hunks: self.hunks.clone() }
     }
 
-    pub(crate) fn toggle_hunk(&self, path: &str, index: usize) -> Self {
+    /// Hunk `index` of the file at `path` open or closed, whatever it was; the file's own fold stays.
+    pub(crate) fn with_hunk(&self, path: &str, index: usize, fold: Fold) -> Self {
         let mut hunks = self.hunks.clone();
         let mut in_file = hunks.remove(path).unwrap_or_default();
-        let next = in_file.get(&index).copied().unwrap_or_default().flipped();
-        set_or_forget(&mut in_file, index, next);
+        set_or_forget(&mut in_file, index, fold);
         if !in_file.is_empty() {
             hunks.insert(path.to_owned(), in_file);
         }
@@ -118,22 +135,48 @@ mod tests {
     }
 
     #[test]
-    fn toggling_twice_returns_to_the_same_value_and_leaves_no_key() {
+    fn closing_then_opening_returns_to_the_same_value_and_leaves_no_key() {
         let state = FoldState::default();
-        let closed = state.toggle_file("a");
+        let closed = state.with_file("a", Fold::Closed);
         assert!(!closed.file_is_open("a"));
         assert!(state.file_is_open("a"), "the source is untouched");
-        let reopened = closed.toggle_file("a");
+        let reopened = closed.with_file("a", Fold::Open);
         assert_eq!(reopened, state);
-        let hunk_closed = state.toggle_hunk("a", 2);
+        let hunk_closed = state.with_hunk("a", 2, Fold::Closed);
         assert!(!hunk_closed.hunk_is_open("a", 2));
         assert!(hunk_closed.hunk_is_open("a", 1));
-        assert_eq!(hunk_closed.toggle_hunk("a", 2), state);
+        assert_eq!(hunk_closed.with_hunk("a", 2, Fold::Open), state);
+    }
+
+    #[test]
+    fn opening_or_closing_a_file_twice_is_the_same_as_once() {
+        for fold in [Fold::Open, Fold::Closed] {
+            let once = FoldState::default().with_file("a", fold);
+            assert_eq!(once.file_fold("a"), fold);
+            assert_eq!(once.with_file("a", fold), once);
+        }
+    }
+
+    #[test]
+    fn opening_or_closing_a_hunk_twice_is_the_same_as_once() {
+        for fold in [Fold::Open, Fold::Closed] {
+            let once = FoldState::default().with_hunk("a", 2, fold);
+            assert_eq!(once.hunk_fold("a", 2), fold);
+            assert_eq!(once.with_hunk("a", 2, fold), once);
+        }
+    }
+
+    #[test]
+    fn only_a_toggle_depends_on_the_fold_it_starts_from() {
+        let after = |fold_move: FoldMove| [Fold::Open, Fold::Closed].map(|now| fold_move.after(now));
+        assert_eq!(after(FoldMove::Open), [Fold::Open, Fold::Open]);
+        assert_eq!(after(FoldMove::Close), [Fold::Closed, Fold::Closed]);
+        assert_eq!(after(FoldMove::Toggle), [Fold::Closed, Fold::Open]);
     }
 
     #[test]
     fn round_trips_through_json() {
-        let state = FoldState::default().toggle_file("a").toggle_hunk("b", 3);
+        let state = FoldState::default().with_file("a", Fold::Closed).with_hunk("b", 3, Fold::Closed);
         let text = serde_json::to_string(&state).unwrap();
         assert_eq!(serde_json::from_str::<FoldState>(&text).unwrap(), state);
     }

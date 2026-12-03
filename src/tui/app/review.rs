@@ -1,5 +1,5 @@
 use super::{Action, App, MrKey, SelectionStart};
-use crate::diff::fold::FoldState;
+use crate::diff::fold::{Fold, FoldMove, FoldState};
 use crate::forge::{Kind, LineRef, Sha};
 use crate::review::{Draft, Review, Row, Side};
 use mrk::link::LinkBase;
@@ -159,6 +159,15 @@ impl Open {
         self.relaid(|review| review.with_fold(fold))
     }
 
+    /// The file at `index` and its `hunks`, opened where folded.
+    pub(super) fn unfolding(self, index: usize, hunks: impl IntoIterator<Item = usize>) -> Self {
+        let Some(file) = self.review.files.get(index) else { return self };
+        let path = &file.new_path;
+        let file_open = self.review.fold.with_file(path, Fold::Open);
+        let fold = hunks.into_iter().fold(file_open, |fold, hunk| fold.with_hunk(path, hunk, Fold::Open));
+        if fold == self.review.fold { self } else { self.with_fold(fold) }
+    }
+
     fn with_quiet_whitespace(self, quiet: bool) -> Self {
         self.relaid(|review| review.with_quiet_whitespace(quiet))
     }
@@ -263,8 +272,8 @@ impl App {
 
     /// `za`: the file or hunk under the cursor; `zo` and `zc` only move in one direction.
     /// While a file header is sticky, `za` and `zc` fold that file instead.
-    pub(super) fn fold_at_cursor(&mut self, want_open: Option<bool>) -> Vec<Action> {
-        if want_open != Some(true)
+    pub(super) fn fold_at_cursor(&mut self, fold_move: FoldMove) -> Vec<Action> {
+        if fold_move != FoldMove::Open
             && let Some(actions) = self.fold_sticky_file()
         {
             return actions;
@@ -272,18 +281,11 @@ impl App {
         let Some(open) = &self.open else { return vec![] };
         let Some((path, hunk)) = open.fold_target() else { return vec![] };
         let fold = &open.review.fold;
-        let is_open = match hunk {
-            Some(index) => fold.hunk_is_open(&path, index),
-            None => fold.file_is_open(&path),
-        };
-        if want_open == Some(is_open) {
-            return vec![];
-        }
         let next = match hunk {
-            Some(index) => fold.toggle_hunk(&path, index),
-            None => fold.toggle_file(&path),
+            Some(index) => fold.with_hunk(&path, index, fold_move.after(fold.hunk_fold(&path, index))),
+            None => fold.with_file(&path, fold_move.after(fold.file_fold(&path))),
         };
-        self.apply_fold(next)
+        if next == *fold { vec![] } else { self.apply_fold(next) }
     }
 
     /// Folds the sticky file and puts the cursor on its row, when the cursor sits inside it on a
@@ -298,19 +300,24 @@ impl App {
             return None;
         }
         let path = open.review.files[file].new_path.clone();
-        let actions = self.set_file_fold(&path, crate::diff::fold::Fold::Closed);
+        let actions = self.set_file_fold(&path, Fold::Closed);
         self.update_open(|open| Open { sticky_file: None, ..open.on_file_row(file) });
         Some(actions)
     }
 
-    /// One file open or folded, whatever it was, and saved.
-    pub(super) fn set_file_fold(&mut self, path: &str, fold: crate::diff::fold::Fold) -> Vec<Action> {
+    /// One file open or folded, whatever it was, and saved even when its fold was already that one.
+    pub(super) fn set_file_fold(&mut self, path: &str, fold: Fold) -> Vec<Action> {
         let Some(open) = &self.open else { return vec![] };
-        let current = &open.review.fold;
-        let is_open = current.file_is_open(path);
-        let wanted_open = fold == crate::diff::fold::Fold::Open;
-        let next = if is_open == wanted_open { current.clone() } else { current.toggle_file(path) };
+        let next = open.review.fold.with_file(path, fold);
         self.apply_fold(next)
+    }
+
+    /// One file opened and saved when it was folded; nothing to do or save when it was open.
+    pub(super) fn unfold_file(&mut self, path: &str) -> Vec<Action> {
+        match &self.open {
+            Some(open) if !open.review.fold.file_is_open(path) => self.set_file_fold(path, Fold::Open),
+            _ => vec![],
+        }
     }
 
     fn apply_fold(&mut self, fold: FoldState) -> Vec<Action> {
@@ -432,7 +439,7 @@ impl App {
         match self.open.as_ref().and_then(|o| o.row().cloned()) {
             Some(Row::File { .. } | Row::Hunk { .. }) => {
                 self.key_did = Some(crate::act::Act::FoldToggle);
-                self.fold_at_cursor(None)
+                self.fold_at_cursor(FoldMove::Toggle)
             }
             _ => vec![],
         }
@@ -467,6 +474,19 @@ mod tests {
         assert_eq!(press(&mut app, "zc"), vec![], "already closed");
         press(&mut app, "zo");
         assert!(app.open.as_ref().unwrap().rows.len() > 5);
+    }
+
+    #[test]
+    fn a_hunk_fold_is_saved_once_until_it_changes() {
+        let mut app = with_review();
+        press(&mut app, "]c");
+        assert_eq!(press(&mut app, "zo"), [], "already open");
+        let actions = press(&mut app, "zc");
+        assert!(
+            matches!(actions.as_slice(), [Action::SaveState { fold, .. }] if !fold.hunk_is_open("src/pay/charge.rs", 0)),
+            "{actions:?}"
+        );
+        assert_eq!(press(&mut app, "zc"), [], "already closed");
     }
 
     #[test]

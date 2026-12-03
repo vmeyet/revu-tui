@@ -111,6 +111,7 @@ pub(super) fn files_matching(review: &Review, path: &str) -> impl Iterator<Item 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diff::fold::Fold;
     use crate::tui::app::test_support::*;
 
     fn file_of(path: &str, diff: &str) -> DiffFile {
@@ -164,7 +165,7 @@ mod tests {
     fn a_file_and_line_open_the_folds_they_sit_in() {
         let mut app = with_three_files();
         app.update_open(|open| {
-            let fold = open.review.fold.toggle_file("src/pay/charge.rs").toggle_hunk("src/pay/charge.rs", 1);
+            let fold = open.review.fold.with_file("src/pay/charge.rs", Fold::Closed).with_hunk("src/pay/charge.rs", 1, Fold::Closed);
             open.with_fold(fold)
         });
         assert_eq!(pasted(app, "charge.rs:75").cursor_line(), Some(75));
@@ -229,7 +230,7 @@ mod tests {
     fn a_range_over_two_folded_hunks_opens_both() {
         let mut app = with_three_files();
         app.update_open(|open| {
-            let fold = open.review.fold.toggle_hunk("src/pay/charge.rs", 0).toggle_hunk("src/pay/charge.rs", 1);
+            let fold = open.review.fold.with_hunk("src/pay/charge.rs", 0, Fold::Closed).with_hunk("src/pay/charge.rs", 1, Fold::Closed);
             open.with_fold(fold)
         });
         assert_eq!(selected_lines(&entered(app, "charge.rs:29-72")), Some((29, 72)));
@@ -490,7 +491,7 @@ mod tests {
     fn typed_over_a_fold() -> App {
         let mut app = with_three_files();
         app.update_open(|open| {
-            let fold = open.review.fold.toggle_file("src/pay/charge.rs");
+            let fold = open.review.fold.with_file("src/pay/charge.rs", Fold::Closed);
             open.with_fold(fold)
         });
         app.review_jump_to(|row| matches!(row, Row::File { index: 2, .. }));

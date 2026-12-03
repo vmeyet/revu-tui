@@ -219,6 +219,7 @@ mod tests {
     use super::super::tests::{mr, review};
     use super::super::{Anchor, Context, Draft};
     use super::*;
+    use crate::diff::fold::Fold;
     use crate::forge::DiffFile;
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::Arc;
@@ -258,7 +259,7 @@ mod tests {
         assert_eq!(review.place_of(&under(1)), review.place_of(&rows[line]), "a thread row stands for its line");
         let unfolded = review.clone().with_unfolded(BTreeSet::from(["c0ffee00c0ffee00".into()]));
         assert_eq!(thread_stops(&unfolded), [(None, Some(13), 0), (None, Some(13), 1), (None, Some(13), 2)], "its note and my reply");
-        let folded_hunk = review.clone().with_fold(review.fold.toggle_hunk("src/pay/charge.rs", 0));
+        let folded_hunk = review.clone().with_fold(review.fold.with_hunk("src/pay/charge.rs", 0, Fold::Closed));
         assert_eq!(thread_stops(&folded_hunk), [], "a folded hunk hides its threads with its lines");
     }
 
@@ -273,7 +274,7 @@ mod tests {
     #[test]
     fn a_closed_hunk_keeps_its_row_and_hides_its_lines() {
         let review = review();
-        let folded = review.clone().with_fold(review.fold.toggle_hunk("src/pay/charge.rs", 0));
+        let folded = review.clone().with_fold(review.fold.with_hunk("src/pay/charge.rs", 0, Fold::Closed));
         let rows = folded.rows();
         assert_eq!(rows[3], Row::Hunk { file: 0, index: 0, open: false });
         assert_eq!(rows[4], Row::Hunk { file: 0, index: 1, open: true });
@@ -306,7 +307,7 @@ mod tests {
     fn side_by_side_sets_each_removed_line_beside_an_added_one_and_the_longer_run_alone() {
         let review = review_of_one("@@ -1,7 +1,6 @@\n a\n-b\n-c\n-d\n+B\n e\n-f\n+F\n+G\n+H\n").with_side_by_side(true);
         assert_eq!(line_rows(&review), [(0, 0), (1, 4), (2, 2), (3, 3), (5, 5), (6, 7), (8, 8), (9, 9)]);
-        let folded = review.clone().with_fold(review.fold.toggle_hunk("a.rs", 0));
+        let folded = review.clone().with_fold(review.fold.with_hunk("a.rs", 0, Fold::Closed));
         assert!(line_rows(&folded).is_empty(), "a folded hunk hides its rows side by side too");
     }
 

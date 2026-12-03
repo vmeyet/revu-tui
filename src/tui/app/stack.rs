@@ -217,6 +217,18 @@ mod tests {
     }
 
     #[test]
+    fn unfolding_an_unfolded_stack_again_saves_the_same_choice() {
+        let mut app = stacked_app();
+        app.queue_selected = stack_row(&app);
+        press(&mut app, "zo");
+        let actions = press(&mut app, "zo");
+        assert!(
+            matches!(actions.as_slice(), [Action::ChangeQueueView { change: ViewChange::Stack { id, open: true }, .. }] if id == "acme/widgets!61"),
+            "{actions:?}"
+        );
+    }
+
+    #[test]
     fn an_unfolded_stack_is_remembered_with_the_queue_view() {
         let mut app = stacked_app();
         let view = QueueView { open_stacks: BTreeSet::from(["acme/widgets!61".to_owned()]), ..QueueView::default() };

@@ -283,7 +283,7 @@ impl App {
             return vec![];
         }
         let path = open.review.files[file].new_path.clone();
-        let actions = if open.review.fold.file_is_open(&path) { vec![] } else { self.set_file_fold(&path, crate::diff::fold::Fold::Open) };
+        let actions = self.unfold_file(&path);
         let Some(open) = &self.open else { return actions };
         let found = open.rows.iter().enumerate().find(|(_, row)| open.review.row_holds(row, &anchor));
         let found = found.and_then(|(i, row)| open.review.place_of(row).map(|p| (i, p)));
@@ -405,6 +405,15 @@ mod tests {
         let open = app.open.as_ref().unwrap();
         assert_eq!(open.pane.as_ref().map(|p| p.place.clone()), Some(Place::Outdated { file: 0 }), "the outdated thread opens in the pane");
         assert_eq!(app.focus, Focus::Side);
+    }
+
+    #[test]
+    fn showing_a_thread_saves_only_when_its_file_was_folded() {
+        let mut app = with_review();
+        press(&mut app, "zc");
+        let actions = app.show_thread(&"c0ffee00c0ffee00".into());
+        assert!(matches!(actions.as_slice(), [Action::SaveState { fold, .. }] if fold.file_is_open("src/pay/charge.rs")), "{actions:?}");
+        assert_eq!(app.show_thread(&"c0ffee00c0ffee00".into()), [], "already open");
     }
 
     #[test]

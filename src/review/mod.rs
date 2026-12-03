@@ -302,6 +302,7 @@ fn threads_of(discussions: Vec<Discussion>, files: &[File]) -> Vec<Thread> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::diff::fold::Fold;
     use crate::forge::gitlab::fixture;
     use serde_json::json;
 
@@ -459,9 +460,9 @@ pub(crate) mod tests {
             Progress { viewed: 1, files: 2, folded: 0 },
             "a viewed lock file joins the count"
         );
-        let by_hand = review.clone().with_fold(review.fold.toggle_file("src/pay/charge.rs"));
+        let by_hand = review.clone().with_fold(review.fold.with_file("src/pay/charge.rs", Fold::Closed));
         assert_eq!(by_hand.progress().files, 1, "a file folded by hand still counts");
-        let unfolded = review.clone().with_fold(review.fold.toggle_file("Cargo.lock"));
+        let unfolded = review.clone().with_fold(review.fold.with_file("Cargo.lock", Fold::Open));
         assert_eq!(unfolded.progress().folded, 1, "unfolding the lock file does not make it count");
     }
 }

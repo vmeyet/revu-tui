@@ -1,6 +1,7 @@
 use super::order::{self, Order, ViewChange};
 use super::stack::{self, Item};
 use super::{Action, App};
+use crate::diff::fold::{Fold, FoldMove};
 use crate::forge::{PipelineStatus, QueueMr, Sections};
 
 /// The one glyph at the right edge of a queue row, most pressing first.
@@ -269,13 +270,13 @@ impl App {
 
     /// `zo`, `zc`, `za` and `enter` on a header: open, close or flip the section under the cursor,
     /// and keep the cursor on its header when the section closes over it.
-    pub(super) fn fold_section(&mut self, open: Option<bool>) -> Vec<Action> {
+    pub(super) fn fold_section(&mut self, fold_move: FoldMove) -> Vec<Action> {
         let Some(name) = self.section_here() else { return vec![] };
-        let now_open = open.unwrap_or_else(|| self.queue_view.closed_sections.contains(name));
+        let now = if self.queue_view.closed_sections.contains(name) { Fold::Closed } else { Fold::Open };
         if let Some(header) = self.queue_rows().iter().position(|r| matches!(r, QueueRow::Section { name: n, .. } if *n == name)) {
             self.queue_selected = header;
         }
-        self.change_view(ViewChange::Section { name: name.to_owned(), closed: !now_open })
+        self.change_view(ViewChange::Section { name: name.to_owned(), closed: fold_move.after(now) == Fold::Closed })
     }
 
     /// The stack under the cursor: its row, or the row of the stack an unfolded MR belongs to.
@@ -293,21 +294,22 @@ impl App {
 
     /// `zo`, `zc`, `za` and `enter` on a stack: unfold it MR by MR, or fold it back into its row,
     /// the cursor on that row. `None` when the cursor is on no stack, so the section folds instead.
-    pub(super) fn fold_stack(&mut self, open: Option<bool>) -> Option<Vec<Action>> {
+    pub(super) fn fold_stack(&mut self, fold_move: FoldMove) -> Option<Vec<Action>> {
         let (row, id) = self.stack_here()?;
-        let now_open = open.unwrap_or_else(|| !self.queue_view.open_stacks.contains(&id));
-        if !now_open {
+        let now = if self.queue_view.open_stacks.contains(&id) { Fold::Open } else { Fold::Closed };
+        let next = fold_move.after(now);
+        if next == Fold::Closed {
             self.queue_selected = row;
         }
-        Some(self.change_view(ViewChange::Stack { id, open: now_open }))
+        Some(self.change_view(ViewChange::Stack { id, open: next == Fold::Open }))
     }
 
     pub(super) fn open_selected(&mut self) -> Vec<Action> {
         if matches!(self.queue_rows().get(self.queue_selected), Some(QueueRow::Section { .. })) {
-            return self.fold_section(None);
+            return self.fold_section(FoldMove::Toggle);
         }
         if matches!(self.queue_rows().get(self.queue_selected), Some(QueueRow::Stack { .. })) {
-            return self.fold_stack(None).unwrap_or_default();
+            return self.fold_stack(FoldMove::Toggle).unwrap_or_default();
         }
         let Some(mr) = self.selected_mr() else { return vec![] };
         let key = mr.key();
@@ -392,6 +394,15 @@ mod tests {
             next.queue_rows().iter().any(|r| matches!(r, QueueRow::Section { name: "TO REVIEW", open: false, .. })),
             "folded after a restart"
         );
+    }
+
+    #[test]
+    fn folding_a_folded_section_again_saves_the_same_choice() {
+        let mut app = with_queue();
+        press(&mut app, "gzc");
+        let actions = press(&mut app, "zc");
+        let [Action::ChangeQueueView { change, .. }] = actions.as_slice() else { panic!("{actions:?}") };
+        assert_eq!(change, &ViewChange::Section { name: "TO REVIEW".into(), closed: true });
     }
 
     #[test]
