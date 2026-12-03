@@ -1,4 +1,4 @@
-use super::selection::end_of_selection;
+use super::selection::{end_of_selection, hunks_unchanged};
 use super::{Action, App, MrKey, SelectionStart};
 use crate::diff::fold::FoldState;
 use crate::forge::{Kind, LineRef, Sha};
@@ -157,7 +157,8 @@ impl Open {
 
     /// The review changed by `change` and laid out again, the cursor kept on what it pointed at: the same file by
     /// its path, whatever files came or went before it; once that file is gone, the nearest row of a file.
-    /// The row a search started on moves the same way; a selection stays only while both its ends still show.
+    /// The row a search started on moves the same way; a selection stays only while both its ends still show,
+    /// in files whose hunks did not change.
     pub(super) fn relaid(self, change: impl FnOnce(Review) -> Review) -> Self {
         let before = Arc::clone(&self.review.files);
         let review = change(self.review);
@@ -168,7 +169,8 @@ impl Open {
         };
         let closest =
             |at: usize| moved(at).and_then(|row| find_again(&review, &rows, &row)).unwrap_or_else(|| nearest_of_a_file(&rows, at));
-        let still_shown = |at: usize| moved(at).and_then(|row| end_of_selection(&rows, &row));
+        let same_hunks = |row: &Row| hunks_unchanged(&before, &review.files, row);
+        let still_shown = |at: usize| moved(at).filter(same_hunks).and_then(|row| end_of_selection(&rows, &row));
         let ends = self.select_from.and_then(|start| Some((still_shown(start.row)?, still_shown(self.selected)?)));
         let select_from = self.select_from.zip(ends).map(|(start, (row, _))| SelectionStart { row, ..start });
         let selected = ends.map_or_else(|| closest(self.selected), |(_, cursor)| cursor);

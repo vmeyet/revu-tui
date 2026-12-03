@@ -439,6 +439,29 @@ mod tests {
         assert_eq!((path_here(&app).as_str(), app.open.unwrap().select_from), ("src/pay/charge.rs", None));
     }
 
+    const TWO_LINES: &str = "@@ -0,0 +1,2 @@\n+one\n+two\n";
+
+    /// `TWO_LINES` selected, then the MR read again at the same head against another base, its file now changed by `diff`.
+    fn retargeted(diff: &str) -> App {
+        let mut app = entered(with_review_of("a.rs", TWO_LINES), "a.rs:1-2");
+        assert_eq!(selected_lines(&app), Some((1, 2)));
+        let refs = crate::forge::Refs { base: "dddd".into(), ..mr().refs };
+        let review = Review::new(Mr { refs, ..mr() }, &[file_of("a.rs", diff)], vec![], &[]);
+        app.apply(Incoming::Review { key: mr_key(), review: Box::new(review), cached: None });
+        app
+    }
+
+    #[test]
+    fn other_hunks_at_the_same_head_drop_the_selection() {
+        let app = retargeted("@@ -0,0 +1,4 @@\n+zero\n+x\n+one\n+two\n");
+        assert_eq!(app.open.unwrap().select_from, None);
+    }
+
+    #[test]
+    fn a_new_base_with_the_same_hunks_keeps_the_selection() {
+        assert_eq!(selected_lines(&retargeted(TWO_LINES)), Some((1, 2)));
+    }
+
     #[test]
     fn a_selection_goes_when_a_peek_hides_the_line_at_either_end() {
         for keys in ["jjVj", "jjjVk"] {

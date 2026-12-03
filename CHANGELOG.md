@@ -17,7 +17,7 @@ Each entry says what changed, then where, then how to use it.
 
 - **A selection stays on its lines when the diff changes around it.**
   In the diff of an MR and of one commit: after a refresh, `=`, `W` or a fold, it could cover other lines.
-  The selection goes when one of its ends is hidden, or when a push changes the MR.
+  The selection goes when one of its ends is hidden, when a push changes the MR, or when a new target changes its file's diff.
 - **`esc` while typing a search goes back to the line you started on.**
   In the diff, when the search had opened a folded file or hunk above that line.
 
