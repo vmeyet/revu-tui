@@ -36,6 +36,18 @@ Type lowercase to match any case; a capital letter matches that case only.
 `esc` clears it.
 Your terminal's `⌘F` only sees the screen, so use `/` instead.
 
+`/` also takes a file and its lines, on the new side of the diff:
+
+| Type or paste, then `enter` | Where you land |
+|---|---|
+| `charge.rs:70` | On line 70 of that file |
+| `src/pay/charge.rs:70-84` | On line 70, with lines 70 to 84 selected as `V` does, ready for `c` |
+
+A part of the path is enough, and `n` and `N` walk the files that match.
+When the diff does not hold a line, you land on the nearest one and revu says so.
+A range selects the part the diff holds.
+Text comes first: when the diff holds what you typed word for word, like `port:80`, `/` finds that text.
+
 ## Filter the queue
 
 Press `/` in the queue and type a query.

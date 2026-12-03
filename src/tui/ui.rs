@@ -1,4 +1,4 @@
-use super::app::{App, Drawn, Focus, Prompt};
+use super::app::{App, Drawn, Focus, Prompt, Toast};
 use super::theme::Theme;
 use super::{brief_view, diff_view, publish_view, thread_view};
 use crate::config::Widths;
@@ -378,6 +378,12 @@ fn picker_lines(theme: Theme, prompt: &Prompt, width: u16) -> Vec<Line<'static>>
     wrap_choices(Line::from(label), choices, usize::from(width))
 }
 
+fn toast_span(toast: &Toast, theme: Theme) -> Span<'static> {
+    let colour = if toast.danger { theme.danger } else { theme.accent };
+    let glyph = if toast.danger { "✗" } else { "✓" };
+    Span::styled(format!(" {glyph} {}", toast.text), Style::default().fg(colour))
+}
+
 fn draw_status(f: &mut Frame<'_>, app: &App, area: Rect) {
     let theme = app.theme;
     let muted = Style::default().fg(theme.muted);
@@ -412,7 +418,7 @@ fn draw_status(f: &mut Frame<'_>, app: &App, area: Rect) {
         let line = Line::from(vec![
             Span::styled(format!(" /{}{cursor}", search.query), Style::default().fg(theme.accent)),
             Span::styled(count, Style::default().fg(theme.muted)),
-            Span::styled(hint, muted),
+            app.search_toast().map_or(Span::styled(hint, muted), |toast| toast_span(toast, theme)),
         ]);
         f.render_widget(Paragraph::new(line), area);
         return;
@@ -426,11 +432,7 @@ fn draw_status(f: &mut Frame<'_>, app: &App, area: Rect) {
         (None, None, Some(_)) if app.news.is_some() => {
             Line::from(Span::styled(format!(" {}", app.news.clone().unwrap_or_default()), Style::default().fg(theme.accent)))
         }
-        (Some(toast), _, _) => {
-            let colour = if toast.danger { theme.danger } else { theme.accent };
-            let glyph = if toast.danger { "✗" } else { "✓" };
-            Line::from(Span::styled(format!(" {glyph} {}", toast.text), Style::default().fg(colour)))
-        }
+        (Some(toast), _, _) => Line::from(toast_span(toast, theme)),
         (None, Some(_), Some(open)) => {
             let age = open.staleness(app.now).map_or_else(|| "now".into(), short_age);
             Line::from(Span::styled(format!(" offline · last refresh {age} ago"), Style::default().fg(theme.warn)))
