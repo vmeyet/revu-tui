@@ -1,7 +1,8 @@
 //! `/` in the diff: find text anywhere in the MR, in folded files and hunks too, and `n` `N` to
 //! walk the matches; a match inside a fold opens it, as vim's search does.
-//! `charge.rs:70` or `charge.rs:70-84`, text the diff does not hold but whose path it does, goes to those lines.
-use super::file_lines::{FileLines, files_matching};
+//! A reference to a file and its lines, `charge.rs:70-84`, goes there when the diff does not hold it as text.
+use super::file_lines::FileLines;
+use super::file_reference::FileReference;
 use super::{App, Open, Toast};
 use crate::act::Act;
 use crate::review::{Review, Row};
@@ -118,8 +119,10 @@ impl App {
         self.live_toast().filter(|_| self.search.as_ref().is_some_and(|search| search.on_lines))
     }
 
-    fn sought_lines(&self) -> Option<FileLines<'_>> {
-        FileLines::sought(&self.open.as_ref()?.review, &self.search.as_ref()?.query)
+    /// The lines the query refers to; none when the diff holds it as text.
+    fn sought_lines(&self) -> Option<FileLines> {
+        let (review, query) = (&self.open.as_ref()?.review, &self.search.as_ref()?.query);
+        FileReference::find(review, query)?.lines.filter(|_| text_hits(review, query).is_empty())
     }
 
     /// Before `enter`, `n` or `N` moves to lines of a file: the toast of the lines before goes, text searches keep theirs.
@@ -197,17 +200,14 @@ impl Open {
 }
 
 /// Every match in the MR, in reading order. A query the diff does not hold as text, `charge.rs:70` or its start
-/// `charge.rs:`, finds one place in each file its path matches.
+/// `charge.rs:`, finds one place in each file it refers to.
 fn hits(review: &Review, query: &str) -> Vec<Hit> {
     let found = text_hits(review, query);
     if !found.is_empty() {
         return found;
     }
-    match (FileLines::parse(query), query.strip_suffix(':')) {
-        (Some(lines), _) => files_matching(review, lines.path).map(|file| lines.hit(review, file)).collect(),
-        (None, Some(path)) => files_matching(review, path).map(Hit::of_file).collect(),
-        (None, None) => found,
-    }
+    let Some(FileReference { files, lines }) = FileReference::find(review, query) else { return found };
+    files.into_iter().map(|file| lines.map_or(Hit::of_file(file), |lines| lines.hit(review, file))).collect()
 }
 
 /// A file's path first, then the lines the view can show.
@@ -272,7 +272,7 @@ pub(super) fn finds(text: &str, query: &str) -> bool {
     !query.is_empty() && (if exact_case(query) { text.contains(query) } else { text.to_lowercase().contains(&query.to_lowercase()) })
 }
 
-fn exact_case(query: &str) -> bool {
+pub(super) fn exact_case(query: &str) -> bool {
     query.chars().any(char::is_uppercase)
 }
 

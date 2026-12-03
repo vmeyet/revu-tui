@@ -1,14 +1,13 @@
-//! The lines of a file that `/` goes to: `charge.rs:70` read from the query, and found among the lines the diff shows.
-use super::search::{Hit, finds, line_hits, shows, text_hits};
+//! The lines of a file that `/` goes to, found among the lines the diff shows.
+use super::search::{Hit, line_hits, shows};
 use super::selection::SelectedBy;
 use super::{Open, SelectionStart};
 use crate::review::Review;
 use std::ops::RangeInclusive;
 
-/// `charge.rs:70` or `charge.rs:70-84` as typed, so `from` is the higher one in `84-70`; the cursor goes to `from`.
+/// The lines of `charge.rs:70` or `charge.rs:70-84` as typed, so `from` is the higher one in `84-70`; the cursor goes to `from`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct FileLines<'a> {
-    pub(super) path: &'a str,
+pub(super) struct FileLines {
     from: u32,
     pub(super) to: Option<u32>,
 }
@@ -31,19 +30,11 @@ impl Open {
     }
 }
 
-impl<'a> FileLines<'a> {
-    /// `query` read as lines of a file: its path matches one of `review`, which does not hold `query` as text.
-    pub(super) fn sought(review: &Review, query: &'a str) -> Option<Self> {
-        let in_a_file = |lines: &Self| files_matching(review, lines.path).next().is_some();
-        Self::parse(query).filter(in_a_file).filter(|_| text_hits(review, query).is_empty())
-    }
-
-    /// A range still missing its end, `charge.rs:70-`, reads as its first line.
-    pub(super) fn parse(query: &'a str) -> Option<Self> {
-        let (path, lines) = query.rsplit_once(':')?;
-        let (from, to) = lines.split_once('-').unwrap_or((lines, ""));
+impl FileLines {
+    /// The numbers as written; a range still missing its end, `to` empty, reads as its first line.
+    pub(super) fn between(from: &str, to: &str) -> Option<Self> {
         let to = if to.is_empty() { None } else { Some(line_number(to)?) };
-        Some(Self { path, from: line_number(from)?, to })
+        Some(Self { from: line_number(from)?, to })
     }
 
     fn range(&self) -> RangeInclusive<u32> {
@@ -99,13 +90,6 @@ fn new_lines(review: &Review, file: usize) -> impl Iterator<Item = NewLine> {
 /// Digits alone: `parse` would also take the `+` of code like `x:+1`.
 fn line_number(text: &str) -> Option<u32> {
     text.parse().ok().filter(|_| text.bytes().all(|b| b.is_ascii_digit()))
-}
-
-/// The file at exactly `path`, else every file whose path holds it.
-pub(super) fn files_matching(review: &Review, path: &str) -> impl Iterator<Item = usize> {
-    let exact = review.files.iter().position(|file| file.new_path == path);
-    let matching = move |index: &usize| exact.map_or_else(|| finds(&review.files[*index].new_path, path), |exact| exact == *index);
-    (0..review.files.len()).filter(matching)
 }
 
 #[cfg(test)]
@@ -175,6 +159,28 @@ mod tests {
     fn a_range_is_selected_once_entered() {
         let app = entered(with_three_files(), "charge.rs:75-84");
         assert_eq!((app.cursor_line(), selected_lines(&app), app.live_toast()), (Some(75), Some((75, 84)), None));
+    }
+
+    #[test]
+    fn a_reference_is_read_as_people_tools_and_agents_write_it() {
+        for (query, selected) in [
+            ("`charge.rs:75-84`", Some((75, 84))),
+            ("(charge.rs:75)", None),
+            ("charge.rs:75,", None),
+            ("charge.rs:75:12", None),
+            ("charge.rs#L75-L84", Some((75, 84))),
+            ("charge.rs#L75", None),
+            ("@src/pay/charge.rs#L75-84", Some((75, 84))),
+            ("/Users/nina/widgets/src/pay/charge.rs:75", None),
+            ("./src/pay/charge.rs:75", None),
+            ("b/src/pay/charge.rs:75", None),
+            ("charge.rs:75–84", Some((75, 84))),
+            ("see `charge.rs:75-84` please", Some((75, 84))),
+        ] {
+            let app = entered(with_three_files(), query);
+            assert_eq!((path_here(&app).as_str(), app.cursor_line()), ("src/pay/charge.rs", Some(75)), "{query}");
+            assert_eq!((selected_lines(&app), app.live_toast()), (selected, None), "{query}");
+        }
     }
 
     #[test]
@@ -252,6 +258,22 @@ mod tests {
     }
 
     #[test]
+    fn n_walks_the_files_a_reference_in_a_sentence_names() {
+        let mut app = entered(with_three_files(), "see `mod.rs#L1-L7` please");
+        assert_eq!((path_here(&app).as_str(), app.search_count().as_deref()), ("src/pay/mod.rs", Some("1/2")));
+        press(&mut app, "n");
+        assert_eq!((path_here(&app).as_str(), selected_lines(&app)), ("src/queue/mod.rs", Some((7, 7))));
+    }
+
+    #[test]
+    fn a_sentence_the_diff_holds_is_found_as_text() {
+        for query in ["see `a.rs:1` please", "(a.rs:1)", "a.rs#L1"] {
+            let app = entered(with_review_of("a.rs", &format!("@@ -0,0 +1,2 @@\n+a\n+{query}\n")), query);
+            assert_eq!((text_here(&app).as_str(), app.search_count().as_deref()), (query, Some("1/1")));
+        }
+    }
+
+    #[test]
     fn n_moves_the_selection_to_the_range_of_the_next_file() {
         let mut app = entered(with_three_files(), "mod.rs:1-7");
         assert_eq!(selected_lines(&app), Some((1, 1)));
@@ -261,11 +283,14 @@ mod tests {
 
     #[test]
     fn a_half_typed_reference_keeps_the_file_found() {
-        let mut app = with_three_files();
-        press(&mut app, "/queue/mod.rs");
-        for typed in [":", "7", "-", "9"] {
-            press(&mut app, typed);
-            assert_eq!(path_here(&app), "src/queue/mod.rs", "after {typed}");
+        for rest in [":7-9", ":7–9", ":7:12:", ":7, please", "#L7-L9", "#L7-9"] {
+            let mut app = with_three_files();
+            press(&mut app, "/queue/mod.rs");
+            for typed in rest.chars() {
+                press(&mut app, &typed.to_string());
+                let query = &app.search.as_ref().unwrap().query;
+                assert_eq!((path_here(&app).as_str(), selected_lines(&app), app.live_toast()), ("src/queue/mod.rs", None, None), "{query}");
+            }
         }
     }
 
@@ -289,13 +314,6 @@ mod tests {
             let app = entered(with_review_of("src/transport.rs", "@@ -0,0 +1,2 @@\n+a\n+port:80\n"), query);
             assert_eq!((text_here(&app).as_str(), app.search_count().as_deref()), ("port:80", Some("1/1")), "{query}");
             assert_eq!(app.live_toast(), None, "{query}");
-        }
-    }
-
-    #[test]
-    fn only_plain_digits_after_the_colon_name_lines() {
-        for text in ["a.rs", "a.rs:", "a.rs:+7", "a.rs:7-b", "a.rs:-7", "a.rs:7-8-9", "a.rs:99999999999"] {
-            assert_eq!(FileLines::parse(text), None, "{text}");
         }
     }
 

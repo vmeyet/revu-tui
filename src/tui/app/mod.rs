@@ -7,6 +7,7 @@ mod commits;
 mod compact;
 mod feedback;
 mod file_lines;
+mod file_reference;
 mod inbox;
 mod incoming;
 mod input;

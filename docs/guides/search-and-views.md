@@ -42,6 +42,10 @@ Your terminal's `⌘F` only sees the screen, so use `/` instead.
 |---|---|
 | `charge.rs:70` | On line 70 of that file |
 | `src/pay/charge.rs:70-84` | On line 70, with lines 70 to 84 selected as `V` does |
+| `charge.rs:70:12` | On line 70, the column is ignored |
+| `charge.rs#L70-L84`, `@src/pay/charge.rs#L70-84` | On line 70, with lines 70 to 84 selected |
+| `/Users/nina/widgets/src/pay/charge.rs:70` | On line 70 of the file of the diff that path ends with |
+| ``see `charge.rs:70-84` please`` | On the first reference to a file of the diff |
 
 On an MR, `c` comments on the selected lines and `y` copies them.
 One commit's diff is read-only, so only `y` works there.
@@ -51,6 +55,8 @@ A selection you made with `V` stays, unless you search for another range.
 
 A part of the path is enough, and `n` and `N` walk the files that match.
 A full path goes to that file alone.
+Quotes, brackets and punctuation around a reference are ignored.
+There, and in a sentence, give the whole file name and a line number: `charge.rs:70`, not `charge:70` or `charge.rs`.
 When the diff does not hold a line, you land on the nearest one and revu says so.
 A range covers the part the diff holds.
 Text comes first: when the diff holds what you typed word for word, like `port:80`, `/` finds that text.
