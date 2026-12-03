@@ -1,5 +1,6 @@
 //! Everything that changes the MR: drafts, the publish modal, resolving, approving, merging, draft or ready.
-use super::{Action, App, EntryKind, Failure, Input, MrKey, Open};
+use super::selection::SelectedBy;
+use super::{Action, App, EntryKind, Failure, Input, MrKey, Open, SelectionStart};
 use crate::act::{self, Act, Pane};
 use crate::forge::{Approval, ApprovalChange, Position, ReviewKind, ThreadId};
 use crate::review::{Draft, Row, position, suggestion};
@@ -80,7 +81,8 @@ impl App {
             self.toast("move onto a line first");
             return;
         }
-        self.update_open(|open| Open { select_from: Some(open.selected), ..open });
+        let start = SelectionStart { row: open.selected, by: SelectedBy::Reader };
+        self.update_open(|open| Open { select_from: Some(start), ..open });
     }
 
     pub(super) fn drop_select(&mut self) {

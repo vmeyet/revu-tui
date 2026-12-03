@@ -1,6 +1,7 @@
 //! The lines of a file that `/` goes to: `charge.rs:70` read from the query, and found among the lines the diff shows.
-use super::Open;
 use super::search::{Hit, finds, line_hits, shows, text_hits};
+use super::selection::SelectedBy;
+use super::{Open, SelectionStart};
 use crate::review::Review;
 use std::ops::RangeInclusive;
 
@@ -21,12 +22,12 @@ pub(super) struct NewLine {
 }
 
 impl Open {
-    /// The selection `V` makes, from the cursor to the one of `lines` closest to `to`; none without lines.
+    /// A selection as `V` makes it, but the search's own, from the cursor to the one of `lines` closest to `to`; none without lines.
     pub(super) fn selecting_lines(self, file: usize, lines: &[NewLine], to: u32) -> Self {
         let opened = self.unfolding(file, lines.iter().map(|line| line.hunk));
         let end = lines.iter().min_by_key(|line| line.number.abs_diff(to)).and_then(|line| line.hit(&opened.review, file));
-        let select_from = end.and_then(|end| opened.rows.iter().position(|row| shows(row, end)));
-        Self { select_from, ..opened }
+        let row = end.and_then(|end| opened.rows.iter().position(|row| shows(row, end)));
+        Self { select_from: row.map(|row| SelectionStart { row, by: SelectedBy::Search }), ..opened }
     }
 }
 
@@ -340,6 +341,53 @@ mod tests {
         let mut app = entered(with_three_files(), "charge.rs:75-84");
         press(&mut app, "V");
         assert_eq!(selected_lines(&entered(app, "step_90")), Some((75, 90)));
+    }
+
+    #[test]
+    fn a_selection_made_by_hand_on_the_far_end_of_a_range_outlives_the_next_search() {
+        let mut app = entered(with_three_files(), "charge.rs:75-84");
+        press(&mut app, "jjjjjjjjjV");
+        assert_eq!(selected_lines(&entered(app, "step_90")), Some((84, 90)));
+    }
+
+    #[test]
+    fn the_next_search_drops_a_range_the_cursor_has_moved_in() {
+        let mut app = entered(with_three_files(), "charge.rs:75-84");
+        press(&mut app, "jj");
+        assert_eq!(selected_lines(&app), Some((77, 84)));
+        assert_eq!(selected_lines(&entered(app, "step_90")), None);
+    }
+
+    #[test]
+    fn esc_on_a_kept_search_drops_the_range_it_selected() {
+        let mut app = entered(with_three_files(), "charge.rs:75-84");
+        app.handle_key(code(KeyCode::Esc));
+        assert_eq!((app.search.is_none(), selected_lines(&app), app.cursor_line()), (true, None, Some(75)));
+    }
+
+    #[test]
+    fn esc_on_a_kept_search_leaves_a_selection_made_by_hand() {
+        let mut app = entered(with_three_files(), "charge.rs:75-84");
+        press(&mut app, "Vj");
+        app.handle_key(code(KeyCode::Esc));
+        assert_eq!((app.search.is_none(), selected_lines(&app)), (true, Some((75, 76))));
+    }
+
+    #[test]
+    fn a_range_selected_before_a_search_in_a_commit_goes_with_the_next_search_on_the_mr() {
+        let mut app = entered(with_review(), "charge.rs:13-14");
+        let head = app.open.as_ref().unwrap().review.mr.refs.head.clone();
+        press(&mut app, "L");
+        app.apply(Incoming::Commits { key: mr_key(), head, commits: commits() });
+        press(&mut app, "G");
+        let asked = app.handle_key(code(KeyCode::Enter));
+        app.apply(commit_diff_of(&asked));
+        let mut app = entered(app, "half_up");
+        assert!(app.reads_a_commit() && text_here(&app).contains("half_up"), "{}", text_here(&app));
+        press_keys(&mut app, &[code(KeyCode::Esc), code(KeyCode::Esc)]);
+        assert_eq!((app.reads_a_commit(), selected_lines(&app)), (false, Some((13, 14))));
+        app.focus = Focus::Review;
+        assert_eq!(selected_lines(&entered(app, "audit")), None);
     }
 
     #[test]
