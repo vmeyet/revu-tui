@@ -1,4 +1,3 @@
-use super::selection::{end_of_selection, hunks_unchanged};
 use super::{Action, App, MrKey, SelectionStart};
 use crate::diff::fold::FoldState;
 use crate::forge::{Kind, LineRef, Sha};
@@ -135,10 +134,19 @@ impl Open {
         self.move_to(at as usize)
     }
 
-    /// The next row index after the cursor that `wanted` accepts, wrapping around; None when there is none.
-    fn seek(&self, toward: Toward, wanted: impl Fn(usize) -> bool) -> Option<usize> {
+    /// The cursor on the row of file `index`.
+    pub(super) fn on_file_row(self, index: usize) -> Self {
+        let at = self.rows.iter().position(|row| matches!(row, Row::File { index: i, .. } if *i == index));
+        match at {
+            Some(at) => self.move_to(at),
+            None => self,
+        }
+    }
+
+    /// The index of the next row after the cursor that `wanted` accepts, wrapping around; None when there is none.
+    fn seek(&self, toward: Toward, wanted: impl Fn(&Row) -> bool) -> Option<usize> {
         let len = self.rows.len();
-        (1..len).map(|k| toward.wrapped(self.selected, k, len)).find(|&i| wanted(i))
+        (1..len).map(|k| toward.wrapped(self.selected, k, len)).find(|&i| wanted(&self.rows[i]))
     }
 
     fn fold_target(&self) -> Option<(String, Option<usize>)> {
@@ -153,29 +161,6 @@ impl Open {
 
     fn with_quiet_whitespace(self, quiet: bool) -> Self {
         self.relaid(|review| review.with_quiet_whitespace(quiet))
-    }
-
-    /// The review changed by `change` and laid out again, the cursor kept on what it pointed at: the same file by
-    /// its path, whatever files came or went before it; once that file is gone, the nearest row of a file.
-    /// The row a search started on moves the same way; a selection stays only while both its ends still show,
-    /// in files whose hunks did not change.
-    pub(super) fn relaid(self, change: impl FnOnce(Review) -> Review) -> Self {
-        let before = Arc::clone(&self.review.files);
-        let review = change(self.review);
-        let rows = review.rows();
-        let moved = |at: usize| {
-            let row = self.rows.get(at).filter(|row| **row != Row::Gap)?;
-            row_after_refresh(row, &before, &review.files)
-        };
-        let closest =
-            |at: usize| moved(at).and_then(|row| find_again(&review, &rows, &row)).unwrap_or_else(|| nearest_of_a_file(&rows, at));
-        let same_hunks = |row: &Row| hunks_unchanged(&before, &review.files, row);
-        let still_shown = |at: usize| moved(at).filter(same_hunks).and_then(|row| end_of_selection(&rows, &row));
-        let ends = self.select_from.and_then(|start| Some((still_shown(start.row)?, still_shown(self.selected)?)));
-        let select_from = self.select_from.zip(ends).map(|(start, (row, _))| SelectionStart { row, ..start });
-        let selected = ends.map_or_else(|| closest(self.selected), |(_, cursor)| cursor);
-        let search_from = self.search_from.map(closest);
-        Self { review, rows, selected, select_from, search_from, ..self }
     }
 
     /// The drafts `change` makes of the current ones, laid out again.
@@ -217,52 +202,6 @@ pub(super) fn first_selectable(rows: &[Row]) -> usize {
     rows.iter().position(|row| is_selectable(row, false)).unwrap_or(0)
 }
 
-/// A row still names the same thing once folds changed, even if its `open` flag flipped.
-pub(super) fn same_place(before: &Row, after: &Row) -> bool {
-    match (before, after) {
-        (Row::File { index: was, .. }, Row::File { index: is, .. }) => was == is,
-        (Row::Hunk { file: file_was, index: was, .. }, Row::Hunk { file: file_is, index: is, .. }) => file_was == file_is && was == is,
-        (Row::Pair { file, hunk, removed, added }, Row::Line { file: line_file, hunk: line_hunk, index })
-        | (Row::Line { file: line_file, hunk: line_hunk, index }, Row::Pair { file, hunk, removed, added }) => {
-            file == line_file && hunk == line_hunk && (index == removed || index == added)
-        }
-        _ => before == after,
-    }
-}
-
-/// `row` as it reads over the files `after`, its file found by path; `None` once that file is gone.
-fn row_after_refresh(row: &Row, before: &[crate::review::File], after: &[crate::review::File]) -> Option<Row> {
-    let Some(file) = row.file() else { return Some(row.clone()) };
-    let path = &before.get(file)?.new_path;
-    after.iter().position(|f| f.new_path == *path).map(|moved| row.in_file(moved))
-}
-
-/// The row of a file closest to `at`, later ones first; `at` kept in range when no row has a file.
-fn nearest_of_a_file(rows: &[Row], at: usize) -> usize {
-    let at = at.min(rows.len().saturating_sub(1));
-    let of_a_file = |r: &Row| r.file().is_some();
-    let after = rows.iter().skip(at).position(of_a_file).map(|ahead| at + ahead);
-    after.or_else(|| rows.iter().rposition(of_a_file)).unwrap_or(at)
-}
-
-/// Where `row` sits in `rows`: itself or its pair, a thread row that went the stop before it or its line, the hunk it
-/// sat in, else its file's own row.
-fn find_again(review: &Review, rows: &[Row], row: &Row) -> Option<usize> {
-    let hunk = row.hunk();
-    let in_hunk = |r: &Row| hunk.is_some() && matches!(r, Row::Hunk { .. }) && r.hunk() == hunk;
-    let file_row = |r: &Row| matches!(r, Row::File { .. }) && r.file() == row.file();
-    let same = rows.iter().position(|r| same_place(r, row));
-    same.or_else(|| before_stop(review, rows, row)).or_else(|| rows.iter().position(in_hunk)).or_else(|| rows.iter().position(file_row))
-}
-
-/// The last row of the line a thread row hangs under that comes before its stop.
-fn before_stop(review: &Review, rows: &[Row], row: &Row) -> Option<usize> {
-    let Row::Thread { stop, .. } = row else { return None };
-    let place = review.place_of(row);
-    let later = |r: &Row| matches!(r, Row::Thread { stop: other, .. } if other >= stop);
-    rows.iter().rposition(|r| !later(r) && review.place_of(r) == place)
-}
-
 /// The side `>` shows after `peek`, or `<` going back: diff, after, before, and round.
 fn next_peek(peek: Option<Side>, toward: Toward) -> Option<Side> {
     match (peek, toward) {
@@ -291,14 +230,8 @@ impl App {
         self.update_open(|open| open.move_by(delta));
     }
 
+    /// Moves to the next row `wanted` accepts, wrapping around.
     pub(super) fn review_jump(&mut self, toward: Toward, wanted: impl Fn(&Row) -> bool) {
-        let Some(open) = &self.open else { return };
-        let rows = open.rows.clone();
-        self.review_jump_where(toward, |index| wanted(&rows[index]));
-    }
-
-    /// Moves to the next row index `wanted` accepts, wrapping around.
-    pub(super) fn review_jump_where(&mut self, toward: Toward, wanted: impl Fn(usize) -> bool) {
         let Some(open) = &self.open else { return };
         match open.seek(toward, wanted) {
             Some(index) => self.update_open(|open| open.move_to(index)),
@@ -366,8 +299,7 @@ impl App {
         }
         let path = open.review.files[file].new_path.clone();
         let actions = self.set_file_fold(&path, crate::diff::fold::Fold::Closed);
-        let at = self.open.as_ref()?.rows.iter().position(|r| matches!(r, Row::File { index, .. } if *index == file))?;
-        self.update_open(|open| Open { sticky_file: None, ..open.move_to(at) });
+        self.update_open(|open| Open { sticky_file: None, ..open.on_file_row(file) });
         Some(actions)
     }
 
@@ -510,60 +442,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use crate::tui::app::test_support::*;
-
-    fn one_line(path: &str) -> DiffFile {
-        DiffFile { diff: "@@ -1 +1 @@\n-old\n+new\n".into(), old_path: path.into(), new_path: path.into(), ..DiffFile::default() }
-    }
-
-    fn opened_on(paths: &[&str]) -> App {
-        with_opened(Review::new(mr(), &paths.iter().map(|path| one_line(path)).collect::<Vec<_>>(), vec![], &[]))
-    }
-
-    fn refreshed_to(app: &mut App, paths: &[&str]) {
-        let files: Vec<DiffFile> = paths.iter().map(|path| one_line(path)).collect();
-        app.apply(Incoming::Review { key: mr_key(), review: Box::new(Review::new(mr(), &files, vec![], &[])), cached: None });
-    }
-
-    fn file_under_cursor(app: &App) -> Option<String> {
-        let open = app.open.as_ref().unwrap();
-        open.row().and_then(Row::file).map(|file| open.review.files[file].new_path.clone())
-    }
-
-    #[test]
-    fn a_refresh_adding_a_file_before_the_cursor_keeps_it_on_its_file() {
-        let mut app = opened_on(&["b.rs", "c.rs"]);
-        app.review_jump_to(|row| matches!(row, Row::File { index: 1, .. }));
-        refreshed_to(&mut app, &["a.rs", "b.rs", "c.rs"]);
-        assert_eq!(file_under_cursor(&app).as_deref(), Some("c.rs"));
-    }
-
-    #[test]
-    fn a_refresh_removing_a_file_before_the_cursor_keeps_it_on_its_file() {
-        let mut app = opened_on(&["a.rs", "b.rs", "c.rs"]);
-        app.review_jump_to(|row| matches!(row, Row::File { index: 2, .. }));
-        refreshed_to(&mut app, &["b.rs", "c.rs"]);
-        assert_eq!(file_under_cursor(&app).as_deref(), Some("c.rs"));
-    }
-
-    #[test]
-    fn a_refresh_that_folds_the_cursors_line_away_lands_on_its_file_and_not_a_gap() {
-        let mut app = opened_on(&["b.rs", "c.rs"]);
-        app.review_jump_to(|row| matches!(row, Row::File { index: 0, .. }));
-        press(&mut app, "zv");
-        app.review_jump_to(|row| matches!(row, Row::File { index: 1, .. }));
-        press(&mut app, "\r");
-        refreshed_to(&mut app, &["a.rs", "b.rs", "c.rs"]);
-        assert_ne!(app.open.as_ref().unwrap().row(), Some(&Row::Gap));
-        assert_eq!(file_under_cursor(&app).as_deref(), Some("c.rs"));
-    }
-
-    #[test]
-    fn a_refresh_that_drops_the_cursors_file_lands_on_the_nearest_row_of_a_file() {
-        let mut app = opened_on(&["a.rs", "b.rs", "c.rs"]);
-        app.review_jump_to(|row| matches!(row, Row::File { index: 2, .. }));
-        refreshed_to(&mut app, &["a.rs", "b.rs"]);
-        assert!(file_under_cursor(&app).is_some(), "{:?}", app.open.as_ref().unwrap().row());
-    }
 
     #[test]
     fn tab_and_brackets_jump_between_files_hunks_and_threads() {

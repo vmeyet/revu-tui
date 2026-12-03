@@ -1,5 +1,5 @@
 //! The lines selected in the diff, and who selected them: `V`, or a search for a range like `charge.rs:70-84`.
-use super::review::same_place;
+use super::relaid::same_place;
 use super::{App, Open};
 use crate::review::{File, Row};
 

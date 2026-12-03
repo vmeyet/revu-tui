@@ -31,6 +31,7 @@ pub(crate) mod quit;
 mod react;
 mod ready;
 mod receiver;
+mod relaid;
 mod repeat;
 mod review;
 mod search;

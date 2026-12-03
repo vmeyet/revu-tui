@@ -278,7 +278,7 @@ impl App {
         };
         let Some(file) = open.review.file_of(&anchor) else { return vec![] };
         if thread.outdated {
-            self.review_jump_to(|row| matches!(row, Row::File { index, .. } if *index == file));
+            self.update_open(|open| open.on_file_row(file));
             self.open_pane(Place::Outdated { file });
             return vec![];
         }
@@ -291,7 +291,7 @@ impl App {
             self.update_open(|open| open.move_to(index));
             self.open_pane(place);
         } else {
-            self.review_jump_to(|row| matches!(row, Row::File { index, .. } if *index == file));
+            self.update_open(|open| open.on_file_row(file));
             self.toast("its hunk is folded: zo opens it");
         }
         actions

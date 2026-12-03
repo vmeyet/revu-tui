@@ -242,7 +242,7 @@ impl App {
         let fold = unfolded_for(&open, target);
         let changed = fold != open.review.fold;
         let laid = if changed { open.with_fold(fold) } else { open };
-        let index = laid.rows.iter().position(|row| super::review::same_place(row, target)).unwrap_or(laid.selected);
+        let index = laid.rows.iter().position(|row| super::relaid::same_place(row, target)).unwrap_or(laid.selected);
         let next = laid.move_to(index);
         let actions = if changed {
             self.show_and_save(next)
@@ -401,7 +401,7 @@ fn first_link(text: &str) -> Option<String> {
 fn next_marked(open: &Open, toward: Toward) -> Option<Row> {
     let every = open.review.clone().with_fold(crate::diff::fold::FoldState::default()).rows();
     let markers = open.review.markers();
-    let here = open.row().and_then(|row| every.iter().position(|r| super::review::same_place(r, row))).unwrap_or(0);
+    let here = open.row().and_then(|row| every.iter().position(|r| super::relaid::same_place(r, row))).unwrap_or(0);
     let len = every.len();
     (1..=len)
         .map(|k| toward.wrapped(here, k, len))
