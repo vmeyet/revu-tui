@@ -187,13 +187,9 @@ impl Open {
     /// The web page of the line under the cursor, the MR's page anywhere else.
     pub(crate) fn line_url(&self, kind: Kind) -> String {
         let mr = &self.review.mr;
-        let (file, hunk, index) = match self.row() {
-            Some(Row::Line { file, hunk, index } | Row::Pair { file, hunk, added: index, .. }) => (*file, *hunk, *index),
-            _ => return mr.web_url.clone(),
-        };
-        let file = &self.review.files[file];
-        let line = &file.hunks[hunk].lines[index];
-        kind.line_url(&mr.web_url, &file.new_path, LineRef { old: line.old, new: line.new })
+        let Some(at) = self.row().and_then(Row::line) else { return mr.web_url.clone() };
+        let Some(line) = self.review.line(at) else { return mr.web_url.clone() };
+        kind.line_url(&mr.web_url, &self.review.files[at.file].new_path, LineRef { old: line.old, new: line.new })
     }
 }
 

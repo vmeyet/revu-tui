@@ -532,8 +532,8 @@ mod tests {
             #[test]
             fn a_line_goes_out_with_its_numbers_and_comes_back_whole(generated in arbitrary::diff()) {
                 let review = review_of(&generated.text());
-                for (h, l) in lines_of(&review) {
-                    let position = for_line(&review, 0, h, l).unwrap();
+                for at in lines_of(&review) {
+                    let position = for_line(&review, at).unwrap();
                     let wire = Position::from_model(&position);
                     prop_assert_eq!((wire.old_line, wire.new_line), (position.line.old, position.line.new));
                     prop_assert_eq!(wire.line_range.clone(), None);
@@ -547,7 +547,7 @@ mod tests {
                 let lines = lines_of(&review);
                 let (a, b) = (pick.0.index(lines.len()), pick.1.index(lines.len()));
                 let (first, last) = (lines[a.min(b)], lines[a.max(b)]);
-                let position = for_range(&review, (0, first.0, first.1), (0, last.0, last.1)).unwrap();
+                let position = for_range(&review, first, last).unwrap();
                 let wire = Position::from_model(&position);
                 let range = wire.line_range.clone().unwrap();
                 check_edge(&range.start, position.start.unwrap(), &position)?;

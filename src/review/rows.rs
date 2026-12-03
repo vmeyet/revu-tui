@@ -47,6 +47,14 @@ pub(crate) enum Row {
     Gap,
 }
 
+/// Where a line of the diff sits: its file, its hunk there, its index among the lines of that hunk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LineAt {
+    pub(crate) file: usize,
+    pub(crate) hunk: usize,
+    pub(crate) index: usize,
+}
+
 impl Row {
     /// The file a row belongs to; the header and gaps belong to none.
     pub(crate) fn file(&self) -> Option<usize> {
@@ -87,9 +95,22 @@ impl Row {
             Row::Header | Row::File { .. } | Row::Gap => None,
         }
     }
+
+    /// The line of the diff a row stands for, a pair its added line.
+    pub(crate) fn line(&self) -> Option<LineAt> {
+        match *self {
+            Row::Line { file, hunk, index } | Row::Pair { file, hunk, added: index, .. } => Some(LineAt { file, hunk, index }),
+            _ => None,
+        }
+    }
 }
 
 impl Review {
+    /// `None` when `at` points outside the diff.
+    pub(crate) fn line(&self, at: LineAt) -> Option<&diff::Line> {
+        self.files.get(at.file)?.hunks.get(at.hunk)?.lines.get(at.index)
+    }
+
     pub(crate) fn shows_line(&self, line: &diff::Line) -> bool {
         match self.peek {
             None => true,
@@ -216,13 +237,28 @@ fn context_row(file: usize, hunk: usize, offset: i64, new: u32) -> Row {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{mr, review};
+    use super::super::tests::{FIRST_LINE, mr, review};
     use super::super::{Anchor, Context, Draft};
     use super::*;
     use crate::diff::fold::Fold;
     use crate::forge::DiffFile;
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::Arc;
+
+    #[test]
+    fn a_pair_stands_for_its_added_line_and_a_row_of_no_line_for_none() {
+        assert_eq!(Row::Line { file: 1, hunk: 2, index: 3 }.line(), Some(LineAt { file: 1, hunk: 2, index: 3 }));
+        assert_eq!(Row::Pair { file: 1, hunk: 2, removed: 3, added: 4 }.line(), Some(LineAt { file: 1, hunk: 2, index: 4 }));
+        assert_eq!(Row::Hunk { file: 1, index: 2, open: true }.line(), None);
+        assert_eq!(Row::Context { file: 1, hunk: 2, old: 3, new: 4 }.line(), None);
+    }
+
+    #[test]
+    fn a_line_is_found_by_its_file_its_hunk_and_its_index() {
+        let review = review();
+        assert_eq!(review.line(LineAt { hunk: 1, index: 3, ..FIRST_LINE }), Some(&review.files[0].hunks[1].lines[3]));
+        assert_eq!(review.line(LineAt { index: 99, ..FIRST_LINE }), None);
+    }
 
     #[test]
     fn rows_follow_folds() {

@@ -344,9 +344,9 @@ mod tests {
             #[test]
             fn removed_lines_go_left_and_every_other_line_right(generated in arbitrary::diff()) {
                 let review = review_of(&generated.text());
-                for (h, l) in lines_of(&review) {
-                    let line = &review.files[0].hunks[h].lines[l];
-                    let position = for_line(&review, 0, h, l).unwrap();
+                for at in lines_of(&review) {
+                    let line = &review.files[0].hunks[at.hunk].lines[at.index];
+                    let position = for_line(&review, at).unwrap();
                     let (side, number) = side_of(position.line).unwrap();
                     match line.kind {
                         LineKind::Removed => prop_assert_eq!((side, Some(number)), ("LEFT", line.old)),
@@ -363,7 +363,7 @@ mod tests {
                 let lines = lines_of(&review);
                 let (a, b) = (pick.0.index(lines.len()), pick.1.index(lines.len()));
                 let (first, last) = (lines[a.min(b)], lines[a.max(b)]);
-                let position = for_range(&review, (0, first.0, first.1), (0, last.0, last.1)).unwrap();
+                let position = for_range(&review, first, last).unwrap();
                 let (side, line) = side_of(position.line).unwrap();
                 let (start_side, start_line) = side_of(position.start.unwrap()).unwrap();
                 let anchor: Anchor = serde_json::from_value(serde_json::json!({

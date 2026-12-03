@@ -12,7 +12,7 @@ pub(crate) mod tree;
 pub(crate) use draft::{Draft, DraftId};
 pub(crate) use file::File;
 pub(crate) use place::{Conversation, Entry, EntryKind, Mark, Marker, Markers, Place, Spot};
-pub(crate) use rows::Row;
+pub(crate) use rows::{LineAt, Row};
 pub(crate) use thread::{Anchor, Side, Thread, anchor_of};
 
 use crate::diff::fold::{FileMeta, FoldState};
@@ -336,9 +336,12 @@ pub(crate) mod tests {
         Review::new(mr(), &[renamed, other], vec![], &[])
     }
 
-    /// Every `(hunk, line)` of the review's first file, in diff order.
-    pub(crate) fn lines_of(review: &Review) -> Vec<(usize, usize)> {
-        review.files[0].hunks.iter().enumerate().flat_map(|(h, hunk)| (0..hunk.lines.len()).map(move |l| (h, l))).collect()
+    pub(crate) const FIRST_LINE: LineAt = LineAt { file: 0, hunk: 0, index: 0 };
+
+    /// Every line of the review's first file, in diff order.
+    pub(crate) fn lines_of(review: &Review) -> Vec<LineAt> {
+        let hunks = review.files[0].hunks.iter().enumerate();
+        hunks.flat_map(|(hunk, parsed)| (0..parsed.lines.len()).map(move |index| LineAt { file: 0, hunk, index })).collect()
     }
 
     pub(super) fn charge() -> DiffFile {

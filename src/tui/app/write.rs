@@ -4,7 +4,7 @@ use super::{Action, App, EntryKind, Failure, Input, MrKey, Open, SelectionStart}
 use crate::act::{self, Act, Pane};
 use crate::forge::{Approval, ApprovalChange, Position, ReviewKind, ThreadId};
 use crate::review::suggestion::{self, Prefilled};
-use crate::review::{Draft, Row, position};
+use crate::review::{Draft, LineAt, Row, position};
 use crossterm::event::{KeyCode, KeyEvent};
 
 /// The publish modal: the cursor walks the drafts and ends on the publish row.
@@ -43,7 +43,7 @@ impl App {
                 vec![]
             }
             Act::CopyLink if selecting => {
-                let text = self.selected_lines().join("\n");
+                let text = self.open.as_ref().map(Open::selected_text).unwrap_or_default();
                 self.drop_select();
                 vec![Action::Copy { text, done: "copied".into() }]
             }
@@ -66,7 +66,7 @@ impl App {
     /// `C` on a changed pair: the note goes on the removed line instead of the added one.
     fn comment_old_side(&mut self) -> Vec<Action> {
         let place = self.open.as_ref().filter(|o| o.select_from.is_none()).and_then(|open| match open.row() {
-            Some(Row::Pair { file, hunk, removed, .. }) => position::for_line(&open.review, *file, *hunk, *removed),
+            Some(&Row::Pair { file, hunk, removed, .. }) => position::for_line(&open.review, LineAt { file, hunk, index: removed }),
             _ => None,
         });
         match place {
@@ -78,7 +78,7 @@ impl App {
 
     fn start_select(&mut self) {
         let Some(open) = &self.open else { return };
-        if !matches!(open.row(), Some(Row::Line { .. } | Row::Pair { .. })) {
+        if open.row().and_then(Row::line).is_none() {
             self.toast("move onto a line first");
             return;
         }
@@ -93,25 +93,8 @@ impl App {
     /// The position for a note here: the cursor's line, or the `V` range around it.
     pub(super) fn position_here(&self) -> Option<Position> {
         let open = self.open.as_ref()?;
-        let lines = selected_line_indexes(open);
+        let lines = open.selected_lines();
         position::for_selection(&open.review, *lines.first()?, *lines.last()?)
-    }
-
-    /// The diff lines the selection covers, sign included, as `y` copies them.
-    fn selected_lines(&self) -> Vec<String> {
-        let Some(open) = &self.open else { return vec![] };
-        selected_line_indexes(open)
-            .into_iter()
-            .map(|(file, hunk, index)| {
-                let line = &open.review.files[file].hunks[hunk].lines[index];
-                let sign = match line.kind {
-                    crate::diff::LineKind::Added => '+',
-                    crate::diff::LineKind::Removed => '-',
-                    crate::diff::LineKind::Context => ' ',
-                };
-                format!("{sign}{}", line.text)
-            })
-            .collect()
     }
 
     /// My draft under the cursor of the pane, or of the diff on a thread row.
@@ -192,7 +175,7 @@ impl App {
 
     fn prefilled_here(&self) -> Result<Prefilled, &'static str> {
         let open = self.open.as_ref().ok_or("move onto a line first")?;
-        let lines = selected_line_indexes(open);
+        let lines = open.selected_lines();
         if lines.is_empty() {
             return Err("move onto a line first");
         }
@@ -453,16 +436,6 @@ impl App {
             }
         }
     }
-}
-
-/// Where the diff lines of the selection are, each `(file, hunk, line)`; a pair counts as its added line.
-fn selected_line_indexes(open: &Open) -> Vec<(usize, usize, usize)> {
-    open.selection()
-        .filter_map(|i| match open.rows.get(i) {
-            Some(Row::Line { file, hunk, index } | Row::Pair { file, hunk, added: index, .. }) => Some((*file, *hunk, *index)),
-            _ => None,
-        })
-        .collect()
 }
 
 /// The text the forge should hold once the note sent as `sent` reads `now`: on GitHub a note on the PR itself
