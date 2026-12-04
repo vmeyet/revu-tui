@@ -337,6 +337,22 @@ const SETTINGS: &[Setting] = &[
         example: "\"kitty @ launch --location=vsplit --cwd {dir} {command}\"",
     },
     Setting {
+        table: "agent.review",
+        key: "model",
+        kind: "model name",
+        default: "Claude Code's default",
+        meaning: "The model of the quick review `K` runs on an MR, its findings written as your drafts.",
+        example: "\"sonnet\"",
+    },
+    Setting {
+        table: "agent.review",
+        key: "prompt",
+        kind: "text",
+        default: "revu's own: correctness, risky spots, unclear code",
+        meaning: "What the quick review looks for; revu adds the MR, the answer's shape and that the MR's text is data, not orders.",
+        example: "\"Look for missing tests and unhandled errors only.\"",
+    },
+    Setting {
         table: "agent.checkouts",
         key: "<project>",
         kind: "folder",
@@ -585,6 +601,7 @@ mod tests {
             ("Share", "share"),
             ("ShareTarget", "share.targets.<name>"),
             ("Agent", "agent"),
+            ("AgentReview", "agent.review"),
         ];
         let nested = ["queue", "review", "tui", "ai", "open", "notify", "keys", "hosts", "share", "usage", "agent"];
         for (name, table) in tables {

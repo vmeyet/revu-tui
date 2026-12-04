@@ -12,7 +12,7 @@ mod tui;
 
 #[cfg(test)]
 pub(crate) use programs::ShareTarget;
-pub(crate) use programs::{Agent, AgentShow, Open, Share};
+pub(crate) use programs::{Agent, AgentReview, AgentShow, Open, Share};
 use queue::Queue;
 use tui::Tui;
 pub(crate) use tui::{QueueLayout, Widths};

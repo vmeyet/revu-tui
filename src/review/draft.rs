@@ -27,7 +27,6 @@ pub(crate) enum DraftId {
 
 impl Draft {
     /// A fresh note on a line, or on the MR when `anchor` is None.
-    #[cfg(test)]
     pub(crate) fn new(anchor: Option<Anchor>, body: impl Into<String>) -> Self {
         Self { id: None, local_id: None, anchor, position: None, reply_to: None, body: body.into(), resolve: false }
     }

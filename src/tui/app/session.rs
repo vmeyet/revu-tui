@@ -401,6 +401,7 @@ mod tests {
                 dir: None,
                 path: None,
                 limit: Duration::from_secs(15),
+                input: None,
             },
             said: "a new session for !42".into(),
         };

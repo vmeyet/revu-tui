@@ -23,20 +23,20 @@ pub(super) fn session(agent: &Agent, start: &str, open: Option<&str>, subject: &
     if let Some((kept, open)) = remembered
         && agent.run.has_folder(&kept.dir)
     {
-        return reopened(open, subject, kept, Case::Remembered, None).map(Step::Ready);
+        return reopened(open, subject, kept, Case::Remembered, None).map(Step::from);
     }
     let folder = match remembered {
         Some((kept, _)) => agent.folder_again(subject, &kept.name, &kept.dir)?,
         None => agent.folder(subject)?,
     };
     if let Some((kept, open)) = remembered.filter(|(kept, _)| kept.dir == folder.dir) {
-        return reopened(open, subject, kept, Case::Restored, folder.notice).map(Step::Ready);
+        return reopened(open, subject, kept, Case::Restored, folder.notice).map(Step::from);
     }
     let case = if remembered.is_some() { Case::Replaced } else { Case::New };
     let name = subject.session_name();
     let call = call(start, subject, &name, &folder.dir)?;
     let kept = Kept { name, dir: folder.dir, id: None, pane: None };
-    Ok(Step::Ready(Ready { kept, call, case, notice: folder.notice }))
+    Ok(Step::from(Ready { kept, call, case, notice: folder.notice }))
 }
 
 /// The `open` command on the session revu remembers, in the folder it was started in.

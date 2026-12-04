@@ -169,7 +169,7 @@ pub(crate) fn file_states(review: &Review) -> Vec<(String, Value)> {
         .iter()
         .filter(|f| !f.binary && !f.hunks.is_empty())
         .map(|f| {
-            let lines: String = f.hunks.iter().flat_map(|h| &h.lines).map(|l| format!("{}{}\n", sign(l.kind), l.text)).collect();
+            let lines: String = f.hunks.iter().flat_map(|h| &h.lines).map(|l| format!("{}{}\n", l.kind.sign(), l.text)).collect();
             (f.new_path.clone(), json!({"path": f.new_path, "change": cut(&lines, FILE_CHARS)}))
         })
         .collect()
@@ -208,14 +208,6 @@ pub(crate) async fn judge_open(judge: &impl Judge, waits: Option<Value>, files: 
     }));
     let (waits_on_me, risks) = tokio::join!(waits_on_me, risks);
     Ok(Reading { waits_on_me: waits_on_me?, risks: risks.into_iter().collect::<Result<_, _>>()? })
-}
-
-fn sign(kind: crate::diff::LineKind) -> char {
-    match kind {
-        crate::diff::LineKind::Added => '+',
-        crate::diff::LineKind::Removed => '-',
-        crate::diff::LineKind::Context => ' ',
-    }
 }
 
 fn cut(text: &str, max: usize) -> String {

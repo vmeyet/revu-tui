@@ -45,7 +45,7 @@ impl Generated {
             out.push_str(&part.header());
             out.push('\n');
             for (kind, text) in &part.lines {
-                out.push(sign(*kind));
+                out.push(kind.sign());
                 out.push_str(text);
                 out.push('\n');
             }
@@ -64,7 +64,7 @@ pub(crate) fn print(hunks: &[Hunk]) -> String {
         out.push_str(&hunk.header);
         out.push('\n');
         for line in &hunk.lines {
-            out.push(sign(line.kind));
+            out.push(line.kind.sign());
             out.push_str(&line.text);
             out.push('\n');
             if line.no_newline {
@@ -73,14 +73,6 @@ pub(crate) fn print(hunks: &[Hunk]) -> String {
         }
     }
     out
-}
-
-fn sign(kind: LineKind) -> char {
-    match kind {
-        LineKind::Context => ' ',
-        LineKind::Added => '+',
-        LineKind::Removed => '-',
-    }
 }
 
 /// Line text as code looks: ASCII, tabs, trailing spaces, accents and emoji; never a newline or a

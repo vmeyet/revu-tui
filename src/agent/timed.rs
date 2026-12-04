@@ -1,5 +1,5 @@
 //! A program given a time to end in: past it, the program and whatever it started are stopped.
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Output, Stdio};
 use std::thread::JoinHandle;
@@ -8,9 +8,12 @@ use std::time::{Duration, Instant};
 /// How often a running program is checked for its end.
 const CHECK_EVERY: Duration = Duration::from_millis(20);
 
-/// What `command` printed once it ended, or `None` when it was still running after `limit` and was stopped.
-pub(super) fn output_within(mut command: Command, limit: Duration) -> std::io::Result<Option<Output>> {
-    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn()?;
+/// What `command` printed once it ended, or `None` when it was still running after `limit` and was stopped;
+/// `input` is written on its stdin, which is empty without it.
+pub(super) fn output_within(mut command: Command, input: Option<&str>, limit: Duration) -> std::io::Result<Option<Output>> {
+    let stdin = if input.is_some() { Stdio::piped() } else { Stdio::null() };
+    let mut child = command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn()?;
+    let fed = input.map(|input| feed(child.stdin.take(), input.to_owned()));
     let printed = drain(child.stdout.take());
     let complained = drain(child.stderr.take());
     let deadline = Instant::now() + limit;
@@ -22,7 +25,23 @@ pub(super) fn output_within(mut command: Command, limit: Duration) -> std::io::R
         std::thread::sleep(CHECK_EVERY);
     }
     let status = child.wait()?;
+    if let Some(fed) = fed {
+        fed.join().map_err(|_panic| std::io::Error::other("writing the program's input panicked"))?;
+    }
     Ok(Some(Output { status, stdout: drained(printed)?, stderr: drained(complained)? }))
+}
+
+/// `input` written on `pipe` from its own thread, so a program that prints before it reads all of it never waits on revu;
+/// a program that stops reading early is its own business, and any other failed write is only logged.
+fn feed(pipe: Option<impl Write + Send + 'static>, input: String) -> JoinHandle<()> {
+    std::thread::spawn(move || {
+        let Some(mut pipe) = pipe else { return };
+        if let Err(error) = pipe.write_all(input.as_bytes())
+            && error.kind() != std::io::ErrorKind::BrokenPipe
+        {
+            tracing::warn!("writing the program's input failed: {error}");
+        }
+    })
 }
 
 fn drain(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<std::io::Result<Vec<u8>>> {
@@ -61,9 +80,15 @@ mod tests {
 
     #[test]
     fn a_program_that_ends_in_time_gives_what_it_printed() {
-        let output = output_within(sh("echo said; echo complained >&2; exit 3"), Duration::from_secs(5)).unwrap().unwrap();
+        let output = output_within(sh("echo said; echo complained >&2; exit 3"), None, Duration::from_secs(5)).unwrap().unwrap();
         assert_eq!((output.stdout.as_slice(), output.stderr.as_slice()), (&b"said\n"[..], &b"complained\n"[..]));
         assert_eq!(output.status.code(), Some(3));
+    }
+
+    #[test]
+    fn the_input_reaches_the_program_on_its_stdin() {
+        let output = output_within(sh("tr a-z A-Z"), Some("long diff"), Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(output.stdout, b"LONG DIFF");
     }
 
     #[test]
@@ -86,7 +111,7 @@ mod tests {
         let pid_file = dir.path().join("pid");
         let started = Instant::now();
         let script = format!("sleep 30 & echo $! > '{}'; wait", pid_file.display());
-        assert!(output_within(sh(&script), Duration::from_millis(300)).unwrap().is_none());
+        assert!(output_within(sh(&script), None, Duration::from_millis(300)).unwrap().is_none());
         assert!(started.elapsed() < Duration::from_secs(5), "it did not wait for the program: {:?}", started.elapsed());
         let pid = std::fs::read_to_string(&pid_file).unwrap();
         let is_alive = || Command::new("kill").args(["-0", pid.trim()]).stderr(Stdio::null()).status().unwrap().success();

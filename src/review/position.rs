@@ -1,11 +1,17 @@
 //! Where a note hangs, built from where the cursor is: one line, or the lines of a `V` selection.
-use super::{LineAt, Review};
+use super::{Anchor, LineAt, Review};
 use crate::diff::{Line, LineKind};
 use crate::forge::{LineRef, Position};
 
 /// A note on one line. `None` when `at` points outside the diff.
 pub(crate) fn for_line(review: &Review, at: LineAt) -> Option<Position> {
     Some(position(review, at.file, review.line(at)?, None))
+}
+
+/// A note on the line `anchor` names, in the file that has its path on its side. `None` when the diff has no such line.
+pub(crate) fn for_anchor(review: &Review, anchor: &Anchor) -> Option<Position> {
+    let (file, line) = review.files.iter().enumerate().find_map(|(file, shown)| Some((file, shown.line_at(anchor)?)))?;
+    Some(position(review, file, line, None))
 }
 
 /// A note on the selected lines from `start` to `end`: one line is no range.
@@ -110,6 +116,16 @@ mod tests {
             assert_eq!(position.refs, Refs { base: "aaaa".into(), start: "aaaa".into(), head: "bbbb".into() });
             assert_eq!((position.old_path.as_str(), position.new_path.as_str()), ("src/pay/charge.rs", "src/pay/charge.rs"));
         }
+    }
+
+    #[test]
+    fn an_anchor_on_a_diff_line_gets_its_position_and_one_off_the_diff_gets_none() {
+        let review = review();
+        let removed = Anchor { path: "src/pay/charge.rs".into(), side: crate::forge::Side::Old, line: 13 };
+        let position = for_anchor(&review, &removed).unwrap();
+        assert_eq!((position.line, position.new_path.as_str()), (at(Some(13), None), "src/pay/charge.rs"));
+        assert_eq!(for_anchor(&review, &Anchor { line: 900, ..removed.clone() }), None);
+        assert_eq!(for_anchor(&review, &Anchor { path: "src/other.rs".into(), ..removed }), None);
     }
 
     #[test]

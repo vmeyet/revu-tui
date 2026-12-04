@@ -73,6 +73,26 @@ pub(crate) struct Agent {
     /// For a terminal revu cannot split itself: the command that opens a pane beside revu and runs `{command}` there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) split: Option<String>,
+    /// `[agent.review]`: the quick review `K` asks Claude Code for.
+    #[serde(default, skip_serializing_if = "AgentReview::is_default")]
+    pub(crate) review: AgentReview,
+}
+
+/// `[agent.review]`: how Claude Code reviews an MR before the reader does.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct AgentReview {
+    /// The model it runs on; Claude Code's own default without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) model: Option<String>,
+    /// What it is asked to look for, in place of revu's built-in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) prompt: Option<String>,
+}
+
+impl AgentReview {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// `[agent] show`: a pane beside revu when revu is wide enough for both, at any width, or never.
