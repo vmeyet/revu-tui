@@ -150,7 +150,7 @@ fn markdown_until(deadline: Instant, text: &str, width: usize, links: Links<'_>,
     settings.diagram_deadline = Some(deadline);
     let colour = settings.theme.palette.text;
     let lines = mrk::markdown::render(text, &settings).blocks.into_iter().flat_map(|block| block.lines().to_vec());
-    let linked = |span: document::Span| Linked { span: Span::styled(span.text, style(span.style, colour)), link: span.link };
+    let linked = |span: document::Span| Linked { span: cleaned(&span, colour), link: span.link };
     let rows = lines.map(|line| line.spans.into_iter().map(linked).collect()).collect();
     Drawn { rows, cut_short: is_out_of_time(deadline, text) }
 }
@@ -312,7 +312,7 @@ fn barred(block: Marked, look: &Look) -> Vec<Line<'static>> {
         .lines
         .into_iter()
         .map(|line| {
-            let spans = line.spans.into_iter().map(|span| Span::styled(span.text, style(span.style, text)));
+            let spans = line.spans.iter().map(|span| cleaned(span, text));
             Line::from(std::iter::once(bar.clone()).chain(spans).collect::<Vec<_>>())
         })
         .collect()
@@ -328,6 +328,12 @@ fn beside(old: &[Line<'static>], new: &[Line<'static>], half: usize) -> Vec<Line
             Line::from([left.spans, vec![pad], row(new, i).spans].concat())
         })
         .collect()
+}
+
+/// One span mrk drew, in revu's colours and cleaned like forge text: comrak decodes `&#x202E;` or `&#27;` into the
+/// character itself, which the forge's cleaning never saw.
+fn cleaned(span: &document::Span, text: Rgb) -> Span<'static> {
+    Span::styled(crate::sanitize::text(&span.text), style(span.style, text))
 }
 
 /// mrk's style as ratatui's; mrk's text colour becomes the terminal's own, as everywhere in revu.
@@ -510,6 +516,12 @@ mod tests {
         );
         assert!(span(&rows, "card").style.add_modifier.contains(Modifier::CROSSED_OUT));
         assert!(span(&rows, "cash").style.add_modifier.contains(Modifier::UNDERLINED));
+    }
+
+    #[test]
+    fn an_escape_or_a_bidi_override_written_as_an_entity_never_reaches_a_prose_row() {
+        let rows = render("", "red &#27;[31mtext&#x202E; here\n", 40, false, theme()).rows.unfolded;
+        assert_eq!(plain(&rows), ["▎ red [31mtext here"]);
     }
 
     #[test]
