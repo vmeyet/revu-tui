@@ -35,13 +35,11 @@ pub(super) fn output_within(mut command: Command, input: Option<&str>, limit: Du
 /// a program that stops reading early is its own business, and any other failed write is only logged.
 fn feed(pipe: Option<impl Write + Send + 'static>, input: String) -> JoinHandle<()> {
     std::thread::spawn(move || {
-        if let Some(mut pipe) = pipe {
-            match pipe.write_all(input.as_bytes()) {
-                Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => {
-                    tracing::warn!("writing the program's input failed: {error}")
-                }
-                _ => {}
-            }
+        let Some(mut pipe) = pipe else { return };
+        if let Err(error) = pipe.write_all(input.as_bytes())
+            && error.kind() != std::io::ErrorKind::BrokenPipe
+        {
+            tracing::warn!("writing the program's input failed: {error}");
         }
     })
 }
