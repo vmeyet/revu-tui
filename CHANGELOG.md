@@ -12,6 +12,9 @@ Each entry says what changed, then where, then how to use it.
 - **`?` on the queue explains the marks its rows carry.**
   In the queue, and on `revu local`'s worktrees.
   Press `?` on the queue: MARKS, under the keys, lists the marks it shows now; `docs/reference/marks.md` lists them all.
+- **The status row says what the marks of the row under the cursor mean.**
+  In the queue, and on `revu local`'s worktrees, in place of the host and your name.
+  Move the cursor to a row with marks to read `✗ pipeline failed or conflicts · @ someone mentioned you`; a toast or a prompt still comes first.
 
 ## 0.20.0 - 2026-12-04
 

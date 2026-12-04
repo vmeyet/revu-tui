@@ -17,4 +17,4 @@ expression: "render(&mut app, 100, 16)"
 │   ▾ acme/widgets · 1           ││                                                                │
 │   fix flaky cache test       D ││                                                                │
 ╰────────────────────────────────╯╰────────────────────────────────────────────────────────────────╯
- gitlab.com · nina                                                                           ? help
+ ⠋ pipeline running                                                                          ? help

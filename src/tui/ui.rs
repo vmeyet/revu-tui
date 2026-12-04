@@ -1,4 +1,5 @@
 use super::app::{App, Drawn, Focus, Prompt, Toast};
+use super::marks::Marks;
 use super::theme::Theme;
 use super::{brief_view, diff_view, publish_view, thread_view};
 use crate::config::Widths;
@@ -384,6 +385,16 @@ fn toast_span(toast: &Toast, theme: Theme) -> Span<'static> {
     Span::styled(format!(" {glyph} {}", toast.text), Style::default().fg(colour))
 }
 
+/// The host and who I am on it, which the status row opens on unless the queue row under the cursor has marks: those
+/// and what they mean end the row instead, after what the open MR still needs, so the drafts never get cut.
+fn whoami(app: &App, muted: Style, dot: &Span<'static>) -> Vec<Span<'static>> {
+    let mut spans = vec![Span::styled(app.host.clone(), muted)];
+    if app.me.main().is_known() {
+        spans.extend([dot.clone(), Span::styled(app.me.main().to_string(), muted)]);
+    }
+    spans
+}
+
 fn draw_status(f: &mut Frame<'_>, app: &App, area: Rect) {
     let theme = app.theme;
     let muted = Style::default().fg(theme.muted);
@@ -438,11 +449,8 @@ fn draw_status(f: &mut Frame<'_>, app: &App, area: Rect) {
             Line::from(Span::styled(format!(" offline · last refresh {age} ago"), Style::default().fg(theme.warn)))
         }
         _ => {
-            let mut spans = vec![Span::styled(format!(" {}", app.host), muted)];
-            if app.me.main().is_known() {
-                spans.push(dot.clone());
-                spans.push(Span::styled(app.me.main().to_string(), muted));
-            }
+            let marks = if app.focus == Focus::Queue { Marks::under_cursor(app).explained(app) } else { vec![] };
+            let mut spans = if marks.is_empty() { whoami(app, muted, &dot) } else { vec![] };
             if let Some(reason) = app.selected_reason().filter(|_| app.focus == Focus::Queue) {
                 spans.push(dot.clone());
                 spans.push(Span::styled(reason, Style::default().fg(theme.faded)));
@@ -467,7 +475,14 @@ fn draw_status(f: &mut Frame<'_>, app: &App, area: Rect) {
                     spans.push(Span::styled(" · P to publish", muted));
                 }
             }
-            Line::from(spans)
+            if !marks.is_empty() {
+                spans.push(dot.clone());
+                spans.extend(marks);
+            }
+            if spans.first() == Some(&dot) {
+                spans.remove(0);
+            }
+            Line::from([vec![Span::raw(" ")], spans].concat())
         }
     };
     let rate = match (app.rate.wait, app.rate.remaining) {
