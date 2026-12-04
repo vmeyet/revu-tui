@@ -22,9 +22,9 @@ When Jev is on and has read the queue.
 
 | Mark | Means |
 |---|---|
-| `◆` | Jev: the last comment waits on you |
-| `!` | Jev: urgent, someone is blocked on it |
-| `~` | Jev: sprawling, plan the time |
+| `◆` | Jev: the last comment needs your answer |
+| `!` | Jev: urgent, someone waits on it |
+| `~` | Jev: big change, set time aside |
 
 ## Mention
 
@@ -40,7 +40,7 @@ On every MR row.
 
 | Mark | Means |
 |---|---|
-| `✓` | yours can merge, or you approved it |
+| `✓` | your MR is approved, or you approved theirs |
 
 ## Badge
 

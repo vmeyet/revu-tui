@@ -137,7 +137,7 @@ fn worktree_lines(app: &App, mr: &QueueMr, worktree: &WorktreeRow, selected: boo
     let theme = app.theme;
     let dim = Style::default().fg(theme.faded);
     let title_style = if selected { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
-    let mark = app.keeps(Slot::Session).then(|| [Span::raw(" "), slot(app, app.agent_mark(mr).map(marks::session))]);
+    let mark = app.shows_slot(Slot::Session).then(|| [Span::raw(" "), slot(app, app.agent_mark(mr).map(marks::session))]);
     let room = width.saturating_sub(BAR_W + mark.as_ref().map_or(0, |mark| tail_w(mark)));
     let title = truncate(&mr.title, room);
     let pad = " ".repeat(room.saturating_sub(title.width()));
@@ -406,13 +406,13 @@ impl Marks {
 fn right_marks(app: &App, Marks { session, mark, mentioned, approved, badge }: Marks) -> Vec<Span<'static>> {
     let gap = || Span::raw(" ");
     let mut spans = vec![];
-    if app.keeps(Slot::Session) {
+    if app.shows_slot(Slot::Session) {
         spans.extend([slot(app, session.map(marks::session)), gap()]);
     }
-    if app.keeps(Slot::Jev) {
+    if app.shows_slot(Slot::Jev) {
         spans.extend([slot(app, mark.map(marks::jev)), gap()]);
     }
-    if app.keeps(Slot::Mention) {
+    if app.shows_slot(Slot::Mention) {
         spans.extend([slot(app, mentioned.then_some(marks::MENTION)), gap()]);
     }
     spans.extend([slot(app, approved.then_some(marks::APPROVED)), gap()]);

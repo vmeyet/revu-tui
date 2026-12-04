@@ -23,7 +23,7 @@ expression: "render(&mut app, 160, 45)"
 │                     │  tab S-tab  next, previous file                           q ^c  quit: twice; q closes a pane first              │                      │
 │                     │      ]c [c  next, previous hunk                                                                                 │                      │
 │                     │      ]n [n  next, previous open conversation              MARKS                                                 │                      │
-│                     │        n N  the same, while no search is on                  ✓  yours can merge, or you approved it             │                      │
+│                     │        n N  the same, while no search is on                  ✓  your MR is approved, or you approved theirs     │                      │
 │                     │      ]m [m  next, previous MR in the queue                   ✗  pipeline failed or conflicts                    │                      │
 │                     │                                                              ⠋  pipeline running                                │                      │
 │                     │  QUEUE                                                       ●  new activity since you opened it                │                      │

@@ -100,7 +100,7 @@ impl Slot {
 }
 
 pub(crate) const MENTION: Glyph = still("@", |t| t.mention, "someone mentioned you");
-pub(crate) const APPROVED: Glyph = still("✓", |t| t.success, "yours can merge, or you approved it");
+pub(crate) const APPROVED: Glyph = still("✓", |t| t.success, "your MR is approved, or you approved theirs");
 pub(crate) const UNCOMMITTED: Glyph = still("●", |t| t.warn, "uncommitted work");
 
 pub(crate) fn session(mark: AgentMark) -> Glyph {
@@ -115,9 +115,9 @@ pub(crate) fn session(mark: AgentMark) -> Glyph {
 
 pub(crate) fn jev(mark: Mark) -> Glyph {
     match mark {
-        Mark::WaitsOnMe => Glyph { animation: Animation::Pulse, ..still("◆", |t| t.warn, "Jev: the last comment waits on you") },
-        Mark::Urgent => Glyph { bold: true, ..still("!", |t| t.danger, "Jev: urgent, someone is blocked on it") },
-        Mark::Sprawling => still("~", |t| t.muted, "Jev: sprawling, plan the time"),
+        Mark::WaitsOnMe => Glyph { animation: Animation::Pulse, ..still("◆", |t| t.warn, "Jev: the last comment needs your answer") },
+        Mark::Urgent => Glyph { bold: true, ..still("!", |t| t.danger, "Jev: urgent, someone waits on it") },
+        Mark::Sprawling => still("~", |t| t.muted, "Jev: big change, set time aside"),
     }
 }
 

@@ -9,11 +9,11 @@ impl App {
         if self.focus != Focus::Queue {
             return vec![];
         }
-        SLOTS.into_iter().filter(|slot| self.keeps(*slot)).flat_map(Slot::glyphs).collect()
+        SLOTS.into_iter().filter(|slot| self.shows_slot(*slot)).flat_map(Slot::glyphs).collect()
     }
 
     /// Whether the queue's rows keep `slot` now, the rows and the legend alike: worktree rows hold only a session and uncommitted work.
-    pub(crate) fn keeps(&self, slot: Slot) -> bool {
+    pub(crate) fn shows_slot(&self, slot: Slot) -> bool {
         let forge = !self.is_local();
         match slot {
             Slot::Session => self.shows_sessions(),
@@ -71,7 +71,6 @@ mod tests {
     #[test]
     fn the_help_explains_session_marks_only_once_a_session_has_a_state() {
         let mut app = with_queue();
-        app.agent = true;
         press(&mut app, "?");
         assert!(!lists(&mut app, Slot::Session));
         app.apply(Incoming::SessionStates([(mr_key(), crate::agent::SessionState::Working)].into()));
@@ -88,6 +87,15 @@ mod tests {
         let legend_line = |at: &usize| cells[*at..].iter().take(4).map(Cell::symbol).collect::<String>() == "✗  p";
         let at = (0..cells.len()).find(legend_line).unwrap();
         assert_eq!(cells[at].fg, failed.style(&app.theme).fg.unwrap());
+        assert!(!cells[at].modifier.contains(ratatui::style::Modifier::BOLD), "not bold as a key is");
+    }
+
+    #[test]
+    fn on_revu_local_the_legend_explains_the_worktree_mark_alone() {
+        let mut app = local_app();
+        app.focus = Focus::Queue;
+        let means: Vec<&str> = app.legend().iter().map(|glyph| glyph.means).collect();
+        assert_eq!(means, [marks::UNCOMMITTED.means]);
     }
 
     #[test]

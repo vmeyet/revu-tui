@@ -254,6 +254,7 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | worktree | One entry of `git worktree list`: on `revu local`, it stands where an MR does |
 | space | What a session reads: the forge, or the worktrees of the checkout; `:local` and `:forge` switch it; `tui::app::Space` |
 | target | What a local diff compares against, its merge base with `HEAD` being where the diff starts; `B` changes it |
+| mark | One glyph a queue row carries to say something about its MR or worktree, in the `Slot` the row keeps for it; `tui::marks::Glyph`. `app::Mark` is Jev's kind of mark, `AgentMark` the session's |
 | pin | An MR kept on top of the queue, in `PINNED`, until it is merged or closed |
 | mention | Someone wrote my name, or to me, on an MR and I have not answered; a GitLab to-do item of kind `mentioned` or `directly_addressed`; `forge::Mention` |
 | sticky header | The file row, and the cursor's hunk row, kept on top of the diff once they scroll off; `tui/app/sticky.rs` |
