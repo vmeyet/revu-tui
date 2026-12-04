@@ -69,6 +69,7 @@ The first draft sits on the MR: a summary, then each finding whose line is not i
 At most 20 findings become drafts, each cut at 2 000 characters; the draft on the MR says how many more were left out.
 
 An MR that already holds drafts is refused: publish or delete them first, so a second run never doubles them.
+`P` waits until the review ends, so no draft is published before you read it.
 
 It runs `claude -p` in a new worktree at origin's copy of the MR's branch, removed once it answered.
 Your checkout's untracked files, like `.env`, are not in it.
@@ -354,7 +355,8 @@ A `start` that hands `{title}` to `sh -c` lets an MR title run commands on your 
 - revu does not send the line or the thread under the cursor to the session.
 - The marks come from `claude agents --json`: a state it names in other words shows no mark, and an agent of `[agent] start` shows none.
 - revu remembers one session per MR or branch, in its cache, for as long as it keeps the MR or the worktree there.
-- revu never removes a worktree it added: `git worktree remove` does.
+- revu never removes a worktree it added for a session: `git worktree remove` does; the one of a quick review goes once it answered.
+- A quick review cannot be stopped: quit while it runs and revu waits for it, up to 10 minutes, then writes nothing.
 
 ## See also
 

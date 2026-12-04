@@ -5,7 +5,7 @@ use crate::agent::Subject;
 
 impl App {
     pub(super) fn start_quick_review(&mut self) -> Vec<Action> {
-        let mr = match self.agent_subject() {
+        let mr = match self.agent_subject_or_say_why() {
             Some(Subject::Mr(mr)) => mr,
             Some(Subject::Branch(_)) => {
                 self.toast("a quick review needs an MR on a forge");
@@ -30,12 +30,18 @@ impl App {
         } else {
             self.toast(format!("{drafts} draft{} on {reference}", if drafts == 1 { "" } else { "s" }));
         }
-        if self.open.as_ref().is_some_and(|open| open.key == *key) { self.refresh_open() } else { vec![] }
+        self.read_drafts_again(key)
     }
 
-    pub(super) fn quick_review_failed(&mut self, key: &MrKey, message: String) {
+    /// The drafts it wrote before it stopped stay on the forge: an open MR reads them again too.
+    pub(super) fn quick_review_failed(&mut self, key: &MrKey, message: String) -> Vec<Action> {
         self.quick_reviews.remove(key);
         self.warn(message);
+        self.read_drafts_again(key)
+    }
+
+    fn read_drafts_again(&mut self, key: &MrKey) -> Vec<Action> {
+        if self.open.as_ref().is_some_and(|open| open.key == *key) { self.refresh_open() } else { vec![] }
     }
 
     /// Whether the agent is reviewing `key` now.
@@ -100,6 +106,38 @@ mod tests {
         assert_eq!(toast(&app), "5 drafts on !42");
         assert!(!app.is_quick_reviewing(&mr_key()));
         assert!(app.take_actions().iter().any(|action| matches!(action, Action::RefreshMr(key) if *key == mr_key())));
+    }
+
+    #[test]
+    fn publishing_waits_while_the_agent_writes_drafts_on_the_open_mr() {
+        let mut app = with_review();
+        app.agent = true;
+        press(&mut app, "K");
+        assert_eq!(app.publish_blocked(&mr_key()), Some("the agent is still writing its drafts · publish once its review ends"));
+        app.apply(Incoming::QuickReviewed { key: mr_key(), drafts: 2 });
+        assert_eq!(app.publish_blocked(&mr_key()), None);
+    }
+
+    #[test]
+    fn a_review_that_stops_on_the_open_mr_reads_the_drafts_it_wrote() {
+        let mut app = with_review();
+        app.agent = true;
+        press(&mut app, "K");
+        app.apply(Incoming::Failed { what: Failure::QuickReview { key: mr_key() }, message: "stopped".into() });
+        assert!(app.take_actions().iter().any(|action| matches!(action, Action::RefreshMr(key) if *key == mr_key())));
+    }
+
+    #[test]
+    fn a_waiting_session_shows_over_the_running_review_and_the_review_over_the_others() {
+        use crate::agent::SessionState;
+        let mut app = queue_with_agent();
+        let row = app.selected_mr().unwrap().key();
+        press(&mut app, "K");
+        let mark = |app: &App| app.selected_mr().and_then(|mr| app.agent_mark(mr));
+        app.apply(Incoming::SessionStates(HashMap::from([(row.clone(), SessionState::Done)])));
+        assert_eq!(mark(&app), Some(AgentMark::Reviewing));
+        app.apply(Incoming::SessionStates(HashMap::from([(row, SessionState::Waiting)])));
+        assert_eq!(mark(&app), Some(AgentMark::Waiting));
     }
 
     #[test]

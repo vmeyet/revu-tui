@@ -49,6 +49,9 @@ impl App {
         if self.input.is_some() && !self.buffer.text().trim().is_empty() {
             lost.push("a comment in the box".to_owned());
         }
+        if !self.quick_reviews.is_empty() {
+            lost.push("a quick review still runs: revu waits for it, then writes nothing".to_owned());
+        }
         Some(if lost.is_empty() {
             format!("press {} again to quit", key.name())
         } else {

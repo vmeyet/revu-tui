@@ -143,7 +143,7 @@ impl Backend {
     /// The agent's quick review of `mr`, written as the reader's drafts. An MR that holds drafts is refused: they may be
     /// the reader's, or a run before this one's, and a second run must not double them.
     pub(super) async fn quick_review(&self, mr: crate::agent::Mr) -> Result<Incoming> {
-        let agent = self.agent.clone().context("agent sessions are off")?;
+        let agent = self.agent.clone().context("the agent is off")?;
         let (key, forge) = (mr.key.clone(), self.homes.forge_of(&mr.key));
         if !forge.drafts(&key).await?.is_empty() {
             bail!("{} already has drafts: publish or delete them before a quick review", mr.fields.reference);
@@ -152,8 +152,9 @@ impl Backend {
         let review = crate::review::Review::new(found, &diffs, vec![], &[]);
         let drafts = blocking::run(move || agent.quick_review(&mr, &review)).await?;
         let count = drafts.len();
-        for draft in drafts {
-            self.drafts.save(key.clone(), Box::new(draft)).await?;
+        for (saved, draft) in drafts.into_iter().enumerate() {
+            let stopped = || format!("the quick review wrote {saved} of {count} drafts");
+            self.drafts.save(key.clone(), Box::new(draft)).await.with_context(stopped)?;
         }
         Ok(Incoming::QuickReviewed { key, drafts: count })
     }

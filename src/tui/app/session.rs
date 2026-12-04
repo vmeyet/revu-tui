@@ -15,9 +15,24 @@ const SESSIONS_EVERY: Duration = Duration::from_secs(15);
 /// What a queue row's agent column shows, most pressing first, so the smallest of several is the one to show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum AgentMark {
-    /// The quick review the reader just asked for, `K`: it shows over the session until it ends.
+    /// The session asks the reader something: the one mark that waits on them.
+    Waiting,
+    /// The quick review the reader asked for, `K`: it shows over the session's other states until it ends.
     Reviewing,
-    Session(SessionState),
+    Working,
+    Done,
+    Stopped,
+}
+
+impl From<SessionState> for AgentMark {
+    fn from(state: SessionState) -> Self {
+        match state {
+            SessionState::Waiting => Self::Waiting,
+            SessionState::Working => Self::Working,
+            SessionState::Done => Self::Done,
+            SessionState::Stopped => Self::Stopped,
+        }
+    }
 }
 
 /// The sessions the reader picks among, and what they are for.
@@ -29,13 +44,13 @@ pub(crate) struct SessionPick {
 
 impl App {
     pub(super) fn open_session(&mut self, choice: Choice) -> Vec<Action> {
-        let Some(subject) = self.agent_subject() else { return vec![] };
+        let Some(subject) = self.agent_subject_or_say_why() else { return vec![] };
         self.toast(format!("looking for the session of {}…", subject.reference()));
         vec![Action::Session { subject: Box::new(subject), choice }]
     }
 
     /// What the agent works on, `a` and `K` alike: what is under the cursor; a toast says why there is none.
-    pub(super) fn agent_subject(&mut self) -> Option<Subject> {
+    pub(super) fn agent_subject_or_say_why(&mut self) -> Option<Subject> {
         if !self.agent {
             self.toast("the agent is off: set `[agent] enabled = true` in the config (docs/guides/agent.md)");
             return None;
@@ -93,13 +108,11 @@ impl App {
         self.read_session_states()
     }
 
-    /// The quick review of the row while it runs, else what its session is doing.
+    /// The more pressing of what the row's session is doing and its quick review while it runs.
     pub(crate) fn agent_mark(&self, row: &QueueMr) -> Option<AgentMark> {
         let key = row.key();
-        if self.is_quick_reviewing(&key) {
-            return Some(AgentMark::Reviewing);
-        }
-        self.session_states.get(&key).copied().map(AgentMark::Session)
+        let reviewing = self.is_quick_reviewing(&key).then_some(AgentMark::Reviewing);
+        self.session_states.get(&key).copied().map(AgentMark::from).into_iter().chain(reviewing).min()
     }
 
     /// Whether the queue keeps a column for the session marks: only while some session has a state or a review runs.

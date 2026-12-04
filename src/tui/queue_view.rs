@@ -3,7 +3,6 @@
 use super::app::{App, Badge, Focus, HERE, List, ListRow, Mark, QueueRow};
 use super::theme::Theme;
 use super::ui::{Link, draw_empty, short_age};
-use crate::agent::SessionState;
 use crate::config::QueueLayout;
 use crate::forge::{QueueMr, WorktreeRow};
 use crate::tui::app::AgentMark;
@@ -468,12 +467,10 @@ fn session_mark(app: &App, state: Option<AgentMark>) -> Span<'static> {
     let theme = app.theme;
     match state {
         Some(AgentMark::Reviewing) => Span::styled("✎", Style::default().fg(theme.accent)),
-        Some(AgentMark::Session(SessionState::Waiting)) => {
-            Span::styled("?", Style::default().fg(pulsing(app, theme.warn)).add_modifier(Modifier::BOLD))
-        }
-        Some(AgentMark::Session(SessionState::Working)) => Span::styled("»", Style::default().fg(theme.accent)),
-        Some(AgentMark::Session(SessionState::Done)) => Span::styled("○", Style::default().fg(theme.success)),
-        Some(AgentMark::Session(SessionState::Stopped)) => Span::styled("◌", Style::default().fg(theme.faded)),
+        Some(AgentMark::Waiting) => Span::styled("?", Style::default().fg(pulsing(app, theme.warn)).add_modifier(Modifier::BOLD)),
+        Some(AgentMark::Working) => Span::styled("»", Style::default().fg(theme.accent)),
+        Some(AgentMark::Done) => Span::styled("○", Style::default().fg(theme.success)),
+        Some(AgentMark::Stopped) => Span::styled("◌", Style::default().fg(theme.faded)),
         None => Span::raw(" "),
     }
 }

@@ -48,6 +48,9 @@ impl App {
 
     /// Why publishing must wait: a draft write still on its way, or one the forge refused since the drafts were read.
     pub(super) fn publish_blocked(&self, key: &MrKey) -> Option<&'static str> {
+        if self.is_quick_reviewing(key) {
+            return Some("the agent is still writing its drafts · publish once its review ends");
+        }
         let writes = self.draft_writes.get(key).copied().unwrap_or_default();
         if writes.running > 0 {
             return Some("a draft change is still on its way · publish again in a moment");
