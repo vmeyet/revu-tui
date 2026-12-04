@@ -7,6 +7,8 @@ Each entry says what changed, then where, then how to use it.
 
 ## Unreleased
 
+## 0.20.0 - 2026-12-04
+
 ### New
 
 - **`K` has the agent review an MR first, its findings written as your drafts.**
