@@ -67,6 +67,8 @@ struct Laid {
     title: String,
     rows: Vec<(Option<Entry>, Line<'static>)>,
     marks: Vec<(usize, usize, Mark)>,
+    /// Laid out before its diagrams: the next frame lays it out again.
+    cut_short: bool,
 }
 
 /// The last frame's layout of the pane, and what it was laid out from.
@@ -108,9 +110,9 @@ impl PaneInputs {
     }
 }
 
-/// The last frame's layout while nothing it was made from changed.
+/// The last frame's layout while nothing it was made from changed and it was not cut short.
 fn cached(app: &App, width: usize) -> Option<&Laid> {
-    let last = app.pane_layout.as_ref()?;
+    let last = app.pane_layout.as_ref().filter(|last| !last.laid.cut_short)?;
     PaneInputs::from_app(app, width).is_some_and(|inputs| inputs == last.inputs).then_some(&last.laid)
 }
 
@@ -141,7 +143,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, seat: Seat) -> 
     if cached(app, width).is_none() {
         app.pane_layout = fresh_layout(app, width);
     }
-    let Some(PaneLayout { laid: Laid { title, rows, marks }, .. }) = &app.pane_layout else { return vec![] };
+    let Some(PaneLayout { laid: Laid { title, rows, marks, .. }, .. }) = &app.pane_layout else { return vec![] };
     f.render_widget(block(&with_reference(reference, title)), area);
     let compose = app
         .composes_outside_the_diff()
@@ -234,6 +236,7 @@ fn lay_out_pane(app: &App, width: usize) -> Option<Laid> {
     let web = |url: &str| app.web_url(open, url);
     let here = at_cursor(open, pane);
     let mut lines: Vec<(Option<Entry>, Piece)> = vec![];
+    let mut cut_short = false;
     for (index, conversation) in conversations.iter().enumerate() {
         if index > 0 {
             lines.push((None, Piece::Text(Line::from(Span::styled("─".repeat(width), Style::default().fg(theme.border))))));
@@ -243,7 +246,9 @@ fn lay_out_pane(app: &App, width: usize) -> Option<Laid> {
             let first = entries.iter().find(|e| e.conversation == index).copied();
             lines.extend(heading(&open.review, conversation, look).into_iter().map(|line| (first, Piece::Text(line))));
         }
-        lines.extend(conversation_lines(&open.review, conversation, index, &entries, look));
+        let drawn = conversation_lines(&open.review, conversation, index, &entries, look);
+        cut_short |= drawn.cut_short;
+        lines.extend(drawn.rows);
     }
     if conversations.is_empty() && pane.only_with.is_some() {
         lines.push((
@@ -265,7 +270,7 @@ fn lay_out_pane(app: &App, width: usize) -> Option<Laid> {
             rows.push((entry, line));
         }
     }
-    Some(Laid { title: title(&open.review, pane, conversations.len(), here), rows, marks })
+    Some(Laid { title: title(&open.review, pane, conversations.len(), here), rows, marks, cut_short })
 }
 
 /// The diff's cursor sits on the place the pane shows.
@@ -532,7 +537,7 @@ mod tests {
         let [Mark::Link { url, .. }] = rows[0].1.as_slice() else { panic!("a link") };
         assert_eq!(url, "https://gitlab.com/acme/widgets/uploads/ab12/chart.png");
         assert_eq!(fallback(&Image { alt: " ".into(), url: "u".into() }), "[image]");
-        assert_eq!(text(&body_lines("![c](https://x/c.png)", 80, Theme::default())), ["[image: c]"], "other panes show the line");
+        assert_eq!(text(&body_lines("![c](https://x/c.png)", 80, Theme::default()).rows), ["[image: c]"], "other panes show the line");
     }
 
     #[test]

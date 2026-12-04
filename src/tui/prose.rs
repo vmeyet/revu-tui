@@ -11,6 +11,7 @@ use ratatui::text::{Line, Span};
 use std::convert::identity;
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// The bar and the space after it.
 pub(super) const GUTTER: usize = 2;
@@ -18,6 +19,9 @@ pub(super) const GUTTER: usize = 2;
 const GAP: usize = 1;
 /// A run of unchanged blocks longer than this folds, its first and last block kept.
 const FOLD_FROM: usize = 3;
+/// How long mrk may lay out the diagrams of one text on the loop before it shows the rest as source: under what a
+/// reader notices, where a normal diagram takes about 10 ms. Tests wait for every diagram, so none depends on the clock.
+const DIAGRAM_TIME: Duration = if cfg!(test) { Duration::from_secs(60) } else { Duration::from_millis(100) };
 /// Every char of a block, to fade it whole.
 const WHOLE: Range<usize> = 0..usize::MAX;
 /// revu themes with an mrk preset of their own, so code blocks keep the palette's syntax scheme.
@@ -90,17 +94,55 @@ pub(super) enum Links<'a> {
     Printed,
 }
 
-/// `text` as mrk draws it `width` columns wide, row by row, in revu's colours.
-pub(super) fn markdown(text: &str, width: usize, links: Links<'_>, theme: Theme) -> Vec<Vec<Linked>> {
+/// Rows mrk drew, and whether its diagrams ran out of time: rows cut short may show one as source, so they are drawn
+/// but laid out again on the next frame instead of kept, and mrk, which keeps the diagrams it finished, goes on.
+#[derive(Debug)]
+pub(super) struct Drawn<T> {
+    pub(super) rows: T,
+    pub(super) cut_short: bool,
+}
+
+impl<T> Drawn<Vec<T>> {
+    pub(super) fn map<U>(self, each: impl FnMut(T) -> U) -> Drawn<Vec<U>> {
+        Drawn { rows: self.rows.into_iter().map(each).collect(), cut_short: self.cut_short }
+    }
+}
+
+/// Rows with no diagram in them.
+impl<T> From<Vec<T>> for Drawn<Vec<T>> {
+    fn from(rows: Vec<T>) -> Self {
+        Self { rows, cut_short: false }
+    }
+}
+
+/// Parts one after the other, cut short when any of them is.
+impl<T> FromIterator<Drawn<Vec<T>>> for Drawn<Vec<T>> {
+    fn from_iter<I: IntoIterator<Item = Drawn<Vec<T>>>>(parts: I) -> Self {
+        parts.into_iter().fold(Self::from(vec![]), |mut all, part| {
+            all.rows.extend(part.rows);
+            all.cut_short |= part.cut_short;
+            all
+        })
+    }
+}
+
+/// `text` as mrk draws it `width` columns wide, row by row, in revu's colours, its diagrams given `DIAGRAM_TIME`.
+pub(super) fn markdown(text: &str, width: usize, links: Links<'_>, theme: Theme) -> Drawn<Vec<Vec<Linked>>> {
+    markdown_until(Instant::now() + DIAGRAM_TIME, text, width, links, theme)
+}
+
+fn markdown_until(deadline: Instant, text: &str, width: usize, links: Links<'_>, theme: Theme) -> Drawn<Vec<Vec<Linked>>> {
     let mut settings = settings(theme, width);
     if let Links::Clickable(link_base) = links {
         settings.hyperlinks = true;
         settings.link_base = link_base.cloned();
     }
+    settings.diagram_deadline = Some(deadline);
     let colour = settings.theme.palette.text;
     let lines = mrk::markdown::render(text, &settings).blocks.into_iter().flat_map(|block| block.lines().to_vec());
     let linked = |span: document::Span| Linked { span: Span::styled(span.text, style(span.style, colour)), link: span.link };
-    lines.map(|line| line.spans.into_iter().map(linked).collect()).collect()
+    let rows = lines.map(|line| line.spans.into_iter().map(linked).collect()).collect();
+    Drawn { rows, cut_short: Instant::now() >= deadline }
 }
 
 /// What the rows are drawn with: revu's theme for the bars and fills, mrk's palette for the text.
@@ -460,13 +502,42 @@ mod tests {
     #[test]
     fn a_bold_label_in_a_mermaid_note_draws_bold() {
         let note = "```mermaid\nflowchart LR\n  A[\"<b>Ship</b> it\"] --> B[Done]\n```\n";
-        let rows = markdown(note, 60, Links::Printed, theme());
+        let rows = markdown(note, 60, Links::Printed, theme()).rows;
         let spans = || rows.iter().flatten().map(|linked| &linked.span);
         let bold =
             |text: &str| spans().filter(|span| span.content.contains(text)).all(|span| span.style.add_modifier.contains(Modifier::BOLD));
         assert!(spans().any(|span| span.content.contains("Ship")), "the label is drawn");
         assert!(bold("Ship"), "the emphasised word is bold");
         assert!(!bold("it"), "the rest of the label is not");
+    }
+
+    /// Each row of `drawn` as its text.
+    fn row_texts(drawn: &Drawn<Vec<Vec<Linked>>>) -> Vec<String> {
+        drawn.rows.iter().map(|row| row.iter().map(|linked| linked.span.content.as_ref()).collect()).collect()
+    }
+
+    #[test]
+    fn a_diagram_out_of_time_shows_as_source_and_its_rows_are_cut_short() {
+        let note = "```mermaid\nflowchart LR\n  late[Late] --> never[Never drawn]\n```\n";
+        let drawn = markdown_until(Instant::now(), note, 60, Links::Printed, theme());
+        assert!(drawn.cut_short);
+        assert!(row_texts(&drawn).iter().any(|row| row.contains("late[Late] --> never[Never drawn]")), "{:#?}", row_texts(&drawn));
+    }
+
+    #[test]
+    fn a_diagram_in_time_draws_and_its_rows_are_whole() {
+        let note = "```mermaid\nflowchart LR\n  soon[Soon] --> drawn[Drawn]\n```\n";
+        let drawn = markdown(note, 60, Links::Printed, theme());
+        assert!(!drawn.cut_short);
+        assert!(row_texts(&drawn).iter().any(|row| row.contains("│ Soon ├")), "{:#?}", row_texts(&drawn));
+        assert!(!row_texts(&drawn).iter().any(|row| row.contains("-->")), "{:#?}", row_texts(&drawn));
+    }
+
+    #[test]
+    fn parts_join_in_order_and_are_cut_short_when_any_is() {
+        let parts = [Drawn::from(vec![1]), Drawn { rows: vec![2, 3], cut_short: true }, Drawn::from(vec![4])];
+        let joined: Drawn<Vec<i32>> = parts.into_iter().collect();
+        assert_eq!((joined.rows, joined.cut_short), (vec![1, 2, 3, 4], true));
     }
 
     #[test]

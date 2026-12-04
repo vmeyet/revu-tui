@@ -5,6 +5,7 @@ use crate::forge::{Me, Note, ThreadId};
 use crate::review::{Anchor, Conversation, Place, Review, Side, Spot, Thread};
 use crate::tui::app::{Entry, EntryKind, Open, ReviewInputs};
 use crate::tui::images::Thumbs;
+use crate::tui::prose::Drawn;
 use crate::tui::theme::Theme;
 use crate::tui::ui::short_age;
 use chrono::{DateTime, Utc};
@@ -21,6 +22,8 @@ const SEPARATOR: &str = " · ";
 pub(crate) struct InlineLayout {
     inputs: Option<InlineInputs>,
     stops: BTreeMap<LineKey, Vec<StopRows>>,
+    /// Some rows were laid out before their diagrams: the next frame lays them all out again.
+    cut_short: bool,
 }
 
 /// A line of a file: the file, its new number, its old one.
@@ -51,42 +54,48 @@ impl InlineLayout {
             me: look.me.clone(),
             ascii: look.ascii,
         };
-        if self.inputs.as_ref() != Some(&inputs) {
-            *self = Self { inputs: Some(inputs), stops: BTreeMap::new() };
+        if self.cut_short || self.inputs.as_ref() != Some(&inputs) {
+            *self = Self { inputs: Some(inputs), stops: BTreeMap::new(), cut_short: false };
         }
     }
 
     /// The rows of each cursor stop of the conversations on a line.
     pub(in crate::tui) fn stops(&mut self, review: &Review, place: &Place, look: Look<'_>) -> &[StopRows] {
         let Place::Line { file, new, old } = place else { return &[] };
-        self.stops.entry((*file, *new, *old)).or_insert_with(|| inline_stops(review, place, look))
+        self.stops.entry((*file, *new, *old)).or_insert_with(|| {
+            let drawn = inline_stops(review, place, look);
+            self.cut_short |= drawn.cut_short;
+            drawn.rows
+        })
     }
 }
 
 /// The conversations of `place` as the rows of each cursor stop, `look.width` columns wide: a folded thread is its
 /// one summary row, any other reads as in the pane. A picture reads as its `[image: …]` line.
-fn inline_stops(review: &Review, place: &Place, look: Look<'_>) -> Vec<StopRows> {
+fn inline_stops(review: &Review, place: &Place, look: Look<'_>) -> Drawn<Vec<StopRows>> {
     let conversations = review.conversations(place);
     let entries = review.stops(&conversations);
     let thumbs = Thumbs::disabled();
     let rows_of = |piece: Piece| lay_out(piece, &thumbs, look.width, look.theme, &str::to_owned).into_iter().map(|(line, _)| line);
     let mut stops = vec![vec![]; entries.len()];
+    let mut cut_short = false;
     for (index, conversation) in conversations.iter().enumerate() {
         let thread = conversation.thread.as_ref().and_then(|id| review.thread(id));
         let pieces = match thread.filter(|thread| review.reads_folded(thread)) {
             Some(folded) => {
                 let first = entries.iter().find(|e| e.conversation == index).copied();
-                vec![(first, Piece::Text(summary(folded, conversation.drafts.len(), look)))]
+                Drawn::from(vec![(first, Piece::Text(summary(folded, conversation.drafts.len(), look)))])
             }
             None => conversation_lines(review, conversation, index, &entries, look),
         };
-        for (entry, piece) in pieces {
+        cut_short |= pieces.cut_short;
+        for (entry, piece) in pieces.rows {
             if let Some(stop) = entries.iter().position(|e| Some(*e) == entry) {
                 stops[stop].extend(rows_of(piece));
             }
         }
     }
-    stops
+    Drawn { rows: stops, cut_short }
 }
 
 /// A folded thread on one row: its state, who started it, the first line they wrote, how many notes follow, and
@@ -125,33 +134,33 @@ pub(super) fn conversation_lines(
     index: usize,
     entries: &[Entry],
     look: Look<'_>,
-) -> Vec<(Option<Entry>, Piece)> {
+) -> Drawn<Vec<(Option<Entry>, Piece)>> {
     let theme = look.theme;
     let stop = |kind: EntryKind| entries.iter().find(|e| e.conversation == index && e.kind == kind).copied();
-    let mut lines = vec![];
+    let mut parts = vec![];
     if let Some(thread) = conversation.thread.as_ref().and_then(|id| review.thread(id)) {
         let shown = entries.iter().filter(|e| e.conversation == index && matches!(e.kind, EntryKind::Note(_))).count();
-        lines.push((stop(EntryKind::Note(0)), Piece::Text(status(thread, shown, theme))));
+        parts.push(Drawn::from(vec![(stop(EntryKind::Note(0)), Piece::Text(status(thread, shown, theme)))]));
         let replaced = Replaced::at(review, thread.first().position.as_ref());
         for (n, note) in thread.notes.iter().take(shown).enumerate() {
             let entry = stop(EntryKind::Note(n));
-            lines.extend(note_lines(note, &replaced, look).into_iter().map(|line| (entry, line)));
+            parts.push(note_lines(note, &replaced, look).map(|line| (entry, line)));
         }
     }
     for &draft in &conversation.drafts {
         let entry = stop(EntryKind::Draft(draft));
         let draft = &review.drafts[draft];
         if conversation.thread.is_none() {
-            lines.push((entry, Piece::Text(Line::from(Span::styled("◇ draft", Style::default().fg(theme.accent))))));
+            parts.push(Drawn::from(vec![(entry, Piece::Text(Line::from(Span::styled("◇ draft", Style::default().fg(theme.accent)))))]));
         }
         let position = draft.position.as_ref().or_else(|| {
             let thread = conversation.thread.as_ref().and_then(|id| review.thread(id))?;
             thread.first().position.as_ref()
         });
         let replaced = Replaced::at(review, position);
-        lines.extend(draft_lines(draft, &replaced, look).into_iter().map(|line| (entry, line)));
+        parts.push(draft_lines(draft, &replaced, look).map(|line| (entry, line)));
     }
-    lines
+    parts.into_iter().collect()
 }
 
 /// Where a conversation hangs, over it in the list of every conversation: `path:line`, then the
@@ -193,15 +202,15 @@ fn status(thread: &Thread, shown: usize, theme: Theme) -> Line<'static> {
 }
 
 /// My draft: `you · draft ◇`, `unsaved` in danger until the forge holds it.
-fn draft_lines(draft: &crate::review::Draft, replaced: &Replaced, look: Look<'_>) -> Vec<Piece> {
+fn draft_lines(draft: &crate::review::Draft, replaced: &Replaced, look: Look<'_>) -> Drawn<Vec<Piece>> {
     let theme = look.theme;
     let (state, colour) = if draft.id.is_none() { ("unsaved", theme.danger) } else { ("draft", theme.muted) };
-    let mut lines = vec![Piece::Text(Line::from(vec![
+    let head = Piece::Text(Line::from(vec![
         Span::styled("you", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
         Span::styled(format!(" · {state} ◇"), Style::default().fg(colour)),
-    ]))];
-    lines.extend(body_pieces(&draft.body, &Fences::Coloured { replaced, link_base: look.link_base }, look.width, theme));
-    lines
+    ]));
+    let body = body_pieces(&draft.body, &Fences::Coloured { replaced, link_base: look.link_base }, look.width, theme);
+    Drawn { rows: std::iter::once(head).chain(body.rows).collect(), cut_short: body.cut_short }
 }
 
 /// Who wrote a note, `you` for me.
@@ -218,19 +227,17 @@ pub(in crate::tui) fn shown_ages(review: &Review, today: DateTime<Utc>) -> Vec<S
     review.threads.iter().flat_map(|thread| &thread.notes).map(|note| note_age(note, today)).collect()
 }
 
-fn note_lines(note: &Note, replaced: &Replaced, look: Look<'_>) -> Vec<Piece> {
+fn note_lines(note: &Note, replaced: &Replaced, look: Look<'_>) -> Drawn<Vec<Piece>> {
     let Look { theme, today, me, ascii, width, link_base } = look;
     let author = author_of(note, me);
     let age = note_age(note, today);
-    let mut lines = vec![Piece::Text(Line::from(vec![
+    let head = Piece::Text(Line::from(vec![
         Span::styled(author.clone(), Style::default().fg(theme.user(&author)).add_modifier(Modifier::BOLD)),
         Span::styled(format!(" · {age}"), Style::default().fg(theme.muted)),
-    ]))];
-    lines.extend(body_pieces(&note.body, &Fences::Coloured { replaced, link_base }, width, theme));
-    if !note.reactions.is_empty() {
-        lines.push(Piece::Text(reactions_line(&note.reactions, theme, ascii)));
-    }
-    lines
+    ]));
+    let body = body_pieces(&note.body, &Fences::Coloured { replaced, link_base }, width, theme);
+    let reactions = (!note.reactions.is_empty()).then(|| Piece::Text(reactions_line(&note.reactions, theme, ascii)));
+    Drawn { rows: std::iter::once(head).chain(body.rows).chain(reactions).collect(), cut_short: body.cut_short }
 }
 
 /// `👍 2  🎉 1` under a note, mine in the accent colour.

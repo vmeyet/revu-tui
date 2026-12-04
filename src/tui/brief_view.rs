@@ -2,6 +2,7 @@
 //! the same Markdown as notes, a cursor bar on the thread rows `enter` jumps to.
 use super::app::{App, Brief};
 use super::diff_view::pipeline_glyph;
+use super::prose::Drawn;
 use super::theme::Theme;
 use super::thread_view::body_lines;
 use super::ui::{DEPLOYED, Link, centred, short_age};
@@ -32,7 +33,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     let width = (area.width * SIZE_PCT / 100).clamp(area.width.min(40), MAX_WIDTH).min(area.width);
     let text_w = width.saturating_sub(2 + 2 * PAD_X);
     let description = DescriptionLayout::kept_or_new(app.description_layout.take(), &brief.description, usize::from(text_w), theme);
-    let description = &app.description_layout.insert(description).lines;
+    let description = &app.description_layout.insert(description).lines.rows;
     let (lines, target_lines, app_lines) = lines(brief, description, theme, today, usize::from(text_w));
     let rows = wrapped_rows(&lines, text_w);
     let frame_y = 2 + 2 * PAD_Y;
@@ -93,21 +94,21 @@ pub(crate) struct DescriptionLayout {
     text: String,
     width: usize,
     theme: Theme,
-    lines: Vec<Line<'static>>,
+    lines: Drawn<Vec<Line<'static>>>,
 }
 
 impl DescriptionLayout {
-    /// `last` while it was drawn from the same text, width and theme; else the text laid out again.
+    /// `last` while it was drawn from the same text, width and theme, its diagrams all laid out; else the text laid out again.
     fn kept_or_new(last: Option<Self>, text: &str, width: usize, theme: Theme) -> Self {
         match last {
-            Some(last) if last.text == text && last.width == width && last.theme == theme => last,
+            Some(last) if !last.lines.cut_short && last.text == text && last.width == width && last.theme == theme => last,
             _ => Self::new(text, width, theme),
         }
     }
 
     fn new(text: &str, width: usize, theme: Theme) -> Self {
         let lines = match text.trim() {
-            "" => vec![Line::from(Span::styled("no description", Style::default().fg(theme.faded)))],
+            "" => Drawn::from(vec![Line::from(Span::styled("no description", Style::default().fg(theme.faded)))]),
             body => body_lines(body, width, theme),
         };
         Self { text: text.to_owned(), width, theme, lines }
@@ -289,7 +290,32 @@ pub(super) fn wrapped_rows(lines: &[Line<'_>], width: u16) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::keep_end;
+    use super::*;
+
+    const DESCRIPTION: &str = "Ships the widgets.";
+
+    /// The description laid out by an earlier frame, its rows standing in as `stale`.
+    fn stale(cut_short: bool) -> Option<DescriptionLayout> {
+        let lines = Drawn { rows: vec![Line::from("stale")], cut_short };
+        Some(DescriptionLayout { text: DESCRIPTION.to_owned(), width: 40, theme: Theme::default(), lines })
+    }
+
+    fn first_line(layout: &DescriptionLayout) -> String {
+        layout.lines.rows[0].to_string()
+    }
+
+    #[test]
+    fn a_description_laid_out_whole_is_kept_for_the_next_frame() {
+        let layout = DescriptionLayout::kept_or_new(stale(false), DESCRIPTION, 40, Theme::default());
+        assert_eq!(first_line(&layout), "stale");
+    }
+
+    #[test]
+    fn a_description_cut_short_is_laid_out_again_on_the_next_frame() {
+        let layout = DescriptionLayout::kept_or_new(stale(true), DESCRIPTION, 40, Theme::default());
+        assert_eq!(first_line(&layout), DESCRIPTION);
+        assert!(!layout.lines.cut_short);
+    }
 
     #[test]
     fn a_long_place_keeps_its_end() {
