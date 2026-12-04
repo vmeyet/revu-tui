@@ -63,14 +63,24 @@ impl<K: PartialEq, V> KeptValue<K, V> {
     }
 }
 
+impl<K: PartialEq, T> KeptValue<K, prose::Drawn<T>> {
+    /// `get_or_build`, built again too while the kept rows were cut short, so their diagrams get another frame.
+    fn get_or_build_unless_cut_short(&mut self, from: K, build: impl FnOnce() -> prose::Drawn<T>) -> &mut prose::Drawn<T> {
+        if self.0.as_ref().is_some_and(|(_, drawn)| drawn.cut_short) {
+            self.0 = None;
+        }
+        self.get_or_build(from, build)
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Kept {
     markers: KeptValue<ReviewInputs, Markers>,
     pane_view: KeptValue<(ReviewInputs, Pane), ConversationList>,
     tree: KeptValue<(ByIdentity<[File]>, TreeFolds), Vec<TreeRow>>,
     /// One per layout, so `D` in the prose view goes back and forth without rendering again.
-    prose: KeptValue<(ByIdentity<Versions>, usize, Theme), Rows>,
-    prose_beside: KeptValue<(ByIdentity<Versions>, usize, Theme), Rows>,
+    prose: KeptValue<(ByIdentity<Versions>, usize, Theme), prose::Drawn<Rows>>,
+    prose_beside: KeptValue<(ByIdentity<Versions>, usize, Theme), prose::Drawn<Rows>>,
 }
 
 impl Kept {
@@ -93,10 +103,12 @@ impl Kept {
         self.tree.get_or_build((ByIdentity::new(&open.review.files), folds.clone()), || tree::rows(&open.review.files, folds))
     }
 
-    /// The prose view's rows in `width` columns, inline or `beside`, rendered again only for other texts, width or theme.
+    /// The prose view's rows in `width` columns, inline or `beside`, rendered again for other texts, width or theme, or
+    /// while their diagrams ran out of time.
     pub(crate) fn prose_rows(&mut self, versions: &Arc<Versions>, width: usize, beside: bool, theme: Theme) -> &Rows {
         let kept = if beside { &mut self.prose_beside } else { &mut self.prose };
-        kept.get_or_build((ByIdentity::new(versions), width, theme), || prose::render(&versions.base, &versions.head, width, beside, theme))
+        let from = (ByIdentity::new(versions), width, theme);
+        &kept.get_or_build_unless_cut_short(from, || prose::render(&versions.base, &versions.head, width, beside, theme)).rows
     }
 }
 
@@ -105,6 +117,7 @@ mod tests {
     use super::*;
     use crate::review::tree;
     use crate::tui::app::test_support::*;
+    use crate::tui::prose::Drawn;
 
     #[test]
     fn a_kept_value_builds_once_per_input() {
@@ -118,6 +131,25 @@ mod tests {
         };
         assert_eq!((get(&mut memo, 1), get(&mut memo, 1), get(&mut memo, 2)), (2, 2, 4));
         assert_eq!(builds, 2, "the same input reuses the value");
+    }
+
+    /// Rows kept from `1` by an earlier frame, standing in as `stale`.
+    fn kept_rows(cut_short: bool) -> KeptValue<u8, Drawn<&'static str>> {
+        KeptValue(Some((1, Drawn { rows: "stale", cut_short })))
+    }
+
+    fn fresh() -> Drawn<&'static str> {
+        Drawn { rows: "fresh", cut_short: false }
+    }
+
+    #[test]
+    fn whole_rows_are_kept_for_the_next_frame() {
+        assert_eq!(kept_rows(false).get_or_build_unless_cut_short(1, fresh).rows, "stale");
+    }
+
+    #[test]
+    fn rows_cut_short_are_built_again_on_the_next_frame() {
+        assert_eq!(kept_rows(true).get_or_build_unless_cut_short(1, fresh).rows, "fresh");
     }
 
     #[test]
