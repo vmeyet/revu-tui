@@ -128,7 +128,10 @@ impl App {
         self.handoff.take()
     }
 
+    /// Back from a session, whose state the reader likely changed: the marks are read again at once.
     pub(super) fn apply_session_left(&mut self, said: &str, outcome: Result<(), String>) {
+        let states = self.read_session_states();
+        self.composed.extend(states);
         match outcome {
             Ok(()) => self.toast(format!("back from {said}")),
             Err(message) => self.warn(message),
@@ -201,6 +204,14 @@ mod tests {
         app.now += Duration::from_secs(1);
         assert_eq!(state_reads(&app.tick()).len(), 1);
         assert_eq!(state_reads(&app.tick()), NO_READ, "once per due date");
+    }
+
+    #[test]
+    fn back_from_a_session_the_states_are_read_again_at_once() {
+        let mut app = queue_with_agent();
+        app.take_actions();
+        app.apply(Incoming::SessionLeft { said: "the session of !42".into(), outcome: Ok(()) });
+        assert_eq!(state_reads(&app.take_actions()).len(), 1);
     }
 
     #[test]

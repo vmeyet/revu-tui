@@ -135,12 +135,12 @@ fn worktree_lines(app: &App, mr: &QueueMr, worktree: &WorktreeRow, selected: boo
     let theme = app.theme;
     let dim = Style::default().fg(theme.faded);
     let title_style = if selected { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
-    let mark = app.shows_sessions().then(|| session_mark(app, app.session_state(mr)));
-    let room = width.saturating_sub(BAR_W + mark.as_ref().map_or(0, Span::width) + 1);
+    let mark = app.shows_sessions().then(|| [Span::raw(" "), session_mark(app, app.session_state(mr))]);
+    let room = width.saturating_sub(BAR_W + mark.as_ref().map_or(0, |mark| tail_w(mark)));
     let title = truncate(&mr.title, room);
-    let pad = " ".repeat(room.saturating_sub(title.width()) + 1);
+    let pad = " ".repeat(room.saturating_sub(title.width()));
     let mut first = vec![bar(theme, selected), Span::styled(title, title_style), Span::raw(pad)];
-    first.extend(mark);
+    first.extend(mark.into_iter().flatten());
     let commits = match worktree.commits {
         0 => "no commits".to_owned(),
         1 => "1 commit".to_owned(),
