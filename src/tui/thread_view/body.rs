@@ -5,17 +5,17 @@ use crate::review::Review;
 use crate::review::image::{self, Image};
 use crate::syntax::{self, Language};
 use crate::tui::diff_view::{coloured, paint, with_markers};
-use crate::tui::prose::{self, Drawn, Linked, Links};
+use crate::tui::prose::{self, Deadline, Drawn, Linked, Links};
 use crate::tui::theme::Theme;
 use mrk::link::LinkBase;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use std::ops::Range;
 
-/// The body `width` columns wide, its code fences in the code colour. Pictures read as their `[image: …]` line, for
-/// the panes that never draw them.
+/// The body `width` columns wide, its code fences in the code colour, laid out on its own. Pictures read as their
+/// `[image: …]` line, for the panes that never draw them.
 pub(in crate::tui) fn body_lines<'a>(body: &str, width: usize, theme: Theme) -> Drawn<Vec<Line<'a>>> {
-    body_pieces(body, &Fences::Plain, width, theme).map_rows(|piece| match piece {
+    body_pieces(body, &Fences::Plain, Deadline::from_now(), width, theme).map_rows(|piece| match piece {
         Piece::Text(line) | Piece::Written { line, .. } => line,
         Piece::Picture(image) => Line::from(Span::styled(fallback(&image), Style::default().fg(theme.link))),
     })
@@ -59,12 +59,13 @@ enum Segment<'a> {
 }
 
 /// A body as pieces, with a suggestion block drawn as a small diff (the replaced lines struck as
-/// `-`, the suggested ones as `+`, in the diff colours) and each picture under its line.
-pub(super) fn body_pieces(body: &str, fences: &Fences<'_>, width: usize, theme: Theme) -> Drawn<Vec<Piece>> {
+/// `-`, the suggested ones as `+`, in the diff colours) and each picture under its line; its diagrams are laid out
+/// until the `deadline` of the layout it is part of.
+pub(super) fn body_pieces(body: &str, fences: &Fences<'_>, deadline: Deadline, width: usize, theme: Theme) -> Drawn<Vec<Piece>> {
     segments(body)
         .into_iter()
         .map(|segment| match segment {
-            Segment::Markdown(lines) => markdown(&lines, width, fences, theme),
+            Segment::Markdown(lines) => markdown(&lines, deadline, width, fences, theme),
             Segment::Fence { tag, lines } => Drawn::from(fence_pieces(tag, &lines, fences, theme)),
             Segment::Picture(image) => Drawn::from(vec![Piece::Picture(image)]),
         })
@@ -109,13 +110,13 @@ fn joined(segments: Vec<Segment<'_>>) -> Vec<Segment<'_>> {
 }
 
 /// Markdown as mrk draws it, each row copied as drawn and its links clickable where `fences` says.
-fn markdown(lines: &[String], width: usize, fences: &Fences<'_>, theme: Theme) -> Drawn<Vec<Piece>> {
+fn markdown(lines: &[String], deadline: Deadline, width: usize, fences: &Fences<'_>, theme: Theme) -> Drawn<Vec<Piece>> {
     let text = lines.join("\n");
     let shown = match fences {
         Fences::Coloured { link_base, .. } => Links::Clickable(*link_base),
         Fences::Plain => Links::Printed,
     };
-    prose::markdown(&text, width, shown, theme).map_rows(|row| {
+    prose::markdown(deadline, &text, width, shown, theme).map_rows(|row| {
         let links = anchors(&row);
         let line = Line::from(row.into_iter().map(|linked| linked.span).collect::<Vec<_>>());
         let raw = line.to_string();
@@ -139,7 +140,7 @@ const ONE_ROW: usize = u16::MAX as usize;
 
 /// One line of Markdown as spans, for the panes that draw a short text inline; a link's target follows its text.
 pub(in crate::tui) fn inline<'a>(text: &str, theme: Theme) -> Vec<Span<'a>> {
-    let rows = prose::markdown(text, ONE_ROW, Links::Printed, theme).rows;
+    let rows = prose::markdown(Deadline::from_now(), text, ONE_ROW, Links::Printed, theme).rows;
     rows.into_iter().flatten().map(|linked| linked.span).collect()
 }
 
@@ -245,7 +246,7 @@ mod tests {
     }
 
     fn in_thread_resolved(body: &str, width: usize, link_base: Option<&LinkBase>) -> Vec<Piece> {
-        body_pieces(body, &Fences::Coloured { replaced: &Replaced::default(), link_base }, width, tokyonight()).rows
+        body_pieces(body, &Fences::Coloured { replaced: &Replaced::default(), link_base }, Deadline::from_now(), width, tokyonight()).rows
     }
 
     fn style_of(line: &Line<'_>, content: &str) -> Style {
@@ -255,7 +256,7 @@ mod tests {
     #[test]
     fn a_picture_leaves_its_line_and_sits_under_it() {
         let body = "Before:\n![the chart](/uploads/ab12/chart.png) broke\n<img alt=\"after\" src=\"https://x/a.png\">\n```\n![not](https://x/code.png)\n```";
-        let pieces = body_pieces(body, &Fences::Plain, 80, Theme::default()).rows;
+        let pieces = body_pieces(body, &Fences::Plain, Deadline::from_now(), 80, Theme::default()).rows;
         let shape: Vec<String> = pieces
             .iter()
             .map(|p| match p {
@@ -410,7 +411,9 @@ mod tests {
     fn a_suggestion_reads_as_a_small_diff() {
         let body = "Try this:\n```suggestion:-0+0\nlet client = Client::default();\n```\nthanks";
         let replaced = Replaced { lines: vec!["let client = Client::new();".to_owned()], language: None };
-        let lines = text(&texts(body_pieces(body, &Fences::Coloured { replaced: &replaced, link_base: None }, 80, Theme::default()).rows));
+        let lines = text(&texts(
+            body_pieces(body, &Fences::Coloured { replaced: &replaced, link_base: None }, Deadline::from_now(), 80, Theme::default()).rows,
+        ));
         assert_eq!(lines, ["Try this:", "- let client = Client::new();", "+ let client = Client::default();", "thanks"]);
         assert_eq!(text(&body_lines("```rust\nlet x = 1;\n```", 80, Theme::default()).rows), ["  let x = 1;"], "other fences stay code");
     }
@@ -421,7 +424,7 @@ mod tests {
             lines: replaced.iter().map(|line| (*line).to_owned()).collect(),
             language: syntax::language_for(path, &syntax::LANGUAGES),
         };
-        texts(body_pieces(body, &Fences::Coloured { replaced: &replaced, link_base: None }, 80, tokyonight()).rows)
+        texts(body_pieces(body, &Fences::Coloured { replaced: &replaced, link_base: None }, Deadline::from_now(), 80, tokyonight()).rows)
     }
 
     #[test]
@@ -504,6 +507,15 @@ mod tests {
         let lines = text(&texts(in_thread("- first\n  ```Mermaid\n  flowchart LR\n    a[A] --> b[B]\n  ```\n- next", 80)));
         assert_eq!(lines.last().map(String::as_str), Some("• next"), "{lines:#?}");
         assert!(lines.iter().any(|line| line.contains("│ A ├")), "{lines:#?}");
+    }
+
+    #[test]
+    fn every_stretch_of_markdown_in_a_body_is_laid_out_until_the_deadline_it_is_given() {
+        let body = "```mermaid\nflowchart LR\n  first[First] --> late[Late]\n```\n```\ncode\n```\n```mermaid\nflowchart LR\n  second[Second] --> late[Late]\n```";
+        let drawn = body_pieces(body, &Fences::Plain, Deadline::past(), 80, tokyonight());
+        assert!(drawn.is_cut_short());
+        let lines = text(&texts(drawn.rows));
+        assert_eq!(lines.iter().filter(|line| line.contains("--> late[Late]")).count(), 2, "{lines:#?}");
     }
 
     #[test]

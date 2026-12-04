@@ -19,11 +19,16 @@ pub(super) const GUTTER: usize = 2;
 const GAP: usize = 1;
 /// A run of unchanged blocks longer than this folds, its first and last block kept.
 const FOLD_FROM: usize = 3;
-/// How long mrk may lay out the diagrams of one text on the loop before it shows the rest as source. A simple diagram
-/// takes about 10 ms and mrk measured its slowest at 500 ms; one cut off shows as source for the whole session, so the
-/// limit leaves room to the diagrams people draw while a huge one stalls a frame no more than a quarter of a second.
+/// How long mrk may lay out the diagrams of one text on the loop before it shows the rest as source, and how long after
+/// it starts a layout (the thread pane, the threads under the diff's lines, a description, a prose file) starts the
+/// diagrams of a text: those it does not start show as source and get the next frame. A simple diagram takes about
+/// 10 ms and mrk measured its slowest at 500 ms; one that outlasts its text's time stays as source for the whole
+/// session, so the limit leaves room to the diagrams people draw while a layout stalls no more than half a second.
 /// Tests wait for every diagram, so none depends on the clock.
 const DIAGRAM_TIME: Duration = if cfg!(test) { Duration::from_secs(60) } else { Duration::from_millis(250) };
+/// The start of the note mrk writes over a diagram it shows as source because the deadline came before it started,
+/// short enough to survive a narrow column; mrk keeps every other outcome, so only this one is worth laying out again.
+const OUT_OF_TIME: &str = "mermaid: out of";
 /// Every char of a block, to fade it whole.
 const WHOLE: Range<usize> = 0..usize::MAX;
 /// revu themes with an mrk preset of their own, so code blocks keep the palette's syntax scheme.
@@ -35,21 +40,53 @@ const PRESETS: [(&str, &str); 5] = [
     ("tokyonight", "tokyo-night"),
 ];
 
-/// The rows of `old` and `new` drawn as prose in `width` columns, inline or `beside` each other, unchanged runs folded and open.
-/// Both sides lay out in the same frame, so their diagrams share one `DIAGRAM_TIME`.
-pub(crate) fn render(old: &str, new: &str, width: usize, beside: bool, theme: Theme) -> Drawn<Rows> {
-    render_until(Instant::now() + DIAGRAM_TIME, old, new, width, beside, theme)
+/// When one layout stops starting the diagrams of its texts, `DIAGRAM_TIME` after it began.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Deadline(Instant);
+
+impl Deadline {
+    pub(super) fn from_now() -> Self {
+        Self(Instant::now() + DIAGRAM_TIME)
+    }
+
+    /// The deadline mrk gets for the diagrams of the text laid out now: a time of its own, so a diagram never gives up
+    /// for the texts before it, or the past once the layout ran out, so none starts.
+    fn for_text(self) -> Instant {
+        let now = Instant::now();
+        if now >= self.0 { self.0 } else { now + DIAGRAM_TIME }
+    }
+
+    /// A deadline already gone, so no diagram starts.
+    #[cfg(test)]
+    pub(super) fn past() -> Self {
+        Self(Instant::now())
+    }
 }
 
-fn render_until(deadline: Instant, old: &str, new: &str, width: usize, beside: bool, theme: Theme) -> Drawn<Rows> {
+/// The rows of `old` and `new` drawn as prose in `width` columns, inline or `beside` each other, unchanged runs folded and open.
+/// Both sides lay out in the same frame, so their diagrams share one `Deadline`.
+pub(crate) fn render(old: &str, new: &str, width: usize, beside: bool, theme: Theme) -> Drawn<Rows> {
+    render_until(Deadline::from_now(), old, new, width, beside, theme)
+}
+
+fn render_until(deadline: Deadline, old: &str, new: &str, width: usize, beside: bool, theme: Theme) -> Drawn<Rows> {
     let layout = if beside { Layout::Beside { half: width.saturating_sub(GAP) / 2 } } else { Layout::Inline };
     let mut settings = settings(theme, layout.side_width(width).saturating_sub(GUTTER));
-    settings.diagram_deadline = Some(deadline);
+    settings.diagram_deadline = Some(deadline.for_text());
     let look = Look { theme, palette: settings.theme.palette };
     let changes = mrk::diff::sections(old, new, &settings);
-    let cut_short = [old, new].into_iter().any(|text| is_out_of_time(deadline, text));
+    let late = Late::count_in(changes.iter().flat_map(sections_of).flat_map(|section| &section.blocks));
     let rows = Rows { folded: rows(&changes, false, layout, &look), unfolded: rows(&changes, true, layout, &look) };
-    Drawn { rows, cut_short }
+    Drawn { rows, late }
+}
+
+/// The sections a change holds, before any word of them is marked.
+fn sections_of(change: &SectionChange) -> Vec<&Section> {
+    match change {
+        SectionChange::Same { old, new } | SectionChange::Changed { old, new, .. } => vec![old, new],
+        SectionChange::Added(section) | SectionChange::Removed(section) => vec![section],
+        _ => vec![],
+    }
 }
 
 /// Every block in one column, or the old side on the left and the new one on the right, each `half` columns wide.
@@ -104,69 +141,114 @@ pub(super) enum Links<'a> {
     Printed,
 }
 
-/// Rows mrk drew, and whether its diagrams ran out of time: rows cut short may show one as source, so they are drawn
-/// but laid out again on the next frame instead of kept, and mrk, which keeps the diagrams it finished, goes on.
+/// Rows mrk drew, and how many of their diagrams it showed as source because the deadline came first.
 #[derive(Debug)]
 pub(super) struct Drawn<T> {
     pub(super) rows: T,
-    pub(super) cut_short: bool,
+    pub(super) late: Late,
+}
+
+impl<T> Drawn<T> {
+    /// Rows cut short show a diagram as source that another frame can draw, so they are drawn but laid out again
+    /// instead of kept, and mrk, which keeps the diagrams it finished, goes on.
+    pub(super) fn is_cut_short(&self) -> bool {
+        self.late.is_worth_again()
+    }
+
+    /// These rows laid out again from what the rows that left `last` were laid out from.
+    pub(super) fn again_after(self, last: Late) -> Self {
+        Self { late: self.late.again_after(last), ..self }
+    }
 }
 
 impl<T> Drawn<Vec<T>> {
     pub(super) fn map_rows<U>(self, each: impl FnMut(T) -> U) -> Drawn<Vec<U>> {
-        Drawn { rows: self.rows.into_iter().map(each).collect(), cut_short: self.cut_short }
+        Drawn { rows: self.rows.into_iter().map(each).collect(), late: self.late }
     }
 }
 
 /// Rows with no diagram in them.
 impl<T> From<Vec<T>> for Drawn<Vec<T>> {
     fn from(rows: Vec<T>) -> Self {
-        Self { rows, cut_short: false }
+        Self { rows, late: Late::default() }
     }
 }
 
-/// Parts one after the other, cut short when any of them is.
+/// Parts one after the other, their late diagrams added up.
 impl<T> FromIterator<Drawn<Vec<T>>> for Drawn<Vec<T>> {
     fn from_iter<I: IntoIterator<Item = Drawn<Vec<T>>>>(parts: I) -> Self {
         parts.into_iter().fold(Self::from(vec![]), |mut all, part| {
             all.rows.extend(part.rows);
-            all.cut_short |= part.cut_short;
+            all.late = all.late.with_more(part.late);
             all
         })
     }
 }
 
-/// `text` as mrk draws it `width` columns wide, row by row, in revu's colours, its diagrams given `DIAGRAM_TIME`.
-pub(super) fn markdown(text: &str, width: usize, links: Links<'_>, theme: Theme) -> Drawn<Vec<Vec<Linked>>> {
-    markdown_until(Instant::now() + DIAGRAM_TIME, text, width, links, theme)
+/// How many diagrams of a layout mrk showed as source because the deadline came first, and how many the layout before
+/// it, from the same input, left so. A layout is tried again only while each try draws more, so it never loops: not
+/// on a note someone wrote to look like mrk's, nor when the work before a diagram leaves it no time on any frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Late {
+    now: usize,
+    before: Option<usize>,
 }
 
-fn markdown_until(deadline: Instant, text: &str, width: usize, links: Links<'_>, theme: Theme) -> Drawn<Vec<Vec<Linked>>> {
+impl Late {
+    /// Read from the note mrk writes over each such diagram: a diagram mrk already drew, or a slow text without one,
+    /// counts for none.
+    fn count_in<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> Self {
+        let notes = blocks.into_iter().flat_map(Block::lines).flat_map(|line| &line.spans);
+        Self { now: notes.filter(|span| span.text.starts_with(OUT_OF_TIME)).count(), before: None }
+    }
+
+    /// `now` late diagrams in a first layout.
+    #[cfg(test)]
+    pub(super) fn new(now: usize) -> Self {
+        Self { now, before: None }
+    }
+
+    /// Another frame can draw some diagram these rows show as source.
+    pub(super) fn is_worth_again(self) -> bool {
+        self.now > 0 && self.before.is_none_or(|before| self.now < before)
+    }
+
+    /// This layout's count, the layout before it, from the same input, having left `last`.
+    pub(super) fn again_after(self, last: Self) -> Self {
+        Self { before: Some(last.now), ..self }
+    }
+
+    /// `more` late diagrams in the same layout, which keeps what the layout before it left.
+    pub(super) fn with_more(self, more: Self) -> Self {
+        Self { now: self.now + more.now, ..self }
+    }
+}
+
+/// `text` as mrk draws it `width` columns wide, row by row, in revu's colours, its diagrams laid out until `deadline`.
+pub(super) fn markdown(deadline: Deadline, text: &str, width: usize, links: Links<'_>, theme: Theme) -> Drawn<Vec<Vec<Linked>>> {
     let mut settings = settings(theme, width);
     if let Links::Clickable(link_base) = links {
         settings.hyperlinks = true;
         settings.link_base = link_base.cloned();
     }
-    settings.diagram_deadline = Some(deadline);
+    settings.diagram_deadline = Some(deadline.for_text());
     let colour = settings.theme.palette.text;
-    let lines = mrk::markdown::render(text, &settings).blocks.into_iter().flat_map(|block| block.lines().to_vec());
+    let blocks = mrk::markdown::render(text, &settings).blocks;
+    let late = Late::count_in(&blocks);
+    let lines = blocks.iter().flat_map(|block| block.lines().to_vec());
     let linked = |span: document::Span| Linked { span: cleaned(&span, colour), link: span.link };
     let rows = lines.map(|line| line.spans.into_iter().map(linked).collect()).collect();
-    Drawn { rows, cut_short: is_out_of_time(deadline, text) }
+    Drawn { rows, late }
 }
 
-/// Only a diagram is cut short by the deadline: a long text without one stays kept, however slow.
-fn is_out_of_time(deadline: Instant, text: &str) -> bool {
-    holds_diagram(text) && Instant::now() >= deadline
-}
-
-/// A fence mrk draws as a diagram rather than as code, by its tag.
+/// A fence mrk draws as a diagram rather than as code, by the first word of its tag as mrk reads it: `mermaid,ignore`
+/// and `{.mermaid}` are diagrams too.
 pub(super) fn is_diagram(tag: &str) -> bool {
-    tag.split_whitespace().next().is_some_and(|name| name.eq_ignore_ascii_case("mermaid"))
-}
-
-fn holds_diagram(text: &str) -> bool {
-    text.lines().filter_map(|line| line.trim_start().strip_prefix("```")).any(is_diagram)
+    let words = tag.split(|character: char| character.is_whitespace() || character == ',');
+    words
+        .map(|word| word.trim_matches(['{', '}', '.']))
+        .find(|word| !word.is_empty())
+        .is_some_and(|name| name.eq_ignore_ascii_case("mermaid"))
 }
 
 /// What the rows are drawn with: revu's theme for the bars and fills, mrk's palette for the text.
@@ -538,7 +620,7 @@ mod tests {
     #[test]
     fn a_bold_label_in_a_mermaid_note_draws_bold() {
         let note = "```mermaid\nflowchart LR\n  A[\"<b>Ship</b> it\"] --> B[Done]\n```\n";
-        let rows = markdown(note, 60, Links::Printed, theme()).rows;
+        let rows = markdown(Deadline::from_now(), note, 60, Links::Printed, theme()).rows;
         let spans = || rows.iter().flatten().map(|linked| &linked.span);
         let bold =
             |text: &str| spans().filter(|span| span.content.contains(text)).all(|span| span.style.add_modifier.contains(Modifier::BOLD));
@@ -555,31 +637,62 @@ mod tests {
     #[test]
     fn a_diagram_out_of_time_shows_as_source_and_its_rows_are_cut_short() {
         let note = "```mermaid\nflowchart LR\n  late[Late] --> never[Never drawn]\n```\n";
-        let drawn = markdown_until(Instant::now(), note, 60, Links::Printed, theme());
-        assert!(drawn.cut_short);
+        let drawn = markdown(Deadline::past(), note, 60, Links::Printed, theme());
+        assert!(drawn.is_cut_short());
         assert!(row_texts(&drawn).iter().any(|row| row.contains("late[Late] --> never[Never drawn]")), "{:#?}", row_texts(&drawn));
     }
 
     #[test]
     fn a_diagram_in_time_draws_and_its_rows_are_whole() {
         let note = "```mermaid\nflowchart LR\n  soon[Soon] --> drawn[Drawn]\n```\n";
-        let drawn = markdown(note, 60, Links::Printed, theme());
-        assert!(!drawn.cut_short);
+        let drawn = markdown(Deadline::from_now(), note, 60, Links::Printed, theme());
+        assert!(!drawn.is_cut_short());
         assert!(row_texts(&drawn).iter().any(|row| row.contains("│ Soon ├")), "{:#?}", row_texts(&drawn));
         assert!(!row_texts(&drawn).iter().any(|row| row.contains("-->")), "{:#?}", row_texts(&drawn));
     }
 
     #[test]
     fn a_text_without_a_diagram_is_never_cut_short() {
-        assert!(!markdown_until(Instant::now(), "Plain **prose**.\n```rust\nlet x = 1;\n```\n", 60, Links::Printed, theme()).cut_short);
+        assert!(!markdown(Deadline::past(), "Plain **prose**.\n```rust\nlet x = 1;\n```\n", 60, Links::Printed, theme()).is_cut_short());
+    }
+
+    #[test]
+    fn a_diagram_already_drawn_is_whole_past_the_deadline() {
+        let note = "```mermaid\nflowchart LR\n  kept[Kept] --> again[Again]\n```\n";
+        markdown(Deadline::from_now(), note, 60, Links::Printed, theme());
+        let drawn = markdown(Deadline::past(), note, 60, Links::Printed, theme());
+        assert!(!drawn.is_cut_short());
+        assert!(row_texts(&drawn).iter().any(|row| row.contains("│ Kept ├")), "{:#?}", row_texts(&drawn));
+    }
+
+    #[test]
+    fn a_prose_diagram_already_drawn_is_whole_past_the_deadline() {
+        let file = "```mermaid\nflowchart LR\n  big[Big] --> file[File]\n```\n\nA long file.\n";
+        render("", file, 60, false, theme());
+        assert!(!render_until(Deadline::past(), "", file, 60, false, theme()).is_cut_short());
+    }
+
+    #[test]
+    fn a_prose_diagram_out_of_time_in_a_changed_list_is_cut_short() {
+        let diagram = "  ```mermaid\n  flowchart LR\n    listed[Listed] --> late[Late]\n  ```\n";
+        let (old, new) = (format!("- one\n{diagram}"), format!("- two\n{diagram}"));
+        assert!(render_until(Deadline::past(), &old, &new, 60, false, theme()).is_cut_short());
+    }
+
+    #[test]
+    fn a_fence_mrk_reads_as_mermaid_is_a_diagram() {
+        for tag in ["mermaid", "Mermaid title", "mermaid,ignore", "{.mermaid}"] {
+            assert!(is_diagram(tag), "{tag}");
+        }
+        assert!(!is_diagram("rust") && !is_diagram("mermaidish"));
     }
 
     #[test]
     fn a_prose_diagram_out_of_time_shows_as_source_and_its_rows_are_cut_short() {
         let new = "```mermaid\nflowchart LR\n  stale[Stale] --> unseen[Unseen]\n```\n";
-        let drawn = render_until(Instant::now(), "", new, 60, false, theme());
+        let drawn = render_until(Deadline::past(), "", new, 60, false, theme());
         let rows = plain(&drawn.rows.unfolded);
-        assert!(drawn.cut_short);
+        assert!(drawn.is_cut_short());
         assert!(rows.iter().any(|row| row.contains("stale[Stale] --> unseen[Unseen]")), "{rows:#?}");
     }
 
@@ -588,16 +701,39 @@ mod tests {
         let new = "```mermaid\nflowchart LR\n  fresh[Fresh] --> shown[Shown]\n```\n";
         let drawn = render("", new, 60, false, theme());
         let rows = plain(&drawn.rows.unfolded);
-        assert!(!drawn.cut_short);
+        assert!(!drawn.is_cut_short());
         assert!(rows.iter().any(|row| row.contains("│ Fresh ├")), "{rows:#?}");
         assert!(!rows.iter().any(|row| row.contains("-->")), "{rows:#?}");
     }
 
     #[test]
-    fn parts_join_in_order_and_are_cut_short_when_any_is() {
-        let parts = [Drawn::from(vec![1]), Drawn { rows: vec![2, 3], cut_short: true }, Drawn::from(vec![4])];
+    fn parts_join_in_order_and_add_up_their_late_diagrams() {
+        let parts = [Drawn::from(vec![1]), Drawn { rows: vec![2, 3], late: Late::new(1) }, Drawn { rows: vec![4], late: Late::new(2) }];
         let joined: Drawn<Vec<i32>> = parts.into_iter().collect();
-        assert_eq!((joined.rows, joined.cut_short), (vec![1, 2, 3, 4], true));
+        assert_eq!((joined.rows, joined.late), (vec![1, 2, 3, 4], Late::new(3)));
+    }
+
+    #[test]
+    fn a_first_layout_with_a_late_diagram_is_tried_again() {
+        assert!(Late::new(2).is_worth_again());
+    }
+
+    #[test]
+    fn a_layout_that_draws_more_than_the_one_before_is_tried_again() {
+        assert!(Late::new(1).again_after(Late::new(2)).is_worth_again());
+    }
+
+    #[test]
+    fn a_layout_that_draws_no_more_than_the_one_before_is_kept() {
+        assert!(!Late::new(2).again_after(Late::new(2)).is_worth_again());
+    }
+
+    #[test]
+    fn a_note_that_only_reads_like_mrks_is_tried_again_once_then_kept() {
+        let note = "mermaid: out of time for the document's diagrams\n";
+        let first = markdown(Deadline::from_now(), note, 60, Links::Printed, theme());
+        let again = markdown(Deadline::from_now(), note, 60, Links::Printed, theme()).again_after(first.late);
+        assert!(first.is_cut_short() && !again.is_cut_short());
     }
 
     #[test]

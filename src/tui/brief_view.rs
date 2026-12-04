@@ -98,11 +98,15 @@ pub(crate) struct DescriptionLayout {
 }
 
 impl DescriptionLayout {
-    /// `last` while it was drawn from the same text, width and theme, its diagrams all laid out; else the text laid out again.
+    /// `last` while it was drawn from the same text, width and theme and not cut short; else the text laid out again.
     fn kept_or_new(last: Option<Self>, text: &str, width: usize, theme: Theme) -> Self {
-        match last {
-            Some(last) if !last.lines.cut_short && last.text == text && last.width == width && last.theme == theme => last,
-            _ => Self::new(text, width, theme),
+        match last.filter(|last| last.text == text && last.width == width && last.theme == theme) {
+            Some(last) if !last.lines.is_cut_short() => last,
+            Some(last) => {
+                let new = Self::new(text, width, theme);
+                Self { lines: new.lines.again_after(last.lines.late), ..new }
+            }
+            None => Self::new(text, width, theme),
         }
     }
 
@@ -291,12 +295,13 @@ pub(super) fn wrapped_rows(lines: &[Line<'_>], width: u16) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tui::prose::Late;
 
     const DESCRIPTION: &str = "Ships the widgets.";
 
     /// The description laid out by an earlier frame, its rows standing in as `stale`.
-    fn stale(cut_short: bool) -> DescriptionLayout {
-        let lines = Drawn { rows: vec![Line::from("stale")], cut_short };
+    fn stale(late: Late) -> DescriptionLayout {
+        let lines = Drawn { rows: vec![Line::from("stale")], late };
         DescriptionLayout { text: DESCRIPTION.to_owned(), width: 40, theme: Theme::default(), lines }
     }
 
@@ -306,15 +311,14 @@ mod tests {
 
     #[test]
     fn a_description_laid_out_whole_is_kept_for_the_next_frame() {
-        let layout = DescriptionLayout::kept_or_new(Some(stale(false)), DESCRIPTION, 40, Theme::default());
+        let layout = DescriptionLayout::kept_or_new(Some(stale(Late::default())), DESCRIPTION, 40, Theme::default());
         assert_eq!(first_line(&layout), "stale");
     }
 
     #[test]
     fn a_description_cut_short_is_laid_out_again_on_the_next_frame() {
-        let layout = DescriptionLayout::kept_or_new(Some(stale(true)), DESCRIPTION, 40, Theme::default());
+        let layout = DescriptionLayout::kept_or_new(Some(stale(Late::new(1))), DESCRIPTION, 40, Theme::default());
         assert_eq!(first_line(&layout), DESCRIPTION);
-        assert!(!layout.lines.cut_short);
     }
 
     #[test]
