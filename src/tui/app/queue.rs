@@ -2,7 +2,7 @@ use super::order::{self, ViewChange};
 use super::stack::{self, Item};
 use super::{Action, App};
 use crate::diff::fold::{Fold, FoldMove};
-use crate::forge::{PipelineStatus, QueueMr, Sections};
+use crate::forge::{PipelineStatus, ProjectPath, QueueMr, Sections};
 
 /// The one glyph at the right edge of a queue row, most pressing first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -24,6 +24,14 @@ pub(crate) enum QueueRow<'a> {
         open: bool,
     },
     Mr(&'a QueueMr),
+    /// The MRs of one project inside a section, while the queue shows every project; folded, it is this one row.
+    Project {
+        /// Its fold, as [`super::order::project_fold`] keeps it.
+        id: String,
+        path: &'a ProjectPath,
+        count: usize,
+        open: bool,
+    },
     /// A chain of one author's MRs, each built on the one below; folded, it is this one row.
     Stack {
         id: String,
@@ -35,9 +43,12 @@ pub(crate) enum QueueRow<'a> {
 }
 
 impl QueueRow<'_> {
-    /// The cursor may land on it: an MR, a stack, or a folded section's header.
+    /// The cursor may land on it: an MR, a stack, or the header of a folded section or project.
     pub(crate) fn selectable(&self) -> bool {
-        matches!(self, Self::Mr(_) | Self::Stack { .. } | Self::Stacked(_) | Self::Section { open: false, .. })
+        matches!(
+            self,
+            Self::Mr(_) | Self::Stack { .. } | Self::Stacked(_) | Self::Section { open: false, .. } | Self::Project { open: false, .. }
+        )
     }
 
     /// The row shows the MR `key`: its own row, or the folded stack holding it.
@@ -45,7 +56,7 @@ impl QueueRow<'_> {
         match self {
             Self::Mr(mr) | Self::Stacked(mr) => mr.key() == *key,
             Self::Stack { mrs, open: false, .. } => mrs.iter().any(|mr| mr.key() == *key),
-            Self::Stack { open: true, .. } | Self::Section { .. } => false,
+            Self::Stack { open: true, .. } | Self::Section { .. } | Self::Project { .. } => false,
         }
     }
 }
@@ -89,7 +100,7 @@ impl App {
             if !open {
                 continue;
             }
-            rows.extend(self.stacked(&matching));
+            rows.extend(self.by_project(name, &matching));
         }
         rows
     }
@@ -123,7 +134,7 @@ impl App {
     }
 
     /// `mrs` as rows, each chain as one stack row, followed by its MRs when it is unfolded.
-    fn stacked<'m>(&self, mrs: &[&'m QueueMr]) -> Vec<QueueRow<'m>> {
+    pub(super) fn stacked<'m>(&self, mrs: &[&'m QueueMr]) -> Vec<QueueRow<'m>> {
         let mut rows = vec![];
         for item in stack::group(mrs) {
             match item {
@@ -153,7 +164,7 @@ impl App {
         self.selected_mr()?.reason.as_ref().map(ToString::to_string)
     }
 
-    fn change_view(&mut self, change: ViewChange) -> Vec<Action> {
+    pub(super) fn change_view(&mut self, change: ViewChange) -> Vec<Action> {
         self.queue_view = change.clone().apply(std::mem::take(&mut self.queue_view));
         self.queue_settle();
         self.next_save += 1;
@@ -238,7 +249,7 @@ impl App {
             .find_map(|(on, badge)| on.then_some(badge))
     }
 
-    /// The cursor walks MR rows and the headers of folded sections, the only row such a section has.
+    /// The cursor walks MR rows and the headers of folded sections and projects, the only row such a fold has.
     pub(super) fn queue_move(&mut self, delta: isize) {
         let selectable = self.queue_selectable();
         if selectable.is_empty() {
@@ -275,7 +286,7 @@ impl App {
     fn section_here(&self) -> Option<&'static str> {
         self.queue_rows().into_iter().take(self.queue_selected + 1).rev().find_map(|row| match row {
             QueueRow::Section { name, .. } => Some(name),
-            QueueRow::Mr(_) | QueueRow::Stack { .. } | QueueRow::Stacked(_) => None,
+            QueueRow::Mr(_) | QueueRow::Project { .. } | QueueRow::Stack { .. } | QueueRow::Stacked(_) => None,
         })
     }
 
@@ -321,6 +332,9 @@ impl App {
         }
         if matches!(self.queue_rows().get(self.queue_selected), Some(QueueRow::Stack { .. })) {
             return self.fold_stack(FoldMove::Toggle).unwrap_or_default();
+        }
+        if matches!(self.queue_rows().get(self.queue_selected), Some(QueueRow::Project { .. })) {
+            return self.fold_project(FoldMove::Toggle).unwrap_or_default();
         }
         let Some(mr) = self.selected_mr() else { return vec![] };
         let key = mr.key();
@@ -382,11 +396,11 @@ mod tests {
         assert!(!app.queue_view.closed_sections.contains("DONE"));
         press(&mut app, "G");
         assert_eq!(app.selected_mr().map(|m| m.number), Some(40));
-        press(&mut app, "zc");
+        press(&mut app, "zczc");
         assert!(app.queue_view.closed_sections.contains("DONE"));
         assert!(matches!(app.queue_rows()[app.queue_selected], QueueRow::Section { name: "DONE", .. }), "the cursor stays on its header");
         press(&mut app, "g");
-        press(&mut app, "zc");
+        press(&mut app, "zczc");
         assert!(app.queue_view.closed_sections.contains("TO REVIEW"), "any section folds, not only Done");
         assert!(matches!(app.queue_rows()[app.queue_selected], QueueRow::Section { name: "TO REVIEW", .. }));
         app.handle_key(code(KeyCode::Enter));
@@ -396,7 +410,8 @@ mod tests {
     #[test]
     fn a_folded_section_is_saved_and_comes_back_folded() {
         let mut app = with_queue();
-        let actions = press(&mut app, "gzc");
+        press(&mut app, "gzc");
+        let actions = press(&mut app, "zc");
         let [Action::ChangeQueueView { change, .. }] = actions.as_slice() else { panic!("{actions:?}") };
         assert_eq!(change, &ViewChange::Section { name: "TO REVIEW".into(), closed: true });
         let mut next = with_queue();
@@ -410,7 +425,7 @@ mod tests {
     #[test]
     fn folding_a_folded_section_again_saves_the_same_choice() {
         let mut app = with_queue();
-        press(&mut app, "gzc");
+        press(&mut app, "gzczc");
         let actions = press(&mut app, "zc");
         let [Action::ChangeQueueView { change, .. }] = actions.as_slice() else { panic!("{actions:?}") };
         assert_eq!(change, &ViewChange::Section { name: "TO REVIEW".into(), closed: true });

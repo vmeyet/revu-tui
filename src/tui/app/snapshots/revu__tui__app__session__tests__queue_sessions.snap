@@ -4,19 +4,19 @@ expression: "render(&mut app, 100, 18)"
 ---
 ╭ Queue · all · ≤7d ─────────────╮╭ Review ────────────────────────────────────────────────────────╮
 │   ── TO REVIEW · 1 ─────────── ││                                                                │
+│   ▾ acme/widgets · 1           ││                                                                │
 │ ▎ feat charge cards at … ?     ││                                                                │
 │ ▎ omar · !42 · +412 −38     2h ││                                                                │
 │                                ││                                                                │
 │   ── MINE · 1 ──────────────── ││                                                                │
-│   fix flaky cache test   »   D ││                                                                │
-│   nina · !41 · +3 −1        4h ││                      open a merge request                      │
-│                                ││                      to read its diff here                     │
+│   ▾ acme/widgets · 1           ││                      open a merge request                      │
+│   fix flaky cache test   »   D ││                      to read its diff here                     │
+│   nina · !41 · +3 −1        4h ││                                                                │
+│                                ││                                                                │
 │   ── WATCHING · 1 ──────────── ││                                                                │
+│   ▾ acme/infra · 1             ││                                                                │
 │   infra: new runner      ○   ⠋ ││                                                                │
 │   omar · !35                2d ││                                                                │
 │                                ││                                                                │
-│   ── DONE · 1 ──────────────── ││                                                                │
-│   refactor rename Invoi… ◌ ✓ ✗ ││                                                                │
-│   lea · !40 · +10 −10       1d ││                                                                │
 ╰────────────────────────────────╯╰────────────────────────────────────────────────────────────────╯
  gitlab.com · nina                                                                           ? help

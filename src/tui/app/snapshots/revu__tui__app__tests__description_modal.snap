@@ -4,21 +4,21 @@ expression: "render(&mut app, 120, 40)"
 ---
 ╭ Queue · all · ≤7d ─────────────╮╭ acme/widgets!42 · feat: charge cards at checkout ──────────────────────────────────╮
 │   ── TO REVIEW · 1 ─────────── ││  omar · feat/checkout → main · 2h · +5 −3 · 2 files · ✓ success                    │
-│ ▎ feat charge cards at ch…     ││   1 of 2 approvals · lea ✓ · 3 threads, 1 unresolved                               │
-│ ▎ omar · !42 · +412 −38     2h ││  ◆ 1 on the MR  enter opens                                                        │
-│                                ││                                                                                    │
-│   ── MINE · 1 ──────────────── ││ ▎▾ src/pay/charge.rs                                        +4 −2  ✓1 · 1 outdated │
-│   fix flaky cache test       D ││     ▾ @@ -12,4 +12,5 @@ pub async fn charge                                        │
-│   nina · !41 · +3 −1        4h ││      12   12  pub async fn charge(card: &Card, amount: Money) -> Result<Receipt> { │
-│     ╭ !42 feat: charge cards at checkout ──────────────────────────────────────────────────────────────────────╮     │
+│   ▾ acme/widgets · 1           ││   1 of 2 approvals · lea ✓ · 3 threads, 1 unresolved                               │
+│ ▎ feat charge cards at ch…     ││  ◆ 1 on the MR  enter opens                                                        │
+│ ▎ omar · !42 · +412 −38     2h ││                                                                                    │
+│                                ││ ▎▾ src/pay/charge.rs                                        +4 −2  ✓1 · 1 outdated │
+│   ── MINE · 1 ──────────────── ││     ▾ @@ -12,4 +12,5 @@ pub async fn charge                                        │
+│   ▾ acme/widgets · 1           ││      12   12  pub async fn charge(card: &Card, amount: Money) -> Result<Receipt> { │
+│   fi╭ !42 feat: charge cards at checkout ──────────────────────────────────────────────────────────────────────╮     │
+│   ni│                                                                                                          │     │
+│     │  omar  feat/checkout → main  2h                                                                          │     │
 │   ──│                                                                                                          │     │
-│   in│  omar  feat/checkout → main  2h                                                                          │     │
-│   om│                                                                                                          │     │
-│     │  ▍ Why                                                                                                   │     │
-│   ──│                                                                                                          │     │
-│     │  Cards were charged twice.                                                                               │     │
+│   ▾ │  ▍ Why                                                                                                   │     │
+│   in│                                                                                                          │     │
+│   om│  Cards were charged twice.                                                                               │     │
 │     │                                                                                                          │     │
-│     │  • retry with  idempotency_key                                                                           │     │
+│   ──│  • retry with  idempotency_key                                                                           │     │
 │     │  • log the attempt                                                                                       │     │
 │     │                                                                                                          │     │
 │     │  CHECKS                                                                                                  │lded │

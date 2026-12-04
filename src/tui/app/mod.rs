@@ -27,6 +27,7 @@ mod paste;
 mod pin;
 mod pipeline;
 pub(crate) mod prefetch;
+mod project;
 mod prose;
 mod queue;
 pub(crate) mod quit;

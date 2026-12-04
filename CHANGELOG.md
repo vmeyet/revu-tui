@@ -21,6 +21,9 @@ Each entry says what changed, then where, then how to use it.
 - **The queue hides MRs with no activity for a week.**
   In the queue of a forge; pinned MRs, TO REVIEW and READY always show, and the title says `≤7d` and how many it hides.
   Press `s` to show them, again to hide them; `[queue] cutoff_days` changes the week.
+- **Every project at once groups each section by project.**
+  In the queue with every project shown, outside a checkout or after `*`.
+  Each project gets a header like `▾ acme/widgets · 2`; `zc` on an MR folds its project, and again folds the section.
 
 ### Fixed
 

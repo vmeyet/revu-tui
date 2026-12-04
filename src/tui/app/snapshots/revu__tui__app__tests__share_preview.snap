@@ -4,21 +4,21 @@ expression: "render(&mut app, 120, 24)"
 ---
 ╭ Queue · all · ≤7d ─────────────╮╭ Review ────────────────────────────────────────────────────────────────────────────╮
 │   ── TO REVIEW · 1 ─────────── ││                                                                                    │
+│   ▾ acme/widgets · 1           ││                                                                                    │
 │ ▎ feat charge cards at ch…     ││                                                                                    │
 │ ▎ omar · !42 · +412 −38     2h ││                                                                                    │
 │                                ││                                                                                    │
-│   ── MINE · 1 ──────────────── ││                                                                                    │
-│   fix flaky cache test╭ share !42 to review ─────────────────────────────────────────────────╮                       │
-│   nina · !41 · +3 −1  │                                                                      │                       │
-│                       │ to `slack send '#review'`                                            │                       │
-│   ── WATCHING · 1 ────│ ──────────────────────────────────────────────────────────────────── │                       │
-│   infra: new runner   │ [!42 feat: charge cards at                                           │                       │
-│   omar · !35          │ checkout](https://gitlab.com/acme/widgets/-/merge_requests/42)       │                       │
-│                       │ _needs a second pair of eyes_                                        │                       │
-│   ── ▸ DONE · 1 ──────│ ──────────────────────────────────────────────────────────────────── │                       │
-│                       │                                                                      │                       │
+│   ── MINE · 1 ────────╭ share !42 to review ─────────────────────────────────────────────────╮                       │
+│   ▾ acme/widgets · 1  │                                                                      │                       │
+│   fix flaky cache test│ to `slack send '#review'`                                            │                       │
+│   nina · !41 · +3 −1  │ ──────────────────────────────────────────────────────────────────── │                       │
+│                       │ [!42 feat: charge cards at                                           │                       │
+│   ── WATCHING · 1 ────│ checkout](https://gitlab.com/acme/widgets/-/merge_requests/42)       │                       │
+│   ▾ acme/infra · 1    │ _needs a second pair of eyes_                                        │                       │
+│   infra: new runner   │ ──────────────────────────────────────────────────────────────────── │                       │
+│   omar · !35          │                                                                      │                       │
 │                       ╰ y send · e edit the note · esc cancel ───────────────────────────────╯                       │
-│                                ││                                                                                    │
+│   ── ▸ DONE · 1 ────────────── ││                                                                                    │
 │                                ││                                                                                    │
 │                                ││                                                                                    │
 │                                ││                                                                                    │

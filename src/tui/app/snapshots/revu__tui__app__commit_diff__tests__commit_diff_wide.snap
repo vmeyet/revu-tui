@@ -4,21 +4,21 @@ expression: "render(&mut app, 200, 20)"
 ---
 ╭ Queue · all · ≤7d ───────────────────────╮╭ acme/widgets!42 · commit c3c3c3c3 ───────────────────────────────────────╮╭ Commits · 3 ─────────────────────────────────────────────────────────────────╮
 │   ── TO REVIEW · 1 ───────────────────── ││  commit c3c3c3c3 · fix: round half up                                    ││   a1a1a1a1 feat: charge cards at checkout                 Omar            3d │
-│ ▎ feat charge cards at checkout          ││   Nina Okafor-Lindqvist · 3h · +1 −1 · 1 files · esc goes back to the MR ││   b2b2b2b2 test: a card is never charged twice for one o… Omar            1d │
-│ ▎ omar · !42 · +412 −38               2h ││   The bank rounds half up, so a charge of 10.005 is 10.01.               ││ ▎ c3c3c3c3 fix: round half up                             Nina Okafor-L…  3h │
-│                                          ││                                                                          ││ ──────────────────────────────────────────────────────────────────────────── │
-│   ── MINE · 1 ────────────────────────── ││   Refs: acme/widgets!42                                                  ││  fix: round half up                                                          │
-│   fix flaky cache test                 D ││                                                                          ││  Nina Okafor-Lindqvist · 3h                                                  │
-│   nina · !41 · +3 −1                  4h ││                                                                          ││                                                                              │
-│                                          ││ ▎▾ src/pay/round.rs                                                +1 −1 ││  The bank rounds half up, so a charge of 10.005 is 10.01.                    │
-│   ── WATCHING · 1 ────────────────────── ││     ▾ @@ -7,3 +7,3 @@ fn round                                           ││                                                                              │
-│   infra: new runner                    ⠋ ││       7    7  fn round(amount: Amount) -> Amount {                       ││  Refs: acme/widgets!42                                                       │
-│   omar · !35                          2d ││       8      -    amount.half_even()                                     ││                                                                              │
-│                                          ││            8 +    amount.half_up()                                       ││                                                                              │
-│   ── ▸ DONE · 1 ──────────────────────── ││       9    9  }                                                          ││                                                                              │
+│   ▾ acme/widgets · 1                     ││   Nina Okafor-Lindqvist · 3h · +1 −1 · 1 files · esc goes back to the MR ││   b2b2b2b2 test: a card is never charged twice for one o… Omar            1d │
+│ ▎ feat charge cards at checkout          ││   The bank rounds half up, so a charge of 10.005 is 10.01.               ││ ▎ c3c3c3c3 fix: round half up                             Nina Okafor-L…  3h │
+│ ▎ omar · !42 · +412 −38               2h ││                                                                          ││ ──────────────────────────────────────────────────────────────────────────── │
+│                                          ││   Refs: acme/widgets!42                                                  ││  fix: round half up                                                          │
+│   ── MINE · 1 ────────────────────────── ││                                                                          ││  Nina Okafor-Lindqvist · 3h                                                  │
+│   ▾ acme/widgets · 1                     ││                                                                          ││                                                                              │
+│   fix flaky cache test                 D ││ ▎▾ src/pay/round.rs                                                +1 −1 ││  The bank rounds half up, so a charge of 10.005 is 10.01.                    │
+│   nina · !41 · +3 −1                  4h ││     ▾ @@ -7,3 +7,3 @@ fn round                                           ││                                                                              │
+│                                          ││       7    7  fn round(amount: Amount) -> Amount {                       ││  Refs: acme/widgets!42                                                       │
+│   ── WATCHING · 1 ────────────────────── ││       8      -    amount.half_even()                                     ││                                                                              │
+│   ▾ acme/infra · 1                       ││            8 +    amount.half_up()                                       ││                                                                              │
+│   infra: new runner                    ⠋ ││       9    9  }                                                          ││                                                                              │
+│   omar · !35                          2d ││                                                                          ││                                                                              │
 │                                          ││                                                                          ││                                                                              │
-│                                          ││                                                                          ││                                                                              │
-│                                          ││                                                                          ││                                                                              │
+│   ── ▸ DONE · 1 ──────────────────────── ││                                                                          ││                                                                              │
 │                                          ││                                                                          ││                                                                              │
 ╰──────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────╯
  gitlab.com · nina                                                                                                                                                                               ? help

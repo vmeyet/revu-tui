@@ -4,17 +4,17 @@ expression: "render(&mut app, 100, 16)"
 ---
 ╭ Queue · all · ≤7d ─────────────╮╭ Review ────────────────────────────────────────────────────────╮
 │   ── TO REVIEW · 1 ─────────── ││                                                                │
+│   ▾ acme/widgets · 1           ││                                                                │
 │ ▎ !42 feat: charge cards …     ││                                                                │
 │                                ││                                                                │
 │   ── MINE · 1 ──────────────── ││                                                                │
-│   !41 fix: flaky cache te…   D ││                                                                │
-│                                ││                      open a merge request                      │
-│   ── WATCHING · 1 ──────────── ││                      to read its diff here                     │
+│   ▾ acme/widgets · 1           ││                      open a merge request                      │
+│   !41 fix: flaky cache te…   D ││                      to read its diff here                     │
+│                                ││                                                                │
+│   ── WATCHING · 1 ──────────── ││                                                                │
+│   ▾ acme/infra · 1             ││                                                                │
 │   !35 infra: new runner      ⠋ ││                                                                │
 │                                ││                                                                │
 │   ── ▸ DONE · 1 ────────────── ││                                                                │
-│                                ││                                                                │
-│                                ││                                                                │
-│                                ││                                                                │
 ╰────────────────────────────────╯╰────────────────────────────────────────────────────────────────╯
  gitlab.com · nina                                                                           ? help

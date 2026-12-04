@@ -4,21 +4,21 @@ expression: "render(&mut app, 200, 20)"
 ---
 ╭ Queue · all · ≤7d ───────────────────────╮╭ acme/widgets!42 · feat: charge cards at checkout ────────────────────────╮╭ Commits · 3 ─────────────────────────────────────────────────────────────────╮
 │   ── TO REVIEW · 1 ───────────────────── ││  omar · feat/checkout → main · 2h · +5 −3 · 2 files · ✓ success          ││   a1a1a1a1 feat: charge cards at checkout                 Omar            3d │
-│ ▎ feat charge cards at checkout          ││   1 of 2 approvals · lea ✓ · 3 threads, 1 unresolved                     ││   b2b2b2b2 test: a card is never charged twice for one o… Omar            1d │
-│ ▎ omar · !42 · +412 −38               2h ││  ◆ 1 on the MR  enter opens                                              ││ ▎ c3c3c3c3 fix: round half up                             Nina Okafor-L…  3h │
-│                                          ││                                                                          ││ ──────────────────────────────────────────────────────────────────────────── │
-│   ── MINE · 1 ────────────────────────── ││ ▎▾ src/pay/charge.rs                              +4 −2  ✓1 · 1 outdated ││  fix: round half up                                                          │
-│   fix flaky cache test                 D ││     ▾ @@ -12,4 +12,5 @@ pub async fn charge                              ││  Nina Okafor-Lindqvist · 3h                                                  │
-│   nina · !41 · +3 −1                  4h ││      12   12  pub async fn charge(card: &Card, amount: Money) -> Result… ││                                                                              │
-│                                          ││  ✓   13      -    let client = Client::new();                            ││  The bank rounds half up, so a charge of 10.005 is 10.01.                    │
-│   ── WATCHING · 1 ────────────────────── ││           13 +    let client = Client::with_key(idempotency_key(card));  ││                                                                              │
-│   infra: new runner                    ⠋ ││           14 +    let attempt = Attempt::first();                        ││  Refs: acme/widgets!42                                                       │
-│   omar · !35                          2d ││      14   15      let response = client.charge(amount).await?;           ││                                                                              │
-│                                          ││      15   16      audit::record(&response);                              ││                                                                              │
-│   ── ▸ DONE · 1 ──────────────────────── ││     ▾ @@ -40,3 +41,4 @@ fn idempotency_key                               ││                                                                              │
-│                                          ││      40   41  fn idempotency_key(card: &Card) -> Key {                   ││                                                                              │
+│   ▾ acme/widgets · 1                     ││   1 of 2 approvals · lea ✓ · 3 threads, 1 unresolved                     ││   b2b2b2b2 test: a card is never charged twice for one o… Omar            1d │
+│ ▎ feat charge cards at checkout          ││  ◆ 1 on the MR  enter opens                                              ││ ▎ c3c3c3c3 fix: round half up                             Nina Okafor-L…  3h │
+│ ▎ omar · !42 · +412 −38               2h ││                                                                          ││ ──────────────────────────────────────────────────────────────────────────── │
+│                                          ││ ▎▾ src/pay/charge.rs                              +4 −2  ✓1 · 1 outdated ││  fix: round half up                                                          │
+│   ── MINE · 1 ────────────────────────── ││     ▾ @@ -12,4 +12,5 @@ pub async fn charge                              ││  Nina Okafor-Lindqvist · 3h                                                  │
+│   ▾ acme/widgets · 1                     ││      12   12  pub async fn charge(card: &Card, amount: Money) -> Result… ││                                                                              │
+│   fix flaky cache test                 D ││  ✓   13      -    let client = Client::new();                            ││  The bank rounds half up, so a charge of 10.005 is 10.01.                    │
+│   nina · !41 · +3 −1                  4h ││           13 +    let client = Client::with_key(idempotency_key(card));  ││                                                                              │
+│                                          ││           14 +    let attempt = Attempt::first();                        ││  Refs: acme/widgets!42                                                       │
+│   ── WATCHING · 1 ────────────────────── ││      14   15      let response = client.charge(amount).await?;           ││                                                                              │
+│   ▾ acme/infra · 1                       ││      15   16      audit::record(&response);                              ││                                                                              │
+│   infra: new runner                    ⠋ ││     ▾ @@ -40,3 +41,4 @@ fn idempotency_key                               ││                                                                              │
+│   omar · !35                          2d ││      40   41  fn idempotency_key(card: &Card) -> Key {                   ││                                                                              │
 │                                          ││      41   42 ~    Key::from((card.number(), card.expiry()))              ││                                                                              │
-│                                          ││           43 +    // hunk two, line 43 is new                            ││                                                                              │
+│   ── ▸ DONE · 1 ──────────────────────── ││           43 +    // hunk two, line 43 is new                            ││                                                                              │
 │                                          ││      42   44  }                                                          ││                                                                              │
 ╰──────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────╯
  gitlab.com · nina · 1 unresolved                                                                                                                                                                ? help

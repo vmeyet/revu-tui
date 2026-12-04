@@ -113,6 +113,7 @@ fn row_lines(app: &App, row: &QueueRow<'_>, selected: bool, first: bool, width: 
             lines.push(rule(theme, name, *count, *open, selected, width));
             (lines, None)
         }
+        QueueRow::Project { path, count, open, .. } => (vec![project_line(theme, path.as_str(), *count, *open, selected, width)], None),
         QueueRow::Mr(mr) => mr_lines(app, mr, selected, 0, width),
         QueueRow::Stacked(mr) => mr_lines(app, mr, selected, INDENT, width),
         QueueRow::Stack { mrs, open, .. } => (stack_lines(app, mrs, *open, selected, width), None),
@@ -180,6 +181,13 @@ fn rule(theme: Theme, name: &str, count: usize, open: bool, selected: bool, widt
         Span::styled(label, label_style),
         Span::styled("─".repeat(tail), faded),
     ])
+}
+
+/// `▾ acme/widgets · 2` under a section's rule, `▸` when folded, in bold so it never reads as an MR's line.
+fn project_line(theme: Theme, path: &str, count: usize, open: bool, selected: bool, width: usize) -> Line<'static> {
+    let fold = if open { "▾" } else { "▸" };
+    let label = truncate(&format!("{fold} {path} · {count}"), width.saturating_sub(BAR_W));
+    Line::from(vec![bar(theme, selected), Span::styled(label, Style::default().fg(theme.muted).add_modifier(Modifier::BOLD))])
 }
 
 fn bar(theme: Theme, selected: bool) -> Span<'static> {

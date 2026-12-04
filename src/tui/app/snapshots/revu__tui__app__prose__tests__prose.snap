@@ -4,21 +4,21 @@ expression: "render(&mut app, 120, 20)"
 ---
 ╭ Queue · all · ≤7d ─────────────╮╭ acme/widgets!42 · feat: charge cards at checkout ──────────────────────────────────╮
 │   ── TO REVIEW · 1 ─────────── ││  omar · feat/checkout → main · 2h · +4 −1 · 1 files · ✓ success                    │
-│ ▎ feat charge cards at ch…     ││   1 of 2 approvals · lea ✓                                                         │
-│ ▎ omar · !42 · +412 −38     2h ││ docs/README.md · prose                                                             │
-│                                ││                                                                                    │
-│   ── MINE · 1 ──────────────── ││   Widgets                                                                          │
-│   fix flaky cache test       D ││   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
+│   ▾ acme/widgets · 1           ││   1 of 2 approvals · lea ✓                                                         │
+│ ▎ feat charge cards at ch…     ││ docs/README.md · prose                                                             │
+│ ▎ omar · !42 · +412 −38     2h ││                                                                                    │
+│                                ││   Widgets                                                                          │
+│   ── MINE · 1 ──────────────── ││   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
+│   ▾ acme/widgets · 1           ││                                                                                    │
+│   fix flaky cache test       D ││ ▎ Acme widgets for nina.                                                           │
 │   nina · !41 · +3 −1        4h ││                                                                                    │
-│                                ││ ▎ Acme widgets for nina.                                                           │
+│                                ││ ▎ • one                                                                            │
 │   ── WATCHING · 1 ──────────── ││                                                                                    │
-│   infra: new runner          ⠋ ││ ▎ • one                                                                            │
+│   ▾ acme/infra · 1             ││ ▎ • two                                                                            │
+│   infra: new runner          ⠋ ││                                                                                    │
 │   omar · !35                2d ││                                                                                    │
-│                                ││ ▎ • two                                                                            │
+│                                ││                                                                                    │
 │   ── ▸ DONE · 1 ────────────── ││                                                                                    │
-│                                ││                                                                                    │
-│                                ││                                                                                    │
-│                                ││                                                                                    │
 │                                ││                                                                                    │
 ╰────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────╯
  gitlab.com · nina                                                                                               ? help

@@ -222,6 +222,7 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 |---|---|
 | queue | The list of MRs on the left, grouped in sections |
 | section | One group of the queue: `PINNED`, `TO REVIEW`, `MINE`, ...; `forge::Sections` lists them |
+| project header | With every project shown, the row over one project's MRs inside a section, folded on its own; `QueueRow::Project` |
 | MR | One merge request (a pull request on GitHub), `group/project!42` or `owner/repo#42`; in code an `MrKey` |
 | forge | The host's code platform: GitLab or GitHub |
 | file | One changed file in the MR diff |
