@@ -132,6 +132,7 @@ impl App {
                 vec![]
             }
             Act::Session if !self.key_is_held() => self.open_session(crate::agent::Choice::Find),
+            Act::QuickReview if !self.key_is_held() => self.start_quick_review(),
             Act::FocusLeft => self.focus_left(),
             Act::FocusRight => self.focus_right(),
             _ => {
@@ -385,7 +386,7 @@ impl App {
     }
 
     /// A refresh also posts again every draft GitLab does not hold yet.
-    fn refresh_open(&mut self) -> Vec<Action> {
+    pub(super) fn refresh_open(&mut self) -> Vec<Action> {
         let Some(key) = self.open.as_ref().map(|o| o.key.clone()) else { return vec![] };
         self.update_open(|open| super::Open { look_failed: None, ..open });
         let mut actions = vec![Action::RefreshMr(key)];

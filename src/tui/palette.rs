@@ -87,6 +87,8 @@ pub(crate) enum Command {
     Session,
     /// `:session pick`: the list of sessions, to change which one belongs to the MR or the branch.
     SessionPick,
+    /// `:review`: the agent's quick review of the MR, as `K` does.
+    QuickReview,
     /// `:news`: what changed in revu, version by version.
     News,
     /// `:target main`: a local diff compares against this.
@@ -113,6 +115,7 @@ impl Command {
             Self::AiOff | Self::AiOn => Act::AiCommand,
             Self::Share(_) => Act::ShareCommand,
             Self::Session | Self::SessionPick => Act::SessionCommand,
+            Self::QuickReview => Act::QuickReviewCommand,
             Self::News => Act::NewsCommand,
             Self::Target(_) => Act::TargetCommand,
             Self::Title(_) => Act::TitleCommand,
@@ -152,6 +155,8 @@ pub(crate) fn parse(line: &str) -> Result<Command, String> {
         "session" if rest.is_empty() => Ok(Command::Session),
         "session" if rest == "pick" => Ok(Command::SessionPick),
         "session" => Err(":session or :session pick".into()),
+        "review" if rest.is_empty() => Ok(Command::QuickReview),
+        "review" => Err(":review takes nothing after it".into()),
         "news" => Ok(Command::News),
         "target" if rest.is_empty() => Err(":target needs a branch, like main".into()),
         "target" => Ok(Command::Target(rest.to_owned())),

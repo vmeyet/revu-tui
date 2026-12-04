@@ -151,6 +151,10 @@ impl App {
             Incoming::SessionPick { subject, sessions } => self.offer_sessions(*subject, sessions),
             Incoming::SessionReady(handoff) => self.handoff = Some(handoff),
             Incoming::SessionStates(states) => self.session_states = states,
+            Incoming::QuickReviewed { key, drafts } => {
+                let follow = self.quick_reviewed(&key, drafts);
+                self.composed.extend(follow);
+            }
             Incoming::SessionLeft { said, outcome } => self.apply_session_left(&said, outcome),
             Incoming::Triaged { key, verdict } => self.apply_triaged(key, verdict),
             Incoming::Read { key, head, reading } => self.apply_read(key, head, reading),

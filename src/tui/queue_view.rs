@@ -3,9 +3,9 @@
 use super::app::{App, Badge, Focus, HERE, List, ListRow, Mark, QueueRow};
 use super::theme::Theme;
 use super::ui::{Link, draw_empty, short_age};
-use crate::agent::SessionState;
 use crate::config::QueueLayout;
 use crate::forge::{QueueMr, WorktreeRow};
+use crate::tui::app::AgentMark;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -136,7 +136,7 @@ fn worktree_lines(app: &App, mr: &QueueMr, worktree: &WorktreeRow, selected: boo
     let theme = app.theme;
     let dim = Style::default().fg(theme.faded);
     let title_style = if selected { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
-    let mark = app.shows_sessions().then(|| [Span::raw(" "), session_mark(app, app.session_state(mr))]);
+    let mark = app.shows_sessions().then(|| [Span::raw(" "), session_mark(app, app.agent_mark(mr))]);
     let room = width.saturating_sub(BAR_W + mark.as_ref().map_or(0, |mark| tail_w(mark)));
     let title = truncate(&mr.title, room);
     let pad = " ".repeat(room.saturating_sub(title.width()));
@@ -309,7 +309,7 @@ fn stack_lines(app: &App, mrs: &[&QueueMr], open: bool, selected: bool, width: u
     let (kind, title) = stack_title(mrs);
     let chip = kind.map(|k| Span::styled(format!("{k} "), Style::default().fg(kind_colour(theme, k)).add_modifier(Modifier::BOLD)));
     let marks = Marks {
-        session: mrs.iter().filter_map(|mr| app.session_state(mr)).min(),
+        session: mrs.iter().filter_map(|mr| app.agent_mark(mr)).min(),
         mark: None,
         mentioned: mrs.iter().any(|mr| app.mentioned(mr)),
         approved: app.stack_approved(mrs),
@@ -380,7 +380,7 @@ pub(crate) fn short_name(author: &str) -> &str {
 
 /// What a row says at its right edge.
 struct Marks {
-    session: Option<SessionState>,
+    session: Option<AgentMark>,
     mark: Option<Mark>,
     mentioned: bool,
     approved: bool,
@@ -390,7 +390,7 @@ struct Marks {
 impl Marks {
     fn of(app: &App, mr: &QueueMr) -> Self {
         Self {
-            session: app.session_state(mr),
+            session: app.agent_mark(mr),
             mark: app.triaged().then(|| app.mark(mr)).flatten(),
             mentioned: app.mentioned(mr),
             approved: app.approved(mr),
@@ -463,13 +463,14 @@ fn mark_span(app: &App, mark: Option<Mark>) -> Span<'static> {
 }
 
 /// A session waiting on the reader pulses, the one state that asks for them; the others say where it stands.
-fn session_mark(app: &App, state: Option<SessionState>) -> Span<'static> {
+fn session_mark(app: &App, state: Option<AgentMark>) -> Span<'static> {
     let theme = app.theme;
     match state {
-        Some(SessionState::Waiting) => Span::styled("?", Style::default().fg(pulsing(app, theme.warn)).add_modifier(Modifier::BOLD)),
-        Some(SessionState::Working) => Span::styled("»", Style::default().fg(theme.accent)),
-        Some(SessionState::Done) => Span::styled("○", Style::default().fg(theme.success)),
-        Some(SessionState::Stopped) => Span::styled("◌", Style::default().fg(theme.faded)),
+        Some(AgentMark::Reviewing) => Span::styled("✎", Style::default().fg(theme.accent)),
+        Some(AgentMark::Waiting) => Span::styled("?", Style::default().fg(pulsing(app, theme.warn)).add_modifier(Modifier::BOLD)),
+        Some(AgentMark::Working) => Span::styled("»", Style::default().fg(theme.accent)),
+        Some(AgentMark::Done) => Span::styled("○", Style::default().fg(theme.success)),
+        Some(AgentMark::Stopped) => Span::styled("◌", Style::default().fg(theme.faded)),
         None => Span::raw(" "),
     }
 }

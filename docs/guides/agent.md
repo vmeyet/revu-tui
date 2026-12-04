@@ -49,10 +49,41 @@ With Claude Code, the queue and `revu local`'s worktrees show what the session o
 | `?` | Waits on you: a question, or a permission to give; the mark pulses |
 | `»` | Works |
 | `○` | Finished its turn: what it did waits to be read |
+| `✎` | No session: the quick review of `K` runs |
 | `◌` | Stopped: `a` starts it again |
 
 Only a row whose session revu remembers wears a mark: open it once with `a`, or pick it with `:session pick`.
 revu asks Claude Code once for every row when the queue loads, then every 15 seconds; no request goes to the forge.
+
+## A quick review before yours
+
+`K`, or `:review`, asks Claude Code to review the MR under the cursor in the background, in the queue or in the MR.
+When it ends, its findings are your drafts, each on its line: edit or delete them, then `P` publishes what is left.
+Nothing reaches the forge before you publish.
+
+1. Put the cursor on an MR, or open one, and press `K`.
+2. The row shows `✎` while it runs; the toast says `5 drafts on !42` when it ends.
+3. Read the MR: the drafts are there.
+
+The first draft sits on the MR: a summary, then each finding whose line is not in the diff.
+At most 20 findings become drafts, each cut at 2 000 characters; the draft on the MR says how many more were left out.
+
+An MR that already holds drafts is refused: publish or delete them first, so a second run never doubles them.
+`P` waits until the review ends, so no draft is published before you read it.
+
+It runs `claude -p` in a new worktree at origin's copy of the MR's branch, removed once it answered.
+Your checkout's untracked files, like `.env`, are not in it.
+Its tools only read inside that folder: `Read`, `Grep`, `Glob`; no shell, no edit, no web and no MCP server.
+It runs in safe mode: no hook, CLAUDE.md, plugin or skill sees the MR, yours included.
+The settings of the MR's branch are not read.
+The MR's title, description and diff reach it as data it is told not to obey.
+It runs on Claude Code only, not on an agent of `[agent] start`.
+
+```toml
+[agent.review]
+model = "sonnet"
+prompt = "Look for missing tests and unhandled errors only."
+```
 
 ## Change the session
 
@@ -324,7 +355,8 @@ A `start` that hands `{title}` to `sh -c` lets an MR title run commands on your 
 - revu does not send the line or the thread under the cursor to the session.
 - The marks come from `claude agents --json`: a state it names in other words shows no mark, and an agent of `[agent] start` shows none.
 - revu remembers one session per MR or branch, in its cache, for as long as it keeps the MR or the worktree there.
-- revu never removes a worktree it added: `git worktree remove` does.
+- revu never removes a worktree it added for a session: `git worktree remove` does; the one of a quick review goes once it answered.
+- A quick review cannot be stopped: quit while it runs and revu waits for it, up to 10 minutes, then writes nothing.
 
 ## See also
 

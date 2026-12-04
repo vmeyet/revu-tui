@@ -67,7 +67,6 @@ enum WrittenSide {
 impl Agent {
     /// Claude Code's quick review of `mr`, whose diff `review` holds, as drafts: one per finding on its line, and one on
     /// the MR with the summary and the findings whose line the diff does not have.
-    #[cfg_attr(not(test), expect(dead_code, reason = "`K` calls it from the next MR"))]
     pub(crate) fn quick_review(&self, mr: &Mr, review: &Review) -> Result<Vec<Draft>> {
         let Harness::Claude { .. } = self.harness else {
             bail!("quick reviews run on Claude Code only: `[agent] start` names another agent");
