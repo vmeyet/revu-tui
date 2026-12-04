@@ -7,6 +7,12 @@ Each entry says what changed, then where, then how to use it.
 
 ## Unreleased
 
+### New
+
+- **`?` on the queue explains the marks its rows carry.**
+  In the queue, and on `revu local`'s worktrees.
+  Press `?` on the queue: MARKS, under the keys, lists the marks it shows now; `docs/reference/marks.md` lists them all.
+
 ## 0.20.0 - 2026-12-04
 
 ### New

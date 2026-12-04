@@ -1,0 +1,62 @@
+<!-- Written from the code by `src/docs.rs`. Edit the code, then run `UPDATE_DOCS=1 cargo test docs`. -->
+# Marks
+
+The marks a queue row carries at its right edge, in the order a row draws them.
+Press `?` on the queue to see the ones it shows now.
+
+## Agent session
+
+With `[agent] enabled = true` and Claude Code, once a session or a quick review has a state.
+
+| Mark | Means |
+|---|---|
+| `?` | the agent waits on you |
+| `✎` | the agent's quick review runs |
+| `»` | the agent is working |
+| `○` | the agent is done |
+| `◌` | the agent stopped |
+
+## Jev
+
+When Jev is on and has read the queue.
+
+| Mark | Means |
+|---|---|
+| `◆` | Jev: the last comment needs your answer |
+| `!` | Jev: urgent, someone waits on it |
+| `~` | Jev: big change, set time aside |
+
+## Mention
+
+While someone's mention waits on you.
+
+| Mark | Means |
+|---|---|
+| `@` | someone mentioned you |
+
+## Approval
+
+On every MR row.
+
+| Mark | Means |
+|---|---|
+| `✓` | your MR is approved, or you approved theirs |
+
+## Badge
+
+On every MR row, the most pressing one alone.
+
+| Mark | Means |
+|---|---|
+| `✗` | pipeline failed or conflicts |
+| `⠋` | pipeline running |
+| `●` | new activity since you opened it |
+| `D` | draft |
+
+## Worktree
+
+On `revu local`, on a worktree's row.
+
+| Mark | Means |
+|---|---|
+| `●` | uncommitted work |

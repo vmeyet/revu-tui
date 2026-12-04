@@ -153,10 +153,14 @@ pub(super) fn with_review() -> App {
     app
 }
 
-pub(super) fn render(app: &mut App, width: u16, height: u16) -> String {
+pub(super) fn render_buffer(app: &mut App, width: u16, height: u16) -> ratatui::buffer::Buffer {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|f| ui::draw(f, app)).unwrap();
-    let buffer = terminal.backend().buffer().clone();
+    terminal.backend().buffer().clone()
+}
+
+pub(super) fn render(app: &mut App, width: u16, height: u16) -> String {
+    let buffer = render_buffer(app, width, height);
     (0..height)
         .map(|y| (0..width).map(|x| buffer[(x, y)].symbol().to_owned()).collect::<String>().trim_end().to_owned())
         .collect::<Vec<_>>()

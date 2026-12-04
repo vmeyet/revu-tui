@@ -41,7 +41,8 @@ When a boundary or a flow changes, change this page in the same MR.
 | `tui/diff_view/` | The review pane: the visible window of rows in `mod.rs`, then one file per part: the header, row kinds, painted lines, side by side, wrapping, the anchor column, drag selection |
 | `tui/thread_view/` | The thread pane and the compose box in `mod.rs`; notes, drafts and the rows under a diff line in `conversation.rs`; bodies in `body.rs`: revu draws fenced code, suggestions and pictures, `prose.rs` draws the Markdown between them with mrk |
 | `tui/theme.rs` | revu's colours over vtui's palette: the fills of a changed line; code colours come from vtui's `Syntax` |
-| `tui/palette.rs`, `palette_view.rs`, `help.rs` | revu's side of the `ctrl-k` palette (its modes, commands and what it lists) and of the `?` overlay (its groups of keys per pane) |
+| `tui/palette.rs`, `palette_view.rs`, `help.rs` | revu's side of the `ctrl-k` palette (its modes, commands and what it lists) and of the `?` overlay (its groups of keys per pane, and from the queue the legend of its marks, `App::legend`) |
+| `tui/marks.rs` | Every mark a queue row carries, one `Glyph` each (glyph, colour, motion, meaning) in the `Slot` the row keeps for it; the rows, the `?` legend and `docs/reference/marks.md` read it |
 | `tui/prose.rs`, `table.rs`, `images.rs` | Markdown drawn by mrk (files block by block, note bodies), the tables of a Markdown file in the diff, pictures in the thread pane |
 | `tui/drag.rs` | Text selection by drag; `$EDITOR` for a comment is `vtui::editor` |
 | `cache.rs`, `blocking.rs` | JSON files under the cache folder; `cache::keys` spells the path of every entry; `blocking::run`, blocking work on tokio's blocking pool |
@@ -221,6 +222,7 @@ The internals:
 - **A change to a published note**: `Forge` takes the `Note`, whose `NoteKind` tells the backend where the forge holds it; `tui/app/notes.rs` decides whether it is mine to change, a delete asks through `Confirm` and an edit is written as `Input::EditNote`, and the screen changes only once the forge answered.
 - **A forge field**: the field in `forge/model/`, filled by both backends in `forge/gitlab/` and `forge/github/`.
 - **A command**: a variant in `cli.rs`, a module in `commands/` with `run`, an arm in `main.rs`; run `UPDATE_DOCS=1 cargo test docs`.
+- **A queue mark**: its `Glyph` in `tui/marks.rs`, under the `Slot` the row keeps for it; run `UPDATE_DOCS=1 cargo test docs`.
 - **A config key**: the field in `config/` and a row in `docs::SETTINGS`; a test fails without it.
 - **A syntax language**: see `AGENTS.md`.
 
@@ -252,6 +254,7 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | worktree | One entry of `git worktree list`: on `revu local`, it stands where an MR does |
 | space | What a session reads: the forge, or the worktrees of the checkout; `:local` and `:forge` switch it; `tui::app::Space` |
 | target | What a local diff compares against, its merge base with `HEAD` being where the diff starts; `B` changes it |
+| mark | One glyph a queue row carries to say something about its MR or worktree, in the `Slot` the row keeps for it; `tui::marks::Glyph`. `app::Mark` is Jev's kind of mark, `AgentMark` the session's |
 | pin | An MR kept on top of the queue, in `PINNED`, until it is merged or closed |
 | mention | Someone wrote my name, or to me, on an MR and I have not answered; a GitLab to-do item of kind `mentioned` or `directly_addressed`; `forge::Mention` |
 | sticky header | The file row, and the cursor's hunk row, kept on top of the diff once they scroll off; `tui/app/sticky.rs` |

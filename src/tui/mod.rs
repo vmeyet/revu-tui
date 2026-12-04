@@ -9,6 +9,7 @@ mod drag;
 pub(crate) mod help;
 mod images;
 mod lanes;
+pub(crate) mod marks;
 mod palette;
 mod palette_view;
 mod pipeline_view;

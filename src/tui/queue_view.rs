@@ -1,6 +1,7 @@
 //! The queue pane: sections under faded rules, two lines per MR by default (one with
 //! `[tui] queue = "compact"`, outside the compact layout), and one author's chained MRs folded into a stack.
 use super::app::{App, Badge, Focus, HERE, List, ListRow, Mark, QueueRow};
+use super::marks::{self, Glyph, Slot};
 use super::theme::Theme;
 use super::ui::{Link, draw_empty, short_age};
 use crate::config::QueueLayout;
@@ -136,7 +137,7 @@ fn worktree_lines(app: &App, mr: &QueueMr, worktree: &WorktreeRow, selected: boo
     let theme = app.theme;
     let dim = Style::default().fg(theme.faded);
     let title_style = if selected { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
-    let mark = app.shows_sessions().then(|| [Span::raw(" "), session_mark(app, app.agent_mark(mr))]);
+    let mark = app.shows_slot(Slot::Session).then(|| [Span::raw(" "), slot(app, app.agent_mark(mr).map(marks::session))]);
     let room = width.saturating_sub(BAR_W + mark.as_ref().map_or(0, |mark| tail_w(mark)));
     let title = truncate(&mr.title, room);
     let pad = " ".repeat(room.saturating_sub(title.width()));
@@ -154,14 +155,14 @@ fn worktree_lines(app: &App, mr: &QueueMr, worktree: &WorktreeRow, selected: boo
         () if since.as_secs() < 60 => "now".to_owned(),
         () => short_age(since),
     };
-    let dot = if worktree.uncommitted > 0 { "●" } else { " " };
     let room = width.saturating_sub(BAR_W + age.width() + 4);
     let text = truncate(worktree.no_diff.as_deref().unwrap_or(&format!("{commits}{size}")), room);
     let pad = " ".repeat(room.saturating_sub(text.width()) + 1);
     let second = vec![
         bar(theme, selected),
         Span::styled(format!("{text}{pad}{age} "), dim),
-        Span::styled(format!(" {dot}"), Style::default().fg(theme.warn)),
+        Span::raw(" "),
+        slot(app, (worktree.uncommitted > 0).then_some(marks::UNCOMMITTED)),
     ];
     vec![Line::from(first), Line::from(second)]
 }
@@ -403,19 +404,25 @@ impl Marks {
 /// for a pending mention (two cells while any is), the approval mark (two cells) then the badge, flush right, so
 /// titles keep one width.
 fn right_marks(app: &App, Marks { session, mark, mentioned, approved, badge }: Marks) -> Vec<Span<'static>> {
+    let gap = || Span::raw(" ");
     let mut spans = vec![];
-    if app.shows_sessions() {
-        spans.extend([session_mark(app, session), Span::raw(" ")]);
+    if app.shows_slot(Slot::Session) {
+        spans.extend([slot(app, session.map(marks::session)), gap()]);
     }
-    if app.triaged() {
-        spans.push(mark_span(app, mark));
+    if app.shows_slot(Slot::Jev) {
+        spans.extend([slot(app, mark.map(marks::jev)), gap()]);
     }
-    if app.shows_mentions() {
-        spans.push(if mentioned { Span::styled("@ ", Style::default().fg(app.theme.mention)) } else { Span::raw("  ") });
+    if app.shows_slot(Slot::Mention) {
+        spans.extend([slot(app, mentioned.then_some(marks::MENTION)), gap()]);
     }
-    spans.push(if approved { Span::styled("✓ ", Style::default().fg(app.theme.success)) } else { Span::raw("  ") });
-    spans.push(badge.map_or_else(|| Span::raw(" "), |b| badge_span(app, b)));
+    spans.extend([slot(app, approved.then_some(marks::APPROVED)), gap()]);
+    spans.push(slot(app, badge.map(marks::badge)));
     spans
+}
+
+/// A mark, or the blank column it keeps when the row has none.
+fn slot(app: &App, glyph: Option<Glyph>) -> Span<'static> {
+    glyph.map_or_else(|| Span::raw(" "), |glyph| glyph.span(app))
 }
 
 fn tail_w(tail: &[Span<'_>]) -> usize {
@@ -444,44 +451,6 @@ fn kind_colour(theme: Theme, kind: &str) -> Color {
         "test" => theme.code,
         "perf" => theme.warn,
         _ => theme.muted,
-    }
-}
-
-/// The colour of a mark that asks for attention: its own while lit, faded between two pulses.
-fn pulsing(app: &App, colour: Color) -> Color {
-    if app.layout.motion().lit(app.elapsed()) { colour } else { app.theme.faded }
-}
-
-fn mark_span(app: &App, mark: Option<Mark>) -> Span<'static> {
-    let theme = app.theme;
-    match mark {
-        Some(Mark::WaitsOnMe) => Span::styled("◆ ", Style::default().fg(pulsing(app, theme.warn))),
-        Some(Mark::Urgent) => Span::styled("! ", Style::default().fg(theme.danger).add_modifier(Modifier::BOLD)),
-        Some(Mark::Sprawling) => Span::styled("~ ", Style::default().fg(theme.muted)),
-        None => Span::raw("  "),
-    }
-}
-
-/// A session waiting on the reader pulses, the one state that asks for them; the others say where it stands.
-fn session_mark(app: &App, state: Option<AgentMark>) -> Span<'static> {
-    let theme = app.theme;
-    match state {
-        Some(AgentMark::Reviewing) => Span::styled("✎", Style::default().fg(theme.accent)),
-        Some(AgentMark::Waiting) => Span::styled("?", Style::default().fg(pulsing(app, theme.warn)).add_modifier(Modifier::BOLD)),
-        Some(AgentMark::Working) => Span::styled("»", Style::default().fg(theme.accent)),
-        Some(AgentMark::Done) => Span::styled("○", Style::default().fg(theme.success)),
-        Some(AgentMark::Stopped) => Span::styled("◌", Style::default().fg(theme.faded)),
-        None => Span::raw(" "),
-    }
-}
-
-fn badge_span(app: &App, badge: Badge) -> Span<'static> {
-    let theme = app.theme;
-    match badge {
-        Badge::Failed => Span::styled("✗", Style::default().fg(theme.danger)),
-        Badge::Running => Span::styled(app.layout.motion().running(app.elapsed()), Style::default().fg(theme.muted)),
-        Badge::Activity => Span::styled("●", Style::default().fg(pulsing(app, theme.accent))),
-        Badge::Draft => Span::styled("D", Style::default().fg(theme.muted)),
     }
 }
 
