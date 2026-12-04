@@ -31,7 +31,9 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     let Some(brief) = app.brief.as_mut() else { return };
     let width = (area.width * SIZE_PCT / 100).clamp(area.width.min(40), MAX_WIDTH).min(area.width);
     let text_w = width.saturating_sub(2 + 2 * PAD_X);
-    let (lines, target_lines, app_lines) = lines(brief, theme, today, usize::from(text_w));
+    let description = DescriptionLayout::kept_or_new(app.description_layout.take(), &brief.description, usize::from(text_w), theme);
+    let description = &app.description_layout.insert(description).lines;
+    let (lines, target_lines, app_lines) = lines(brief, description, theme, today, usize::from(text_w));
     let rows = wrapped_rows(&lines, text_w);
     let frame_y = 2 + 2 * PAD_Y;
     let height = (rows as u16).saturating_add(frame_y).min(area.height * SIZE_PCT / 100).max(area.height.min(10));
@@ -84,14 +86,46 @@ fn app_links(brief: &Brief, lines: &[Line<'_>], app_lines: &[usize], inner: Rect
         .collect()
 }
 
-/// The cover's lines, the line each thread row starts on, and the line each review app sits on.
-fn lines<'a>(brief: &Brief, theme: Theme, today: DateTime<Utc>, width: usize) -> (Vec<Line<'a>>, Vec<usize>, Vec<usize>) {
+/// The description as the last frame drew it, and what it was drawn from: a diagram in it takes
+/// too long to lay out again each frame.
+#[derive(Debug)]
+pub(crate) struct DescriptionLayout {
+    text: String,
+    width: usize,
+    theme: Theme,
+    lines: Vec<Line<'static>>,
+}
+
+impl DescriptionLayout {
+    /// `last` while it was drawn from the same text, width and theme; else the text laid out again.
+    fn kept_or_new(last: Option<Self>, text: &str, width: usize, theme: Theme) -> Self {
+        match last {
+            Some(last) if last.text == text && last.width == width && last.theme == theme => last,
+            _ => Self::new(text, width, theme),
+        }
+    }
+
+    fn new(text: &str, width: usize, theme: Theme) -> Self {
+        let lines = match text.trim() {
+            "" => vec![Line::from(Span::styled("no description", Style::default().fg(theme.faded)))],
+            body => body_lines(body, width, theme),
+        };
+        Self { text: text.to_owned(), width, theme, lines }
+    }
+}
+
+/// The cover's lines around the `description` already drawn, the line each thread row starts on,
+/// and the line each review app sits on.
+fn lines<'a>(
+    brief: &Brief,
+    description: &[Line<'a>],
+    theme: Theme,
+    today: DateTime<Utc>,
+    width: usize,
+) -> (Vec<Line<'a>>, Vec<usize>, Vec<usize>) {
     let mut lines = head(brief, theme, today);
     lines.push(Line::default());
-    match brief.description.trim() {
-        "" => lines.push(Line::from(Span::styled("no description", Style::default().fg(theme.faded)))),
-        text => lines.extend(body_lines(text, width, theme)),
-    }
+    lines.extend_from_slice(description);
     section(&mut lines, "checks", "", theme);
     lines.push(checks_line(brief, theme, width));
     if !brief.deployments.is_empty() {

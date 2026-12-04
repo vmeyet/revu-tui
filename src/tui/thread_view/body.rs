@@ -42,7 +42,7 @@ impl Replaced {
 
 /// How a body's fences and links read.
 pub(super) enum Fences<'a> {
-    /// In panes drawn each frame, where highlighting is too slow to repeat: code in `theme.code`,
+    /// In panes that draw lines, not pieces: code in `theme.code`,
     /// a suggestion as its `+` lines only. Nothing clicks there, so a link's target follows its text.
     Plain,
     /// In the thread pane, whose rows are kept: code in syntax colours, a suggestion over what it
@@ -52,8 +52,12 @@ pub(super) enum Fences<'a> {
 
 /// A stretch of a body: Markdown for mrk, or what revu draws itself, a fenced block or a picture.
 enum Segment<'a> {
+    /// Lines as mrk reads them: a hard break ends each line of prose, as the forges show it; a diagram stays as written.
     Markdown(Vec<String>),
-    Fence { tag: &'a str, lines: Vec<&'a str> },
+    Fence {
+        tag: &'a str,
+        lines: Vec<&'a str>,
+    },
     Picture(Image),
 }
 
@@ -72,31 +76,49 @@ pub(super) fn body_pieces(body: &str, fences: &Fences<'_>, width: usize, theme: 
 
 /// The body cut where a fence opens and closes, and after each line holding a picture, which leaves its line.
 /// A list or a quote holding one is cut in two there: mrk draws each side on its own.
+/// A mermaid fence stays in the Markdown, as written, for mrk to draw as a diagram.
 fn segments(body: &str) -> Vec<Segment<'_>> {
     let mut segments = vec![];
     let mut raws = body.lines();
     while let Some(raw) = raws.next() {
         if let Some(tag) = raw.trim_start().strip_prefix("```") {
-            let lines = raws.by_ref().take_while(|line| !line.trim_start().starts_with("```")).collect();
-            segments.push(Segment::Fence { tag, lines });
+            let lines: Vec<&str> = raws.by_ref().take_while(|line| !line.trim_start().starts_with("```")).collect();
+            segments.push(if is_diagram(tag) {
+                let close = format!("{}```", &raw[..raw.len() - raw.trim_start().len()]);
+                Segment::Markdown(std::iter::once(raw).chain(lines).map(str::to_owned).chain([close]).collect())
+            } else {
+                Segment::Fence { tag, lines }
+            });
             continue;
         }
         let (text, pictures) = image::split(raw);
         if pictures.is_empty() || !text.trim().is_empty() {
-            match segments.last_mut() {
-                Some(Segment::Markdown(lines)) => lines.push(text),
-                _ => segments.push(Segment::Markdown(vec![text])),
-            }
+            segments.push(Segment::Markdown(vec![format!("{text}  ")]));
         }
         segments.extend(pictures.into_iter().map(Segment::Picture));
     }
-    segments
+    joined(segments)
+}
+
+/// A fence mrk draws as a diagram rather than as code.
+fn is_diagram(tag: &str) -> bool {
+    tag.split_whitespace().next().is_some_and(|name| name.eq_ignore_ascii_case("mermaid"))
+}
+
+/// The segments with each run of Markdown as one, so mrk reads a list or a paragraph whole.
+fn joined(segments: Vec<Segment<'_>>) -> Vec<Segment<'_>> {
+    segments.into_iter().fold(vec![], |mut joined, segment| {
+        match (joined.last_mut(), segment) {
+            (Some(Segment::Markdown(lines)), Segment::Markdown(more)) => lines.extend(more),
+            (_, segment) => joined.push(segment),
+        }
+        joined
+    })
 }
 
 /// Markdown as mrk draws it, each row copied as drawn and its links clickable where `fences` says.
 fn markdown(lines: &[String], width: usize, fences: &Fences<'_>, theme: Theme) -> Vec<Piece> {
-    // The forges show each line break of a comment, so each line ends in a hard break.
-    let text = lines.iter().map(|line| format!("{line}  ")).collect::<Vec<_>>().join("\n");
+    let text = lines.join("\n");
     let shown = match fences {
         Fences::Coloured { link_base, .. } => Links::Clickable(*link_base),
         Fences::Plain => Links::Printed,
@@ -450,7 +472,7 @@ mod tests {
             assert!(lines[0].spans.iter().all(|span| span.style.fg == Some(tokyonight().code)), "{body}: {lines:?}");
         }
         let plain = body_lines("```ts\nconst x = 1;\n```", 80, tokyonight());
-        assert!(plain[0].spans.iter().all(|span| span.style.fg == Some(tokyonight().code)), "panes drawn each frame stay plain");
+        assert!(plain[0].spans.iter().all(|span| span.style.fg == Some(tokyonight().code)), "plain lines stay plain");
     }
 
     #[test]
@@ -460,6 +482,33 @@ mod tests {
         assert_eq!(raw, "\tconst x = 1;");
         let Some(Mark::Written { cells, .. }) = written_rows(line.clone(), raw, &[], 80).remove(0).1.pop() else { panic!("a written row") };
         assert_eq!(cells.last(), Some(&(12..13)), "the last cell copies the last byte");
+    }
+
+    /// A note holding a small flowchart, between two lines of prose.
+    const DIAGRAM_NOTE: &str = "The flow:\n```mermaid\nflowchart TD\n  scan[\"<b><code>scan</code></b><br/>finds orders\"]\n  paid{\"Paid?\"}\n  ship([\"<b>ship</b>\"]):::done\n  scan --> paid -->|yes| ship\n  classDef done fill:#eebefa\n```\nthanks";
+
+    /// `lines` hold the diagram of `DIAGRAM_NOTE` between its prose, and none of its source.
+    fn assert_diagram(lines: &[String]) {
+        assert_eq!((lines.first().map(String::as_str), lines.last().map(String::as_str)), (Some("The flow:"), Some("thanks")));
+        assert!(lines.iter().any(|line| line.contains('┌') && line.contains('┐')), "a box is drawn: {lines:#?}");
+        assert!(!lines.iter().any(|line| line.contains("flowchart") || line.contains("-->")), "no source: {lines:#?}");
+    }
+
+    #[test]
+    fn a_mermaid_fence_in_the_thread_pane_draws_a_diagram_not_its_source() {
+        assert_diagram(&text(&texts(in_thread(DIAGRAM_NOTE, 80))));
+    }
+
+    #[test]
+    fn a_mermaid_fence_in_a_list_item_leaves_the_next_item_a_list_item() {
+        let lines = text(&texts(in_thread("- first\n  ```Mermaid\n  flowchart LR\n    a[A] --> b[B]\n  ```\n- next", 80)));
+        assert_eq!(lines.last().map(String::as_str), Some("• next"), "{lines:#?}");
+        assert!(lines.iter().any(|line| line.contains("│ A ├")), "{lines:#?}");
+    }
+
+    #[test]
+    fn a_mermaid_fence_in_plain_lines_draws_a_diagram_not_its_source() {
+        assert_diagram(&text(&body_lines(DIAGRAM_NOTE, 80, tokyonight())));
     }
 
     #[test]

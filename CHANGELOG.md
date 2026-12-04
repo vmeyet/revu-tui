@@ -18,6 +18,8 @@ Each entry says what changed, then where, then how to use it.
 
 ### Fixed
 
+- **A mermaid block in a comment or a description draws as a diagram, not as its source.**
+  In the threads of an MR and in its description, `i`.
 - **A suggestion on a range of lines replaces those lines, not the ones below them.**
   In the diff of an MR, inline and side by side, with `V` then `s`, and on GitHub with `S` too.
   Removed lines are left out; a toast says why `s` cannot replace a selection, or why `S` on GitHub refuses, as when the lines changed.
