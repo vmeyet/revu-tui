@@ -1,12 +1,11 @@
 //! The queue pane: sections under faded rules, two lines per MR by default (one with
 //! `[tui] queue = "compact"`, outside the compact layout), and one author's chained MRs folded into a stack.
-use super::app::{App, Badge, Focus, HERE, List, ListRow, Mark, QueueRow};
-use super::marks::{self, Glyph, Slot};
+use super::app::{App, Focus, HERE, List, ListRow, QueueRow};
+use super::marks::{Glyph, Marks, Slot};
 use super::theme::Theme;
 use super::ui::{Link, draw_empty, short_age};
 use crate::config::QueueLayout;
 use crate::forge::{QueueMr, WorktreeRow};
-use crate::tui::app::AgentMark;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -137,7 +136,8 @@ fn worktree_lines(app: &App, mr: &QueueMr, worktree: &WorktreeRow, selected: boo
     let theme = app.theme;
     let dim = Style::default().fg(theme.faded);
     let title_style = if selected { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
-    let mark = app.shows_slot(Slot::Session).then(|| [Span::raw(" "), slot(app, app.agent_mark(mr).map(marks::session))]);
+    let marks = Marks::for_row(app, mr);
+    let mark = app.shows_slot(Slot::Session).then(|| [Span::raw(" "), slot(app, marks.session)]);
     let room = width.saturating_sub(BAR_W + mark.as_ref().map_or(0, |mark| tail_w(mark)));
     let title = truncate(&mr.title, room);
     let pad = " ".repeat(room.saturating_sub(title.width()));
@@ -158,12 +158,7 @@ fn worktree_lines(app: &App, mr: &QueueMr, worktree: &WorktreeRow, selected: boo
     let room = width.saturating_sub(BAR_W + age.width() + 4);
     let text = truncate(worktree.no_diff.as_deref().unwrap_or(&format!("{commits}{size}")), room);
     let pad = " ".repeat(room.saturating_sub(text.width()) + 1);
-    let second = vec![
-        bar(theme, selected),
-        Span::styled(format!("{text}{pad}{age} "), dim),
-        Span::raw(" "),
-        slot(app, (worktree.uncommitted > 0).then_some(marks::UNCOMMITTED)),
-    ];
+    let second = vec![bar(theme, selected), Span::styled(format!("{text}{pad}{age} "), dim), Span::raw(" "), slot(app, marks.uncommitted)];
     vec![Line::from(first), Line::from(second)]
 }
 
@@ -223,7 +218,7 @@ fn comfortable(app: &App, mr: &QueueMr, selected: bool, indent: usize, width: us
     let theme = app.theme;
     let (kind, rest) = conventional(&mr.title);
     let chip = kind.map(|k| Span::styled(format!("{k} "), Style::default().fg(kind_colour(theme, k)).add_modifier(Modifier::BOLD)));
-    let marks = right_marks(app, Marks::of(app, mr));
+    let marks = right_marks(app, &Marks::for_row(app, mr));
     let Tails { title: tail, under } = Tails::for_layout(app, marks);
     let used = BAR_W + indent + chip.as_ref().map_or(0, Span::width) + tail_w(&tail) + 1;
     let title = truncate(rest, width.saturating_sub(used));
@@ -278,7 +273,7 @@ fn number_of(app: &App, mr: &QueueMr) -> String {
 /// One line per MR: `!iid title`, the host when mixed, Jev's mark, the approval mark and the badge.
 fn compact(app: &App, mr: &QueueMr, selected: bool, indent: usize, width: usize) -> (Vec<Line<'static>>, Option<RowLink>) {
     let theme = app.theme;
-    let tail = right_marks(app, Marks::of(app, mr));
+    let tail = right_marks(app, &Marks::for_row(app, mr));
     let iid = format!("{} ", number_of(app, mr));
     let words: Vec<String> = app.finished(mr).map(|state| state.word().to_owned()).into_iter().chain(app.host_tag(mr)).collect();
     let tag = (!words.is_empty()).then(|| format!("{} ", words.join(" ")));
@@ -309,14 +304,7 @@ fn stack_lines(app: &App, mrs: &[&QueueMr], open: bool, selected: bool, width: u
     let fold = Span::styled(if open { "▾ " } else { "▸ " }, Style::default().fg(theme.muted));
     let (kind, title) = stack_title(mrs);
     let chip = kind.map(|k| Span::styled(format!("{k} "), Style::default().fg(kind_colour(theme, k)).add_modifier(Modifier::BOLD)));
-    let marks = Marks {
-        session: mrs.iter().filter_map(|mr| app.agent_mark(mr)).min(),
-        mark: None,
-        mentioned: mrs.iter().any(|mr| app.mentioned(mr)),
-        approved: app.stack_approved(mrs),
-        badge: app.stack_badge(mrs),
-    };
-    let tail = right_marks(app, marks);
+    let tail = right_marks(app, &Marks::for_stack(app, mrs));
     let who = short_name(&base.author);
     let count = format!("{} MRs", mrs.len());
     let title_style = if selected { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
@@ -379,44 +367,23 @@ pub(crate) fn short_name(author: &str) -> &str {
     }
 }
 
-/// What a row says at its right edge.
-struct Marks {
-    session: Option<AgentMark>,
-    mark: Option<Mark>,
-    mentioned: bool,
-    approved: bool,
-    badge: Option<Badge>,
-}
-
-impl Marks {
-    fn of(app: &App, mr: &QueueMr) -> Self {
-        Self {
-            session: app.agent_mark(mr),
-            mark: app.triaged().then(|| app.mark(mr)).flatten(),
-            mentioned: app.mentioned(mr),
-            approved: app.approved(mr),
-            badge: app.badge(mr),
-        }
-    }
-}
-
 /// The agent session's mark (two cells while any session has a state), Jev's mark (two cells when Jev is on), `@`
 /// for a pending mention (two cells while any is), the approval mark (two cells) then the badge, flush right, so
 /// titles keep one width.
-fn right_marks(app: &App, Marks { session, mark, mentioned, approved, badge }: Marks) -> Vec<Span<'static>> {
+fn right_marks(app: &App, marks: &Marks) -> Vec<Span<'static>> {
     let gap = || Span::raw(" ");
     let mut spans = vec![];
     if app.shows_slot(Slot::Session) {
-        spans.extend([slot(app, session.map(marks::session)), gap()]);
+        spans.extend([slot(app, marks.session), gap()]);
     }
     if app.shows_slot(Slot::Jev) {
-        spans.extend([slot(app, mark.map(marks::jev)), gap()]);
+        spans.extend([slot(app, marks.jev), gap()]);
     }
     if app.shows_slot(Slot::Mention) {
-        spans.extend([slot(app, mentioned.then_some(marks::MENTION)), gap()]);
+        spans.extend([slot(app, marks.mention), gap()]);
     }
-    spans.extend([slot(app, approved.then_some(marks::APPROVED)), gap()]);
-    spans.push(slot(app, badge.map(marks::badge)));
+    spans.extend([slot(app, marks.approval), gap()]);
+    spans.push(slot(app, marks.badge));
     spans
 }
 

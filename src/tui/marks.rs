@@ -1,7 +1,8 @@
 //! The marks a queue row carries, in one table: what each looks like and what it means. The rows draw from it, and
 //! the `?` help and `docs/reference/marks.md` explain it, so a new mark shows in all of them.
-use super::app::{AgentMark, App, Badge, Mark};
+use super::app::{AgentMark, App, Badge, Mark, QueueRow};
 use super::theme::Theme;
+use crate::forge::QueueMr;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
@@ -96,6 +97,70 @@ impl Slot {
             Self::Badge => "On every MR row, the most pressing one alone.",
             Self::Uncommitted => "On `revu local`, on a worktree's row.",
         }
+    }
+}
+
+/// The mark a row holds in each slot, none where it has nothing to say.
+#[derive(Default)]
+pub(crate) struct Marks {
+    pub(crate) session: Option<Glyph>,
+    pub(crate) jev: Option<Glyph>,
+    pub(crate) mention: Option<Glyph>,
+    pub(crate) approval: Option<Glyph>,
+    pub(crate) badge: Option<Glyph>,
+    pub(crate) uncommitted: Option<Glyph>,
+}
+
+impl Marks {
+    /// The marks of the queue row under the cursor; none on a header.
+    pub(crate) fn under_cursor(app: &App) -> Self {
+        match app.queue_rows().get(app.queue_selected) {
+            Some(QueueRow::Mr(mr) | QueueRow::Stacked(mr)) => Self::for_row(app, mr),
+            Some(QueueRow::Stack { mrs, .. }) => Self::for_stack(app, mrs),
+            Some(QueueRow::Section { .. } | QueueRow::Project { .. }) | None => Self::default(),
+        }
+    }
+
+    /// The marks of a folded stack: its most pressing session and badge, a mention on any of its MRs, the approval
+    /// when every one has it. Jev marks MRs one by one, so a stack has none.
+    pub(crate) fn for_stack(app: &App, mrs: &[&QueueMr]) -> Self {
+        Self {
+            session: mrs.iter().filter_map(|mr| app.agent_mark(mr)).min().map(session),
+            mention: mrs.iter().any(|mr| app.mentioned(mr)).then_some(MENTION),
+            approval: app.stack_approved(mrs).then_some(APPROVED),
+            badge: app.stack_badge(mrs).map(badge),
+            ..Self::default()
+        }
+    }
+
+    /// The marks of an MR's row, or of a worktree's on `revu local`.
+    pub(crate) fn for_row(app: &App, mr: &QueueMr) -> Self {
+        let session = app.agent_mark(mr).map(session);
+        if let Some(worktree) = &mr.worktree {
+            return Self { session, uncommitted: (worktree.uncommitted > 0).then_some(UNCOMMITTED), ..Self::default() };
+        }
+        Self {
+            session,
+            jev: app.triaged().then(|| app.mark(mr)).flatten().map(jev),
+            mention: app.mentioned(mr).then_some(MENTION),
+            approval: app.approved(mr).then_some(APPROVED),
+            badge: app.badge(mr).map(badge),
+            uncommitted: None,
+        }
+    }
+
+    /// The marks the row shows, left to right.
+    fn shown(&self) -> Vec<Glyph> {
+        [self.session, self.jev, self.mention, self.approval, self.badge, self.uncommitted].into_iter().flatten().collect()
+    }
+
+    /// Each mark the row shows followed by what it means, `✗ pipeline failed or conflicts · ● new activity …`; none
+    /// for a row with no mark.
+    pub(crate) fn explained(&self, app: &App) -> Vec<Span<'static>> {
+        let meaning = Style::default().fg(app.theme.muted);
+        let dot = Span::styled(" · ", Style::default().fg(app.theme.faded));
+        let explain = |glyph: Glyph| [dot.clone(), glyph.span(app), Span::styled(format!(" {}", glyph.means), meaning)];
+        self.shown().into_iter().flat_map(explain).skip(1).collect()
     }
 }
 

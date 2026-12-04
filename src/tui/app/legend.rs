@@ -1,5 +1,5 @@
 //! The legend of the queue's marks the `?` help shows under the keys: only from the queue, and only the slots its rows
-//! keep right now.
+//! keep right now. The status row explains the marks of the row under the cursor (`ui::draw_status`, from `Marks::under_cursor`).
 use super::{App, Focus};
 use crate::tui::marks::{Glyph, SLOTS, Slot};
 
@@ -30,6 +30,59 @@ mod tests {
     use crate::tui::app::test_support::*;
     use crate::tui::marks::{self, Slot};
     use ratatui::buffer::Cell;
+
+    /// The status row, the last of the screen.
+    fn status(app: &mut App) -> String {
+        render(app, 120, 30).lines().last().unwrap_or_default().to_owned()
+    }
+
+    /// The queue, the cursor on its first MR, which I approved, whose pipeline failed and which moved since I opened it.
+    fn on_a_failed_mr_with_news() -> App {
+        let mut sections = sections();
+        let mr = &mut sections.to_review[0];
+        mr.pipeline = Some(PipelineStatus::Failed);
+        mr.approved_by = vec!["nina".into()];
+        let opened = HashMap::from([(mr.key(), mr.updated_at - chrono::TimeDelta::hours(1))]);
+        let mut app = app();
+        app.apply(Incoming::Queue { scope: None, me: "nina".into(), sections, opened, cached: false });
+        app.queue_first();
+        app
+    }
+
+    #[test]
+    fn the_status_row_explains_the_marks_of_the_row_under_the_cursor() {
+        let mut app = on_a_failed_mr_with_news();
+        let status = status(&mut app);
+        assert!(status.contains("✓ your MR is approved, or you approved theirs · ✗ pipeline failed or conflicts"), "{status}");
+        assert!(!status.contains("new activity"), "the row shows its most pressing badge alone, and so does its status: {status}");
+        assert!(!status.contains("gitlab.com"), "{status}");
+    }
+
+    #[test]
+    fn the_status_row_explains_the_marks_of_a_folded_stack() {
+        let mut app = stacked_app();
+        app.queue_selected = stack_row(&app);
+        let status = status(&mut app);
+        assert!(status.contains("✗ pipeline failed or conflicts"), "{status}");
+    }
+
+    #[test]
+    fn a_toast_takes_the_status_row_over_the_marks() {
+        let mut app = on_a_failed_mr_with_news();
+        app.toast("link copied");
+        let status = status(&mut app);
+        assert!(status.contains("link copied") && !status.contains("pipeline failed"), "{status}");
+    }
+
+    #[test]
+    fn the_status_row_says_the_host_and_me_on_a_row_with_no_mark_and_away_from_the_queue() {
+        let mut quiet = with_queue();
+        quiet.queue_first();
+        assert!(status(&mut quiet).starts_with(" gitlab.com · nina"));
+        let mut diff = on_a_failed_mr_with_news();
+        diff.focus = Focus::Review;
+        assert!(status(&mut diff).starts_with(" gitlab.com · nina"));
+    }
 
     /// Whether the open help lists the marks of `slot`, each with its meaning.
     fn lists(app: &mut App, slot: Slot) -> bool {

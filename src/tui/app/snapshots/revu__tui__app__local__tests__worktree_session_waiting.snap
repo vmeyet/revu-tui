@@ -19,4 +19,4 @@ expression: "render(&mut app, 110, 18)"
 │                                ││      42 ~    Key::from((card.number(), card.expiry()))                   │
 │                                ││      43 +    // hunk two, line 43 is new                                 │
 ╰────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────╯
- local · widgets                                                                                       ? help
+ ? the agent waits on you · ● uncommitted work                                                         ? help
