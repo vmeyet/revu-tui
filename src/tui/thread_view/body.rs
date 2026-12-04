@@ -80,7 +80,7 @@ fn segments(body: &str) -> Vec<Segment<'_>> {
     while let Some(raw) = raws.next() {
         if let Some(tag) = raw.trim_start().strip_prefix("```") {
             let lines: Vec<&str> = raws.by_ref().take_while(|line| !line.trim_start().starts_with("```")).collect();
-            segments.push(if is_diagram(tag) {
+            segments.push(if prose::is_diagram(tag) {
                 let close = format!("{}```", &raw[..raw.len() - raw.trim_start().len()]);
                 Segment::Markdown(std::iter::once(raw).chain(lines).map(str::to_owned).chain([close]).collect())
             } else {
@@ -95,11 +95,6 @@ fn segments(body: &str) -> Vec<Segment<'_>> {
         segments.extend(pictures.into_iter().map(Segment::Picture));
     }
     joined(segments)
-}
-
-/// A fence mrk draws as a diagram rather than as code.
-fn is_diagram(tag: &str) -> bool {
-    tag.split_whitespace().next().is_some_and(|name| name.eq_ignore_ascii_case("mermaid"))
 }
 
 /// The segments with each run of Markdown as one, so mrk reads a list or a paragraph whole.

@@ -19,9 +19,11 @@ pub(super) const GUTTER: usize = 2;
 const GAP: usize = 1;
 /// A run of unchanged blocks longer than this folds, its first and last block kept.
 const FOLD_FROM: usize = 3;
-/// How long mrk may lay out the diagrams of one text on the loop before it shows the rest as source: under what a
-/// reader notices, where a normal diagram takes about 10 ms. Tests wait for every diagram, so none depends on the clock.
-const DIAGRAM_TIME: Duration = if cfg!(test) { Duration::from_secs(60) } else { Duration::from_millis(100) };
+/// How long mrk may lay out the diagrams of one text on the loop before it shows the rest as source. A simple diagram
+/// takes about 10 ms and mrk measured its slowest at 500 ms; one cut off shows as source for the whole session, so the
+/// limit leaves room to the diagrams people draw while a huge one stalls a frame no more than a quarter of a second.
+/// Tests wait for every diagram, so none depends on the clock.
+const DIAGRAM_TIME: Duration = if cfg!(test) { Duration::from_secs(60) } else { Duration::from_millis(250) };
 /// Every char of a block, to fade it whole.
 const WHOLE: Range<usize> = 0..usize::MAX;
 /// revu themes with an mrk preset of their own, so code blocks keep the palette's syntax scheme.
@@ -142,7 +144,17 @@ fn markdown_until(deadline: Instant, text: &str, width: usize, links: Links<'_>,
     let lines = mrk::markdown::render(text, &settings).blocks.into_iter().flat_map(|block| block.lines().to_vec());
     let linked = |span: document::Span| Linked { span: Span::styled(span.text, style(span.style, colour)), link: span.link };
     let rows = lines.map(|line| line.spans.into_iter().map(linked).collect()).collect();
-    Drawn { rows, cut_short: Instant::now() >= deadline }
+    Drawn { rows, cut_short: holds_diagram(text) && Instant::now() >= deadline }
+}
+
+/// A fence mrk draws as a diagram rather than as code, by its tag.
+pub(super) fn is_diagram(tag: &str) -> bool {
+    tag.split_whitespace().next().is_some_and(|name| name.eq_ignore_ascii_case("mermaid"))
+}
+
+/// Only a diagram is cut short by the deadline: a long text without one stays kept, however slow.
+fn holds_diagram(text: &str) -> bool {
+    text.lines().filter_map(|line| line.trim_start().strip_prefix("```")).any(is_diagram)
 }
 
 /// What the rows are drawn with: revu's theme for the bars and fills, mrk's palette for the text.
@@ -531,6 +543,11 @@ mod tests {
         assert!(!drawn.cut_short);
         assert!(row_texts(&drawn).iter().any(|row| row.contains("│ Soon ├")), "{:#?}", row_texts(&drawn));
         assert!(!row_texts(&drawn).iter().any(|row| row.contains("-->")), "{:#?}", row_texts(&drawn));
+    }
+
+    #[test]
+    fn a_text_without_a_diagram_is_never_cut_short() {
+        assert!(!markdown_until(Instant::now(), "Plain **prose**.\n```rust\nlet x = 1;\n```\n", 60, Links::Printed, theme()).cut_short);
     }
 
     #[test]
