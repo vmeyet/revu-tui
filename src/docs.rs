@@ -6,6 +6,7 @@ use crate::cli::Cli;
 use crate::config::{Keys, Layout};
 use crate::keymap::Keymap;
 use crate::tui::help::GROUPS;
+use crate::tui::marks::SLOTS;
 use anyhow::Result;
 use clap::{Arg, Command, CommandFactory};
 
@@ -380,7 +381,23 @@ const SETTINGS: &[Setting] = &[
 
 /// Each page: its path under `docs/reference/`, then its text.
 fn pages() -> Result<Vec<(&'static str, String)>> {
-    Ok(vec![("keys.md", keys_page()?), ("config.md", config_page()), ("commands.md", commands_page())])
+    Ok(vec![("keys.md", keys_page()?), ("marks.md", marks_page()), ("config.md", config_page()), ("commands.md", commands_page())])
+}
+
+fn marks_page() -> String {
+    let mut page = vec![
+        GENERATED.to_owned(),
+        "# Marks".to_owned(),
+        String::new(),
+        "The marks a queue row carries at its right edge, in the order a row draws them.".to_owned(),
+        "Press `?` on the queue to see the ones it shows now.".to_owned(),
+    ];
+    for slot in SLOTS {
+        page.extend([String::new(), format!("## {}", slot.title()), String::new(), slot.shown_when().to_owned(), String::new()]);
+        page.extend(["| Mark | Means |".to_owned(), "|---|---|".to_owned()]);
+        page.extend(slot.glyphs().iter().map(|glyph| format!("| `{}` | {} |", glyph.symbol, glyph.means)));
+    }
+    finish(&page)
 }
 
 const GENERATED: &str = "<!-- Written from the code by `src/docs.rs`. Edit the code, then run `UPDATE_DOCS=1 cargo test docs`. -->";

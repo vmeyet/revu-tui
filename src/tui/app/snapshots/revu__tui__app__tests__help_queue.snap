@@ -10,33 +10,33 @@ expression: "render(&mut app, 160, 45)"
 │                                          ││                                                                                                                  │
 │   ── MINE · 1 ────────────────────────── ││                                                                                                                  │
 │   ▾ acme/widgets · 1                     ││                                                                                                                  │
-│   fix flaky cache test                 D ││                                                                                                                  │
-│   nina · !41 · +3 −1                  4h ││                                                                                                                  │
-│                      ╭ keys ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮                      │
-│   ── WATCHING · 1 ───│                                                                                                                │                      │
-│   ▾ acme/infra · 1   │  MOVE                                                   QUEUE                                                  │                      │
-│   infra: new runner  │        j k  move                                            /  filter: words @author !42 ~label                │                      │
-│   omar · !35         │        g G  first, last                                 ' 1-9  a saved view, by letter or rank                 │                      │
-│                      │      ^d ^u  half a page; space too                          *  this repo, or every project                     │                      │
-│   ── ▸ DONE · 1 ─────│      ^f ^b  a full page; PgDn PgUp too                      s  hide quiet MRs, or show them                    │                      │
-│                      │        h l  pane to the left, to the right                  b  pin on top of the queue, or unpin               │                      │
-│                      │      enter  open, or toggle the fold or the thread      zo zc  open, fold the section, project or stack        │                      │
-│                      │      esc x  close the pane, back to the queue               x  mark the mentions of the MR done                │                      │
-│                      │  tab S-tab  next, previous file                             e  change the title of your MR                     │                      │
-│                      │      ]c [c  next, previous hunk                                                                                │                      │
-│                      │      ]n [n  next, previous open conversation            SEARCH & APP                                           │                      │
-│                      │        n N  the same, while no search is on              ^k ,  MRs · > commands                                │                      │
-│                      │      ]m [m  next, previous MR in the queue                  :  commands: :go !42, :set theme=nord              │                      │
-│                      │                                                           o y  open in the browser, copy the link              │                      │
-│                      │                                                             a  the agent session of the MR or branch           │                      │
-│                      │                                                             K  the agent reviews the MR first, as your drafts  │                      │
-│                      │                                                             r  refresh                                         │                      │
-│                      │                                                             ?  this help                                       │                      │
-│                      │                                                          q ^c  quit: twice; q closes a pane first              │                      │
-│                      │                                                                                                                │                      │
-│                      ╰─────────────────────────────────────────────────────────────────────────────────────── ? every key · esc close ╯                      │
-│                                          ││                                                                                                                  │
-│                                          ││                                                                                                                  │
+│   fix flaky cache te╭ keys ───────────────────────────────────────────────────────────────────────────────────────────────────────────╮                      │
+│   nina · !41 · +3 −1│                                                                                                                 │                      │
+│                     │  MOVE                                                     SEARCH & APP                                          │                      │
+│   ── WATCHING · 1 ──│        j k  move                                          ^k ,  MRs · > commands                                │                      │
+│   ▾ acme/infra · 1  │        g G  first, last                                      :  commands: :go !42, :set theme=nord              │                      │
+│   infra: new runner │      ^d ^u  half a page; space too                         o y  open in the browser, copy the link              │                      │
+│   omar · !35        │      ^f ^b  a full page; PgDn PgUp too                       a  the agent session of the MR or branch           │                      │
+│                     │        h l  pane to the left, to the right                   K  the agent reviews the MR first, as your drafts  │                      │
+│   ── ▸ DONE · 1 ────│      enter  open, or toggle the fold or the thread           r  refresh                                         │                      │
+│                     │      esc x  close the pane, back to the queue                ?  this help                                       │                      │
+│                     │  tab S-tab  next, previous file                           q ^c  quit: twice; q closes a pane first              │                      │
+│                     │      ]c [c  next, previous hunk                                                                                 │                      │
+│                     │      ]n [n  next, previous open conversation              MARKS                                                 │                      │
+│                     │        n N  the same, while no search is on                  ✓  yours can merge, or you approved it             │                      │
+│                     │      ]m [m  next, previous MR in the queue                   ✗  pipeline failed or conflicts                    │                      │
+│                     │                                                              ⠋  pipeline running                                │                      │
+│                     │  QUEUE                                                       ●  new activity since you opened it                │                      │
+│                     │          /  filter: words @author !42 ~label                 D  draft                                           │                      │
+│                     │      ' 1-9  a saved view, by letter or rank                                                                     │                      │
+│                     │          *  this repo, or every project                                                                         │                      │
+│                     │          s  hide quiet MRs, or show them                                                                        │                      │
+│                     │          b  pin on top of the queue, or unpin                                                                   │                      │
+│                     │      zo zc  open, fold the section, project or stack                                                            │                      │
+│                     │          x  mark the mentions of the MR done                                                                    │                      │
+│                     │          e  change the title of your MR                                                                         │                      │
+│                     │                                                                                                                 │                      │
+│                     ╰──────────────────────────────────────────────────────────────────────────────────────── ? every key · esc close ╯                      │
 │                                          ││                                                                                                                  │
 │                                          ││                                                                                                                  │
 │                                          ││                                                                                                                  │

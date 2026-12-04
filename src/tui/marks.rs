@@ -1,0 +1,152 @@
+//! The marks a queue row carries, in one table: what each looks like and what it means. The rows draw from it, and
+//! the `?` help and `docs/reference/marks.md` explain it, so a new mark shows in all of them.
+use super::app::{AgentMark, App, Badge, Mark};
+use super::theme::Theme;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Span;
+
+/// One mark: its glyph, how a row paints it, and what it means in a few plain words.
+#[derive(Clone, Copy)]
+pub(crate) struct Glyph {
+    pub(crate) symbol: &'static str,
+    colour: fn(&Theme) -> Color,
+    bold: bool,
+    animation: Animation,
+    pub(crate) means: &'static str,
+}
+
+/// How a mark moves on its row; the help draws them all still.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Animation {
+    Still,
+    /// Asks for attention: faded between two beats.
+    Pulse,
+    /// Work going on: the glyph turns.
+    Spin,
+}
+
+impl Glyph {
+    /// Its colour lit, and bold or not: a mark that is not bold says so, so it can paint over a bold cell.
+    pub(crate) fn style(&self, theme: &Theme) -> Style {
+        let style = Style::default().fg((self.colour)(theme));
+        if self.bold { style.add_modifier(Modifier::BOLD) } else { style.remove_modifier(Modifier::BOLD) }
+    }
+
+    /// As a row draws it at this moment.
+    pub(crate) fn span(&self, app: &App) -> Span<'static> {
+        let motion = app.layout.motion();
+        let style = self.style(&app.theme);
+        match self.animation {
+            Animation::Pulse if !motion.lit(app.elapsed()) => Span::styled(self.symbol, style.fg(app.theme.faded)),
+            Animation::Spin => Span::styled(motion.running(app.elapsed()), style),
+            Animation::Still | Animation::Pulse => Span::styled(self.symbol, style),
+        }
+    }
+}
+
+/// A place a row keeps for one mark at a time, in the order a row draws them left to right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Slot {
+    Session,
+    Jev,
+    Mention,
+    Approval,
+    Badge,
+    Uncommitted,
+}
+
+pub(crate) const SLOTS: [Slot; 6] = [Slot::Session, Slot::Jev, Slot::Mention, Slot::Approval, Slot::Badge, Slot::Uncommitted];
+
+impl Slot {
+    /// Every mark the slot can hold, most pressing first.
+    pub(crate) fn glyphs(self) -> Vec<Glyph> {
+        match self {
+            Self::Session => {
+                [AgentMark::Waiting, AgentMark::Reviewing, AgentMark::Working, AgentMark::Done, AgentMark::Stopped].map(session).to_vec()
+            }
+            Self::Jev => [Mark::WaitsOnMe, Mark::Urgent, Mark::Sprawling].map(jev).to_vec(),
+            Self::Mention => vec![MENTION],
+            Self::Approval => vec![APPROVED],
+            Self::Badge => [Badge::Failed, Badge::Running, Badge::Activity, Badge::Draft].map(badge).to_vec(),
+            Self::Uncommitted => vec![UNCOMMITTED],
+        }
+    }
+
+    /// Its heading on the reference page.
+    #[cfg(test)]
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Session => "Agent session",
+            Self::Jev => "Jev",
+            Self::Mention => "Mention",
+            Self::Approval => "Approval",
+            Self::Badge => "Badge",
+            Self::Uncommitted => "Worktree",
+        }
+    }
+
+    /// When the queue keeps the slot, for the reference page.
+    #[cfg(test)]
+    pub(crate) fn shown_when(self) -> &'static str {
+        match self {
+            Self::Session => "With `[agent] enabled = true` and Claude Code, once a session or a quick review has a state.",
+            Self::Jev => "When Jev is on and has read the queue.",
+            Self::Mention => "While someone's mention waits on you.",
+            Self::Approval => "On every MR row.",
+            Self::Badge => "On every MR row, the most pressing one alone.",
+            Self::Uncommitted => "On `revu local`, on a worktree's row.",
+        }
+    }
+}
+
+pub(crate) const MENTION: Glyph = still("@", |t| t.mention, "someone mentioned you");
+pub(crate) const APPROVED: Glyph = still("✓", |t| t.success, "yours can merge, or you approved it");
+pub(crate) const UNCOMMITTED: Glyph = still("●", |t| t.warn, "uncommitted work");
+
+pub(crate) fn session(mark: AgentMark) -> Glyph {
+    match mark {
+        AgentMark::Waiting => Glyph { bold: true, animation: Animation::Pulse, ..still("?", |t| t.warn, "the agent waits on you") },
+        AgentMark::Reviewing => still("✎", |t| t.accent, "the agent's quick review runs"),
+        AgentMark::Working => still("»", |t| t.accent, "the agent is working"),
+        AgentMark::Done => still("○", |t| t.success, "the agent is done"),
+        AgentMark::Stopped => still("◌", |t| t.faded, "the agent stopped"),
+    }
+}
+
+pub(crate) fn jev(mark: Mark) -> Glyph {
+    match mark {
+        Mark::WaitsOnMe => Glyph { animation: Animation::Pulse, ..still("◆", |t| t.warn, "Jev: the last comment waits on you") },
+        Mark::Urgent => Glyph { bold: true, ..still("!", |t| t.danger, "Jev: urgent, someone is blocked on it") },
+        Mark::Sprawling => still("~", |t| t.muted, "Jev: sprawling, plan the time"),
+    }
+}
+
+pub(crate) fn badge(badge: Badge) -> Glyph {
+    match badge {
+        Badge::Failed => still("✗", |t| t.danger, "pipeline failed or conflicts"),
+        Badge::Running => Glyph { animation: Animation::Spin, ..still("⠋", |t| t.muted, "pipeline running") },
+        Badge::Activity => Glyph { animation: Animation::Pulse, ..still("●", |t| t.accent, "new activity since you opened it") },
+        Badge::Draft => still("D", |t| t.muted, "draft"),
+    }
+}
+
+const fn still(symbol: &'static str, colour: fn(&Theme) -> Color, means: &'static str) -> Glyph {
+    Glyph { symbol, colour, bold: false, animation: Animation::Still, means }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+    use unicode_width::UnicodeWidthStr;
+
+    #[test]
+    fn every_mark_takes_one_column_and_says_something_of_its_own() {
+        let glyphs: Vec<Glyph> = SLOTS.into_iter().flat_map(Slot::glyphs).collect();
+        let mut meanings = HashSet::new();
+        for glyph in &glyphs {
+            assert_eq!(glyph.symbol.width(), 1, "{} takes one column", glyph.symbol);
+            assert!(meanings.insert(glyph.means), "{} said twice", glyph.means);
+        }
+    }
+}

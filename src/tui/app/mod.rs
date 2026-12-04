@@ -15,6 +15,7 @@ mod input;
 mod kept;
 mod keys;
 mod layout;
+mod legend;
 mod local;
 mod mention;
 mod merge;

@@ -7,6 +7,12 @@ Each entry says what changed, then where, then how to use it.
 
 ## Unreleased
 
+### New
+
+- **`?` on the queue explains the marks its rows carry.**
+  In the queue of a forge and on `revu local`'s worktrees, only the marks the queue shows right now, each in its own colour.
+  Press `?` on the queue and scroll down to MARKS with `j` or `G`; `docs/reference/marks.md` lists them all.
+
 ## 0.20.0 - 2026-12-04
 
 ### New

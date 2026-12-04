@@ -1,10 +1,15 @@
 //! The `?` overlay: the keys of the focused pane, or every key after a second `?`, grouped by task in the order a
-//! review goes. In the compact layout the first `?` lists the keys of the tap bar alone. vtui draws it.
+//! review goes. In the compact layout the first `?` lists the keys of the tap bar alone. From the queue, the legend
+//! of its marks follows the keys. vtui draws it.
 use super::app::{App, Focus};
+use super::marks::Glyph;
+use super::theme::Theme;
 use crate::act::Group;
 use crate::keymap::Keymap;
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::buffer::{Buffer, Cell};
+use ratatui::layout::{Position, Rect};
+use ratatui::style::Modifier;
 use vtui::help::{Help, Row, Section};
 
 /// The groups, in the order a review goes.
@@ -30,12 +35,21 @@ fn groups(every_key: bool, focus: Focus) -> impl Iterator<Item = Group> {
 
 /// The last row the list can scroll to.
 pub(super) fn last_row(app: &App, every_key: bool) -> usize {
-    vtui::help::last_row(&shown(app, every_key))
+    vtui::help::last_row(&shown(app, every_key, &app.legend()))
+}
+
+/// The keys, then the legend of the queue's marks when it has any.
+fn shown(app: &App, every_key: bool, legend: &[Glyph]) -> Vec<Section> {
+    let marks = (!legend.is_empty()).then(|| Section {
+        title: "marks",
+        rows: legend.iter().map(|glyph| Row { keys: glyph.symbol.to_owned(), does: glyph.means }).collect(),
+    });
+    key_sections(app, every_key).into_iter().chain(marks).collect()
 }
 
 /// The groups with their keys as they are in effect: the user's bindings, `(`/`)` on AZERTY. In the compact layout,
 /// until every key is asked for, one group: the keys of the page's tap bar.
-fn shown(app: &App, every_key: bool) -> Vec<Section> {
+fn key_sections(app: &App, every_key: bool) -> Vec<Section> {
     let keymap: &Keymap = &app.keymap;
     if app.layout.is_compact() && !every_key {
         let page = app.page();
@@ -51,7 +65,39 @@ fn shown(app: &App, every_key: bool) -> Vec<Section> {
 
 /// The overlay, centred, at most 90 % of the screen each way; it scrolls by `scroll` rows when taller than that.
 pub(crate) fn draw(f: &mut Frame<'_>, app: &App, area: Rect, help: Help) {
-    vtui::help::draw(f, &app.theme, area, help, &shown(app, help.every_key));
+    let legend = app.legend();
+    vtui::help::draw(f, &app.theme, area, help, &shown(app, help.every_key, &legend));
+    paint_marks(f.buffer_mut(), area, &app.theme, &legend);
+}
+
+/// Where vtui starts a key's meaning after a one-column key: past its two-column gap.
+const MEANING_AT: u16 = 3;
+/// Enough of a meaning to tell a legend line from a key's line.
+const MEANING_READ: usize = 6;
+
+/// vtui paints every key in the accent; each mark of the legend takes back the colour its row gives it. A legend line
+/// is the mark's glyph in the key colour, then the start of its meaning. It goes once vtui's `help::Row` takes a style.
+fn paint_marks(buffer: &mut Buffer, area: Rect, theme: &Theme, legend: &[Glyph]) {
+    if legend.is_empty() {
+        return;
+    }
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let cell = &buffer[(x, y)];
+            if cell.fg != theme.accent || !cell.modifier.contains(Modifier::BOLD) {
+                continue;
+            }
+            if let Some(glyph) = legend.iter().find(|glyph| is_legend_line(buffer, Position::new(x, y), glyph)) {
+                buffer[(x, y)].set_style(glyph.style(theme));
+            }
+        }
+    }
+}
+
+fn is_legend_line(buffer: &Buffer, at: Position, glyph: &Glyph) -> bool {
+    let symbol_at = |x: u16| buffer.cell((x, at.y)).map_or("", Cell::symbol);
+    let mut shown = (at.x + MEANING_AT..).map(symbol_at);
+    symbol_at(at.x) == glyph.symbol && glyph.means.chars().take(MEANING_READ).all(|c| shown.next() == Some(c.encode_utf8(&mut [0; 4])))
 }
 
 #[cfg(test)]
