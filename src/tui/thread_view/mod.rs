@@ -5,6 +5,7 @@ mod conversation;
 use super::app::{App, ConversationList, Entry, Focus, Legend, List, ListRow, Open, Pane, ReviewInputs};
 use super::drag::{self, TextRow};
 use super::images::Thumbs;
+use super::prose::{Deadline, Late};
 use super::theme::Theme;
 use super::ui::{rule_pane, side_pane};
 use crate::forge::Me;
@@ -67,8 +68,9 @@ struct Laid {
     title: String,
     rows: Vec<(Option<Entry>, Line<'static>)>,
     marks: Vec<(usize, usize, Mark)>,
-    /// Laid out before its diagrams: the next frame lays it out again.
-    cut_short: bool,
+    /// Diagrams shown as source because the deadline came first: while another frame can draw them, it lays the pane
+    /// out again.
+    late: Late,
 }
 
 /// The last frame's layout of the pane, and what it was laid out from.
@@ -112,12 +114,21 @@ impl PaneInputs {
 
 /// The last frame's layout while nothing it was made from changed and it was not cut short.
 fn cached(app: &App, width: usize) -> Option<&Laid> {
-    let last = app.pane_layout.as_ref().filter(|last| !last.laid.cut_short)?;
+    same_inputs(app, width).filter(|laid| !laid.late.is_worth_again())
+}
+
+/// The last frame's layout while nothing it was made from changed.
+fn same_inputs(app: &App, width: usize) -> Option<&Laid> {
+    let last = app.pane_layout.as_ref()?;
     PaneInputs::from_app(app, width).is_some_and(|inputs| inputs == last.inputs).then_some(&last.laid)
 }
 
 fn fresh_layout(app: &App, width: usize) -> Option<PaneLayout> {
-    Some(PaneLayout { inputs: PaneInputs::from_app(app, width)?, laid: lay_out_pane(app, width)? })
+    let mut laid = lay_out_pane(app, width)?;
+    if let Some(last) = same_inputs(app, width) {
+        laid.late = laid.late.again_after(last.late);
+    }
+    Some(PaneLayout { inputs: PaneInputs::from_app(app, width)?, laid })
 }
 
 /// Where the pane sits on the screen, which says what its title has to carry.
@@ -219,7 +230,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, seat: Seat) -> 
 pub(super) fn rows_needed(app: &App, width: u16) -> u16 {
     let inner = rule_pane(app.theme, "").inner(Rect::new(0, 0, width, 1));
     let width = inner.width.saturating_sub(1) as usize;
-    let rows = match cached(app, width) {
+    let rows = match same_inputs(app, width) {
         Some(laid) => laid.rows.len(),
         None => lay_out_pane(app, width).map_or(0, |laid| laid.rows.len()),
     };
@@ -236,18 +247,26 @@ fn lay_out_pane(app: &App, width: usize) -> Option<Laid> {
     let web = |url: &str| app.web_url(open, url);
     let here = at_cursor(open, pane);
     let mut lines: Vec<(Option<Entry>, Piece)> = vec![];
-    let mut cut_short = false;
+    let mut late = Late::default();
+    let look = Look {
+        theme,
+        today: app.today,
+        me: app.me.on(&open.key),
+        ascii: app.ascii,
+        width,
+        link_base: open.link_base.as_ref(),
+        deadline: Deadline::from_now(),
+    };
     for (index, conversation) in conversations.iter().enumerate() {
         if index > 0 {
             lines.push((None, Piece::Text(Line::from(Span::styled("─".repeat(width), Style::default().fg(theme.border))))));
         }
-        let look = Look { theme, today: app.today, me: app.me.on(&open.key), ascii: app.ascii, width, link_base: open.link_base.as_ref() };
         if open.lists_every_thread() {
             let first = entries.iter().find(|e| e.conversation == index).copied();
             lines.extend(heading(&open.review, conversation, look).into_iter().map(|line| (first, Piece::Text(line))));
         }
         let drawn = conversation_lines(&open.review, conversation, index, &entries, look);
-        cut_short |= drawn.cut_short;
+        late = late.with_more(drawn.late);
         lines.extend(drawn.rows);
     }
     if conversations.is_empty() && pane.only_with.is_some() {
@@ -270,7 +289,7 @@ fn lay_out_pane(app: &App, width: usize) -> Option<Laid> {
             rows.push((entry, line));
         }
     }
-    Some(Laid { title: title(&open.review, pane, conversations.len(), here), rows, marks, cut_short })
+    Some(Laid { title: title(&open.review, pane, conversations.len(), here), rows, marks, late })
 }
 
 /// The diff's cursor sits on the place the pane shows.
@@ -478,6 +497,8 @@ pub(super) struct Look<'a> {
     pub(super) width: usize,
     /// Where a note's relative links lead; `None` leaves them as text.
     pub(super) link_base: Option<&'a LinkBase>,
+    /// When the diagrams of the layout this look draws stop being laid out: one for the whole pane or frame.
+    pub(super) deadline: Deadline,
 }
 
 /// A line cut at word boundaries to `width`, styles kept; a word longer than the width is cut.

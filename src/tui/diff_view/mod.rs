@@ -10,6 +10,7 @@ mod test_support;
 mod wrap;
 
 use super::app::{App, Focus, Legend, Open, STICKY_MIN_HEIGHT, StickyRows, settle_with_sticky, sticky_rows};
+use super::prose::Deadline;
 use super::theme::Theme;
 use super::thread_view;
 use super::ui::{draw_empty, settle_scroll};
@@ -181,6 +182,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, gutter: Gutter)
         ascii: app.ascii,
         width: gutter.thread_width(usize::from(body.width)),
         link_base: open.link_base.as_ref(),
+        deadline: Deadline::from_now(),
     };
     if open.review.reads_threads_in_diff() {
         app.thread_rows.fit(open, look);

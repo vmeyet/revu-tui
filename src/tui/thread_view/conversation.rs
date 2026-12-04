@@ -5,7 +5,7 @@ use crate::forge::{Me, Note, ThreadId};
 use crate::review::{Anchor, Conversation, Place, Review, Side, Spot, Thread};
 use crate::tui::app::{Entry, EntryKind, Open, ReviewInputs};
 use crate::tui::images::Thumbs;
-use crate::tui::prose::Drawn;
+use crate::tui::prose::{Drawn, Late};
 use crate::tui::theme::Theme;
 use crate::tui::ui::short_age;
 use chrono::{DateTime, Utc};
@@ -21,9 +21,9 @@ const SEPARATOR: &str = " · ";
 #[derive(Debug, Default)]
 pub(crate) struct InlineLayout {
     inputs: Option<InlineInputs>,
-    stops: BTreeMap<LineKey, Vec<StopRows>>,
-    /// Some rows were laid out before their diagrams: the next frame lays them all out again.
-    cut_short: bool,
+    stops: BTreeMap<LineKey, Drawn<Vec<StopRows>>>,
+    /// What the rows of each line dropped to be laid out again left late, so the next try is kept unless it draws more.
+    retried: BTreeMap<LineKey, Late>,
 }
 
 /// A line of a file: the file, its new number, its old one.
@@ -54,19 +54,27 @@ impl InlineLayout {
             me: look.me.clone(),
             ascii: look.ascii,
         };
-        if self.cut_short || self.inputs.as_ref() != Some(&inputs) {
-            *self = Self { inputs: Some(inputs), stops: BTreeMap::new(), cut_short: false };
+        if self.inputs.as_ref() != Some(&inputs) {
+            *self = Self { inputs: Some(inputs), ..Self::default() };
+            return;
         }
+        let (again, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.stops).into_iter().partition(|(_, drawn)| drawn.is_cut_short());
+        self.retried = again.into_iter().map(|(line, drawn)| (line, drawn.late)).collect();
+        self.stops = kept.into_iter().collect();
     }
 
     /// The rows of each cursor stop of the conversations on a line.
     pub(in crate::tui) fn stops(&mut self, review: &Review, place: &Place, look: Look<'_>) -> &[StopRows] {
         let Place::Line { file, new, old } = place else { return &[] };
-        self.stops.entry((*file, *new, *old)).or_insert_with(|| {
+        let line = (*file, *new, *old);
+        let drawn = self.stops.entry(line).or_insert_with(|| {
             let drawn = inline_stops(review, place, look);
-            self.cut_short |= drawn.cut_short;
-            drawn.rows
-        })
+            match self.retried.get(&line) {
+                Some(&last) => drawn.again_after(last),
+                None => drawn,
+            }
+        });
+        &drawn.rows
     }
 }
 
@@ -78,7 +86,7 @@ fn inline_stops(review: &Review, place: &Place, look: Look<'_>) -> Drawn<Vec<Sto
     let thumbs = Thumbs::disabled();
     let rows_of = |piece: Piece| lay_out(piece, &thumbs, look.width, look.theme, &str::to_owned).into_iter().map(|(line, _)| line);
     let mut stops = vec![vec![]; entries.len()];
-    let mut cut_short = false;
+    let mut late = Late::default();
     for (index, conversation) in conversations.iter().enumerate() {
         let thread = conversation.thread.as_ref().and_then(|id| review.thread(id));
         let pieces = match thread.filter(|thread| review.reads_folded(thread)) {
@@ -88,14 +96,14 @@ fn inline_stops(review: &Review, place: &Place, look: Look<'_>) -> Drawn<Vec<Sto
             }
             None => conversation_lines(review, conversation, index, &entries, look),
         };
-        cut_short |= pieces.cut_short;
+        late = late.with_more(pieces.late);
         for (entry, piece) in pieces.rows {
             if let Some(stop) = entries.iter().position(|e| Some(*e) == entry) {
                 stops[stop].extend(rows_of(piece));
             }
         }
     }
-    Drawn { rows: stops, cut_short }
+    Drawn { rows: stops, late }
 }
 
 /// A folded thread on one row: its state, who started it, the first line they wrote, how many notes follow, and
@@ -209,8 +217,8 @@ fn draft_lines(draft: &crate::review::Draft, replaced: &Replaced, look: Look<'_>
         Span::styled("you", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
         Span::styled(format!(" · {state} ◇"), Style::default().fg(colour)),
     ]));
-    let body = body_pieces(&draft.body, &Fences::Coloured { replaced, link_base: look.link_base }, look.width, theme);
-    Drawn { rows: std::iter::once(head).chain(body.rows).collect(), cut_short: body.cut_short }
+    let body = body_pieces(&draft.body, &Fences::Coloured { replaced, link_base: look.link_base }, look.deadline, look.width, theme);
+    Drawn { rows: std::iter::once(head).chain(body.rows).collect(), late: body.late }
 }
 
 /// Who wrote a note, `you` for me.
@@ -228,16 +236,16 @@ pub(in crate::tui) fn shown_ages(review: &Review, today: DateTime<Utc>) -> Vec<S
 }
 
 fn note_lines(note: &Note, replaced: &Replaced, look: Look<'_>) -> Drawn<Vec<Piece>> {
-    let Look { theme, today, me, ascii, width, link_base } = look;
+    let Look { theme, today, me, ascii, width, link_base, deadline } = look;
     let author = author_of(note, me);
     let age = note_age(note, today);
     let head = Piece::Text(Line::from(vec![
         Span::styled(author.clone(), Style::default().fg(theme.user(&author)).add_modifier(Modifier::BOLD)),
         Span::styled(format!(" · {age}"), Style::default().fg(theme.muted)),
     ]));
-    let body = body_pieces(&note.body, &Fences::Coloured { replaced, link_base }, width, theme);
+    let body = body_pieces(&note.body, &Fences::Coloured { replaced, link_base }, deadline, width, theme);
     let reactions = (!note.reactions.is_empty()).then(|| Piece::Text(reactions_line(&note.reactions, theme, ascii)));
-    Drawn { rows: std::iter::once(head).chain(body.rows).chain(reactions).collect(), cut_short: body.cut_short }
+    Drawn { rows: std::iter::once(head).chain(body.rows).chain(reactions).collect(), late: body.late }
 }
 
 /// `👍 2  🎉 1` under a note, mine in the accent colour.

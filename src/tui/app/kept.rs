@@ -66,10 +66,11 @@ impl<K: PartialEq, V> KeptValue<K, V> {
 impl<K: PartialEq, T> KeptValue<K, prose::Drawn<T>> {
     /// `get_or_build`, built again too while the kept rows were cut short, so their diagrams get another frame.
     fn get_or_build_unless_cut_short(&mut self, from: K, build: impl FnOnce() -> prose::Drawn<T>) -> &mut prose::Drawn<T> {
-        if self.0.as_ref().is_some_and(|(_, drawn)| drawn.cut_short) {
-            self.0 = None;
+        let cut_short = self.0.take_if(|(built_from, drawn)| *built_from == from && drawn.is_cut_short());
+        match cut_short {
+            Some((_, last)) => &mut self.0.insert((from, build().again_after(last.late))).1,
+            None => self.get_or_build(from, build),
         }
-        self.get_or_build(from, build)
     }
 }
 
@@ -117,7 +118,7 @@ mod tests {
     use super::*;
     use crate::review::tree;
     use crate::tui::app::test_support::*;
-    use crate::tui::prose::Drawn;
+    use crate::tui::prose::{Drawn, Late};
 
     #[test]
     fn a_kept_value_builds_once_per_input() {
@@ -134,22 +135,27 @@ mod tests {
     }
 
     /// Rows kept from `1` by an earlier frame, standing in as `stale`.
-    fn kept_rows(cut_short: bool) -> KeptValue<u8, Drawn<&'static str>> {
-        KeptValue(Some((1, Drawn { rows: "stale", cut_short })))
+    fn kept_rows(late: Late) -> KeptValue<u8, Drawn<&'static str>> {
+        KeptValue(Some((1, Drawn { rows: "stale", late })))
     }
 
-    fn fresh() -> Drawn<&'static str> {
-        Drawn { rows: "fresh", cut_short: false }
+    fn fresh_with(late: Late) -> impl FnOnce() -> Drawn<&'static str> {
+        move || Drawn { rows: "fresh", late }
     }
 
     #[test]
     fn whole_rows_are_kept_for_the_next_frame() {
-        assert_eq!(kept_rows(false).get_or_build_unless_cut_short(1, fresh).rows, "stale");
+        assert_eq!(kept_rows(Late::default()).get_or_build_unless_cut_short(1, fresh_with(Late::default())).rows, "stale");
     }
 
     #[test]
     fn rows_cut_short_are_built_again_on_the_next_frame() {
-        assert_eq!(kept_rows(true).get_or_build_unless_cut_short(1, fresh).rows, "fresh");
+        assert_eq!(kept_rows(Late::new(1)).get_or_build_unless_cut_short(1, fresh_with(Late::default())).rows, "fresh");
+    }
+
+    #[test]
+    fn rows_built_again_with_as_many_late_diagrams_are_kept() {
+        assert!(!kept_rows(Late::new(1)).get_or_build_unless_cut_short(1, fresh_with(Late::new(1))).is_cut_short());
     }
 
     #[test]
