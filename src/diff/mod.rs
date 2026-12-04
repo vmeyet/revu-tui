@@ -16,6 +16,17 @@ pub(crate) enum LineKind {
     Removed,
 }
 
+impl LineKind {
+    /// The character a unified diff starts the line with.
+    pub(crate) fn sign(self) -> char {
+        match self {
+            Self::Context => ' ',
+            Self::Added => '+',
+            Self::Removed => '-',
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Line {
     pub(crate) kind: LineKind,

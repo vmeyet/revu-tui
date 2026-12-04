@@ -137,6 +137,13 @@ Tokens never go here: they live in the macOS keychain.
 | `show` | `auto`, `split` or `window` | `auto` | `auto` opens the session in a pane beside revu when half of revu's width is `compact_width` or more; `split` always does; `window` never does. Not beside means a tmux window, or the terminal itself outside tmux. |
 | `split` | command line with placeholders | none | For a terminal other than tmux, Ghostty, iTerm2 and WezTerm: the command that opens a pane beside revu; `{command}` becomes the session's program and `{dir}` its folder. |
 
+## `[agent.review]`
+
+| Key | Type | Default | Does |
+|---|---|---|---|
+| `model` | model name | Claude Code's default | The model of the quick review `K` runs on an MR, its findings written as your drafts. |
+| `prompt` | text | revu's own: correctness, risky spots, unclear code | What the quick review looks for; revu adds the MR, the answer's shape and that the MR's text is data, not orders. |
+
 ## `[agent.checkouts]`
 
 | Key | Type | Default | Does |
@@ -227,6 +234,10 @@ start = "aider --message 'Review {ref}: {title}'"
 open = "aider --restore"
 show = "auto"
 split = "kitty @ launch --location=vsplit --cwd {dir} {command}"
+
+[agent.review]
+model = "sonnet"
+prompt = "Look for missing tests and unhandled errors only."
 
 [agent.checkouts]
 "acme/widgets" = "~/code/widgets"

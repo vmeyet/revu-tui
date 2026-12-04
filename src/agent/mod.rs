@@ -6,6 +6,7 @@
 mod claude;
 mod custom;
 mod place;
+mod quick_review;
 mod show;
 mod subject;
 mod terminal;
@@ -43,11 +44,13 @@ pub(crate) struct Call {
     pub(crate) path: Option<String>,
     /// How long it may run before it is stopped, unless it runs on the terminal.
     pub(crate) limit: Duration,
+    /// What it reads on its stdin; none gives it an empty one.
+    pub(crate) input: Option<String>,
 }
 
 impl Call {
     fn new<S: AsRef<str>>(argv: &[S]) -> Self {
-        Self { argv: argv.iter().map(|word| word.as_ref().to_owned()).collect(), dir: None, path: None, limit: QUICK_TIMEOUT }
+        Self { argv: argv.iter().map(|word| word.as_ref().to_owned()).collect(), dir: None, path: None, limit: QUICK_TIMEOUT, input: None }
     }
 
     fn slow(self) -> Self {
@@ -143,7 +146,7 @@ pub(crate) struct Programs;
 
 impl Run for Programs {
     fn output(&self, call: &Call) -> Result<String> {
-        let ended = timed::output_within(call.command(), call.limit).map_err(|error| not_started(call, error))?;
+        let ended = timed::output_within(call.command(), call.input.as_deref(), call.limit).map_err(|error| not_started(call, error))?;
         let output = ended.with_context(|| format!("`{}` took longer than {}s: revu stopped it", call.named(), call.limit.as_secs()))?;
         let (printed, complained) = (String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
         if !output.status.success() {
@@ -274,7 +277,13 @@ struct Ready {
 
 enum Step {
     Pick(Vec<Session>),
-    Ready(Ready),
+    Ready(Box<Ready>),
+}
+
+impl From<Ready> for Step {
+    fn from(ready: Ready) -> Self {
+        Self::Ready(Box::new(ready))
+    }
 }
 
 /// The session's program, waiting for the terminal.
@@ -334,6 +343,8 @@ pub(crate) struct Agent {
     checkouts: BTreeMap<String, PathBuf>,
     /// What can show a session beside revu, and when it should.
     place: place::Place,
+    /// `[agent.review]`: the model and the words of the quick review.
+    review: config::AgentReview,
     pub(crate) run: Arc<dyn Run>,
 }
 
@@ -358,7 +369,7 @@ impl Agent {
             (false, None, None) => place::Screen::Plain,
         };
         let place = place::Place { screen, show: config.show, compact_width: machine.compact_width };
-        Self { harness, checkouts, place, run }
+        Self { harness, checkouts, place, review: config.review.clone(), run }
     }
 
     /// Finds or starts the session of `subject`, remembers it in `cache`, and shows it beside revu where
@@ -377,7 +388,7 @@ impl Agent {
         };
         let ready = match step {
             Step::Pick(sessions) => return Ok(Outcome::Pick(sessions)),
-            Step::Ready(ready) => ready,
+            Step::Ready(ready) => *ready,
         };
         let is_same = |kept: &Kept| kept.id == ready.kept.id && kept.name == ready.kept.name;
         let shown_in = before.filter(is_same).and_then(|kept| kept.pane);
@@ -544,7 +555,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub(super) fn mr() -> Mr {
+    pub(crate) fn mr() -> Mr {
         Mr {
             key: MrKey::new("acme/widgets", 42),
             fields: Fields {
@@ -589,7 +600,8 @@ pub(crate) mod tests {
         let script = Arc::new(script);
         let checkouts = BTreeMap::from([("acme/widgets".to_owned(), PathBuf::from(REPO))]);
         let place = place::Place { screen, show: config::AgentShow::Auto, compact_width: 70 };
-        (Agent { harness, checkouts, place, run: Arc::<Script>::clone(&script) }, script)
+        let review = config::AgentReview::default();
+        (Agent { harness, checkouts, place, review, run: Arc::<Script>::clone(&script) }, script)
     }
 
     pub(super) fn handed(outcome: Outcome) -> Handoff {

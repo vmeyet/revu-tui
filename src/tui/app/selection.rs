@@ -1,7 +1,7 @@
 //! The lines selected in the diff, and who selected them: `V`, or a search for a range like `charge.rs:70-84`.
 use super::relaid::same_place;
 use super::{App, Open};
-use crate::diff::{Line, LineKind};
+use crate::diff::Line;
 use crate::review::{File, LineAt, Row};
 
 /// Where a selection starts; it runs from there to the cursor.
@@ -44,12 +44,7 @@ impl Open {
 }
 
 fn with_sign(line: &Line) -> String {
-    let sign = match line.kind {
-        LineKind::Added => '+',
-        LineKind::Removed => '-',
-        LineKind::Context => ' ',
-    };
-    format!("{sign}{}", line.text)
+    format!("{}{}", line.kind.sign(), line.text)
 }
 
 /// The file of `row`, a row over `after`, has the hunks it had in `before`: its line indexes still name the same lines.
