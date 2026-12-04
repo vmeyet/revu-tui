@@ -80,6 +80,11 @@ pub(crate) fn line_url(web_url: &str, path: &str, line: LineRef) -> String {
     format!("{web_url}/diffs#{}", wire::line_code(path, line.old, line.new))
 }
 
+/// The ref GitLab keeps MR `iid`'s head under in its project, whichever project the branch was pushed to.
+pub(crate) fn head_ref(iid: u64) -> String {
+    format!("refs/merge-requests/{iid}/head")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

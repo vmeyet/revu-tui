@@ -71,6 +71,9 @@ Each entry says what changed, then where, then how to use it.
 - **`s` no longer cycles the sort order of the queue.**
   In the queue and on `revu local`: rows keep the forge's order, newest activity first, and with Jev on the most urgent come first.
   A `sort_queue` binding under `[keys.bind]` is warned and left out.
+- **`K` is no longer free for your own binding: it is revu's quick review.**
+  In `[keys.bind]`: a binding on `K` now stops revu at load with "already revu's `K`".
+  Move it to another key.
 
 ## 0.19.0 - 2026-12-02
 

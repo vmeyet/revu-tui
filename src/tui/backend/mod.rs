@@ -150,7 +150,8 @@ impl Backend {
         }
         let (found, diffs) = tokio::try_join!(forge.mr(&key), forge.diffs(&key))?;
         let review = crate::review::Review::new(found, &diffs, vec![], &[]);
-        let drafts = blocking::run(move || agent.quick_review(&mr, &review)).await?;
+        let kind = forge.kind();
+        let drafts = blocking::run(move || agent.quick_review(&mr, &review, kind)).await?;
         let count = drafts.len();
         for (saved, draft) in drafts.into_iter().enumerate() {
             let stopped = || format!("the quick review wrote {saved} of {count} drafts");

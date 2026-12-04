@@ -57,9 +57,11 @@ impl Call {
         Self { limit: SLOW_TIMEOUT, ..self }
     }
 
-    /// `git fetch`: the program and its first word, as a failure names it.
+    /// `git worktree`: the program and its first word past git's `-c name=value` settings, as a failure names it.
     fn named(&self) -> String {
-        format!("{} {}", self.program(), self.argv.get(1).map_or("", String::as_str))
+        let words = self.argv.get(1..).unwrap_or_default();
+        let settings = if self.program() == "git" { words.chunks(2).take_while(|pair| pair[0] == "-c").count() } else { 0 };
+        format!("{} {}", self.program(), words.get(2 * settings).map_or("", String::as_str))
     }
 
     /// The words that run the program as it is meant to run: behind `env PATH=…` when it carries a `PATH`.
@@ -820,6 +822,11 @@ pub(crate) mod tests {
     /// Only `sh` is asked of the machine, found through `PATH` wherever it lives.
     fn sh(script: &str) -> Call {
         Call::new(&["sh", "-c", script])
+    }
+
+    #[test]
+    fn a_failure_names_gits_command_past_its_settings() {
+        assert_eq!(Call::new(&["git", "-c", "core.symlinks=false", "worktree", "add"]).named(), "git worktree");
     }
 
     #[test]

@@ -4,9 +4,9 @@
 use super::subject::shortened;
 use super::{Agent, Call, Harness, Mr, claude, worktree};
 use crate::diff::Hunk;
-use crate::forge::Side;
+use crate::forge::{Kind, Side};
 use crate::review::{Anchor, Draft, File, Review, position};
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::path::Path;
 use std::time::Duration;
@@ -65,14 +65,16 @@ enum WrittenSide {
 }
 
 impl Agent {
-    /// Claude Code's quick review of `mr`, whose diff `review` holds, as drafts: one per finding on its line, and one on
-    /// the MR with the summary and the findings whose line the diff does not have.
-    pub(crate) fn quick_review(&self, mr: &Mr, review: &Review) -> Result<Vec<Draft>> {
+    /// Claude Code's quick review of `mr` on the forge `kind`, whose diff `review` holds, as drafts: one per finding on
+    /// its line, and one on the MR with the summary and the findings whose line the diff does not have.
+    pub(crate) fn quick_review(&self, mr: &Mr, review: &Review, kind: Kind) -> Result<Vec<Draft>> {
         let Harness::Claude { .. } = self.harness else {
             bail!("quick reviews run on Claude Code only: `[agent] start` names another agent");
         };
+        let number = review.mr.number;
+        let git_ref = kind.head_ref(number).context("a local diff has no MR for the agent to review")?;
         let (run, repo) = (self.run.as_ref(), self.checkout(&mr.fields.project)?);
-        let dir = worktree::fresh(run, repo, &mr.fields.branch)?;
+        let dir = worktree::fresh(run, repo, &worktree::Head { number, git_ref: &git_ref, sha: &review.mr.refs.head })?;
         let printed = run.output(&self.review_call(prompt(self.review.prompt.as_deref(), review), &dir));
         worktree::remove(run, repo, &dir).unwrap_or_else(|error| tracing::warn!("{error:#}: {} stays", dir.display()));
         let findings = findings(&printed?)?;
@@ -202,7 +204,7 @@ mod tests {
     use std::sync::Arc;
 
     /// The worktree a review of `mr()` gets, new for it.
-    const REVIEWED: &str = "/code/widgets/.claude/worktrees/review+feat+checkout";
+    const REVIEWED: &str = "/code/widgets/.claude/worktrees/.review+42";
 
     /// `src/pay/charge.rs` with a context line 12, line 13 removed and a new 13 added.
     fn charge_review() -> Review {
@@ -222,7 +224,7 @@ mod tests {
     fn reviewed(findings: &serde_json::Value) -> (Vec<Draft>, Arc<Script>) {
         let jobs = tempfile::tempdir().unwrap();
         let (agent, script) = claude(Script::default().says("claude -p", &answer(findings)), jobs.path(), false);
-        (agent.quick_review(&mr(), &charge_review()).unwrap(), script)
+        (agent.quick_review(&mr(), &charge_review(), Kind::GitLab).unwrap(), script)
     }
 
     #[test]
@@ -247,9 +249,9 @@ mod tests {
     fn a_failed_run_still_takes_its_worktree_away() {
         let jobs = tempfile::tempdir().unwrap();
         let (agent, script) = claude(Script::default().fails("claude -p", "`claude -p` failed: offline"), jobs.path(), false);
-        assert!(agent.quick_review(&mr(), &charge_review()).is_err());
+        assert!(agent.quick_review(&mr(), &charge_review(), Kind::GitLab).is_err());
         let removes = format!("git worktree remove --force {REVIEWED}");
-        assert_eq!(script.lines().iter().filter(|line| **line == removes).count(), 2, "{:?}", script.lines());
+        assert_eq!(script.lines().iter().filter(|line| **line == removes).count(), 1, "{:?}", script.lines());
     }
 
     #[test]
@@ -343,7 +345,7 @@ mod tests {
     fn another_agent_than_claude_code_gets_no_quick_review() {
         let harness = Harness::Custom { start: "aider".into(), open: None };
         let (agent, script) = agent(harness, Script::default(), false);
-        let refused = agent.quick_review(&mr(), &charge_review()).unwrap_err().to_string();
+        let refused = agent.quick_review(&mr(), &charge_review(), Kind::GitLab).unwrap_err().to_string();
         assert!(refused.contains("Claude Code only"), "{refused}");
         assert!(script.calls().is_empty(), "nothing ran");
     }

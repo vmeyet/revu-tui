@@ -88,6 +88,15 @@ impl Kind {
         }
     }
 
+    /// The ref origin keeps MR `number`'s head under, a fork's branch included; a local diff has none.
+    pub(crate) fn head_ref(self, number: u64) -> Option<String> {
+        match self {
+            Kind::GitLab => Some(gitlab::head_ref(number)),
+            Kind::GitHub => Some(github::head_ref(number)),
+            Kind::Local => None,
+        }
+    }
+
     /// Where the relative links of a note on the MR at `mr_url` lead, as the forge's page reads them:
     /// GitLab writes uploads relative to `project_url`, any other `/path` relative to the host.
     pub(crate) fn link_base(self, mr_url: &str, project_url: &str) -> Option<LinkBase> {
@@ -509,6 +518,13 @@ impl Forge {
 mod tests {
     use super::*;
     use crate::config::Host;
+
+    #[test]
+    fn each_forge_names_the_ref_it_keeps_an_mrs_head_under() {
+        assert_eq!(Kind::GitLab.head_ref(42).as_deref(), Some("refs/merge-requests/42/head"));
+        assert_eq!(Kind::GitHub.head_ref(42).as_deref(), Some("refs/pull/42/head"));
+        assert_eq!(Kind::Local.head_ref(42), None);
+    }
 
     #[test]
     fn only_gitlab_roots_uploads_under_the_project_and_a_bad_page_gives_no_base() {
