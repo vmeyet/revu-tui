@@ -199,7 +199,7 @@ The internals:
 - One commit's diff is kept with its MR, by its sha, under a name of its own: it never changes, and it goes when the MR's folder is pruned.
 - Files holding forge text (queue, ready list, MR, diffs, one commit's diff, threads, files at a commit) carry `keys::FORGE_TEXT` in their name: files from before revu cleaned that text are never read, and the forge is asked again.
 - Each MR keeps `state.json`: folds, viewed files, the cursor spot, the side-by-side setting.
-- A local diff keeps its `state.json` and how the queue is sorted, under `local/`: one head can hold many diffs, so no diff, file or MR of it is cached. `revu logout` wipes `local/` with the host's folder.
+- A local diff keeps its `state.json` and which sections are folded, under `local/`: one head can hold many diffs, so no diff, file or MR of it is cached. `revu logout` wipes `local/` with the host's folder.
 - MRs waiting on the reader load ahead, two at a time, so `enter` paints at once.
 - Once a day the cache drops MRs the forge says are merged or closed, any MR untouched for 30 days, and any file set aside as unreadable 30 days ago.
 

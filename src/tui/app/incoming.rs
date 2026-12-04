@@ -509,7 +509,7 @@ mod tests {
         app.apply(Incoming::Failed { what: Failure::Queue, message: "timed out".into() });
         assert_eq!(app.live_toast().unwrap().text, "queue not refreshed: timed out · r to retry");
         app.now += Duration::from_secs(5);
-        assert!(render(&mut app, 100, 16).contains("Queue · all · not refreshed"), "the mark outlives the toast");
+        assert!(render(&mut app, 160, 16).contains("Queue · all · ≤7d · not refreshed"), "the mark outlives the toast");
         app.apply(Incoming::Queue { scope: None, me: "nina".into(), sections: sections(), opened: HashMap::new(), cached: false });
         assert!(!render(&mut app, 100, 16).contains("not refreshed"));
     }

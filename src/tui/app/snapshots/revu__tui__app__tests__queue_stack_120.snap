@@ -2,7 +2,7 @@
 source: src/tui/app/tests.rs
 expression: "render(&mut app, 120, 26)"
 ---
-╭ Queue · acme/widgets ──────────╮╭ Review ────────────────────────────────────────────────────────────────────────────╮
+╭ Queue · acme/widgets · ≤7d ────╮╭ Review ────────────────────────────────────────────────────────────────────────────╮
 │   ── TO REVIEW · 1 ─────────── ││                                                                                    │
 │ ▎ feat charge cards at ch…     ││                                                                                    │
 │ ▎ omar · !42 · +412 −38     2h ││                                                                                    │

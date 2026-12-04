@@ -18,6 +18,9 @@ Each entry says what changed, then where, then how to use it.
 - **The queue shows what each MR's agent session is doing.**
   In the queue and on `revu local`'s worktrees, with `[agent] enabled = true` and Claude Code as the agent.
   A row with a session shows `?` when it waits on you, `»` while it works, `○` once done and `◌` once stopped.
+- **The queue hides MRs with no activity for a week.**
+  In the queue of a forge; pinned MRs, TO REVIEW and READY always show, and the title says `≤7d` and how many it hides.
+  Press `s` to show them, again to hide them; `[queue] cutoff_days` changes the week.
 
 ### Fixed
 
@@ -56,6 +59,12 @@ Each entry says what changed, then where, then how to use it.
 - **A file that starts folded stays open once you open it.**
   In the diff of an MR and on `revu local`, for the files the `fold` setting names.
   They folded again when you reopened the MR, or after a push.
+
+### Removed
+
+- **`s` no longer cycles the sort order of the queue.**
+  In the queue and on `revu local`: rows keep the forge's order, newest activity first, and with Jev on the most urgent come first.
+  A `sort_queue` binding under `[keys.bind]` is warned and left out.
 
 ## 0.19.0 - 2026-12-02
 

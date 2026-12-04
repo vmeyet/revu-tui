@@ -2,20 +2,20 @@
 source: src/tui/app/whats_new.rs
 expression: "render(&mut app, 60, 20)"
 ---
-╭ Queue · all ─────────────────────────────────────────────╮
+╭ Queue · all · ≤7d · 3 hidden ────────────────────────────╮
 │  ╭ what's new · revu 0.6.0 ───────────────────────────╮─ │
 │ ▎│                                                    │  │
 │ ▎│  Unreleased  ● new for you                         │  │
 │  │  NEW                                               │  │
 │  │  • Pick a row with the mouse.                      │─ │
 │  │    In the queue.                                   │  │
-│  │    Click a row to pick it.                         │D │
+│  │    Click a row to pick it.                         │─ │
 │  │                                                    │  │
-│  │  0.6.0  2026-10-06  ● new for you                  │─ │
+│  │  0.6.0  2026-10-06  ● new for you                  │  │
 │  │  NEW                                               │  │
-│  │  • Read a Markdown file as a page.                 │⠋ │
+│  │  • Read a Markdown file as a page.                 │  │
 │  │    In the diff, on a Markdown file.                │  │
-│  │     v  opens the page, and  v  again goes back.    │─ │
+│  │     v  opens the page, and  v  again goes back.    │  │
 │  │  • Move a full page at a time.                     │  │
 │  │    In the queue and the diff.                      │  │
 │  │                                                    │  │

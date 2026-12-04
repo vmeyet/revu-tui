@@ -2,7 +2,7 @@
 source: src/tui/app/session.rs
 expression: "render(&mut app, 100, 18)"
 ---
-╭ Queue · all ───────────────────╮╭ Review ────────────────────────────────────────────────────────╮
+╭ Queue · all · ≤7d ─────────────╮╭ Review ────────────────────────────────────────────────────────╮
 │   ── TO REVIEW · 1 ─────────── ││                                                                │
 │ ▎ feat charge cards at … ?     ││                                                                │
 │ ▎ omar · !42 · +412 −38     2h ││                                                                │

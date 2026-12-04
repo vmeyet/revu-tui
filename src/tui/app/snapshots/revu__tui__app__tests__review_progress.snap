@@ -2,7 +2,7 @@
 source: src/tui/app/tests.rs
 expression: screen
 ---
-╭ Queue · all ─────────────────────────────╮╭ acme/widgets!42 · feat: charge cards at checkout ────────────────────────────────────────────────────────────────╮
+╭ Queue · all · ≤7d ───────────────────────╮╭ acme/widgets!42 · feat: charge cards at checkout ────────────────────────────────────────────────────────────────╮
 │   ── TO REVIEW · 1 ───────────────────── ││  omar · feat/checkout → main · 2h · +5 −3 · 2 files · ✓ success                                                  │
 │ ▎ feat charge cards at checkout          ││   1 of 2 approvals · lea ✓ · 3 threads, 1 unresolved · viewed 1/1 · 1 folded ━━━━━━━━━━                          │
 │ ▎ omar · !42 · 1/1 · +412 −38         2h ││  ◆ 1 on the MR  enter opens                                                                                      │

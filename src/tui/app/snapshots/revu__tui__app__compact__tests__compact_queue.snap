@@ -1,9 +1,8 @@
 ---
 source: src/tui/app/compact.rs
-assertion_line: 87
 expression: phone(&mut app)
 ---
-╭ Queue · all ───────────────────────────────────╮
+╭ Queue · all · ≤7d ─────────────────────────────╮
 │   ── TO REVIEW · 1 ─────────────────────────── │
 │ ▎ feat charge cards at checkout                │
 │ ▎ omar · !42 · +412 −38                 2h     │

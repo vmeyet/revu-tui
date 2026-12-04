@@ -5,6 +5,7 @@ mod commands;
 mod commit_diff;
 mod commits;
 mod compact;
+mod cutoff;
 mod feedback;
 mod file_lines;
 mod file_reference;

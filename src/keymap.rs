@@ -436,7 +436,7 @@ mod tests {
 
     #[test]
     fn two_actions_share_a_default_only_when_their_panes_never_meet() {
-        let apart = [("suggest", "sort_queue")];
+        let apart = [("suggest", "cutoff")];
         let actions: Vec<(&str, &str)> = act::bindable().collect();
         for (i, (name, default)) in actions.iter().enumerate() {
             for (other, same) in actions[i + 1..].iter().filter(|(_, d)| d == default) {

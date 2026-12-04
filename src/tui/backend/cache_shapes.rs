@@ -3,6 +3,7 @@
 use super::MrState;
 use crate::cache::Entry;
 use crate::forge::{DiffFile, Discussion, Draft as HeldDraft, MergeVerdict, Mr, MrKey, Queue};
+use crate::tui::app::QueueView;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::collections::BTreeSet;
@@ -58,6 +59,17 @@ fn pins_read_back_unchanged() {
 #[test]
 fn a_saved_state_reads_back_unchanged() {
     reads_back::<MrState>(include_str!("fixtures/state.json"));
+}
+
+#[test]
+fn a_queue_view_reads_back_unchanged() {
+    reads_back::<QueueView>(include_str!("fixtures/queue_view.json"));
+}
+
+#[test]
+fn a_queue_view_saved_with_a_sort_order_still_reads() {
+    let old: QueueView = serde_json::from_str(r#"{"order":"author","closed_sections":["DONE"]}"#).unwrap();
+    assert_eq!(old.closed_sections, BTreeSet::from(["DONE".to_owned()]));
 }
 
 #[test]

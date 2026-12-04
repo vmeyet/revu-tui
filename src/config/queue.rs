@@ -20,9 +20,13 @@ pub(crate) struct Queue {
     /// How many MRs that need me are loaded ahead, so opening them needs no network; 0 turns it off.
     #[serde(default = "default_prefetch", skip_serializing_if = "is_default_prefetch")]
     pub(crate) prefetch: usize,
+    /// `s` hides the MRs with no activity for more days than this; pins, To review and Ready always show.
+    #[serde(default = "default_cutoff_days", skip_serializing_if = "is_default_cutoff_days")]
+    pub(crate) cutoff_days: u32,
 }
 
 const PREFETCH: usize = 5;
+const CUTOFF_DAYS: u32 = 7;
 
 impl Default for Queue {
     fn default() -> Self {
@@ -32,6 +36,7 @@ impl Default for Queue {
             rules: crate::forge::rules::Rules::default(),
             ready: Ready::default(),
             prefetch: PREFETCH,
+            cutoff_days: CUTOFF_DAYS,
         }
     }
 }
@@ -43,6 +48,15 @@ fn default_prefetch() -> usize {
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's skip_serializing_if passes a reference")]
 fn is_default_prefetch(n: &usize) -> bool {
     *n == PREFETCH
+}
+
+fn default_cutoff_days() -> u32 {
+    CUTOFF_DAYS
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's skip_serializing_if passes a reference")]
+fn is_default_cutoff_days(days: &u32) -> bool {
+    *days == CUTOFF_DAYS
 }
 
 /// `[queue.ready]`: a command whose output names the MRs ready for review.
@@ -67,6 +81,9 @@ impl Queue {
     /// Every view is a query that parses, and no two start with the same letter, since `'` picks by it.
     pub(super) fn check(&self) -> Result<()> {
         self.rules.check()?;
+        if self.cutoff_days == 0 {
+            bail!("`queue.cutoff_days` must be at least 1");
+        }
         if let Some(command) = &self.ready.command {
             crate::ready::check(command)?;
         }
@@ -120,6 +137,25 @@ mod tests {
         let path = dir.path().join("config.toml");
         std::fs::write(&path, "[queue.rules]\nstale = 3\n").unwrap();
         assert!(Config::read(&path).unwrap().warnings[0].contains("`queue.rules.stale`"), "a typo is named");
+    }
+
+    #[test]
+    fn the_cutoff_defaults_to_seven_days() {
+        assert_eq!(load("").unwrap().queue.cutoff_days, 7);
+        assert_eq!(load("[queue]\ncutoff_days = 30\n").unwrap().queue.cutoff_days, 30);
+    }
+
+    #[test]
+    fn a_cutoff_of_zero_days_fails_with_the_file() {
+        let zero = load("[queue]\ncutoff_days = 0\n").unwrap_err();
+        assert!(zero.contains("cutoff_days") && zero.contains("config.toml"), "{zero}");
+    }
+
+    fn load(toml: &str) -> Result<Config, String> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, toml).unwrap();
+        Config::load_from(&path).map_err(|e| format!("{e:#}"))
     }
 
     #[test]

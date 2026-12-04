@@ -29,7 +29,7 @@ A key like `]n` is two keys in a row: `]`, then `n`.
 | `/` | filter: words @author !42 ~label |
 | `'` `1-9` | a saved view, by letter or rank |
 | `*` | this repo, or every project |
-| `s` | next sort order |
+| `s` | hide quiet MRs, or show them |
 | `b` | pin on top of the queue, or unpin |
 | `zo` `zc` | open, fold the section or stack |
 | `x` | mark the mentions of the MR done |
@@ -169,7 +169,7 @@ A bound key adds to the default key, it does not replace it.
 | `open_browser` | `o` |
 | `copy_link` | `y` |
 | `scope` | `*` |
-| `sort_queue` | `s` |
+| `cutoff` | `s` |
 | `filter` | `/` |
 | `palette` | `:` |
 | `views` | `'` |

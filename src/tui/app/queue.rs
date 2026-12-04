@@ -1,4 +1,4 @@
-use super::order::{self, Order, ViewChange};
+use super::order::{self, ViewChange};
 use super::stack::{self, Item};
 use super::{Action, App};
 use crate::diff::fold::{Fold, FoldMove};
@@ -39,10 +39,34 @@ impl QueueRow<'_> {
     pub(crate) fn selectable(&self) -> bool {
         matches!(self, Self::Mr(_) | Self::Stack { .. } | Self::Stacked(_) | Self::Section { open: false, .. })
     }
+
+    /// The row shows the MR `key`: its own row, or the folded stack holding it.
+    pub(crate) fn shows(&self, key: &crate::forge::MrKey) -> bool {
+        match self {
+            Self::Mr(mr) | Self::Stacked(mr) => mr.key() == *key,
+            Self::Stack { mrs, open: false, .. } => mrs.iter().any(|mr| mr.key() == *key),
+            Self::Stack { open: true, .. } | Self::Section { .. } => false,
+        }
+    }
+}
+
+/// Every section the forge fills, in the order the queue shows them under PINNED.
+fn section_lists(sections: &Sections) -> [(&'static str, Vec<&QueueMr>); 9] {
+    [
+        ("TO REVIEW", sections.to_review.iter().collect()),
+        ("MINE", sections.mine.iter().collect()),
+        ("READY", sections.ready.iter().collect()),
+        ("MENTIONS", sections.mentioned_outside()),
+        ("WATCHING", sections.watching.iter().collect()),
+        ("OPEN", sections.open.iter().collect()),
+        ("DRAFTS", sections.drafts.iter().collect()),
+        ("DONE", sections.done.iter().collect()),
+        ("OTHER", sections.other.iter().collect()),
+    ]
 }
 
 impl App {
-    /// Sections and their rows after the filter, in the chosen order; a section with no match
+    /// Sections and their rows after the cutoff and the filter; a section with no match
     /// still shows its header, except the ones that only exist when they hold something. A pinned
     /// MR leaves its section for PINNED, on top.
     pub(crate) fn queue_rows(&self) -> Vec<QueueRow<'_>> {
@@ -50,24 +74,14 @@ impl App {
         if self.is_local() {
             return self.worktree_rows(sections);
         }
-        let groups: [(&'static str, Vec<&QueueMr>); 9] = [
-            ("TO REVIEW", sections.to_review.iter().collect()),
-            ("MINE", sections.mine.iter().collect()),
-            ("READY", sections.ready.iter().collect()),
-            ("MENTIONS", sections.mentioned_outside()),
-            ("WATCHING", sections.watching.iter().collect()),
-            ("OPEN", sections.open.iter().collect()),
-            ("DRAFTS", sections.drafts.iter().collect()),
-            ("DONE", sections.done.iter().collect()),
-            ("OTHER", sections.other.iter().collect()),
-        ];
-        let unpinned = groups.map(|(name, mrs)| (name, mrs.into_iter().filter(|mr| !self.is_pinned(mr)).collect()));
+        let unpinned = section_lists(sections)
+            .map(|(name, mrs)| (name, mrs.into_iter().filter(|mr| !self.is_pinned(mr) && !self.hidden_by_cutoff(name, mr)).collect()));
         let groups = std::iter::once(("PINNED", self.pinned(sections))).chain(unpinned);
         let mut rows = Vec::new();
         for (name, mrs) in groups {
             let open = !self.queue_view.closed_sections.contains(name);
             let only_when_filled = matches!(name, "PINNED" | "READY" | "MENTIONS" | "OPEN" | "DRAFTS" | "OTHER") && mrs.is_empty();
-            let matching = self.in_order(name, mrs.into_iter().filter(|mr| self.matches_filter(mr)).collect());
+            let matching = self.in_order(mrs.into_iter().filter(|mr| self.matches_filter(mr)).collect());
             if only_when_filled || (name == "DONE" && matching.is_empty() && self.filter.is_empty()) {
                 continue;
             }
@@ -80,13 +94,19 @@ impl App {
         rows
     }
 
+    /// How many MRs the cutoff hides from the queue.
+    pub(super) fn hidden_count(&self) -> usize {
+        let Some(sections) = self.sections.as_ref().filter(|_| !self.is_local()) else { return 0 };
+        section_lists(sections).into_iter().map(|(name, mrs)| mrs.into_iter().filter(|mr| self.hidden_by_cutoff(name, mr)).count()).sum()
+    }
+
     /// The worktree screen: what the local backend sorted in three lists, a section for each that holds a row.
     fn worktree_rows<'m>(&self, sections: &'m Sections) -> Vec<QueueRow<'m>> {
         let groups = [(HERE, &sections.mine), ("AHEAD", &sections.to_review), ("NOTHING AHEAD", &sections.open)];
         let mut rows = Vec::new();
         for (name, mrs) in groups.into_iter().filter(|(_, mrs)| !mrs.is_empty()) {
             let open = !self.queue_view.closed_sections.contains(name);
-            let matching = self.in_order(name, mrs.iter().filter(|mr| self.matches_filter(mr)).collect());
+            let matching = self.in_order(mrs.iter().filter(|mr| self.matches_filter(mr)).collect());
             rows.push(QueueRow::Section { name, count: matching.len(), open });
             if open {
                 rows.extend(matching.into_iter().map(QueueRow::Mr));
@@ -119,28 +139,18 @@ impl App {
         rows
     }
 
-    /// A section's rows in the chosen order, what others already review last. With the default
-    /// order Jev still ranks To review.
-    pub(super) fn in_order<'m>(&self, section: &str, rows: Vec<&'m QueueMr>) -> Vec<&'m QueueMr> {
-        let order = match self.queue_view.order {
-            Order::Updated if section == "TO REVIEW" && self.triaged() => Order::Urgency,
-            order => order,
-        };
-        let (fresh, reviewed): (Vec<_>, Vec<_>) = order::sorted(rows, order, |mr| self.urgency(mr))
-            .into_iter()
-            .partition(|mr| mr.reason.as_ref().is_none_or(crate::forge::rules::Reason::moves_out));
+    /// A section's rows as the forge lists them, newest activity first, or most urgent first once Jev ranked them;
+    /// what others already review last.
+    pub(super) fn in_order<'m>(&self, rows: Vec<&'m QueueMr>) -> Vec<&'m QueueMr> {
+        let ranked = if self.triaged() { order::by_urgency(rows, |mr| self.urgency(mr)) } else { rows };
+        let (fresh, reviewed): (Vec<_>, Vec<_>) =
+            ranked.into_iter().partition(|mr| mr.reason.as_ref().is_none_or(crate::forge::rules::Reason::moves_out));
         fresh.into_iter().chain(reviewed).collect()
     }
 
     /// Why the selected MR sits where it does, when a "needs me" rule placed it: the status line says it.
     pub(crate) fn selected_reason(&self) -> Option<String> {
         self.selected_mr()?.reason.as_ref().map(ToString::to_string)
-    }
-
-    /// `s`: the next order, remembered for this scope.
-    pub(super) fn sort_queue(&mut self) -> Vec<Action> {
-        let order = self.queue_view.order.next(self.triaged());
-        self.change_view(ViewChange::Order(order))
     }
 
     fn change_view(&mut self, change: ViewChange) -> Vec<Action> {
@@ -150,12 +160,13 @@ impl App {
         vec![Action::ChangeQueueView { scope: self.scope(), change, order: self.next_save }]
     }
 
-    /// What the queue title says after the scope: the filter (or the view that set it) and the order.
+    /// What the queue title says after the scope: the filter (or the view that set it) and the cutoff.
     pub(crate) fn queue_view_label(&self) -> Option<String> {
         let filter = if self.filter.is_empty() { None } else { Some(self.view.clone().unwrap_or_else(|| self.filter.clone())) };
-        let order = self.queue_view.order.label().map(str::to_owned);
-        let words: Vec<String> = filter.into_iter().chain(order).collect();
-        (!words.is_empty()).then(|| words.join(", "))
+        let cutoff = self.cutoff.label().filter(|_| !self.is_local());
+        let hidden = Some(self.hidden_count()).filter(|&n| n > 0).map(|n| format!("{n} hidden"));
+        let words: Vec<String> = filter.into_iter().chain(cutoff).chain(hidden).collect();
+        (!words.is_empty()).then(|| words.join(" · "))
     }
 
     pub(crate) fn queue_is_empty(&self) -> bool {
@@ -643,10 +654,10 @@ mod tests {
         let shown: Vec<u64> =
             app.queue_rows().iter().filter_map(|r| if let QueueRow::Mr(mr) = r { Some(mr.number) } else { None }).collect();
         assert!(shown.iter().all(|n| [42, 35].contains(n)), "{shown:?}");
-        assert_eq!(app.queue_view_label().as_deref(), Some("@omar is:failing"));
+        assert_eq!(app.queue_view_label().as_deref(), Some("@omar is:failing · ≤7d"));
         press(&mut app, "/");
         app.handle_key(code(KeyCode::Esc));
-        assert!(app.filter.is_empty() && app.queue_view_label().is_none());
+        assert_eq!((app.filter.as_str(), app.queue_view_label().as_deref()), ("", Some("≤7d")));
     }
 
     fn with_views() -> App {
@@ -664,7 +675,7 @@ mod tests {
         assert!(app.views_hint().contains("b backlog · o omar"), "{}", app.views_hint());
         press(&mut app, "o");
         assert_eq!((app.filter.as_str(), app.view.as_deref()), ("@omar", Some("omar")));
-        assert_eq!(app.queue_view_label().as_deref(), Some("omar"), "the title names the view");
+        assert_eq!(app.queue_view_label().as_deref(), Some("omar · ≤7d"), "the title names the view");
         press(&mut app, "1");
         assert_eq!(app.view.as_deref(), Some("backlog"), "digits take views in name order");
         press(&mut app, "'z");
@@ -685,6 +696,7 @@ mod tests {
     fn what_the_rules_move_out_waits_folded_in_other_and_reviewed_mrs_sort_last() {
         let mut app = scoped_app();
         app.apply(queue_answer(Some("acme/widgets"), ruled_sections(), false));
+        press(&mut app, "s");
         let rows = app.queue_rows();
         assert!(rows.iter().any(|r| matches!(r, QueueRow::Section { name: "OTHER", count: 1, open: false })));
         let open: Vec<u64> = rows

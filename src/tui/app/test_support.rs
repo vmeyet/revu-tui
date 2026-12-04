@@ -68,6 +68,7 @@ pub(super) fn settings() -> Settings {
         share: vec![],
         last_share: crate::share::LastShare::default(),
         prefetch: 0,
+        cutoff_days: 7,
         ascii: false,
         reactions: crate::reactions::History::default(),
         quit_confirm: true,

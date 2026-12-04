@@ -186,6 +186,7 @@ impl Session {
             share: crate::share::targets(&ctx.config.share),
             last_share: crate::share::last_share(&Cache::shared()),
             prefetch: ctx.config.queue.prefetch,
+            cutoff_days: ctx.config.queue.cutoff_days,
             ascii: ctx.config.tui.ascii,
             reactions: crate::reactions::read(&Cache::shared()),
             quit_confirm: ctx.config.keys.quit_confirm,

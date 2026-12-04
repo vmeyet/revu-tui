@@ -52,6 +52,8 @@ pub(crate) struct Settings {
     pub(crate) views: Vec<(String, String)>,
     /// `[queue] prefetch`: how many MRs that need me are loaded ahead; 0 turns it off.
     pub(crate) prefetch: usize,
+    /// `[queue] cutoff_days`: how long an MR may stay quiet before `s` hides it.
+    pub(crate) cutoff_days: u32,
     /// `[tui] ascii`: reactions in plain words, for terminals that draw emoji at the wrong width.
     pub(crate) ascii: bool,
     /// The reactions I gave on each host, read once at start: the picker offers the most used first.
@@ -143,8 +145,10 @@ pub(crate) struct App {
     pub(crate) hosts: crate::forge::Hosts,
     /// What To review held at the last fresh answer, so only newcomers are announced.
     pub(crate) seen: Option<super::notify::Seen>,
-    /// How rows sit inside the sections: `s` sorts, `S` groups by author.
+    /// Which sections and stacks are folded, for this scope.
     pub(crate) queue_view: super::QueueView,
+    /// `s`: hide the MRs with no recent activity.
+    pub(crate) cutoff: super::cutoff::Cutoff,
     /// The MRs pinned in this scope: PINNED shows them above every section.
     pub(crate) pins: BTreeSet<MrKey>,
     /// The note of a mention `enter` opened an MR on: the cursor goes to its thread once the MR is painted.
@@ -314,6 +318,7 @@ impl App {
             token: settings.token,
             seen: None,
             queue_view: super::QueueView::default(),
+            cutoff: super::cutoff::Cutoff::new(settings.cutoff_days),
             pins: BTreeSet::new(),
             mention_note: None,
             prefetch_limit: settings.prefetch,

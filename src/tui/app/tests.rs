@@ -504,6 +504,7 @@ fn snapshot_queue_with_a_stack_at_120_and_170_columns() {
 fn snapshot_queue_with_other() {
     let mut app = scoped_app();
     app.apply(queue_answer(Some("acme/widgets"), ruled_sections(), false));
+    press(&mut app, "s");
     insta::assert_snapshot!("queue_with_other", render(&mut app, 120, 30));
 }
 

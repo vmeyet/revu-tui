@@ -56,6 +56,14 @@ const SETTINGS: &[Setting] = &[
         example: "5",
     },
     Setting {
+        table: "queue",
+        key: "cutoff_days",
+        kind: "number",
+        default: "`7`",
+        meaning: "`s` hides MRs with no activity for longer; pinned MRs, TO REVIEW and READY always show.",
+        example: "7",
+    },
+    Setting {
         table: "queue.ready",
         key: "command",
         kind: "command line",
