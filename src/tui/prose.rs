@@ -103,7 +103,7 @@ pub(super) struct Drawn<T> {
 }
 
 impl<T> Drawn<Vec<T>> {
-    pub(super) fn map<U>(self, each: impl FnMut(T) -> U) -> Drawn<Vec<U>> {
+    pub(super) fn map_rows<U>(self, each: impl FnMut(T) -> U) -> Drawn<Vec<U>> {
         Drawn { rows: self.rows.into_iter().map(each).collect(), cut_short: self.cut_short }
     }
 }

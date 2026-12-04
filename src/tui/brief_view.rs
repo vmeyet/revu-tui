@@ -295,9 +295,9 @@ mod tests {
     const DESCRIPTION: &str = "Ships the widgets.";
 
     /// The description laid out by an earlier frame, its rows standing in as `stale`.
-    fn stale(cut_short: bool) -> Option<DescriptionLayout> {
+    fn stale(cut_short: bool) -> DescriptionLayout {
         let lines = Drawn { rows: vec![Line::from("stale")], cut_short };
-        Some(DescriptionLayout { text: DESCRIPTION.to_owned(), width: 40, theme: Theme::default(), lines })
+        DescriptionLayout { text: DESCRIPTION.to_owned(), width: 40, theme: Theme::default(), lines }
     }
 
     fn first_line(layout: &DescriptionLayout) -> String {
@@ -306,13 +306,13 @@ mod tests {
 
     #[test]
     fn a_description_laid_out_whole_is_kept_for_the_next_frame() {
-        let layout = DescriptionLayout::kept_or_new(stale(false), DESCRIPTION, 40, Theme::default());
+        let layout = DescriptionLayout::kept_or_new(Some(stale(false)), DESCRIPTION, 40, Theme::default());
         assert_eq!(first_line(&layout), "stale");
     }
 
     #[test]
     fn a_description_cut_short_is_laid_out_again_on_the_next_frame() {
-        let layout = DescriptionLayout::kept_or_new(stale(true), DESCRIPTION, 40, Theme::default());
+        let layout = DescriptionLayout::kept_or_new(Some(stale(true)), DESCRIPTION, 40, Theme::default());
         assert_eq!(first_line(&layout), DESCRIPTION);
         assert!(!layout.lines.cut_short);
     }

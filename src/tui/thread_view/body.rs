@@ -15,7 +15,7 @@ use std::ops::Range;
 /// The body `width` columns wide, its code fences in the code colour. Pictures read as their `[image: …]` line, for
 /// the panes that never draw them.
 pub(in crate::tui) fn body_lines<'a>(body: &str, width: usize, theme: Theme) -> Drawn<Vec<Line<'a>>> {
-    body_pieces(body, &Fences::Plain, width, theme).map(|piece| match piece {
+    body_pieces(body, &Fences::Plain, width, theme).map_rows(|piece| match piece {
         Piece::Text(line) | Piece::Written { line, .. } => line,
         Piece::Picture(image) => Line::from(Span::styled(fallback(&image), Style::default().fg(theme.link))),
     })
@@ -120,7 +120,7 @@ fn markdown(lines: &[String], width: usize, fences: &Fences<'_>, theme: Theme) -
         Fences::Coloured { link_base, .. } => Links::Clickable(*link_base),
         Fences::Plain => Links::Printed,
     };
-    prose::markdown(&text, width, shown, theme).map(|row| {
+    prose::markdown(&text, width, shown, theme).map_rows(|row| {
         let links = anchors(&row);
         let line = Line::from(row.into_iter().map(|linked| linked.span).collect::<Vec<_>>());
         let raw = line.to_string();

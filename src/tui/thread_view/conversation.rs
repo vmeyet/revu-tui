@@ -144,7 +144,7 @@ pub(super) fn conversation_lines(
         let replaced = Replaced::at(review, thread.first().position.as_ref());
         for (n, note) in thread.notes.iter().take(shown).enumerate() {
             let entry = stop(EntryKind::Note(n));
-            parts.push(note_lines(note, &replaced, look).map(|line| (entry, line)));
+            parts.push(note_lines(note, &replaced, look).map_rows(|line| (entry, line)));
         }
     }
     for &draft in &conversation.drafts {
@@ -158,7 +158,7 @@ pub(super) fn conversation_lines(
             thread.first().position.as_ref()
         });
         let replaced = Replaced::at(review, position);
-        parts.push(draft_lines(draft, &replaced, look).map(|line| (entry, line)));
+        parts.push(draft_lines(draft, &replaced, look).map_rows(|line| (entry, line)));
     }
     parts.into_iter().collect()
 }
