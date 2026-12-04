@@ -247,12 +247,13 @@ fn start_call(subject: &Subject, name: &str) -> Call {
 }
 
 /// `claude -p` answering `prompt`, read on its stdin, in `dir` as JSON shaped by `schema`, with tools that only read inside
-/// `dir`: anything else is refused, nobody is asked, the settings and hooks of the folder's own branch are not loaded,
-/// and no MCP server starts.
+/// `dir`: anything else is refused and nobody is asked. Safe mode loads no hook, CLAUDE.md, plugin or skill, the user's
+/// included, since they would see the MR's text; the folder's own settings are not read, and no MCP server starts.
 pub(super) fn one_shot(prompt: String, schema: &str, model: Option<&str>, dir: &Path) -> Call {
     let model = model.map(|model| format!("--model={model}"));
     let words = [PROGRAM, "-p", "--output-format", "json", "--json-schema", schema, "--tools", "Read,Grep,Glob"];
-    let locked = ["--permission-mode", "dontAsk", "--setting-sources", "user", "--strict-mcp-config", "--no-session-persistence"];
+    let locked =
+        ["--permission-mode", "dontAsk", "--safe-mode", "--setting-sources", "user", "--strict-mcp-config", "--no-session-persistence"];
     let argv: Vec<String> = words.into_iter().chain(locked).map(str::to_owned).chain(model).collect();
     Call { input: Some(prompt), ..Call::new(&argv).in_dir(dir) }
 }
@@ -290,7 +291,7 @@ fn branch_prompt(branch: &Branch) -> String {
 }
 
 /// `text` inside `<tag>…</tag>`, escaped so that it can neither close the tag nor open another.
-pub(super) fn tagged(tag: &str, text: &str) -> String {
+fn tagged(tag: &str, text: &str) -> String {
     let escaped = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     format!("<{tag}>{escaped}</{tag}>")
 }
