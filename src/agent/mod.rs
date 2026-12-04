@@ -14,10 +14,11 @@ mod worktree;
 
 use crate::cache::Cache;
 use crate::config;
+use crate::forge::MrKey;
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -191,6 +192,20 @@ pub(crate) struct Session {
     /// Running or waiting, so it opens as it is; a stopped one is started again first.
     pub(crate) live: bool,
     pub(crate) started: Option<DateTime<Utc>>,
+    /// What it is doing; none when the agent gives no state, or one revu does not know.
+    pub(crate) state: Option<SessionState>,
+}
+
+/// What a session is doing, most pressing first, so the smallest of several is the one to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum SessionState {
+    /// It asks the reader something: a question, or a permission.
+    Waiting,
+    Working,
+    /// Its turn is over: what it did waits to be read.
+    Done,
+    /// No process runs it: `a` starts it again.
+    Stopped,
 }
 
 /// The session revu last opened for an MR, kept in the cache so a restart finds it again.
@@ -372,6 +387,22 @@ impl Agent {
             cache.write(&key, &Kept { pane: placed.pane, ..ready.kept })?;
         }
         Ok(placed.outcome)
+    }
+
+    /// What the session revu remembers for each of `subjects` is doing, read in one listing; `cache_of` is the cache of
+    /// a subject's host. A subject with no remembered session, or one the agent no longer lists, gets no state, and
+    /// neither does any under `[agent] start`: revu cannot ask that agent.
+    pub(crate) fn states<'c>(&self, subjects: &[Subject], cache_of: impl Fn(&MrKey) -> &'c Cache) -> Result<HashMap<MrKey, SessionState>> {
+        let Harness::Claude { .. } = self.harness else { return Ok(HashMap::new()) };
+        let remembered: Vec<(&MrKey, String)> = subjects
+            .iter()
+            .filter_map(|subject| Some((subject.key(), cache_of(subject.key()).read::<Kept>(&subject.cache_key())?.id?)))
+            .collect();
+        if remembered.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let states = claude::states(self.run.as_ref())?;
+        Ok(remembered.into_iter().filter_map(|(key, id)| Some((key.clone(), *states.get(&id)?))).collect())
     }
 
     /// Where a session of `subject` works, new or back after its folder went: a worktree on the MR's branch, or the
@@ -710,12 +741,23 @@ pub(crate) mod tests {
             dir: REPO.into(),
             live: true,
             started: None,
+            state: None,
         };
         let shown = agent.open(&Subject::Mr(mr()), &cache, Choice::Session(Box::new(picked))).unwrap();
         assert_eq!(shown, Outcome::Shown("the session picked for !42 · revu: nxt · in a pane beside revu".into()));
         assert!(!script.calls().iter().any(|call| call.argv.iter().any(|word| word == "B2")), "the old pane is left alone");
         let after = Kept { id: Some("11ve0000-0000".into()), pane: Some("C3".into()), ..before };
         assert_eq!(cache.read::<Kept>(&key), Some(after));
+    }
+
+    #[test]
+    fn the_agent_of_start_gives_no_session_state_and_runs_nothing() {
+        let (agent, script) = agent(Harness::Custom { start: "aider".into(), open: None }, Script::default(), false);
+        let (_dir, cache) = cache();
+        let kept = Kept { name: "revu: nxt".into(), dir: REPO.into(), id: Some("ab12cd34".into()), pane: None };
+        cache.write(&keys::session(&mr().key), &kept).unwrap();
+        assert!(agent.states(&[Subject::Mr(mr())], |_| &cache).unwrap().is_empty());
+        assert_eq!(script.lines(), [] as [String; 0]);
     }
 
     /// A file named `program` in `folder`, runnable or not.

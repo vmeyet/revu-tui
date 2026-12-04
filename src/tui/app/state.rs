@@ -74,6 +74,7 @@ pub(crate) struct Poll {
     pub(crate) queue_due: Option<Instant>,
     pub(crate) mr_due: Option<Instant>,
     pub(crate) discussions_due: Option<Instant>,
+    pub(crate) sessions_due: Option<Instant>,
 }
 
 /// What the last frame drew and where, so the loop and the mouse can answer it; each frame starts it over.
@@ -218,6 +219,8 @@ pub(crate) struct App {
     pub(crate) viewing: Option<crate::open::View>,
     /// `[agent] enabled`: `a` opens an agent session on an MR.
     pub(crate) agent: bool,
+    /// What the session of each queue row is doing, as its agent last said; a row with no session is not in it.
+    pub(crate) session_states: HashMap<MrKey, crate::agent::SessionState>,
     /// The sessions `a` found for an MR, which the search box lists.
     pub(crate) session_pick: Option<super::SessionPick>,
     /// An agent session ready for the terminal; the loop takes it and hands the terminal over.
@@ -353,6 +356,7 @@ impl App {
             thumbs: settings.pictures.map_or_else(crate::tui::images::Thumbs::disabled, crate::tui::images::Thumbs::with_picker),
             viewing: None,
             agent: settings.agent,
+            session_states: HashMap::new(),
             session_pick: None,
             handoff: None,
             composed: vec![],
@@ -411,6 +415,7 @@ impl App {
             self.poll.queue_due = None;
             actions.push(Action::LoadQueue { scope: self.scope(), from_cache: false });
         }
+        actions.extend(self.session_states_tick());
         let Some((key, head)) = self.open.as_ref().map(|o| (o.key.clone(), o.review.mr.refs.head.clone())) else { return actions };
         let away = self.is_local() && !self.terminal_focused;
         if !away && self.poll.mr_due.is_some_and(|due| self.now >= due) {
@@ -473,7 +478,7 @@ impl App {
         }
         let wait = self.rate.wait.unwrap_or_default().max(BACKOFF);
         let later = Some(self.now + wait);
-        self.poll = Poll { queue_due: later, mr_due: later, discussions_due: later };
+        self.poll = Poll { queue_due: later, mr_due: later, discussions_due: later, ..self.poll };
     }
 
     pub(crate) fn loading(&self) -> bool {

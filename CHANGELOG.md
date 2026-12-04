@@ -15,6 +15,9 @@ Each entry says what changed, then where, then how to use it.
 - **`:session pick` changes which agent session belongs to an MR or a branch.**
   On an MR and on `revu local`, with `[agent] enabled = true` and Claude Code as the agent.
   Type `:session pick`, choose a session and press `enter`: `a` opens that one from then on.
+- **The queue shows what each MR's agent session is doing.**
+  In the queue and on `revu local`'s worktrees, with `[agent] enabled = true` and Claude Code as the agent.
+  A row with a session shows `?` when it waits on you, `»` while it works, `○` once done and `◌` once stopped.
 
 ### Fixed
 

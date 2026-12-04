@@ -346,6 +346,8 @@ pub(crate) enum Action {
         subject: Box<crate::agent::Subject>,
         choice: crate::agent::Choice,
     },
+    /// What the session of each of `subjects` is doing, read in one go.
+    ReadSessionStates(Vec<crate::agent::Subject>),
     /// `B` or `I` on a local diff: every worktree answers the new way, and `key`'s diff is read again whole.
     ChangeLocal {
         key: MrKey,
@@ -665,6 +667,8 @@ pub(crate) enum Incoming {
         subject: Box<crate::agent::Subject>,
         sessions: Vec<crate::agent::Session>,
     },
+    /// What the session of each queue row is doing; a row left out has none, or none the agent says.
+    SessionStates(HashMap<MrKey, crate::agent::SessionState>),
     /// The session's program, ready for the terminal; the loop lends it.
     SessionReady(crate::agent::Handoff),
     /// Back from the session `said` names, with what went wrong if anything did.

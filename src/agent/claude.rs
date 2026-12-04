@@ -3,11 +3,12 @@
 //! nowhere, so whatever cannot be read there means "not found" and never an error.
 use super::subject::shortened;
 use super::worktree::{self, Folder};
-use super::{Agent, Branch, Call, Case, Choice, Kept, Mr, Ready, Run, Session, Step, Subject};
+use super::{Agent, Branch, Call, Case, Choice, Kept, Mr, Ready, Run, Session, SessionState, Step, Subject};
 use anyhow::{Context, Result};
 use chrono::DateTime;
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const PROGRAM: &str = "claude";
@@ -29,6 +30,9 @@ struct Listed {
     /// Milliseconds since 1970.
     #[serde(default)]
     started_at: Option<i64>,
+    /// What the session is doing, in Claude Code's own words.
+    #[serde(default)]
+    state: Option<String>,
 }
 
 /// The background sessions in what `claude agents --json` printed; an item revu cannot read is left out.
@@ -39,19 +43,37 @@ fn sessions(printed: &str) -> Vec<Session> {
 }
 
 fn session_of(item: Listed) -> Session {
+    let live = item.status.is_some();
     Session {
         name: item.name.unwrap_or_else(|| item.id.clone()),
+        state: item.state.as_deref().and_then(|state| state_of(state, live)),
         id: item.id,
         resume_id: item.session_id,
         dir: item.cwd,
-        live: item.status.is_some(),
+        live,
         started: item.started_at.and_then(DateTime::from_timestamp_millis),
+    }
+}
+
+/// A session left `working` or `blocked` with no process is not doing it any more: it stopped.
+fn state_of(listed: &str, live: bool) -> Option<SessionState> {
+    match (listed, live) {
+        ("blocked", true) => Some(SessionState::Waiting),
+        ("working", true) => Some(SessionState::Working),
+        ("done", _) => Some(SessionState::Done),
+        ("stopped", _) | ("blocked" | "working", false) => Some(SessionState::Stopped),
+        _ => None,
     }
 }
 
 /// The background sessions Claude Code knows, the stopped ones too.
 fn every_session(run: &dyn Run) -> Result<Vec<Session>> {
     Ok(sessions(&run.output(&Call::new(&[PROGRAM, "agents", "--json", "--all"]))?))
+}
+
+/// What every session Claude Code knows is doing, by the id that resumes it, which is the one revu remembers.
+pub(super) fn states(run: &dyn Run) -> Result<HashMap<String, SessionState>> {
+    Ok(every_session(run)?.into_iter().filter_map(|session| Some((session.resume_id, session.state?))).collect())
 }
 
 pub(super) fn session(agent: &Agent, jobs: &Path, subject: &Subject, kept: Option<&Kept>, choice: Choice) -> Result<Step> {
@@ -782,6 +804,52 @@ mod tests {
         let started = start_call_of(&script);
         assert_eq!(started.dir.as_deref(), Some(Path::new(WORKTREE)));
         assert!(script.lines().iter().all(|line| line.starts_with("claude ")), "{:?}", script.lines());
+    }
+
+    fn in_state(id: &str, state: &str, live: bool) -> String {
+        item(id, "x", REPO, live, 1).replace(r#""state": "done""#, &format!(r#""state": "{state}""#))
+    }
+
+    #[test]
+    fn claude_codes_words_become_a_state_and_a_turn_left_with_no_process_is_stopped() {
+        use SessionState::{Done, Stopped, Waiting, Working};
+        let listed = list(&[
+            in_state("w0rk1ng0", "working", true),
+            in_state("b10cked0", "blocked", true),
+            in_state("d0ne0000", "done", false),
+            in_state("st0pped0", "stopped", false),
+            in_state("dead0000", "working", false),
+            in_state("unkn0wn0", "thinking", true),
+        ]);
+        let states: Vec<Option<SessionState>> = sessions(&listed).into_iter().map(|session| session.state).collect();
+        assert_eq!(states, [Some(Working), Some(Waiting), Some(Done), Some(Stopped), Some(Stopped), None]);
+    }
+
+    #[test]
+    fn the_states_of_every_remembered_session_come_from_one_listing() {
+        let jobs = tempfile::tempdir().unwrap();
+        let listed = list(&[in_state("ab12cd34", "blocked", true), in_state("ma1n0000", "working", true)]);
+        let (agent, script) = claude(Script::default().says(LIST, &listed), jobs.path(), false);
+        let (_dir, cache) = cache();
+        let forgotten = Mr { key: crate::forge::MrKey::new("acme/widgets", 43), ..mr() };
+        let gone = Mr { key: crate::forge::MrKey::new("acme/widgets", 44), ..mr() };
+        remembering(&cache, &keys_session(), "x", WORKTREE, "ab12cd34");
+        remembering(&cache, &Subject::Branch(branch()).cache_key(), "y", WORKTREE, "ma1n0000");
+        remembering(&cache, &crate::cache::keys::session(&gone.key), "z", WORKTREE, "90900000");
+        let subjects = [Subject::Mr(mr()), Subject::Branch(branch()), Subject::Mr(forgotten), Subject::Mr(gone)];
+        let states = agent.states(&subjects, |_| &cache).unwrap();
+        let expected = HashMap::from([(mr().key, SessionState::Waiting), (branch().key, SessionState::Working)]);
+        assert_eq!(states, expected);
+        assert_eq!(script.lines(), [LIST]);
+    }
+
+    #[test]
+    fn with_no_session_remembered_claude_is_not_asked_for_states() {
+        let jobs = tempfile::tempdir().unwrap();
+        let (agent, script) = claude(Script::default(), jobs.path(), false);
+        let (_dir, cache) = cache();
+        assert!(agent.states(&[Subject::Mr(mr())], |_| &cache).unwrap().is_empty());
+        assert_eq!(script.lines(), [] as [String; 0]);
     }
 
     fn on_main(name: &str) -> Subject {
