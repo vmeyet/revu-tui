@@ -1,11 +1,14 @@
 //! The folder a session works in, new or back after its folder went: a git worktree on the MR's own branch,
 //! never a new branch.
 use super::{Call, Run};
+use crate::forge::Sha;
 use anyhow::{Context, Result, anyhow, bail};
 use std::path::{Path, PathBuf};
 
 /// Where revu adds worktrees, under the checkout's root.
 const WORKTREES: &str = ".claude/worktrees";
+/// A review worktree's git settings: git writes it and reads it back with symlinks off, the same files either way.
+const NO_SYMLINKS: &[&str] = &["-c", "core.symlinks=false"];
 /// What git says when the remote has no such branch: it lives on a fork, or was deleted once merged.
 const NO_SUCH_BRANCH: &str = "couldn't find remote ref";
 
@@ -38,26 +41,49 @@ pub(super) fn on_branch(run: &dyn Run, repo: &Path, branch: &str) -> Result<Fold
         run.output(&git_call(repo, &["worktree", "add", &place, branch]).slow())?;
         return Ok(Folder { dir: dir.clone(), notice: fetched.is_ok().then(|| notice(run, repo, branch)).flatten() });
     }
-    fetched.map_err(|why| not_fetched("no session started", branch, &why))?;
+    fetched.map_err(|why| not_fetched(branch, &why))?;
     run.output(&git_call(repo, &["worktree", "add", "-b", branch, &place, &format!("origin/{branch}")]).slow())?;
     Ok(Folder { dir, notice: None })
 }
 
-/// A worktree of `repo` at origin's `branch`, detached and new for one quick review: the commits only, none of the
-/// checkout's untracked files or edits. One a stopped review left behind is replaced; `remove` takes it away after.
-pub(super) fn fresh(run: &dyn Run, repo: &Path, branch: &str) -> Result<PathBuf> {
-    trusted(branch)?;
-    fetch(run, repo, branch).map_err(|why| not_fetched("no quick review", branch, &why))?;
-    let dir = repo.join(WORKTREES).join(format!("review+{}", branch.replace('/', "+")));
-    remove(run, repo, &dir)?;
-    run.output(&git_call(repo, &["worktree", "add", "--detach", &dir.to_string_lossy(), &format!("origin/{branch}")]).slow())?;
+/// The MR a quick review reads: its number, the ref origin keeps its head under, and the commit its diff was read at.
+pub(super) struct Head<'a> {
+    pub(super) number: u64,
+    pub(super) git_ref: &'a str,
+    pub(super) sha: &'a Sha,
+}
+
+/// A worktree of `repo` detached at `head`'s commit, new for one quick review: the commits only, none of the checkout's
+/// untracked files or edits, and symlinks written as plain files so no link in the tree points Read outside it. Its folder starts with a
+/// `.`, which no branch name does, so it is never a session's. One a stopped review left is replaced while it holds
+/// nothing git would lose; `remove` takes it away after.
+pub(super) fn fresh(run: &dyn Run, repo: &Path, head: &Head<'_>) -> Result<PathBuf> {
+    let dir = repo.join(WORKTREES).join(format!(".review+{}", head.number));
+    let fetch = ["fetch", "--no-write-fetch-head", "origin", head.git_ref];
+    run.output(&git_call(repo, &fetch).slow())
+        .with_context(|| format!("no quick review: origin's `{}` could not be fetched, is origin the MR's project?", head.git_ref))?;
+    clear_leftover(run, repo, &dir)?;
+    let place = dir.to_string_lossy();
+    let add = [NO_SYMLINKS, &["worktree", "add", "--detach", &place, head.sha.as_str()]].concat();
+    run.output(&git_call(repo, &add).slow())
+        .context("no quick review: its commit could not be checked out, the MR may have moved since revu read it")?;
     Ok(dir)
 }
 
-/// The worktree `dir` taken away, and git told so; one that is not there is no error.
+/// The worktree `dir` revu just added, taken away whatever it holds, and git told so; one that is not there is no error.
 pub(super) fn remove(run: &dyn Run, repo: &Path, dir: &Path) -> Result<()> {
     if run.has_folder(dir) {
         git(run, repo, &["worktree", "remove", "--force", &dir.to_string_lossy()])?;
+    }
+    git(run, repo, &["worktree", "prune"]).map(drop)
+}
+
+/// The review worktree a stopped review left in `dir`, taken away only when git says it holds no change.
+fn clear_leftover(run: &dyn Run, repo: &Path, dir: &Path) -> Result<()> {
+    if run.has_folder(dir) {
+        let place = dir.to_string_lossy();
+        let remove = [NO_SYMLINKS, &["worktree", "remove", &place]].concat();
+        git(run, repo, &remove).with_context(|| format!("no quick review: revu leaves {} as it is", dir.display()))?;
     }
     git(run, repo, &["worktree", "prune"]).map(drop)
 }
@@ -74,13 +100,13 @@ fn fetch(run: &dyn Run, repo: &Path, branch: &str) -> Result<String> {
     run.output(&git_call(repo, &["fetch", "origin", &format!("+refs/heads/{branch}:refs/remotes/origin/{branch}")]).slow())
 }
 
-/// Why nothing starts, after `stopped`: the remote has no such branch, or whatever else git said.
-fn not_fetched(stopped: &str, branch: &str, why: &anyhow::Error) -> anyhow::Error {
+/// Why no session starts: the remote has no such branch, or whatever else git said.
+fn not_fetched(branch: &str, why: &anyhow::Error) -> anyhow::Error {
     let why = format!("{why:#}");
     if why.contains(NO_SUCH_BRANCH) {
-        return anyhow!("{stopped}: the branch `{branch}` is not on origin: it lives on a fork, or was deleted after the merge");
+        return anyhow!("no session started: the branch `{branch}` is not on origin: it lives on a fork, or was deleted after the merge");
     }
-    anyhow!("{stopped}: the branch `{branch}` could not be fetched from origin: {why}")
+    anyhow!("no session started: the branch `{branch}` could not be fetched from origin: {why}")
 }
 
 /// How the local `branch` stands against origin's, when it is not level with it or ahead of it.
@@ -140,6 +166,7 @@ mod tests {
     const LIST: &str = "git worktree list --porcelain";
     const FETCH: &str = "git fetch origin +refs/heads/feat/checkout:refs/remotes/origin/feat/checkout";
     const NEW: &str = "/code/widgets/.claude/worktrees/feat+checkout";
+    const REVIEWED: &str = "/code/widgets/.claude/worktrees/.review+42";
 
     fn listed() -> Script {
         Script::default().says("git worktree list", LISTED)
@@ -228,20 +255,77 @@ mod tests {
         assert!(!script.lines().iter().any(|line| line.starts_with("git worktree add")), "no worktree is added");
     }
 
+    /// A review of PR `number` at `bbbb`, run against `script`.
+    fn review(script: &Script, number: u64) -> Result<PathBuf> {
+        let (git_ref, sha) = (format!("refs/pull/{number}/head"), Sha::parse("bbbb").unwrap());
+        fresh(script, Path::new(REPO), &Head { number, git_ref: &git_ref, sha: &sha })
+    }
+
+    fn reviewed(number: u64) -> PathBuf {
+        review(&Script::default(), number).unwrap()
+    }
+
     #[test]
-    fn a_review_gets_a_new_detached_worktree_in_place_of_the_one_a_stopped_review_left() {
+    fn a_review_fetches_the_mrs_own_head_and_checks_out_the_commit_its_diff_was_read_at() {
+        let script = Script::default().without_folder(REVIEWED);
+        assert_eq!(review(&script, 42).unwrap(), PathBuf::from(REVIEWED));
+        let add = format!("git -c core.symlinks=false worktree add --detach {REVIEWED} bbbb");
+        assert_eq!(script.lines(), ["git fetch --no-write-fetch-head origin refs/pull/42/head", "git worktree prune", &add]);
+    }
+
+    #[test]
+    fn a_review_worktree_is_added_with_symlinks_off() {
+        let script = Script::default().without_folder(REVIEWED);
+        review(&script, 42).unwrap();
+        let add = script.lines().into_iter().find(|line| line.contains("worktree add")).unwrap();
+        assert!(add.starts_with("git -c core.symlinks=false worktree add"), "{add}");
+    }
+
+    #[test]
+    fn no_branch_gets_the_folder_of_a_review() {
+        let review = reviewed(42);
+        for branch in ["review/feat/checkout", "review+42", "review/42", "feat/checkout"] {
+            let session = on_branch(&only_on_origin(), Path::new(REPO), branch).unwrap().dir;
+            assert_ne!(session, review, "{branch}");
+        }
+        assert!(review.file_name().unwrap().to_string_lossy().starts_with('.'), "git refuses a branch name that starts with a dot");
+    }
+
+    #[test]
+    fn two_mrs_from_one_branch_get_two_review_folders() {
+        assert_ne!(reviewed(42), reviewed(43));
+    }
+
+    #[test]
+    fn a_folder_a_stopped_review_left_is_removed_without_force() {
         let script = Script::default();
-        let dir = fresh(&script, Path::new(REPO), "feat/checkout").unwrap();
-        assert_eq!(dir, PathBuf::from("/code/widgets/.claude/worktrees/review+feat+checkout"));
-        let add = "git worktree add --detach /code/widgets/.claude/worktrees/review+feat+checkout origin/feat/checkout";
-        let remove = "git worktree remove --force /code/widgets/.claude/worktrees/review+feat+checkout";
-        assert_eq!(script.lines(), [FETCH, remove, "git worktree prune", add]);
+        review(&script, 42).unwrap();
+        let removes = format!("git -c core.symlinks=false worktree remove {REVIEWED}");
+        assert!(script.lines().contains(&removes), "{:?}", script.lines());
+        assert!(!script.lines().iter().any(|line| line.contains("--force")), "{:?}", script.lines());
+    }
+
+    #[test]
+    fn a_folder_a_stopped_review_left_with_changes_stays_and_starts_no_review() {
+        let dirty = Script::default()
+            .fails("git -c core.symlinks=false worktree remove", "`git worktree` failed: fatal: contains modified or untracked files");
+        let err = format!("{:#}", review(&dirty, 42).unwrap_err());
+        assert!(err.starts_with(&format!("no quick review: revu leaves {REVIEWED} as it is")), "{err}");
+        assert!(!dirty.lines().iter().any(|line| line.contains("worktree add")), "nothing replaces it");
+    }
+
+    #[test]
+    fn an_mr_head_origin_cannot_give_starts_no_review() {
+        let script = Script::default().fails("git fetch", "`git fetch` failed: fatal: couldn't find remote ref refs/pull/42/head");
+        let err = format!("{:#}", review(&script, 42).unwrap_err());
+        assert!(err.starts_with("no quick review: origin's `refs/pull/42/head` could not be fetched"), "{err}");
+        assert_eq!(script.lines().len(), 1, "nothing else runs");
     }
 
     #[test]
     fn removing_a_review_worktree_that_is_gone_only_prunes() {
-        let script = Script::default().without_folder("/code/widgets/.claude/worktrees/review+feat+checkout");
-        remove(&script, Path::new(REPO), Path::new("/code/widgets/.claude/worktrees/review+feat+checkout")).unwrap();
+        let script = Script::default().without_folder(REVIEWED);
+        remove(&script, Path::new(REPO), Path::new(REVIEWED)).unwrap();
         assert_eq!(script.lines(), ["git worktree prune"]);
     }
 

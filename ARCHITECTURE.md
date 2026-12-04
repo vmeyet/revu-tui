@@ -94,7 +94,7 @@ A quick review, `K`:
 
 1. `App::start_quick_review` sends `Action::QuickReview` for the MR under the cursor, unless one runs for it (`App::quick_reviews`, which the queue row shows as `✎`).
 2. `Backend::quick_review` refuses an MR that holds drafts, so a second run never doubles them; then it reads the MR and its diff.
-3. `Agent::quick_review` runs `claude -p` on the blocking pool, in a new detached worktree at origin's branch (`worktree::fresh`, removed after), with `Read`, `Grep` and `Glob` only, `dontAsk`, `--safe-mode`, the user's settings alone and no MCP server; the MR reaches it on stdin, fenced as data.
+3. `Agent::quick_review` runs `claude -p` on the blocking pool, in a new detached worktree at the commit its diff was read at, fetched from the ref the forge keeps the MR's head under (`forge::Kind::head_ref`), so a fork's branch too (`worktree::fresh`: a `.review+<number>` folder no branch can name, symlinks off, removed after), with `Read`, `Grep` and `Glob` only, `dontAsk`, `--safe-mode`, the user's settings alone and no MCP server; the MR reaches it on stdin, fenced as data.
 4. Its JSON is decoded through `sanitize::json`; each finding becomes a draft on its line (`review::position::for_anchor`), and the summary and the findings off the diff one draft on the MR.
 5. `Drafts::save` writes each draft; nothing publishes. `Incoming::QuickReviewed` toasts the count and reads the open MR again.
 

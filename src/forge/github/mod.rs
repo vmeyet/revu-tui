@@ -98,6 +98,11 @@ pub(crate) fn line_url(web_url: &str, path: &str, line: LineRef) -> String {
     }
 }
 
+/// The ref GitHub keeps PR `number`'s head under in its base repository, a fork's branch included.
+pub(crate) fn head_ref(number: u64) -> String {
+    format!("refs/pull/{number}/head")
+}
+
 /// `owner/repo` split for GraphQL, which names a repository by its two halves.
 fn owner_and_name(project: &ProjectPath) -> Result<(&str, &str)> {
     project.as_str().split_once('/').with_context(|| format!("not a repository: {project} (owner/repo)"))
