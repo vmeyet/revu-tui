@@ -27,7 +27,7 @@ enabled = true
 | Where | Shows |
 |---|---|
 | Queue | `!` on urgent MRs, and a mark on MRs whose last comment waits on you |
-| Queue sort | `s` gains an urgency order |
+| Queue order | The most urgent MRs come first in each section |
 | File tree | Risky files are tinted |
 
 `:ai off` stops Jev until you type `:ai on`.

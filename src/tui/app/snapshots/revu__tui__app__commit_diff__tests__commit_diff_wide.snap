@@ -2,7 +2,7 @@
 source: src/tui/app/commit_diff.rs
 expression: "render(&mut app, 200, 20)"
 ---
-╭ Queue · all ─────────────────────────────╮╭ acme/widgets!42 · commit c3c3c3c3 ───────────────────────────────────────╮╭ Commits · 3 ─────────────────────────────────────────────────────────────────╮
+╭ Queue · all · ≤7d ───────────────────────╮╭ acme/widgets!42 · commit c3c3c3c3 ───────────────────────────────────────╮╭ Commits · 3 ─────────────────────────────────────────────────────────────────╮
 │   ── TO REVIEW · 1 ───────────────────── ││  commit c3c3c3c3 · fix: round half up                                    ││   a1a1a1a1 feat: charge cards at checkout                 Omar            3d │
 │ ▎ feat charge cards at checkout          ││   Nina Okafor-Lindqvist · 3h · +1 −1 · 1 files · esc goes back to the MR ││   b2b2b2b2 test: a card is never charged twice for one o… Omar            1d │
 │ ▎ omar · !42 · +412 −38               2h ││   The bank rounds half up, so a charge of 10.005 is 10.01.               ││ ▎ c3c3c3c3 fix: round half up                             Nina Okafor-L…  3h │

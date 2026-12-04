@@ -98,12 +98,19 @@ Press `'` then the first letter of a view to apply it.
 `1` to `9` apply views in name order.
 Two views may not start with the same letter.
 
-## Sort
+## Hide quiet MRs
+
+The queue hides MRs with no activity for 7 days, and its title says `≤7d` and how many it hides.
+Pinned MRs, TO REVIEW and READY always show.
+Rows keep the forge's order, newest activity first; with [Jev](ai.md) on, the most urgent come first.
 
 | Key in the queue | Does |
 |---|---|
-| `s` | Next order: updated, oldest, author, size |
+| `s` | Hide quiet MRs, or show them |
 | `*` | This project, or every project |
+
+`[queue] cutoff_days` changes the 7 days.
+Each revu starts with quiet MRs hidden.
 
 ## See also
 

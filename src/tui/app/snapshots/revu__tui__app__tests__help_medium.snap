@@ -23,7 +23,7 @@ expression: "render(&mut app, 100, 30)"
 │      44  }  │            /  filter: words @author !42 ~label                      │              │
 │             │        ' 1-9  a saved view, by letter or rank                       │              │
 │  ▸ Cargo.loc│            *  this repo, or every project                           │+1 −1  folded │
-│             │            s  next sort order                                       │              │
+│             │            s  hide quiet MRs, or show them                          │              │
 │             │            b  pin on top of the queue, or unpin                     │              │
 │             │        zo zc  open, fold the section or stack                       │              │
 │             │            x  mark the mentions of the MR done                      │              │

@@ -2,7 +2,7 @@
 source: src/tui/app/threads.rs
 expression: "render(&mut app, 180, 30)"
 ---
-╭ Queue · all ─────────────────────────────╮╭ acme/widgets!42 · feat: charge cards at checkout ────────────╮╭ charge.rs:-13 · 1 thread · ↑ line -13 ───────────────────────────────╮
+╭ Queue · all · ≤7d ───────────────────────╮╭ acme/widgets!42 · feat: charge cards at checkout ────────────╮╭ charge.rs:-13 · 1 thread · ↑ line -13 ───────────────────────────────╮
 │   ── TO REVIEW · 1 ───────────────────── ││  omar · feat/checkout → main · 2h · +5 −3 · 2 files · ✓ succ ││ ▎✓ resolved                                                          │
 │ ▎ feat charge cards at checkout          ││   1 of 2 approvals · lea ✓ · 3 threads, 1 unresolved         ││ ▎you · 2h                                                            │
 │ ▎ omar · !42 · +412 −38               2h ││  ◆ 1 on the MR  enter opens                                  ││ ▎Why drop the plain client?                                          │

@@ -22,7 +22,7 @@ It takes every form `revu show` takes, `acme/widgets!42` or an MR URL too; quote
 
 `[m` and `]m` open the previous and next MR, without leaving zen.
 They do the same outside zen.
-They follow the queue as it shows: your filter, the sort and the sections.
+They follow the queue as it shows: your filter, the cutoff and the sections.
 MRs in folded sections are skipped.
 A line on top says which MR you are on, for example `3/12`.
 

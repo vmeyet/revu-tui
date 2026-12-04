@@ -1,9 +1,8 @@
 ---
 source: src/tui/app/pin.rs
-assertion_line: 185
 expression: "render(&mut app, 100, 16)"
 ---
-╭ Queue · all ───────────────────╮╭ Review ────────────────────────────────────────────────────────╮
+╭ Queue · all · ≤7d ─────────────╮╭ Review ────────────────────────────────────────────────────────╮
 │   ── PINNED · 1 ────────────── ││                                                                │
 │ ▎ infra: new runner          ⠋ ││                                                                │
 │ ▎ omar · !35                2d ││                                                                │

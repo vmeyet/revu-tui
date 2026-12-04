@@ -2,7 +2,7 @@
 source: src/tui/app/switch.rs
 expression: "render(&mut app, 100, 24)"
 ---
-╭ Queue · all ───────────────────╮╭ Review ────────────────────────────────────────────────────────╮
+╭ Queue · all · ≤7d ─────────────╮╭ Review ────────────────────────────────────────────────────────╮
 │   ── TO REVIEW · 1 ─────────── ││                                                                │
 │ ▎ feat charge card╭ search · MRs · @author !42 ~label draft:no ──────────────╮                   │
 │ ▎ omar · !42 · +41│ › ▌                                                      │                   │

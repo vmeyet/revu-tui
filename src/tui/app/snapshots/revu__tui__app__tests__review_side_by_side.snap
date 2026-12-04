@@ -2,7 +2,7 @@
 source: src/tui/app/tests.rs
 expression: "render(&mut app, 200, 18)"
 ---
-╭ Queue · all ─────────────────────────────╮╭ acme/widgets!42 · feat: charge cards at checkout ────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ Queue · all · ≤7d ───────────────────────╮╭ acme/widgets!42 · feat: charge cards at checkout ────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │   ── TO REVIEW · 1 ───────────────────── ││  omar · feat/checkout → main · 2h · +2 −2 · 1 files · ✓ success                                                                                          │
 │ ▎ feat charge cards at checkout          ││   1 of 2 approvals · lea ✓ · 1 threads, 1 unresolved                                                                                                     │
 │ ▎ omar · !42 · +412 −38               2h ││                                                                                                                                                          │

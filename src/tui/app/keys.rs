@@ -228,7 +228,7 @@ impl App {
             Act::FullPageUp => self.queue_move(-full_page(self.areas.queue)),
             Act::Filter => self.filtering = true,
             Act::Scope => return self.toggle_scope(),
-            Act::SortQueue => return self.sort_queue(),
+            Act::Cutoff => self.toggle_cutoff(),
             Act::Views => {
                 if let KeyCode::Char(rank @ '1'..='9') = key.code {
                     self.apply_view(rank);
@@ -551,9 +551,9 @@ mod tests {
     #[test]
     fn the_removed_keys_do_nothing() {
         let mut queue = with_queue();
-        let rows = queue.queue_rows().len();
+        let before = (queue.queue_rows().len(), queue.queue_view_label());
         assert_eq!(press(&mut queue, "S"), vec![]);
-        assert_eq!((queue.queue_rows().len(), queue.queue_view_label()), (rows, None), "no grouping by author");
+        assert_eq!((queue.queue_rows().len(), queue.queue_view_label()), before, "no grouping by author");
         for keys in ["zh", "zM", "zR", "]N", "[N", "]f", "[f", "]r", "[r"] {
             let mut app = with_review();
             let before = (app.open.as_ref().unwrap().selected, app.open.as_ref().unwrap().review.fold.clone());

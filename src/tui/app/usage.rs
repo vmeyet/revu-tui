@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn a_key_counts_as_what_it_did_where_it_landed() {
         let mut queue = with_usage(with_queue());
-        assert_eq!(counted_by_keys(&mut queue, "s"), ["sort_queue"]);
+        assert_eq!(counted_by_keys(&mut queue, "s"), ["cutoff"]);
         let mut diff = with_usage(with_review());
         assert_eq!(counted_by_keys(&mut diff, "]m"), ["next_mr"]);
         let mut diff = with_usage(with_review());
