@@ -36,12 +36,20 @@ const PRESETS: [(&str, &str); 5] = [
 ];
 
 /// The rows of `old` and `new` drawn as prose in `width` columns, inline or `beside` each other, unchanged runs folded and open.
-pub(crate) fn render(old: &str, new: &str, width: usize, beside: bool, theme: Theme) -> Rows {
+/// Both sides lay out in the same frame, so their diagrams share one `DIAGRAM_TIME`.
+pub(crate) fn render(old: &str, new: &str, width: usize, beside: bool, theme: Theme) -> Drawn<Rows> {
+    render_until(Instant::now() + DIAGRAM_TIME, old, new, width, beside, theme)
+}
+
+fn render_until(deadline: Instant, old: &str, new: &str, width: usize, beside: bool, theme: Theme) -> Drawn<Rows> {
     let layout = if beside { Layout::Beside { half: width.saturating_sub(GAP) / 2 } } else { Layout::Inline };
-    let settings = settings(theme, layout.side_width(width).saturating_sub(GUTTER));
+    let mut settings = settings(theme, layout.side_width(width).saturating_sub(GUTTER));
+    settings.diagram_deadline = Some(deadline);
     let look = Look { theme, palette: settings.theme.palette };
     let changes = mrk::diff::sections(old, new, &settings);
-    Rows { folded: rows(&changes, false, layout, &look), unfolded: rows(&changes, true, layout, &look) }
+    let cut_short = [old, new].into_iter().any(|text| is_out_of_time(deadline, text));
+    let rows = Rows { folded: rows(&changes, false, layout, &look), unfolded: rows(&changes, true, layout, &look) };
+    Drawn { rows, cut_short }
 }
 
 /// Every block in one column, or the old side on the left and the new one on the right, each `half` columns wide.
@@ -144,7 +152,12 @@ fn markdown_until(deadline: Instant, text: &str, width: usize, links: Links<'_>,
     let lines = mrk::markdown::render(text, &settings).blocks.into_iter().flat_map(|block| block.lines().to_vec());
     let linked = |span: document::Span| Linked { span: Span::styled(span.text, style(span.style, colour)), link: span.link };
     let rows = lines.map(|line| line.spans.into_iter().map(linked).collect()).collect();
-    Drawn { rows, cut_short: holds_diagram(text) && Instant::now() >= deadline }
+    Drawn { rows, cut_short: is_out_of_time(deadline, text) }
+}
+
+/// Only a diagram is cut short by the deadline: a long text without one stays kept, however slow.
+fn is_out_of_time(deadline: Instant, text: &str) -> bool {
+    holds_diagram(text) && Instant::now() >= deadline
 }
 
 /// A fence mrk draws as a diagram rather than as code, by its tag.
@@ -152,7 +165,6 @@ pub(super) fn is_diagram(tag: &str) -> bool {
     tag.split_whitespace().next().is_some_and(|name| name.eq_ignore_ascii_case("mermaid"))
 }
 
-/// Only a diagram is cut short by the deadline: a long text without one stays kept, however slow.
 fn holds_diagram(text: &str) -> bool {
     text.lines().filter_map(|line| line.trim_start().strip_prefix("```")).any(is_diagram)
 }
@@ -387,7 +399,7 @@ mod tests {
     fn an_edited_readme_marks_its_removed_heading_edited_paragraph_and_added_bullet_and_fades_the_rest() {
         let old = "# Widgets\n\n## Install\n\nRun the installer once.\n\n- one\n- two\n\nThe end.\n";
         let new = old.replace("## Install\n\n", "").replace("once", "twice").replace("- two\n", "- two\n- three\n");
-        let rows = render(old, &new, 40, false, theme()).unfolded;
+        let rows = render(old, &new, 40, false, theme()).rows.unfolded;
         assert_eq!(
             plain(&rows),
             [
@@ -419,7 +431,7 @@ mod tests {
 
     #[test]
     fn a_file_with_no_change_reads_as_plain_prose_nothing_faded_or_folded() {
-        let rows = render(README, README, 40, false, theme()).folded;
+        let rows = render(README, README, 40, false, theme()).rows.folded;
         assert_eq!(
             plain(&rows),
             ["  Widgets", &format!("  {}", "━".repeat(38)), "", "  Acme widgets for nina.", "", "  • one", "", "  • two", "", "  The end."]
@@ -548,6 +560,25 @@ mod tests {
     #[test]
     fn a_text_without_a_diagram_is_never_cut_short() {
         assert!(!markdown_until(Instant::now(), "Plain **prose**.\n```rust\nlet x = 1;\n```\n", 60, Links::Printed, theme()).cut_short);
+    }
+
+    #[test]
+    fn a_prose_diagram_out_of_time_shows_as_source_and_its_rows_are_cut_short() {
+        let new = "```mermaid\nflowchart LR\n  stale[Stale] --> unseen[Unseen]\n```\n";
+        let drawn = render_until(Instant::now(), "", new, 60, false, theme());
+        let rows = plain(&drawn.rows.unfolded);
+        assert!(drawn.cut_short);
+        assert!(rows.iter().any(|row| row.contains("stale[Stale] --> unseen[Unseen]")), "{rows:#?}");
+    }
+
+    #[test]
+    fn a_prose_diagram_in_time_draws_and_its_rows_are_whole() {
+        let new = "```mermaid\nflowchart LR\n  fresh[Fresh] --> shown[Shown]\n```\n";
+        let drawn = render("", new, 60, false, theme());
+        let rows = plain(&drawn.rows.unfolded);
+        assert!(!drawn.cut_short);
+        assert!(rows.iter().any(|row| row.contains("│ Fresh ├")), "{rows:#?}");
+        assert!(!rows.iter().any(|row| row.contains("-->")), "{rows:#?}");
     }
 
     #[test]

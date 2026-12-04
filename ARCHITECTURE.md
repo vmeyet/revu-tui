@@ -66,7 +66,7 @@ Reading an MR:
 3. `Reviews::build` makes a `Review` and adds what the cache remembers for this MR: folds, viewed files, side by side.
 4. The runner sends `Incoming::Review`; `App::apply` puts it in the state, and the last cursor spot follows as `Incoming::Resume`.
 5. `ui::draw` renders the state on each frame; heavy derived values are rebuilt only when their inputs change (`tui/app/kept.rs`).
-   mrk lays out the diagrams of a comment or a description on the loop, each text given `prose::DIAGRAM_TIME`; rows drawn after it ran out (`prose::Drawn::cut_short`) are shown, then laid out again on the next frame instead of kept.
+   mrk lays out the diagrams of a comment, a description or a Markdown file shown as prose on the loop, each text given `prose::DIAGRAM_TIME` and the two sides of a prose file sharing one; rows drawn after it ran out (`prose::Drawn::cut_short`) are shown, then laid out again on the next frame instead of kept.
 
 Loading the queue:
 
