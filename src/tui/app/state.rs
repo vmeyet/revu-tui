@@ -193,6 +193,8 @@ pub(crate) struct App {
     pub(crate) publish: Option<Publish>,
     /// The MR description modal.
     pub(crate) brief: Option<Brief>,
+    /// The modal's description as the last frame laid it out.
+    pub(crate) description_layout: Option<crate::tui::brief_view::DescriptionLayout>,
     /// revu's own changelog, and how far the reader had got in it before this start.
     pub(crate) whats_new: super::WhatsNew,
     /// The first row of the `:news` page while it is open.
@@ -337,6 +339,7 @@ impl App {
             compose_left: None,
             publish: None,
             brief: None,
+            description_layout: None,
             toast,
             whats_new: settings.whats_new,
             news_page: None,

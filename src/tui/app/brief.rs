@@ -394,6 +394,30 @@ mod tests {
         assert!(screen.lines().any(|l| l.contains("▎ ") && l.contains("(outdated)")), "the cursor row is on screen:\n{screen}");
     }
 
+    /// The cover over the review, its MR described by `description`.
+    fn cover_described(description: &str) -> App {
+        let mut app = with_review();
+        press(&mut app, "i");
+        app.brief = app.brief.take().map(|b| Brief { description: description.to_owned(), ..b });
+        app
+    }
+
+    #[test]
+    fn the_cover_draws_a_mermaid_description_as_a_diagram() {
+        let mut app = cover_described("```mermaid\nflowchart LR\n  scan[Scan] --> ship[Ship]\n```");
+        let screen = render(&mut app, 100, 30);
+        assert!(screen.contains("│ Scan ├") && !screen.contains("flowchart"), "{screen}");
+    }
+
+    #[test]
+    fn the_cover_shows_a_changed_description_on_the_next_frame() {
+        let mut app = cover_described("Adds the refund flow.");
+        render(&mut app, 100, 30);
+        app.brief = app.brief.take().map(|b| Brief { description: "Drops the refund flow.".to_owned(), ..b });
+        let screen = render(&mut app, 100, 30);
+        assert!(screen.contains("Drops the refund flow.") && !screen.contains("Adds"), "{screen}");
+    }
+
     #[test]
     fn the_cover_walks_threads_and_enter_goes_there() {
         let mut app = with_review();
