@@ -30,6 +30,7 @@ pub(crate) mod prefetch;
 mod project;
 mod prose;
 mod queue;
+mod quick_review;
 pub(crate) mod quit;
 mod react;
 mod ready;
@@ -86,7 +87,7 @@ pub(crate) use react::{Pick, Prompt, failure as react_failure};
 pub(crate) use review::Open;
 pub(crate) use search::{Search, mark as mark_search};
 pub(crate) use selection::SelectionStart;
-pub(crate) use session::SessionPick;
+pub(crate) use session::{AgentMark, SessionPick};
 pub(crate) use share::{Sharing, Stage as ShareStage};
 pub(crate) use state::{App, Drawn, Settings};
 pub(crate) use sticky::{MIN_HEIGHT as STICKY_MIN_HEIGHT, StickyRows, settle as settle_with_sticky, sticky_rows};
@@ -350,6 +351,8 @@ pub(crate) enum Action {
     },
     /// What the session of each of `subjects` is doing, read in one go.
     ReadSessionStates(Vec<crate::agent::Subject>),
+    /// `K`: the agent's quick review of the MR, its findings written as the reader's drafts.
+    QuickReview(Box<crate::agent::Mr>),
     /// `B` or `I` on a local diff: every worktree answers the new way, and `key`'s diff is read again whole.
     ChangeLocal {
         key: MrKey,
@@ -445,6 +448,10 @@ pub(crate) enum Failure {
     },
     /// Jev could not answer; the views go on without its marks.
     Triage,
+    /// The quick review of `key` stopped; the drafts it wrote before stay.
+    QuickReview {
+        key: MrKey,
+    },
     Resolve {
         thread: ThreadId,
         resolved: bool,
@@ -668,6 +675,11 @@ pub(crate) enum Incoming {
     SessionPick {
         subject: Box<crate::agent::Subject>,
         sessions: Vec<crate::agent::Session>,
+    },
+    /// The quick review of `key` wrote this many drafts.
+    QuickReviewed {
+        key: MrKey,
+        drafts: usize,
     },
     /// What the session of each queue row is doing; a row left out has none, or none the agent says.
     SessionStates(HashMap<MrKey, crate::agent::SessionState>),

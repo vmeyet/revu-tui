@@ -21,7 +21,7 @@ use crate::cache::Cache;
 use crate::forge::{Forge, MrKey};
 use crate::log::OrWarn as _;
 use ai::Ai;
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use drafts::Drafts;
 use files::Files;
 use queue::Queues;
@@ -140,6 +140,24 @@ impl Backend {
         .await
     }
 
+    /// The agent's quick review of `mr`, written as the reader's drafts. An MR that holds drafts is refused: they may be
+    /// the reader's, or a run before this one's, and a second run must not double them.
+    pub(super) async fn quick_review(&self, mr: crate::agent::Mr) -> Result<Incoming> {
+        let agent = self.agent.clone().context("agent sessions are off")?;
+        let (key, forge) = (mr.key.clone(), self.homes.forge_of(&mr.key));
+        if !forge.drafts(&key).await?.is_empty() {
+            bail!("{} already has drafts: publish or delete them before a quick review", mr.fields.reference);
+        }
+        let (found, diffs) = tokio::try_join!(forge.mr(&key), forge.diffs(&key))?;
+        let review = crate::review::Review::new(found, &diffs, vec![], &[]);
+        let drafts = blocking::run(move || agent.quick_review(&mr, &review)).await?;
+        let count = drafts.len();
+        for draft in drafts {
+            self.drafts.save(key.clone(), Box::new(draft)).await?;
+        }
+        Ok(Incoming::QuickReviewed { key, drafts: count })
+    }
+
     /// What the session of each of `subjects` is doing, read off the loop: the cache says which session is theirs.
     pub(super) async fn session_states(
         &self,
@@ -240,6 +258,76 @@ mod tests {
         let backend = backend(Homes { others: vec![other], ..homes_in(&dir.path().join("main")) }, HostOrigin::Checkout);
         let key = MrKey { host: Some("gl.acme.test".into()), ..MrKey::new("acme/widgets", 42) };
         assert_eq!(open_failure(&backend, key).await, "acme/widgets!42 was not found on 127.0.0.1, or this token cannot see it");
+    }
+
+    mod quick_review {
+        use super::*;
+        use crate::agent::tests::{Script, claude, mr};
+        use test_support::{homes_on, mount_mr};
+        use wiremock::matchers::{method, path, path_regex};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        const DRAFTS: &str = "/api/v4/projects/acme%2Fwidgets/merge_requests/42/draft_notes";
+
+        fn reviewing(server: &MockServer, dir: &std::path::Path, findings: &serde_json::Value) -> (Backend, Arc<Script>) {
+            let printed = serde_json::json!({"type": "result", "is_error": false, "structured_output": findings}).to_string();
+            let (agent, script) = claude(Script::default().says("claude -p", &printed), dir, false);
+            (Backend { agent: Some(agent), ..backend(homes_on(server, dir), HostOrigin::Named) }, script)
+        }
+
+        fn held_note(id: u64, note: &str) -> serde_json::Value {
+            serde_json::json!({"id": id, "author_id": 1, "merge_request_id": 42, "note": note, "position": null})
+        }
+
+        async fn nothing_is_published(server: &MockServer) {
+            Mock::given(method("POST"))
+                .and(path_regex("bulk_publish|approve"))
+                .respond_with(ResponseTemplate::new(204))
+                .expect(0)
+                .mount(server)
+                .await;
+        }
+
+        #[tokio::test]
+        async fn the_findings_become_drafts_on_the_forge_and_nothing_is_published() {
+            let (server, dir) = (MockServer::start().await, tempfile::tempdir().unwrap());
+            mount_mr(&server, "2026-09-22T09:00:00Z", [1, 1, 1, 0, 3]).await;
+            nothing_is_published(&server).await;
+            Mock::given(method("POST"))
+                .and(path(DRAFTS))
+                .respond_with(ResponseTemplate::new(201).set_body_json(held_note(6, "saved")))
+                .expect(2)
+                .mount(&server)
+                .await;
+            let findings = serde_json::json!({"summary": "One risky line.", "findings": [{"path": "a.rs", "line": 1, "body": "Why b?"}]});
+            let (backend, _) = reviewing(&server, dir.path(), &findings);
+            assert_eq!(backend.quick_review(mr()).await.unwrap(), Incoming::QuickReviewed { key: mr().key, drafts: 2 });
+            let posted: Vec<serde_json::Value> = server
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .filter(|request| request.method == wiremock::http::Method::POST)
+                .map(|request| serde_json::from_slice(&request.body).unwrap())
+                .collect();
+            assert_eq!(posted[0]["note"], "One risky line.");
+            assert_eq!((posted[1]["note"].as_str(), posted[1]["position"]["new_line"].as_u64()), (Some("Why b?"), Some(1)));
+        }
+
+        #[tokio::test]
+        async fn an_mr_that_holds_drafts_is_refused_before_the_agent_runs() {
+            let (server, dir) = (MockServer::start().await, tempfile::tempdir().unwrap());
+            Mock::given(method("GET"))
+                .and(path(DRAFTS))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([held_note(5, "from the last run")])))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST")).respond_with(ResponseTemplate::new(201)).expect(0).mount(&server).await;
+            let (backend, script) = reviewing(&server, dir.path(), &serde_json::json!({"summary": "again", "findings": []}));
+            let refused = backend.quick_review(mr()).await.unwrap_err().to_string();
+            assert_eq!(refused, "!42 already has drafts: publish or delete them before a quick review");
+            assert!(script.calls().is_empty(), "no worktree, no agent: {:?}", script.lines());
+        }
     }
 
     #[tokio::test]

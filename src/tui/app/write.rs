@@ -424,6 +424,7 @@ impl App {
             Failure::SetReadiness => self.warn(format!("not changed: {message}")),
             Failure::SetTitle { key } => self.warn(format!("title of {} not changed: {message}", self.hosts.reference(&key))),
             Failure::React { thread, index, emoji, change } => self.react_failed(&thread, index, emoji, change, &message),
+            Failure::QuickReview { key } => self.quick_review_failed(&key, message),
             Failure::Queue
             | Failure::QueuePart
             | Failure::Open { .. }

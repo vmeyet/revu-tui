@@ -9,6 +9,9 @@ Each entry says what changed, then where, then how to use it.
 
 ### New
 
+- **`K` has the agent review an MR first, its findings written as your drafts.**
+  In the queue and in an MR, with `[agent] enabled = true` and Claude Code as the agent; nothing is published until you press `P`.
+  Press `K` or type `:review`; the row shows `✎` while it runs, and `[agent.review]` sets its model and prompt.
 - **`/` goes to a file and line you paste, and selects a range of lines.**
   In the diff of an MR, of one commit, and of `revu local`, where a range only moves the cursor since `V` does nothing there.
   Press `/`, paste `charge.rs:70-84`, `charge.rs#L70`, a full path or a sentence holding one, then `enter`; `y` copies the range, and on an MR `c` comments.

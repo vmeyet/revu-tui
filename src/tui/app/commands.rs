@@ -202,6 +202,7 @@ impl App {
             }
             Command::Session => self.open_session(Choice::Find),
             Command::SessionPick => self.open_session(Choice::List),
+            Command::QuickReview => self.start_quick_review(),
             Command::News => {
                 self.open_whats_new();
                 vec![]

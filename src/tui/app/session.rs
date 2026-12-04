@@ -12,6 +12,14 @@ use vtui::palette::MAX_SHOWN;
 /// How often the queue asks what its sessions are doing: one listing on this machine, no request to the forge.
 const SESSIONS_EVERY: Duration = Duration::from_secs(15);
 
+/// What a queue row's agent column shows, most pressing first, so the smallest of several is the one to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum AgentMark {
+    /// The quick review the reader just asked for, `K`: it shows over the session until it ends.
+    Reviewing,
+    Session(SessionState),
+}
+
 /// The sessions the reader picks among, and what they are for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SessionPick {
@@ -21,16 +29,22 @@ pub(crate) struct SessionPick {
 
 impl App {
     pub(super) fn open_session(&mut self, choice: Choice) -> Vec<Action> {
-        if !self.agent {
-            self.toast("agent sessions are off: set `[agent] enabled = true` in the config (docs/guides/agent.md)");
-            return vec![];
-        }
-        let Some(subject) = self.session_subject() else {
-            self.toast("select an MR first");
-            return vec![];
-        };
+        let Some(subject) = self.agent_subject() else { return vec![] };
         self.toast(format!("looking for the session of {}…", subject.reference()));
         vec![Action::Session { subject: Box::new(subject), choice }]
+    }
+
+    /// What the agent works on, `a` and `K` alike: what is under the cursor; a toast says why there is none.
+    pub(super) fn agent_subject(&mut self) -> Option<Subject> {
+        if !self.agent {
+            self.toast("the agent is off: set `[agent] enabled = true` in the config (docs/guides/agent.md)");
+            return None;
+        }
+        let subject = self.session_subject();
+        if subject.is_none() {
+            self.toast("select an MR first");
+        }
+        subject
     }
 
     /// What is under the cursor: the queue's row, or the open MR or worktree.
@@ -79,13 +93,18 @@ impl App {
         self.read_session_states()
     }
 
-    pub(crate) fn session_state(&self, row: &QueueMr) -> Option<SessionState> {
-        self.session_states.get(&row.key()).copied()
+    /// The quick review of the row while it runs, else what its session is doing.
+    pub(crate) fn agent_mark(&self, row: &QueueMr) -> Option<AgentMark> {
+        let key = row.key();
+        if self.is_quick_reviewing(&key) {
+            return Some(AgentMark::Reviewing);
+        }
+        self.session_states.get(&key).copied().map(AgentMark::Session)
     }
 
-    /// Whether the queue keeps a column for the session marks: only while some session has a state.
+    /// Whether the queue keeps a column for the session marks: only while some session has a state or a review runs.
     pub(crate) fn shows_sessions(&self) -> bool {
-        !self.session_states.is_empty()
+        !self.session_states.is_empty() || !self.quick_reviews.is_empty()
     }
 
     pub(super) fn offer_sessions(&mut self, subject: Subject, sessions: Vec<Session>) {

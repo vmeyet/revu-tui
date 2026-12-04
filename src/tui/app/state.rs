@@ -2,7 +2,7 @@ use super::{Action, Brief, ConversationList, Focus, Input, MrKey, Open, Publish,
 use crate::forge::{Identities, ProjectPath, Sections};
 use crate::tui::theme::Theme;
 use chrono::{DateTime, Utc};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::{Duration, Instant};
 use vtui::field::Field;
 
@@ -225,6 +225,8 @@ pub(crate) struct App {
     pub(crate) agent: bool,
     /// What the session of each queue row is doing, as its agent last said; a row with no session is not in it.
     pub(crate) session_states: HashMap<MrKey, crate::agent::SessionState>,
+    /// The MRs the agent is reviewing now, `K`: one review per MR at a time.
+    pub(crate) quick_reviews: HashSet<MrKey>,
     /// The sessions `a` found for an MR, which the search box lists.
     pub(crate) session_pick: Option<super::SessionPick>,
     /// An agent session ready for the terminal; the loop takes it and hands the terminal over.
@@ -249,7 +251,7 @@ pub(crate) struct App {
     /// What Jev said about each queue MR.
     pub(crate) verdicts: HashMap<MrKey, crate::ai::triage::Verdict>,
     /// MRs Jev is being asked about right now, so a new queue does not ask twice.
-    pub(crate) triage_asked: std::collections::HashSet<MrKey>,
+    pub(crate) triage_asked: HashSet<MrKey>,
     /// What Jev read in each opened MR, with the head commit it read.
     pub(crate) readings: HashMap<MrKey, (crate::forge::Sha, crate::ai::triage::Reading)>,
     pub(crate) toast: Option<Toast>,
@@ -362,6 +364,7 @@ impl App {
             viewing: None,
             agent: settings.agent,
             session_states: HashMap::new(),
+            quick_reviews: HashSet::new(),
             session_pick: None,
             handoff: None,
             composed: vec![],
@@ -375,7 +378,7 @@ impl App {
             next_draft: 0,
             next_save: 0,
             verdicts: HashMap::new(),
-            triage_asked: std::collections::HashSet::new(),
+            triage_asked: HashSet::new(),
             readings: HashMap::new(),
             offline: None,
             poll: Poll::default(),

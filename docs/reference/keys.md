@@ -99,6 +99,7 @@ A key like `]n` is two keys in a row: `]`, then `n`.
 | `:` | commands: :go !42, :set theme=nord |
 | `o` `y` | open in the browser, copy the link |
 | `a` | the agent session of the MR or branch |
+| `K` | the agent reviews the MR first, as your drafts |
 | `r` | refresh |
 | `B` | `revu local`: compare against another branch |
 | `I` | `revu local`: show uncommitted work, or hide it |
@@ -165,6 +166,7 @@ A bound key adds to the default key, it does not replace it.
 | `ready` | `H` |
 | `share` | `Y` |
 | `session` | `a` |
+| `quick_review` | `K` |
 | `react` | `+` |
 | `open_browser` | `o` |
 | `copy_link` | `y` |
