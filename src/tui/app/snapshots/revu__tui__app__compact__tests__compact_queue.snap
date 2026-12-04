@@ -4,21 +4,21 @@ expression: phone(&mut app)
 ---
 ╭ Queue · all · ≤7d ─────────────────────────────╮
 │   ── TO REVIEW · 1 ─────────────────────────── │
+│   ▾ acme/widgets · 1                           │
 │ ▎ feat charge cards at checkout                │
 │ ▎ omar · !42 · +412 −38                 2h     │
 │                                                │
 │   ── MINE · 1 ──────────────────────────────── │
+│   ▾ acme/widgets · 1                           │
 │   fix flaky cache test                         │
 │   nina · !41 · +3 −1                    4h   D │
 │                                                │
 │   ── WATCHING · 1 ──────────────────────────── │
+│   ▾ acme/infra · 1                             │
 │   infra: new runner                            │
 │   omar · !35                            2d   ⠋ │
 │                                                │
 │   ── ▸ DONE · 1 ────────────────────────────── │
-│                                                │
-│                                                │
-│                                                │
 │                                                │
 │                                                │
 │                                                │

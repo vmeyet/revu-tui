@@ -430,7 +430,7 @@ impl App {
                 return vec![];
             }
         };
-        if let Some(actions) = self.fold_stack(fold_move) {
+        if let Some(actions) = self.fold_stack(fold_move).or_else(|| self.fold_project(fold_move)) {
             return actions;
         }
         self.fold_section(fold_move)

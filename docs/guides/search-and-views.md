@@ -108,6 +108,11 @@ Rows keep the forge's order, newest activity first; with [Jev](ai.md) on, the mo
 |---|---|
 | `s` | Hide quiet MRs, or show them |
 | `*` | This project, or every project |
+| `zo` `zc` | Open, fold the section, project or stack |
+
+With every project shown, each section groups its MRs under one header per project, such as `▾ acme/widgets · 2`.
+A project sits where its newest, or most urgent, MR would.
+`zc` on an MR folds its project, and again folds the section.
 
 `[queue] cutoff_days` changes the 7 days.
 Each revu starts with quiet MRs hidden.

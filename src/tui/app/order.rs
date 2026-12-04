@@ -1,9 +1,9 @@
-//! How the queue lays out its rows inside a section: Jev's urgency order, and the folds of sections and stacks,
-//! which are remembered per scope so a repo keeps its own.
+//! How the queue lays out its rows inside a section: Jev's urgency order, and the folds of sections, projects and
+//! stacks, which are remembered per scope so a repo keeps its own.
 use crate::forge::QueueMr;
 use serde::{Deserialize, Serialize};
 
-/// Which stacks are unfolded and which sections folded, for one scope.
+/// Which stacks are unfolded and which sections and projects folded, for one scope.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct QueueView {
     /// Stacks shown MR by MR, by their base MR's key; every other stack is one folded row.
@@ -12,11 +12,18 @@ pub(crate) struct QueueView {
     /// Sections shown as their header alone, by name.
     #[serde(default = "folded_at_first")]
     pub(crate) closed_sections: std::collections::BTreeSet<String>,
+    /// The projects of a section shown as their header alone, by [`project_fold`].
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub(crate) closed_projects: std::collections::BTreeSet<String>,
 }
 
 impl Default for QueueView {
     fn default() -> Self {
-        Self { open_stacks: std::collections::BTreeSet::new(), closed_sections: folded_at_first() }
+        Self {
+            open_stacks: std::collections::BTreeSet::new(),
+            closed_sections: folded_at_first(),
+            closed_projects: std::collections::BTreeSet::new(),
+        }
     }
 }
 
@@ -24,6 +31,7 @@ impl Default for QueueView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ViewChange {
     Section { name: String, closed: bool },
+    Project { id: String, closed: bool },
     Stack { id: String, open: bool },
 }
 
@@ -32,6 +40,7 @@ impl ViewChange {
     pub(crate) fn target(&self) -> String {
         match self {
             ViewChange::Section { name, .. } => format!("section {name}"),
+            ViewChange::Project { id, .. } => format!("project {id}"),
             ViewChange::Stack { id, .. } => format!("stack {id}"),
         }
     }
@@ -39,8 +48,18 @@ impl ViewChange {
     pub(crate) fn apply(self, view: QueueView) -> QueueView {
         match self {
             ViewChange::Section { name, closed } => QueueView { closed_sections: with_member(view.closed_sections, name, closed), ..view },
+            ViewChange::Project { id, closed } => QueueView { closed_projects: with_member(view.closed_projects, id, closed), ..view },
             ViewChange::Stack { id, open } => QueueView { open_stacks: with_member(view.open_stacks, id, open), ..view },
         }
+    }
+}
+
+/// How the fold of `mr`'s project is kept: per section, so folding it in one leaves it open in the others, and per
+/// host, so two hosts' projects of one path never fold together.
+pub(crate) fn project_fold(section: &str, mr: &QueueMr) -> String {
+    match &mr.host {
+        Some(host) => format!("{section} {host}/{}", mr.project),
+        None => format!("{section} {}", mr.project),
     }
 }
 

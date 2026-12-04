@@ -4,21 +4,21 @@ expression: "render(&mut app, 160, 24)"
 ---
 ╭ Queue · all · ≤7d ───────────────────────╮╭ acme/widgets!42 · feat: charge cards at… ────────╮╭ charge.rs:-13 · 1 thread ────────────────────────────────────╮
 │   ── TO REVIEW · 1 ───────────────────── ││  omar · 2h · +5 −3 · 2 files · ✓ success         ││ ▎✓ resolved                                                  │
-│ ▎ feat charge cards at checkout          ││   1 of 2 approvals · 3 threads, 1 unresolved     ││ ▎you · 2h                                                    │
-│ ▎ omar · !42 · +412 −38               2h ││  ◆ 1 on the MR  enter opens                      ││ ▎Why drop the plain client?                                  │
-│                                          ││                                                  ││ ╭ reply to nina ───────────────────────────────────────────╮ │
-│   ── MINE · 1 ────────────────────────── ││  ▾ src/pay/charge.rs      +4 −2  ✓1 · 1 outdated ││ │agreed                                                    │ │
-│   fix flaky cache test                 D ││     ▾ @@ -12,4 +12,5 @@ pub async fn charge      ││ │keys are per card                                         │ │
-│   nina · !41 · +3 −1                  4h ││      12   12  pub async fn charge(card: &Card, … ││ │and per amount                                            │ │
-│                                          ││ ▎✓   13      -    let client = Client::new();    ││ ╰ enter save · ⌘enter post · ⌥enter newline ───────────────╯ │
-│   ── WATCHING · 1 ────────────────────── ││           13 +    let client = Client::with_key… ││                                                              │
-│   infra: new runner                    ⠋ ││           14 +    let attempt = Attempt::first(… ││                                                              │
-│   omar · !35                          2d ││      14   15      let response = client.charge(… ││                                                              │
-│                                          ││      15   16      audit::record(&response);      ││                                                              │
-│   ── ▸ DONE · 1 ──────────────────────── ││     ▾ @@ -40,3 +41,4 @@ fn idempotency_key       ││                                                              │
-│                                          ││      40   41  fn idempotency_key(card: &Card) -… ││                                                              │
+│   ▾ acme/widgets · 1                     ││   1 of 2 approvals · 3 threads, 1 unresolved     ││ ▎you · 2h                                                    │
+│ ▎ feat charge cards at checkout          ││  ◆ 1 on the MR  enter opens                      ││ ▎Why drop the plain client?                                  │
+│ ▎ omar · !42 · +412 −38               2h ││                                                  ││ ╭ reply to nina ───────────────────────────────────────────╮ │
+│                                          ││  ▾ src/pay/charge.rs      +4 −2  ✓1 · 1 outdated ││ │agreed                                                    │ │
+│   ── MINE · 1 ────────────────────────── ││     ▾ @@ -12,4 +12,5 @@ pub async fn charge      ││ │keys are per card                                         │ │
+│   ▾ acme/widgets · 1                     ││      12   12  pub async fn charge(card: &Card, … ││ │and per amount                                            │ │
+│   fix flaky cache test                 D ││ ▎✓   13      -    let client = Client::new();    ││ ╰ enter save · ⌘enter post · ⌥enter newline ───────────────╯ │
+│   nina · !41 · +3 −1                  4h ││           13 +    let client = Client::with_key… ││                                                              │
+│                                          ││           14 +    let attempt = Attempt::first(… ││                                                              │
+│   ── WATCHING · 1 ────────────────────── ││      14   15      let response = client.charge(… ││                                                              │
+│   ▾ acme/infra · 1                       ││      15   16      audit::record(&response);      ││                                                              │
+│   infra: new runner                    ⠋ ││     ▾ @@ -40,3 +41,4 @@ fn idempotency_key       ││                                                              │
+│   omar · !35                          2d ││      40   41  fn idempotency_key(card: &Card) -… ││                                                              │
 │                                          ││      41   42 ~    Key::from((card.number(), car… ││                                                              │
-│                                          ││           43 +    // hunk two, line 43 is new    ││                                                              │
+│   ── ▸ DONE · 1 ──────────────────────── ││           43 +    // hunk two, line 43 is new    ││                                                              │
 │                                          ││      42   44  }                                  ││                                                              │
 │                                          ││                                                  ││                                                              │
 │                                          ││  ▸ Cargo.lock                      +1 −1  folded ││                                                              │

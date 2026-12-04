@@ -4,21 +4,21 @@ expression: screen
 ---
 ╭ Queue · all · ≤7d ─────────────╮╭ acme/widgets!42 · feat: charge cards at checkout ──────────────────────────────────╮
 │   ── TO REVIEW · 1 ─────────── ││  omar · feat/checkout → main · 2h · +61 −1 · 2 files · ✓ success                   │
-│ ▎ feat charge cards at ch…     ││   1 of 2 approvals · lea ✓                                                         │
-│ ▎ omar · !42 · +412 −38     2h ││  ▾ src/pay/charge.rs                                                        +60 −0 │
-│                                ││     ▾ @@ -40,0 +71,30 @@ fn refund                                                 │
-│   ── MINE · 1 ──────────────── ││           74 +    let step_74 = 74;                                                │
-│   fix flaky cache test       D ││           75 +    let step_75 = 75;                                                │
-│   nina · !41 · +3 −1        4h ││           76 +    let step_76 = 76;                                                │
-│                                ││           77 +    let step_77 = 77;                                                │
-│   ── WATCHING · 1 ──────────── ││           78 +    let step_78 = 78;                                                │
-│   infra: new runner          ⠋ ││           79 +    let step_79 = 79;                                                │
-│   omar · !35                2d ││           80 +    let step_80 = 80;                                                │
-│                                ││           81 +    let step_81 = 81;                                                │
-│   ── ▸ DONE · 1 ────────────── ││           82 +    let step_82 = 82;                                                │
-│                                ││           83 +    let step_83 = 83;                                                │
+│   ▾ acme/widgets · 1           ││   1 of 2 approvals · lea ✓                                                         │
+│ ▎ feat charge cards at ch…     ││  ▾ src/pay/charge.rs                                                        +60 −0 │
+│ ▎ omar · !42 · +412 −38     2h ││     ▾ @@ -40,0 +71,30 @@ fn refund                                                 │
+│                                ││           74 +    let step_74 = 74;                                                │
+│   ── MINE · 1 ──────────────── ││           75 +    let step_75 = 75;                                                │
+│   ▾ acme/widgets · 1           ││           76 +    let step_76 = 76;                                                │
+│   fix flaky cache test       D ││           77 +    let step_77 = 77;                                                │
+│   nina · !41 · +3 −1        4h ││           78 +    let step_78 = 78;                                                │
+│                                ││           79 +    let step_79 = 79;                                                │
+│   ── WATCHING · 1 ──────────── ││           80 +    let step_80 = 80;                                                │
+│   ▾ acme/infra · 1             ││           81 +    let step_81 = 81;                                                │
+│   infra: new runner          ⠋ ││           82 +    let step_82 = 82;                                                │
+│   omar · !35                2d ││           83 +    let step_83 = 83;                                                │
 │                                ││           84 +    let step_84 = 84;                                                │
-│                                ││           85 +    let step_85 = 85;                                                │
+│   ── ▸ DONE · 1 ────────────── ││           85 +    let step_85 = 85;                                                │
 │                                ││           86 +    let step_86 = 86;                                                │
 │                                ││           87 +    let step_87 = 87;                                                │
 │                                ││           88 +    let step_88 = 88;                                                │

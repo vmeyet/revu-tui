@@ -4,9 +4,9 @@ expression: "render(&mut app, 80, 24)"
 ---
 ╭ Queue · all · ≤7d ─────────────╮╭ Review ────────────────────────────────────╮
 │   ╭ keys ───────────────────────────────────────────────────────────────╮    │
-│ ▎ │                                                                     │    │
+│   │                                                                     │    │
 │ ▎ │        ^d ^u  half a page; space too                                │    │
-│   │        ^f ^b  a full page; PgDn PgUp too                            │    │
+│ ▎ │        ^f ^b  a full page; PgDn PgUp too                            │    │
 │   │          h l  pane to the left, to the right                        │    │
 │   │        enter  open, or toggle the fold or the thread                │    │
 │   │        esc x  close the pane, back to the queue                     │    │

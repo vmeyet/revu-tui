@@ -31,7 +31,7 @@ A key like `]n` is two keys in a row: `]`, then `n`.
 | `*` | this repo, or every project |
 | `s` | hide quiet MRs, or show them |
 | `b` | pin on top of the queue, or unpin |
-| `zo` `zc` | open, fold the section or stack |
+| `zo` `zc` | open, fold the section, project or stack |
 | `x` | mark the mentions of the MR done |
 | `e` | change the title of your MR |
 

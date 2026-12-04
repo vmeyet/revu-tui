@@ -5,5 +5,8 @@
   "closed_sections": [
     "DONE",
     "OTHER"
+  ],
+  "closed_projects": [
+    "OPEN acme/infra"
   ]
 }

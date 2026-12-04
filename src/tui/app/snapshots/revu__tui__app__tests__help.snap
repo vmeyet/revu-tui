@@ -4,21 +4,21 @@ expression: "render(&mut app, 160, 45)"
 ---
 ╭ Queue · all · ≤7d ───────────────────────╮╭ Review ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │   ── TO REVIEW · 1 ───────────────────── ││                                                                                                                  │
-│ ▎ feat char╭ keys ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮             │
-│ ▎ omar · !4│                                                                                                                                   │             │
-│            │  MOVE                                                                 COMMENT & PUBLISH                                           │             │
-│   ── MINE ·│        j k  move                                                                c  comment on the line, reply on a thread         │             │
-│   fix flaky│        g G  first, last                                                         C  comment on the old side                        │             │
-│   nina · !4│      ^d ^u  half a page; space too                                              V  select lines                                   │             │
-│            │      ^f ^b  a full page; PgDn PgUp too                                          s  suggest a change                               │             │
-│   ── WATCHI│        h l  pane to the left, to the right                                      E  write in $EDITOR                               │             │
-│   infra: ne│      enter  open, or toggle the fold or the thread                        r R e d  on a thread row: reply, resolve, edit, delete  │             │
-│   omar · !3│      esc x  close the pane, back to the queue                           ⌘enter ^s  in the box: post now, no draft                 │             │
-│            │  tab S-tab  next, previous file                                         ⌥enter ^o  in the box: new line, $EDITOR                  │             │
-│   ── ▸ DONE│      ]c [c  next, previous hunk                                          ⌥← ⌥→ ⌥⌫  in the box: word back, on, delete              │             │
-│            │      ]n [n  next, previous open conversation                          ^a ^e ^u ^k  in the box: line start, end, delete to them    │             │
+│   ▾ acme/wi╭ keys ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮             │
+│ ▎ feat char│                                                                                                                                   │             │
+│ ▎ omar · !4│  MOVE                                                                 COMMENT & PUBLISH                                           │             │
+│            │        j k  move                                                                c  comment on the line, reply on a thread         │             │
+│   ── MINE ·│        g G  first, last                                                         C  comment on the old side                        │             │
+│   ▾ acme/wi│      ^d ^u  half a page; space too                                              V  select lines                                   │             │
+│   fix flaky│      ^f ^b  a full page; PgDn PgUp too                                          s  suggest a change                               │             │
+│   nina · !4│        h l  pane to the left, to the right                                      E  write in $EDITOR                               │             │
+│            │      enter  open, or toggle the fold or the thread                        r R e d  on a thread row: reply, resolve, edit, delete  │             │
+│   ── WATCHI│      esc x  close the pane, back to the queue                           ⌘enter ^s  in the box: post now, no draft                 │             │
+│   ▾ acme/in│  tab S-tab  next, previous file                                         ⌥enter ^o  in the box: new line, $EDITOR                  │             │
+│   infra: ne│      ]c [c  next, previous hunk                                          ⌥← ⌥→ ⌥⌫  in the box: word back, on, delete              │             │
+│   omar · !3│      ]n [n  next, previous open conversation                          ^a ^e ^u ^k  in the box: line start, end, delete to them    │             │
 │            │        n N  the same, while no search is on                                   esc  drop the selection, leave the box              │             │
-│            │      ]m [m  next, previous MR in the queue                                      P  publish every draft                            │             │
+│   ── ▸ DONE│      ]m [m  next, previous MR in the queue                                      P  publish every draft                            │             │
 │            │                                                                               A M  approve or unapprove, merge mine               │             │
 │            │  QUEUE                                                                          H  mark mine draft or ready                       │             │
 │            │          /  filter: words @author !42 ~label                                    Y  share the MR, after a preview                  │             │
@@ -26,7 +26,7 @@ expression: "render(&mut app, 160, 45)"
 │            │          *  this repo, or every project                               THREAD PANE                                                 │             │
 │            │          s  hide quiet MRs, or show them                                      r c  reply, as a draft                              │             │
 │            │          b  pin on top of the queue, or unpin                                   R  resolve, unresolve                             │             │
-│            │      zo zc  open, fold the section or stack                                     T  every thread; enter goes to it                 │             │
+│            │      zo zc  open, fold the section, project or stack                            T  every thread; enter goes to it                 │             │
 │            │          x  mark the mentions of the MR done                                    m  every thread: only mine, or all                │             │
 │            │          e  change the title of your MR                                       e d  edit, delete my draft or my comment            │             │
 │            │                                                                               S +  apply the suggestion, react                    │             │

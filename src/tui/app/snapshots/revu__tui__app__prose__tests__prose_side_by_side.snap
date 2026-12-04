@@ -4,21 +4,21 @@ expression: "render(&mut app, 180, 26)"
 ---
 ╭ Queue · all · ≤7d ───────────────────────╮╭ acme/widgets!42 · feat: charge cards at checkout ────────────────────────────────────────────────────────────────────────────────────╮
 │   ── TO REVIEW · 1 ───────────────────── ││  omar · feat/checkout → main · 2h · +4 −1 · 1 files · ✓ success                                                                      │
-│ ▎ feat charge cards at checkout          ││   1 of 2 approvals · lea ✓                                                                                                           │
-│ ▎ omar · !42 · +412 −38               2h ││ docs/README.md · prose                                                                                                               │
-│                                          ││                                                                                                                                      │
-│   ── MINE · 1 ────────────────────────── ││   Widgets                                                           Widgets                                                          │
-│   fix flaky cache test                 D ││   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  │
+│   ▾ acme/widgets · 1                     ││   1 of 2 approvals · lea ✓                                                                                                           │
+│ ▎ feat charge cards at checkout          ││ docs/README.md · prose                                                                                                               │
+│ ▎ omar · !42 · +412 −38               2h ││                                                                                                                                      │
+│                                          ││   Widgets                                                           Widgets                                                          │
+│   ── MINE · 1 ────────────────────────── ││   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  │
+│   ▾ acme/widgets · 1                     ││                                                                                                                                      │
+│   fix flaky cache test                 D ││ ▎ ▍ Install                                                                                                                          │
 │   nina · !41 · +3 −1                  4h ││                                                                                                                                      │
-│                                          ││ ▎ ▍ Install                                                                                                                          │
+│                                          ││ ▎ Run the installer once.                                         ▎ Run the installer twice.                                         │
 │   ── WATCHING · 1 ────────────────────── ││                                                                                                                                      │
-│   infra: new runner                    ⠋ ││ ▎ Run the installer once.                                         ▎ Run the installer twice.                                         │
-│   omar · !35                          2d ││                                                                                                                                      │
-│                                          ││   • one                                                             • one                                                            │
-│   ── ▸ DONE · 1 ──────────────────────── ││                                                                                                                                      │
-│                                          ││   • two                                                             • two                                                            │
+│   ▾ acme/infra · 1                       ││   • one                                                             • one                                                            │
+│   infra: new runner                    ⠋ ││                                                                                                                                      │
+│   omar · !35                          2d ││   • two                                                             • two                                                            │
 │                                          ││                                                                                                                                      │
-│                                          ││                                                                   ▎ • three                                                          │
+│   ── ▸ DONE · 1 ──────────────────────── ││                                                                   ▎ • three                                                          │
 │                                          ││                                                                                                                                      │
 │                                          ││   The end.                                                          The end.                                                         │
 │                                          ││                                                                                                                                      │

@@ -20,7 +20,7 @@ revu picks it from the host name: `github.com` is GitHub, any other host is GitL
 
 The list of MRs in the left pane.
 Inside a checkout, it shows that project only.
-`*` switches to every project you can see.
+`*` switches to every project you can see; each section then groups its MRs under one header per project.
 It hides MRs with no activity for a week, except pinned ones, TO REVIEW and READY: `s` shows them.
 
 ### Section

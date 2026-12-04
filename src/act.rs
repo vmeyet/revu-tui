@@ -454,7 +454,7 @@ const HELP: &[Line] = &[
     line(Group::Queue, "*", "this repo, or every project").reach(Reach::Forge),
     line(Group::Queue, "s", "hide quiet MRs, or show them").reach(Reach::Forge),
     line(Group::Queue, "b", "pin on top of the queue, or unpin").reach(Reach::Forge),
-    line(Group::Queue, "zo zc", "open, fold the section or stack"),
+    line(Group::Queue, "zo zc", "open, fold the section, project or stack"),
     line(Group::Queue, "x", "mark the mentions of the MR done").reach(Reach::Forge),
     line(Group::Queue, "e", "change the title of your MR").reach(Reach::Forge),
     line(Group::View, "/ n N", "find text in the MR, next, previous"),

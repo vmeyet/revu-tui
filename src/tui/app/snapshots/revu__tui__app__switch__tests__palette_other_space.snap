@@ -4,21 +4,21 @@ expression: "render(&mut app, 100, 24)"
 ---
 ╭ Queue · all · ≤7d ─────────────╮╭ Review ────────────────────────────────────────────────────────╮
 │   ── TO REVIEW · 1 ─────────── ││                                                                │
-│ ▎ feat charge card╭ search · MRs · @author !42 ~label draft:no ──────────────╮                   │
-│ ▎ omar · !42 · +41│ › ▌                                                      │                   │
-│                   │                                                          │                   │
-│   ── MINE · 1 ────│ ▎◆ !42 feat: charge cards at checkout  omar              │                   │
-│   fix flaky cache │  ◆ !41 fix: flaky cache test  nina                       │                   │
-│   nina · !41 · +3 │  ◆ !35 infra: new runner  omar                           │                   │
-│                   │  ◆ !40 refactor: rename Invoice to Bill  lea             │                   │
-│   ── WATCHING · 1 │  ◇ spike/ledger  local                                   │                   │
-│   infra: new runne│   ↑↓ pick · enter opens · > commands · esc               │                   │
+│   ▾ acme/widgets ·╭ search · MRs · @author !42 ~label draft:no ──────────────╮                   │
+│ ▎ feat charge card│ › ▌                                                      │                   │
+│ ▎ omar · !42 · +41│                                                          │                   │
+│                   │ ▎◆ !42 feat: charge cards at checkout  omar              │                   │
+│   ── MINE · 1 ────│  ◆ !41 fix: flaky cache test  nina                       │                   │
+│   ▾ acme/widgets ·│  ◆ !35 infra: new runner  omar                           │                   │
+│   fix flaky cache │  ◆ !40 refactor: rename Invoice to Bill  lea             │                   │
+│   nina · !41 · +3 │  ◇ spike/ledger  local                                   │                   │
+│                   │   ↑↓ pick · enter opens · > commands · esc               │                   │
+│   ── WATCHING · 1 │                                                          │                   │
+│   ▾ acme/infra · 1│                                                          │                   │
+│   infra: new runne│                                                          │                   │
 │   omar · !35      │                                                          │                   │
 │                   │                                                          │                   │
 │   ── ▸ DONE · 1 ──│                                                          │                   │
-│                   │                                                          │                   │
-│                   │                                                          │                   │
-│                   │                                                          │                   │
 │                   │                                                          │                   │
 │                   ╰──────────────────────────────────────────────────────────╯                   │
 │                                ││                                                                │

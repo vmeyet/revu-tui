@@ -69,14 +69,14 @@ impl App {
     }
 
     /// The MRs the queue shows, top to bottom: a folded stack counts as its MRs, a folded
-    /// section as none, each MR once.
+    /// section or project as none, each MR once.
     pub(super) fn zen_order(&self) -> Vec<MrKey> {
         let mut keys: Vec<MrKey> = vec![];
         for row in self.queue_rows() {
             let mrs = match row {
                 QueueRow::Mr(mr) | QueueRow::Stacked(mr) => vec![mr],
                 QueueRow::Stack { mrs, open: false, .. } => mrs,
-                QueueRow::Stack { open: true, .. } | QueueRow::Section { .. } => vec![],
+                QueueRow::Stack { open: true, .. } | QueueRow::Section { .. } | QueueRow::Project { .. } => vec![],
             };
             for mr in mrs {
                 let key = mr.key();
