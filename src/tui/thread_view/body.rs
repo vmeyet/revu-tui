@@ -396,6 +396,17 @@ mod tests {
     }
 
     #[test]
+    fn an_escape_or_a_bidi_override_written_as_an_entity_is_neither_drawn_nor_copied() {
+        let pieces = in_thread("red &#27;[31mtext&#x202E; here", 80);
+        let [Piece::Written { line, raw, links }] = pieces.as_slice() else { panic!("one written line") };
+        let Some(Mark::Written { cells, .. }) = written_rows(line.clone(), raw, links, 80).remove(0).1.pop() else {
+            panic!("a written row")
+        };
+        let copied: String = cells.into_iter().map(|bytes| &raw[bytes]).collect();
+        assert_eq!((line.to_string(), copied), ("red [31mtext here".to_owned(), "red [31mtext here".to_owned()));
+    }
+
+    #[test]
     fn a_suggestion_reads_as_a_small_diff() {
         let body = "Try this:\n```suggestion:-0+0\nlet client = Client::default();\n```\nthanks";
         let replaced = Replaced { lines: vec!["let client = Client::new();".to_owned()], language: None };

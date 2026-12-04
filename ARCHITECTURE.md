@@ -162,6 +162,7 @@ Switching space, `:local`, `:forge` and the palette:
 - A program that takes the terminal (`$EDITOR`, the `^v` viewer, an agent session) runs from the loop through `vtui::screen::Screen::lend`, with the key stream paused.
 - Secrets are read only in `auth/`, `ai/` and the `login` and `ai` commands, which ask through `commands/prompt.rs`: `revu login` takes a token from `glab`, `gh` or stdin.
 - Forge text is cleaned once, where `forge::http` decodes it (`sanitize.rs`); the views, `revu show`, the clipboard and the links revu prints use the model as it is and never clean it again.
+  The one exception is what mrk draws from Markdown: comrak turns an entity like `&#27;` back into its character, so `tui::prose` cleans every span it draws the same way.
   Code shown for review keeps its hidden characters as markers: the diff fields of an MR and of one commit (`Transport::get_all_with_code`, and `get_pages_with_code` where GitHub pages the files inside the commit), a file at a commit (`Forge::file`, every backend), `revu local`'s diffs (`local::split`) and the suggestion blocks of any string (`review::suggestion::rewrite`); `diff_view::line` paints each marker in the warning colour.
   What revu sends goes through `sanitize::outgoing`, which turns the markers of a suggestion block back into their characters, so a suggestion written over marked lines commits the code it shows.
   `revu local` cleans its branches, paths and repository name like forge text.

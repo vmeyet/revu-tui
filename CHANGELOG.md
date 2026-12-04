@@ -30,6 +30,8 @@ Each entry says what changed, then where, then how to use it.
 
 ### Fixed
 
+- **A control character written as an HTML entity, like `&#27;` or `&#x202E;`, no longer reaches the terminal or the clipboard.**
+  In comments, the MR description and Markdown files shown as prose, `v`.
 - **A mermaid block in a comment or a description draws as a diagram, not as its source.**
   In the threads of an MR and in its description, `i`.
   A diagram too slow to lay out in a quarter of a second stays as its source, so a large one no longer freezes revu.
