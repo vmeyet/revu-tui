@@ -367,6 +367,15 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_a_worktree_whose_session_waits_on_me() {
+        let mut app = on_the_screen();
+        let here = worktrees().mine[0].key();
+        app.apply(Incoming::SessionStates(HashMap::from([(here, crate::agent::SessionState::Waiting)])));
+        app.now = app.started;
+        insta::assert_snapshot!("worktree_session_waiting", render(&mut app, 110, 18));
+    }
+
+    #[test]
     fn esc_in_zen_lands_on_the_worktree_screen() {
         let mut app = on_the_screen();
         app.layout.zen = true;

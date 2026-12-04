@@ -1,12 +1,16 @@
 //! `a` and `:session`: the agent session of the MR, or on `revu local` the branch, under the cursor. The runner finds
 //! or starts it; when several could be the one, or on `:session pick`, the search box lists them, a new one first.
 use super::{Action, App, Focus};
-use crate::agent::{Branch, Choice, Mr, Session, Subject};
+use crate::agent::{Branch, Choice, Mr, Session, SessionState, Subject};
 use crate::forge::QueueMr;
 use crate::share::Fields;
 use crate::tui::palette::{Candidate, Mode, Target};
+use std::time::Duration;
 use vtui::fuzzy;
 use vtui::palette::MAX_SHOWN;
+
+/// How often the queue asks what its sessions are doing: one listing on this machine, no request to the forge.
+const SESSIONS_EVERY: Duration = Duration::from_secs(15);
 
 /// The sessions the reader picks among, and what they are for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,6 +65,29 @@ impl App {
         }
     }
 
+    /// With `[agent]` on: what the session of every queue row is doing, asked once for them all.
+    pub(super) fn read_session_states(&mut self) -> Option<Action> {
+        let sections = self.sections.as_ref().filter(|_| self.agent)?;
+        let subjects = sections.all().map(|row| self.subject_of(row)).collect();
+        self.poll.sessions_due = Some(self.now + SESSIONS_EVERY);
+        Some(Action::ReadSessionStates(subjects))
+    }
+
+    /// What the sessions are doing, asked again once it is due.
+    pub(super) fn session_states_tick(&mut self) -> Option<Action> {
+        self.poll.sessions_due.filter(|due| self.now >= *due)?;
+        self.read_session_states()
+    }
+
+    pub(crate) fn session_state(&self, row: &QueueMr) -> Option<SessionState> {
+        self.session_states.get(&row.key()).copied()
+    }
+
+    /// Whether the queue keeps a column for the session marks: only while some session has a state.
+    pub(crate) fn shows_sessions(&self) -> bool {
+        !self.session_states.is_empty()
+    }
+
     pub(super) fn offer_sessions(&mut self, subject: Subject, sessions: Vec<Session>) {
         self.session_pick = Some(SessionPick { subject, sessions });
         self.open_palette(Mode::Sessions);
@@ -101,7 +128,10 @@ impl App {
         self.handoff.take()
     }
 
+    /// Back from a session, whose state the reader likely changed: the marks are read again at once.
     pub(super) fn apply_session_left(&mut self, said: &str, outcome: Result<(), String>) {
+        let states = self.read_session_states();
+        self.composed.extend(states);
         match outcome {
             Ok(()) => self.toast(format!("back from {said}")),
             Err(message) => self.warn(message),
@@ -129,7 +159,71 @@ mod tests {
             dir: "/code/widgets".into(),
             live,
             started: Some(today() - chrono::TimeDelta::hours(2)),
+            state: None,
         }
+    }
+
+    fn queue_with_agent() -> App {
+        let mut app = with_agent(app());
+        app.apply(Incoming::Queue { scope: None, me: "nina".into(), sections: sections(), opened: HashMap::new(), cached: false });
+        app
+    }
+
+    /// The subjects of every `ReadSessionStates` in `actions`, one list per read.
+    fn state_reads(actions: &[Action]) -> Vec<Vec<MrKey>> {
+        let reads = actions.iter().filter_map(|action| match action {
+            Action::ReadSessionStates(subjects) => Some(subjects.iter().map(|subject| subject.key().clone()).collect()),
+            _ => None,
+        });
+        reads.collect()
+    }
+
+    const NO_READ: [Vec<MrKey>; 0] = [];
+
+    #[test]
+    fn a_fresh_queue_asks_once_what_the_session_of_every_row_is_doing() {
+        let mut app = queue_with_agent();
+        let every_row: Vec<MrKey> = sections().all().map(QueueMr::key).collect();
+        assert_eq!(state_reads(&app.take_actions()), [every_row]);
+    }
+
+    #[test]
+    fn with_the_agent_off_the_queue_asks_no_session_state() {
+        let mut app = with_queue();
+        assert_eq!(state_reads(&app.take_actions()), NO_READ);
+        app.now += Duration::from_mins(5);
+        assert_eq!(state_reads(&app.tick()), NO_READ);
+    }
+
+    #[test]
+    fn session_states_are_read_again_every_fifteen_seconds() {
+        let mut app = queue_with_agent();
+        app.take_actions();
+        app.now += Duration::from_secs(14);
+        assert_eq!(state_reads(&app.tick()), NO_READ);
+        app.now += Duration::from_secs(1);
+        assert_eq!(state_reads(&app.tick()).len(), 1);
+        assert_eq!(state_reads(&app.tick()), NO_READ, "once per due date");
+    }
+
+    #[test]
+    fn back_from_a_session_the_states_are_read_again_at_once() {
+        let mut app = queue_with_agent();
+        app.take_actions();
+        app.apply(Incoming::SessionLeft { said: "the session of !42".into(), outcome: Ok(()) });
+        assert_eq!(state_reads(&app.take_actions()).len(), 1);
+    }
+
+    #[test]
+    fn snapshot_queue_with_a_session_in_each_state() {
+        use crate::agent::SessionState::{Done, Stopped, Waiting, Working};
+        let mut app = queue_with_agent();
+        let keys: Vec<MrKey> = sections().all().map(QueueMr::key).collect();
+        let states = [Waiting, Working, Done, Stopped];
+        app.apply(Incoming::SessionStates(keys.into_iter().zip(states).collect()));
+        app.queue_view.closed_sections.clear();
+        app.now = app.started;
+        insta::assert_snapshot!("queue_sessions", render(&mut app, 100, 18));
     }
 
     fn asked(actions: &[Action]) -> (&Subject, &Choice) {

@@ -139,6 +139,16 @@ impl Backend {
         })
         .await
     }
+
+    /// What the session of each of `subjects` is doing, read off the loop: the cache says which session is theirs.
+    pub(super) async fn session_states(
+        &self,
+        subjects: Vec<crate::agent::Subject>,
+    ) -> Result<std::collections::HashMap<MrKey, crate::agent::SessionState>> {
+        let agent = self.agent.clone().context("agent sessions are off")?;
+        let homes = Arc::clone(&self.homes);
+        blocking::run(move || agent.states(&subjects, |key| homes.cache_of(key))).await
+    }
 }
 
 /// `work` with its own copy of `part` on tokio's blocking pool: the cache is plain file I/O, and

@@ -40,6 +40,20 @@ Type to narrow it, `enter` opens the row, `esc` leaves.
 A running session opens as it is.
 A stopped one starts again first, with what it knew.
 
+## What the session is doing
+
+With Claude Code, the queue and `revu local`'s worktrees show what the session of each row is doing, at the right of the row.
+
+| Mark | The session |
+|---|---|
+| `?` | Waits on you: a question, or a permission to give; the mark pulses |
+| `»` | Works |
+| `○` | Finished its turn: what it did waits to be read |
+| `◌` | Stopped: `a` starts it again |
+
+Only a row whose session revu remembers wears a mark: open it once with `a`, or pick it with `:session pick`.
+revu asks Claude Code once for every row when the queue loads, then every 15 seconds; no request goes to the forge.
+
 ## Change the session
 
 revu keeps opening the session it remembers, even after you handed the work to another one.
@@ -307,7 +321,8 @@ A `start` that hands `{title}` to `sh -c` lets an MR title run commands on your 
 - revu finds a session's pane by a mark it sets on it, so only a pane revu opened is found again.
 - In Ghostty, iTerm2 and WezTerm, revu keeps one split per MR or branch: pick another session, then the first again, and it opens twice.
 - In Ghostty, switch to another tab right after `a` and the split may open there: revu cannot ask Ghostty which terminal it runs in.
-- revu does not send the line or the thread under the cursor to the session, and shows no session state in the queue.
+- revu does not send the line or the thread under the cursor to the session.
+- The marks come from `claude agents --json`: a state it names in other words shows no mark, and an agent of `[agent] start` shows none.
 - revu remembers one session per MR or branch, in its cache, for as long as it keeps the MR or the worktree there.
 - revu never removes a worktree it added: `git worktree remove` does.
 

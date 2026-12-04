@@ -264,6 +264,10 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                         .unwrap_or_else(|e| Incoming::Failed { what: Failure::Local, message: format!("{e:#}") }),
                 );
             }
+            Action::ReadSessionStates(subjects) => match backend.session_states(subjects).await {
+                Ok(states) => send(Incoming::SessionStates(states)),
+                Err(e) => tracing::warn!("reading the agent sessions' states failed, the queue keeps the last ones: {e:#}"),
+            },
             Action::ChangeLocal { key, change } => {
                 send(backend.reviews.change_local(key, change).await.unwrap_or_else(|e| failed(Failure::Local, &e)));
             }
