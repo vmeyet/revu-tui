@@ -258,7 +258,7 @@ pub(crate) enum Action {
         line: u32,
         note: Option<String>,
     },
-    /// A macOS notification: an MR landed in To review.
+    /// A desktop notification: an MR landed in To review.
     Notify {
         title: String,
         body: String,

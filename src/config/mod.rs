@@ -150,7 +150,7 @@ impl Display {
     }
 }
 
-/// `[notify]`: a macOS notification when an MR lands in To review while the TUI runs. On by default.
+/// `[notify]`: a desktop notification when an MR lands in To review while the TUI runs. On by default.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Notify {
     #[serde(default = "on")]

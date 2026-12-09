@@ -10,6 +10,7 @@ pub mod cli;
 pub mod commands;
 mod config;
 pub mod ctx;
+mod desktop;
 mod diff;
 #[cfg(test)]
 mod docs;

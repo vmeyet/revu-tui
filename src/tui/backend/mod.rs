@@ -68,6 +68,7 @@ pub(super) struct Setup {
     pub(super) agent: Option<crate::agent::Agent>,
     pub(super) host_origin: HostOrigin,
     pub(super) notifier: crate::notify::Notifier,
+    pub(super) clipboard: Option<crate::desktop::Clipboard>,
     pub(super) other_space: Option<OtherSpace>,
 }
 
@@ -86,6 +87,8 @@ pub(super) struct Backend {
     host_origin: HostOrigin,
     /// What shows the notification for an MR to review, and brings revu back on a click.
     pub(super) notifier: crate::notify::Notifier,
+    /// What writes the system clipboard beside the loop's OSC 52 copy; with none (over ssh, none installed) that copy is the only one.
+    pub(super) clipboard: Option<crate::desktop::Clipboard>,
     /// Where the palette finds the MRs of the other space.
     pub(super) other_space: Option<OtherSpace>,
     /// Two opens of one MR would each find no session and start one; shared by every clone so they wait.
@@ -111,6 +114,7 @@ impl Backend {
             agent: setup.agent,
             host_origin: setup.host_origin,
             notifier: setup.notifier,
+            clipboard: setup.clipboard,
             other_space: setup.other_space,
             session_lanes: Lanes::default(),
             saves,
@@ -228,6 +232,7 @@ mod tests {
             agent: None,
             host_origin,
             notifier: crate::notify::Notifier::default(),
+            clipboard: None,
             other_space: None,
         };
         Backend::new(homes, setup)

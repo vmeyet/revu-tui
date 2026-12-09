@@ -160,6 +160,7 @@ impl Session {
             open: ctx.config.open.clone(),
             agent: agent(&ctx.config.agent, ctx.config.tui.widths().compact, checkout.as_ref()),
             notifier: notifier(),
+            clipboard: clipboard(),
             checkout,
             jev: jev(&ctx.config.ai),
             host_origin: ctx.host_origin,
@@ -464,6 +465,11 @@ fn jev(ai: &crate::config::Ai) -> Option<TypeSafe> {
 fn notifier() -> crate::notify::Notifier {
     use crate::agent::Run as _;
     crate::notify::Notifier::detect(|name| std::env::var(name).ok(), |program| crate::agent::Programs.locate(program))
+}
+
+fn clipboard() -> Option<crate::desktop::Clipboard> {
+    use crate::agent::Run as _;
+    crate::desktop::Clipboard::detect(|name| std::env::var(name).ok(), |program| crate::agent::Programs.locate(program))
 }
 
 /// The agent of `[agent]`, when it is switched on, with what this machine says: the home folder, Claude

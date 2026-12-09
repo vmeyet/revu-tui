@@ -87,10 +87,11 @@ pub(crate) enum Terminal {
 
 impl Terminal {
     /// The terminal revu runs in, from what it wrote in the environment. `TERM_PROGRAM` decides: a
-    /// terminal started from another one inherits that one's other variables, never this one.
+    /// terminal started from another one inherits that one's other variables, never this one. Ghostty
+    /// splits through AppleScript, so only on macOS.
     pub(crate) fn detect(env: impl Fn(&str) -> Option<String>) -> Option<Self> {
         match env("TERM_PROGRAM")?.as_str() {
-            "ghostty" => Some(Terminal::Ghostty),
+            "ghostty" if cfg!(target_os = "macos") => Some(Terminal::Ghostty),
             "iTerm.app" => {
                 let named = env("ITERM_SESSION_ID")?;
                 Some(Terminal::ITerm { session: named.rsplit(':').next()?.to_owned() })
@@ -197,7 +198,8 @@ mod tests {
 
     #[test]
     fn the_terminal_is_read_from_term_program_with_the_id_each_one_needs() {
-        assert_eq!(Terminal::detect(env(&[("TERM_PROGRAM", "ghostty")])), Some(Terminal::Ghostty));
+        let ghostty = cfg!(target_os = "macos").then_some(Terminal::Ghostty);
+        assert_eq!(Terminal::detect(env(&[("TERM_PROGRAM", "ghostty")])), ghostty, "Ghostty splits through AppleScript, on macOS only");
         let iterm = [("TERM_PROGRAM", "iTerm.app"), ("ITERM_SESSION_ID", "w0t1p0:5A1B-GUID")];
         assert_eq!(Terminal::detect(env(&iterm)), Some(Terminal::ITerm { session: "5A1B-GUID".into() }));
         let wezterm =

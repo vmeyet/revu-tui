@@ -1,4 +1,4 @@
-//! A macOS notification when an MR lands in To review while the TUI runs: one per MR, and one
+//! A desktop notification when an MR lands in To review while the TUI runs: one per MR, and one
 //! notification per queue answer however many arrived together.
 use super::{Action, App, MrKey};
 use std::collections::HashSet;

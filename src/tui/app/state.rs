@@ -28,7 +28,7 @@ pub(crate) struct Settings {
     pub(crate) ground: Option<u32>,
     /// Jev is switched on and holds a key: the queue and the files get its marks.
     pub(crate) triage: bool,
-    /// `[notify] enabled`: a macOS notification when an MR lands in To review.
+    /// `[notify] enabled`: a desktop notification when an MR lands in To review.
     pub(crate) notify: bool,
     /// The hosts the queue draws from: which forge each MR is on, and its row's tag.
     pub(crate) hosts: crate::forge::Hosts,
