@@ -220,7 +220,7 @@ async fn run(dir: &Path, args: &[&str]) -> Result<String> {
 }
 
 fn first_line(stderr: &[u8]) -> String {
-    let text = String::from_utf8_lossy(stderr);
+    let text = crate::sanitize::text(&String::from_utf8_lossy(stderr));
     let line = text.lines().next().unwrap_or("git failed");
     line.strip_prefix("fatal: ").unwrap_or(line).to_owned()
 }
@@ -230,4 +230,15 @@ fn git(dir: &Path) -> Command {
     let mut command = Command::new("git");
     command.arg("-C").arg(dir).env("GIT_OPTIONAL_LOCKS", "0");
     command
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gits_message_reaches_revu_without_terminal_escapes() {
+        let line = first_line(b"fatal: not a \x1b]0;owned\x07git repository\nmore");
+        assert!(line.starts_with("not a") && !line.contains(['\u{1b}', '\u{7}']), "{line:?}");
+    }
 }

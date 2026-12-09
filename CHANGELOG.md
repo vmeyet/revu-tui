@@ -37,6 +37,15 @@ Each entry says what changed, then where, then how to use it.
   In threads, the queue, the review header and the cover; what you type or copy keeps the handle, and your notes read `you`.
   Set `[display] people = "name"`, or `"first-name"`, which shows the full name when two people there share a first name.
 
+### Fixed
+
+- **A ready or share command that leaves a program running in the background no longer makes revu wait for it.**
+  In the queue's ready source and in share, `Y`.
+- **An agent's git or `claude` call that leaves a program running no longer holds back the next session on that MR.**
+  In the agent session of an MR or a worktree, `a`.
+- **An error printed by a program revu runs no longer reaches the terminal with its escape sequences.**
+  In the toasts of the ready and share commands, the agent, `revu local` and TypeSafe.
+
 ## 0.20.0 - 2026-12-04
 
 ### New

@@ -1,7 +1,8 @@
 //! A program given a time to end in: past it, the program and whatever it started are stopped.
+use crate::program::{AFTER_EXIT, Group};
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -13,18 +14,22 @@ const CHECK_EVERY: Duration = Duration::from_millis(20);
 pub(super) fn output_within(mut command: Command, input: Option<&str>, limit: Duration) -> std::io::Result<Option<Output>> {
     let stdin = if input.is_some() { Stdio::piped() } else { Stdio::null() };
     let mut child = command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn()?;
+    let mut group = Group::led_by(Some(child.id()));
     let fed = input.map(|input| feed(child.stdin.take(), input.to_owned()));
     let printed = drain(child.stdout.take());
     let complained = drain(child.stderr.take());
     let deadline = Instant::now() + limit;
     while child.try_wait()?.is_none() {
         if Instant::now() >= deadline {
-            stop(&mut child)?;
+            group.stop();
+            child.wait()?;
             return Ok(None);
         }
         std::thread::sleep(CHECK_EVERY);
     }
     let status = child.wait()?;
+    let all_closed = || printed.is_finished() && complained.is_finished() && fed.as_ref().is_none_or(JoinHandle::is_finished);
+    wait_for_pipes(all_closed, group)?;
     if let Some(fed) = fed {
         fed.join().map_err(|_panic| std::io::Error::other("writing the program's input panicked"))?;
     }
@@ -59,13 +64,30 @@ fn drained(drain: JoinHandle<std::io::Result<Vec<u8>>>) -> std::io::Result<Vec<u
     drain.join().map_err(|_panic| std::io::Error::other("reading the program's output panicked"))?
 }
 
-/// The whole process group, since a stuck `git fetch` is often the `ssh` it started.
-fn stop(child: &mut Child) -> std::io::Result<()> {
-    if let Ok(group) = libc::pid_t::try_from(child.id()) {
-        // SAFETY: `kill` only sends a signal; the group is the child's own, made by `process_group(0)`.
-        unsafe { libc::kill(-group, libc::SIGKILL) };
+/// Once the program exited, its pipes get `AFTER_EXIT` to close; a child it left behind still holding them, such as
+/// the `ssh` of a `git fetch` or a hook's background job, is stopped with the whole `group`. One that left the group
+/// and still holds them after that is an error, so revu never waits on it.
+fn wait_for_pipes(all_closed: impl Fn() -> bool, mut group: Group) -> std::io::Result<()> {
+    if !closed_within(&all_closed, AFTER_EXIT) {
+        group.stop();
     }
-    child.wait().map(drop)
+    group.release();
+    if closed_within(&all_closed, AFTER_EXIT) {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("a program it started outside its process group kept its output open"))
+    }
+}
+
+fn closed_within(all_closed: &impl Fn() -> bool, grace: Duration) -> bool {
+    let deadline = Instant::now() + grace;
+    while !all_closed() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(CHECK_EVERY);
+    }
+    true
 }
 
 #[cfg(test)]
@@ -120,5 +142,26 @@ mod tests {
             std::thread::sleep(CHECK_EVERY);
         }
         assert!(!is_alive(), "the program it started was stopped too");
+    }
+
+    #[test]
+    fn a_program_that_leaves_a_child_holding_its_output_still_gives_what_it_printed() {
+        let started = Instant::now();
+        let output = output_within(sh("echo said; sleep 30 &"), None, Duration::from_secs(20)).unwrap().unwrap();
+        assert_eq!(output.stdout, b"said\n");
+        assert!(started.elapsed() < Duration::from_secs(10), "it did not wait for the child: {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_child_that_left_the_group_holding_the_output_is_an_error_not_a_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let script = format!("perl -MPOSIX -e 'setsid(); sleep 30' & echo $! > '{}'", pid_file.display());
+        let started = Instant::now();
+        let error = output_within(sh(&script), None, Duration::from_secs(20)).unwrap_err();
+        let pid = std::fs::read_to_string(&pid_file).unwrap();
+        Command::new("kill").args(["-9", pid.trim()]).status().unwrap();
+        assert!(error.to_string().contains("kept its output open"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(10), "it did not wait for the child: {:?}", started.elapsed());
     }
 }
