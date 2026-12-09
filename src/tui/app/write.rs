@@ -420,6 +420,10 @@ impl App {
             }
             Failure::Apply => self.warn(format!("not applied: {message}")),
             Failure::Merge => self.warn(format!("not merged: {message}")),
+            Failure::AutoMerge { key } => {
+                self.warn(format!("auto-merge not changed: {message}"));
+                self.composed.push(Action::RefreshMr(key));
+            }
             Failure::Mention => self.warn(format!("mention not marked done: {message}")),
             Failure::SetReadiness => self.warn(format!("not changed: {message}")),
             Failure::SetTitle { key } => self.warn(format!("title of {} not changed: {message}", self.hosts.reference(&key))),

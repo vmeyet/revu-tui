@@ -283,6 +283,11 @@ pub(crate) enum Action {
         head: Sha,
         plan: crate::forge::MergePlan,
     },
+    /// Ask the forge to merge the MR once its pipeline passes, or no longer; asked only after the reader said yes.
+    AutoMerge {
+        key: MrKey,
+        change: crate::forge::AutoMerge,
+    },
     /// Mark my MR a draft, or ready for review.
     SetReadiness {
         key: MrKey,
@@ -481,6 +486,10 @@ pub(crate) enum Failure {
     Apply,
     /// The forge did not merge the MR.
     Merge,
+    /// The forge kept the MR's auto-merge as it was; its verdict may be stale, so the MR is read again.
+    AutoMerge {
+        key: MrKey,
+    },
     /// The MR kept its draft state.
     SetReadiness,
     /// The MR kept its title.
@@ -611,6 +620,11 @@ pub(crate) enum Incoming {
     /// The forge merged the MR.
     Merged {
         key: MrKey,
+    },
+    /// The forge took the change to the MR's auto-merge.
+    AutoMergeChanged {
+        key: MrKey,
+        change: crate::forge::AutoMerge,
     },
     /// The MR is a draft now, or ready for review.
     ReadinessSet {

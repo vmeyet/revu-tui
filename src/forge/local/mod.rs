@@ -265,6 +265,7 @@ fn bare_mr(repo: &str, worktree: &Worktree, target: &impl std::fmt::Display) -> 
         approvals: Approvals::default(),
         merge: MergePlan::default(),
         merge_verdict: MergeVerdict::Unknown,
+        auto_merge: false,
         mine: false,
         uncommitted: 0,
         no_diff: None,

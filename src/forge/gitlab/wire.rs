@@ -55,6 +55,8 @@ pub(crate) struct Mr {
     pub(crate) should_remove_source_branch: Option<bool>,
     #[serde(default)]
     pub(crate) detailed_merge_status: Option<String>,
+    #[serde(default)]
+    pub(crate) merge_when_pipeline_succeeds: bool,
     /// What I may do on this MR; only the answer for one MR carries it, a list does not.
     #[serde(default)]
     pub(crate) user: Option<Rights>,
@@ -94,6 +96,7 @@ impl Mr {
                 method: if self.squash_on_merge || self.squash { forge::MergeMethod::Squash } else { forge::MergeMethod::Merge },
                 remove_branch: self.should_remove_source_branch.or(self.force_remove_source_branch).unwrap_or(false),
             },
+            auto_merge: self.merge_when_pipeline_succeeds && mr_state(&self.state) == forge::MrState::Open,
             mine: false,
             uncommitted: 0,
             no_diff: None,

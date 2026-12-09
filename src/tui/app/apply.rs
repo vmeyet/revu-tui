@@ -1,7 +1,7 @@
 //! `S` and `d` in the thread pane, `M` in the review: a change others see, which waits for the reader's `y`.
 use super::pane::Stop;
 use super::{Action, App, EntryKind, Open};
-use crate::forge::{MergePlan, MrKey, Note, NoteLines, Side, Suggestion, SuggestionSpan, ThreadId};
+use crate::forge::{AutoMerge, MergePlan, MrKey, Note, NoteLines, Side, Suggestion, SuggestionSpan, ThreadId};
 use crate::render::truncate;
 use crate::review::suggestion;
 use crossterm::event::{KeyCode, KeyEvent};
@@ -16,6 +16,10 @@ pub(crate) enum Confirm {
     Apply { suggestion: Suggestion, branch: String },
     /// The MR `name` (`!42`) into `into`, only while its head is still `head`.
     Merge { key: MrKey, name: String, head: crate::forge::Sha, into: String, plan: MergePlan },
+    /// The MR `name` merged into `into` by the forge once it allows it, only while its head is still `head`.
+    AutoMerge { key: MrKey, name: String, head: crate::forge::Sha, into: String, plan: MergePlan },
+    /// The auto-merge of the MR `name`, cancelled.
+    CancelAutoMerge { key: MrKey, name: String },
     /// My published `note` of `thread`, off the forge for everyone who reads the MR.
     DeleteNote { key: MrKey, thread: ThreadId, note: Box<Note> },
 }
@@ -27,8 +31,14 @@ impl Confirm {
                 format!("commit this suggestion to {} on {branch}? y commits · any other key cancels", suggestion.path)
             }
             Confirm::Merge { name, into, plan, .. } => {
-                let branch = if plan.remove_branch { ", delete the branch" } else { "" };
-                format!("merge {name} into {into} ({}{branch})? y merges · any other key cancels", plan.method.word())
+                format!("merge {name} into {into} ({})? y merges · any other key cancels", plan_words(*plan))
+            }
+            Confirm::AutoMerge { name, into, plan, .. } => format!(
+                "merge {name} into {into} once the forge allows it (checks still running, {})? y sets auto-merge · any other key cancels",
+                plan_words(*plan)
+            ),
+            Confirm::CancelAutoMerge { name, .. } => {
+                format!("cancel auto-merge of {name}? y cancels it · any other key keeps it")
             }
             Confirm::DeleteNote { note, .. } => {
                 format!("delete your published comment \"{}\"? y deletes · any other key cancels", truncate(&note.body, QUOTED))
@@ -41,9 +51,17 @@ impl Confirm {
         match self {
             Confirm::Apply { .. } => "not applied",
             Confirm::Merge { .. } => "not merged",
+            Confirm::AutoMerge { .. } => "auto-merge not set",
+            Confirm::CancelAutoMerge { .. } => "auto-merge kept",
             Confirm::DeleteNote { .. } => "not deleted",
         }
     }
+}
+
+/// `squash, delete the branch`: how the forge will merge, as the question names it.
+fn plan_words(plan: MergePlan) -> String {
+    let branch = if plan.remove_branch { ", delete the branch" } else { "" };
+    format!("{}{branch}", plan.method.word())
 }
 
 impl App {
@@ -68,6 +86,8 @@ impl App {
                 vec![Action::Apply { key: open.key.clone(), branch, suggestion: Box::new(suggestion) }]
             }
             Confirm::Merge { key, head, plan, .. } => vec![Action::Merge { key, head, plan }],
+            Confirm::AutoMerge { key, head, plan, .. } => vec![Action::AutoMerge { key, change: AutoMerge::Set { head, plan } }],
+            Confirm::CancelAutoMerge { key, .. } => vec![Action::AutoMerge { key, change: AutoMerge::Cancel }],
             Confirm::DeleteNote { key, thread, note } => vec![Action::DeleteNote { key, thread, note }],
         }
     }

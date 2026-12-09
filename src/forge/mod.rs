@@ -15,10 +15,10 @@ pub(crate) mod rules;
 pub(crate) use budget::RateLimit;
 pub(crate) use identity::{Identities, Me, Renamed};
 pub(crate) use model::{
-    Applicable, Approval, ApprovalChange, Approvals, Commit, CommitMessage, Deployment, DiffFile, Discussion, Draft, Emoji, FileKind,
-    LineRef, Mention, MentionId, MergeMethod, MergePlan, MergeVerdict, Mr, MrKey, MrState, NewDraft, Note, NoteKind, NoteLines, Pipeline,
-    PipelineStatus, Position, ProjectPath, Reaction, ReactionChange, Readiness, Refs, ReviewKind, Sha, Side, Standing, Suggestion,
-    SuggestionSpan, ThreadId, Title, User, tally, toggled,
+    Applicable, Approval, ApprovalChange, Approvals, AutoMerge, Commit, CommitMessage, Deployment, DiffFile, Discussion, Draft, Emoji,
+    FileKind, LineRef, Mention, MentionId, MergeMethod, MergePlan, MergeVerdict, MergeableNow, Mr, MrKey, MrState, NewDraft, Note,
+    NoteKind, NoteLines, Pipeline, PipelineStatus, Position, ProjectPath, Reaction, ReactionChange, Readiness, Refs, ReviewKind, Sha, Side,
+    Standing, Suggestion, SuggestionSpan, ThreadId, Title, User, tally, toggled,
 };
 pub(crate) use queue::{Fetched, Queue, QueueMr, ReviewState, ReviewerState, Sections, Size, WorktreeRow};
 
@@ -471,6 +471,15 @@ impl Forge {
         match self {
             Forge::GitLab(client) => client.merge(key, head.as_str(), plan).await,
             Forge::GitHub(client) => client.merge(key, head.as_str(), plan).await,
+            Forge::Local(_) => local::forge_only(),
+        }
+    }
+
+    /// Asks the forge to merge the MR once its pipeline passes, or no longer.
+    pub(crate) async fn auto_merge(&self, key: &MrKey, change: &AutoMerge) -> Result<()> {
+        match self {
+            Forge::GitLab(client) => client.auto_merge(key, change).await,
+            Forge::GitHub(client) => client.auto_merge(key, change).await,
             Forge::Local(_) => local::forge_only(),
         }
     }
