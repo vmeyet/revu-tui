@@ -7,13 +7,16 @@ use crate::review::markdown::drafts_message;
 impl App {
     /// `P` and `:send` on a local diff: every draft, once all are kept, as one message to the branch's agent session.
     pub(super) fn send_drafts(&mut self) -> Vec<Action> {
-        let Some(open) = &self.open else { return vec![] };
-        let drafts: Vec<u64> = open.review.drafts.iter().filter_map(|draft| draft.id).collect();
-        if open.review.drafts.is_empty() {
+        let Some(open) = &self.open else {
+            self.toast("open a worktree first");
+            return vec![];
+        };
+        let drafts = open.review.drafts.to_vec();
+        if drafts.is_empty() {
             self.toast("no drafts");
             return vec![];
         }
-        if drafts.len() < open.review.drafts.len() {
+        if drafts.iter().any(|draft| draft.id.is_none()) {
             self.warn("some drafts are not saved yet · r to retry");
             return vec![];
         }
@@ -128,7 +131,8 @@ mod tests {
         let mut app = with_a_kept_draft();
         let actions = press(&mut app, "P");
         let [Action::SendDrafts { branch, message, drafts }] = actions.as_slice() else { panic!("nothing sent: {actions:?}") };
-        assert_eq!((branch.key.clone(), branch.name.as_str(), drafts.as_slice()), (local_key(), "feat/checkout", [1].as_slice()));
+        let ids: Vec<Option<u64>> = drafts.iter().map(|draft| draft.id).collect();
+        assert_eq!((branch.key.clone(), branch.name.as_str(), ids), (local_key(), "feat/checkout", vec![Some(1)]));
         assert!(message.contains("## src/pay/charge.rs:12\n") && message.ends_with("rename this\n"), "{message}");
     }
 

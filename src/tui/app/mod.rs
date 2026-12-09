@@ -360,11 +360,11 @@ pub(crate) enum Action {
     ReadSessionStates(Vec<crate::agent::Subject>),
     /// `K`: the agent's quick review of the MR, its findings written as the reader's drafts.
     QuickReview(Box<crate::agent::Mr>),
-    /// `P` on a local diff: the worktree's drafts `drafts`, written as `message`, to the agent session of `branch`.
+    /// `P` on a local diff: the worktree's `drafts`, written as `message`, to the agent session of `branch`.
     SendDrafts {
         branch: Box<crate::agent::Branch>,
         message: String,
-        drafts: Vec<u64>,
+        drafts: Vec<Draft>,
     },
     /// `B` or `I` on a local diff: every worktree answers the new way, and `key`'s diff is read again whole.
     ChangeLocal {

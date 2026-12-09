@@ -393,6 +393,7 @@ impl Agent {
     }
 
     /// Hands `message` to the session of `branch` as its next turn, Claude Code's only, then shows it as `open` does.
+    /// Once the session has the message, a failure to show it is only said: the message must not be sent again.
     pub(crate) fn send(&self, branch: &Branch, cache: &Cache, message: &str) -> Result<Outcome> {
         let Harness::Claude { jobs } = &self.harness else {
             bail!("sending drafts needs Claude Code: revu cannot hand the agent of `[agent] start` a message");
@@ -401,7 +402,10 @@ impl Agent {
         let before = cache.read::<Kept>(&subject.cache_key());
         let origin = self.place.origin(self.run.as_ref());
         let ready = claude::deliver(self, jobs, &subject, before.as_ref(), message)?;
-        self.show(&subject, cache, before, origin.as_deref(), &ready)
+        let shown = self.show(&subject, cache, before, origin.as_deref(), &ready);
+        Ok(shown.unwrap_or_else(|error| {
+            Outcome::Shown(format!("{} · not shown: {error:#}", show::session_notice(&ready, subject.reference())))
+        }))
     }
 
     /// Remembers the `ready` session of `subject` in `cache`, then shows it beside revu, in the pane it showed in

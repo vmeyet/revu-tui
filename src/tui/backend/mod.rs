@@ -21,6 +21,7 @@ use crate::blocking;
 use crate::cache::Cache;
 use crate::forge::{Forge, MrKey};
 use crate::log::OrWarn as _;
+use crate::review::Draft;
 use ai::Ai;
 use anyhow::{Context as _, Result, bail};
 use drafts::Drafts;
@@ -167,14 +168,14 @@ impl Backend {
 
     /// `P` on a worktree: its drafts `drafts`, written as `message`, become the next turn of the session of `branch`,
     /// then leave the cache. The session lane is held first, as `a` holds it, so both find the same session.
-    pub(super) async fn send_drafts(&self, branch: crate::agent::Branch, message: String, drafts: Vec<u64>) -> Result<Incoming> {
+    pub(super) async fn send_drafts(&self, branch: crate::agent::Branch, message: String, drafts: Vec<Draft>) -> Result<Incoming> {
         let agent = self.agent.clone().context("agent sessions are off")?;
         let key = branch.key.clone();
         let cache = self.homes.cache_of(&key).clone();
         let _lane = self.session_lanes.enter(&key).await;
         let deliver = blocking::run(move || agent.send(&branch, &cache, &message));
         let outcome = self.drafts.hand_over(&key, &drafts, deliver).await?;
-        Ok(Incoming::DraftsSent { key, drafts, outcome })
+        Ok(Incoming::DraftsSent { key, drafts: drafts.iter().filter_map(|draft| draft.id).collect(), outcome })
     }
 
     /// What the session of each of `subjects` is doing, read off the loop: the cache says which session is theirs.

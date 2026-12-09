@@ -108,22 +108,25 @@ pub(super) fn deliver(agent: &Agent, jobs: &Path, subject: &Subject, kept: Optio
         Found::Pick(_) => bail!("several sessions work in {}: choose one with :session pick, then send again", subject.reference()),
         Found::New => return start_in(agent, subject, agent.folder(subject)?, Case::New, Some(message)),
     };
-    if session.live {
-        stop_when_idle(run, &session, subject.reference())?;
+    let stopped = session.live && stop_when_idle(run, &session, subject.reference())?;
+    let delivered = if run.has_folder(&session.dir) {
+        resume(run, &session, Some(message)).map(|()| ready(session, case))
+    } else {
+        without_its_folder(agent, subject, session, Some(message))
+    };
+    if stopped {
+        return delivered.context("revu stopped the session to give it the message, and it did not start again: `a` starts it");
     }
-    if !run.has_folder(&session.dir) {
-        return without_its_folder(agent, subject, session, Some(message));
-    }
-    resume(run, &session, Some(message))?;
-    Ok(ready(session, case))
+    delivered
 }
 
-/// Stops the running `session` once its turn is over, so it can be resumed with a message.
-fn stop_when_idle(run: &dyn Run, session: &Session, reference: &str) -> Result<()> {
+/// Stops the running `session` once its turn is over, so it can be resumed with a message; `true` once stopped.
+fn stop_when_idle(run: &dyn Run, session: &Session, reference: &str) -> Result<bool> {
     match session.state {
-        Some(SessionState::Done | SessionState::Stopped) => run.output(&Call::new(&[PROGRAM, "stop", &session.id])).map(drop),
+        Some(SessionState::Done | SessionState::Stopped) => run.output(&Call::new(&[PROGRAM, "stop", &session.id])).map(|_| true),
         Some(SessionState::Waiting) => bail!("the session of {reference} waits on you: answer it, then send again"),
-        Some(SessionState::Working) | None => bail!("the session of {reference} is working: send again once its turn is over"),
+        Some(SessionState::Working) => bail!("the session of {reference} is working: send again once its turn is over"),
+        None => bail!("the session of {reference} is running in a state revu does not know: send again once it is done"),
     }
 }
 
@@ -991,9 +994,10 @@ mod tests {
     #[test]
     fn a_message_to_a_session_that_waits_on_me_is_refused() {
         let jobs = tempfile::tempdir().unwrap();
-        let (agent, _script) = claude(Script::default().says(LIST, &worktree_session("blocked", true)), jobs.path(), false);
+        let (agent, script) = claude(Script::default().says(LIST, &worktree_session("blocked", true)), jobs.path(), false);
         let (_dir, cache) = cache();
         assert!(agent.send(&branch(), &cache, MESSAGE).unwrap_err().to_string().contains("waits on you"));
+        assert_eq!(script.lines(), [LIST], "a question waiting for me is not stopped");
     }
 
     #[test]

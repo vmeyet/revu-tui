@@ -187,6 +187,8 @@ revu finds the session as `a` does, and hands it the message this way:
 | Several in the worktree, none remembered | Sends nothing: pick one with `:session pick`, then press `P` again |
 
 Claude Code takes no message from outside while a session runs, so revu stops an idle one first.
+Text you were typing in that session's pane is lost, and its pane closes: `a` opens it again.
+The message reaches Claude Code on its command line, so another user of your computer could read it with `ps` while it starts.
 A hidden character in the quoted code reaches the session as its marker, `⟨U+202E⟩`, as revu shows it.
 Sending works with Claude Code only, not with an agent of `[agent] start`.
 
