@@ -1,16 +1,23 @@
 name: Tag
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
-    paths: [Cargo.toml]
 permissions:
   contents: read
 jobs:
   tag:
+    if: >-
+      github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: ${{ github.event.workflow_run.head_sha }}
           ssh-key: ${{ secrets.RELEASE_TAGGER_KEY }}
           fetch-tags: true
       - run: |
