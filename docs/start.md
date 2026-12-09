@@ -9,7 +9,8 @@ cargo install --git https://github.com/vmeyet/revu-tui
 revu --version
 ```
 
-You need macOS and Rust 1.92 or newer.
+You need macOS or Linux, and Rust 1.92 or newer.
+`brew install vmeyet/tap/revu` installs a built binary instead, on both.
 
 ## 2. Log in
 

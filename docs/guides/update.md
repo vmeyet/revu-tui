@@ -35,7 +35,7 @@ What it adds shows under `Unreleased`, and revu counts the entries added since y
 | The first one | A few minutes: every library is built |
 | The next ones | About half a minute: only revu is built |
 
-revu keeps the built libraries in `~/Library/Caches/revu/cargo_target`.
+revu keeps the built libraries in `cargo_target` in its cache folder: `~/Library/Caches/revu/` on macOS, `~/.cache/revu/` on Linux.
 An update that brings a new or changed library builds that one again.
 
 ## See also
