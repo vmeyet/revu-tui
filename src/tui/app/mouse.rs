@@ -1,15 +1,18 @@
 //! The mouse wheel scrolls the pane under the pointer, as its arrow keys would, and leaves the focus where it is.
+//! Over an overlay the wheel scrolls it as its arrow keys would, but never edits what is typed, and only its links answer a click.
 //! A drag with the left button selects the text of the pane it starts in and copies it on release.
 //! A click on a link opens it: the terminal hands revu the clicks, so it no longer opens links itself.
 //! A click on a list row picks it, and a click on the picked row does what `enter` does on it.
 //! A click on a label of the tap bar presses its keys.
+use super::receiver::Receiver;
 use super::{Action, App, Focus, Pane, Tree};
 use crate::tui::drag::Drag;
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
+use vtui::toward::Toward;
 
-/// Rows of the diff one notch of the wheel moves; the queue and the right pane move one item.
-const DIFF_ROWS: usize = 3;
+/// Rows of the diff or of a page one notch of the wheel moves; a list moves one item.
+const NOTCH_ROWS: usize = 3;
 
 /// Where each pane was drawn in the last frame; a hidden pane has no area.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,7 +52,7 @@ pub(crate) struct ListRow {
 }
 
 impl App {
-    /// The wheel, a left drag, a click on a link or on a list row; over an overlay only its links answer, over a prompt nothing.
+    /// The wheel, a left drag, a click on a link or on a list row; over an overlay the wheel and its links answer, over a prompt nothing.
     pub(crate) fn handle_mouse(&mut self, mouse: MouseEvent) -> Vec<Action> {
         let actions = self.route_mouse(mouse);
         self.after_input(actions)
@@ -61,13 +64,14 @@ impl App {
         if self.confirm.is_some() || self.react.is_some() {
             return vec![];
         }
+        if let Some(toward) = notch(mouse.kind) {
+            return if self.modal() { self.wheel_overlay(toward) } else { self.wheel(at, toward) };
+        }
         if self.modal() {
             let released = matches!(mouse.kind, MouseEventKind::Up(MouseButton::Left));
             return self.link_at(at).filter(|_| released).map(|url| vec![Action::OpenUrl(url)]).unwrap_or_default();
         }
         match mouse.kind {
-            MouseEventKind::ScrollDown => self.wheel(at, KeyCode::Down),
-            MouseEventKind::ScrollUp => self.wheel(at, KeyCode::Up),
             MouseEventKind::Down(MouseButton::Left) => {
                 self.pressed = Some(at);
                 self.drag = Drag::start(&self.drawn.text_rows, at);
@@ -82,16 +86,31 @@ impl App {
         }
     }
 
-    fn wheel(&mut self, at: Position, arrow: KeyCode) -> Vec<Action> {
+    fn wheel(&mut self, at: Position, toward: Toward) -> Vec<Action> {
         self.drag = None;
         let Some(pane) = self.areas.under(at) else { return vec![] };
         self.repeat = None;
-        let times = if pane == Focus::Review { DIFF_ROWS } else { 1 };
-        let moved: Vec<Action> = (0..times).flat_map(|_| self.pane_key(pane, KeyEvent::from(arrow))).collect();
+        let times = if pane == Focus::Review { NOTCH_ROWS } else { 1 };
+        let moved: Vec<Action> = (0..times).flat_map(|_| self.pane_key(pane, arrow(toward))).collect();
         if pane != Focus::Queue {
             return moved;
         }
         [moved, self.show_selected_worktree()].concat()
+    }
+
+    /// A page scrolls as the diff does and publish and share take one arrow, in every stage of share; the palette
+    /// moves its highlight alone, and a prompt or a box being typed in takes nothing.
+    fn wheel_overlay(&mut self, toward: Toward) -> Vec<Action> {
+        let times = match self.receiver() {
+            Receiver::Palette => {
+                self.wheel_palette(toward);
+                return vec![];
+            }
+            Receiver::Help(_) | Receiver::Brief | Receiver::NewsPage => NOTCH_ROWS,
+            Receiver::Share | Receiver::Publish => 1,
+            Receiver::Confirm | Receiver::React | Receiver::Compose | Receiver::Filter | Receiver::Search | Receiver::Panes => 0,
+        };
+        (0..times).flat_map(|_| self.route_key(arrow(toward))).collect()
     }
 
     /// A release where the press was is a click, on a link, a label of the tap bar or a list row; any other ends
@@ -178,6 +197,19 @@ impl App {
     }
 }
 
+/// Which way a notch of the wheel goes; none for any other mouse event.
+fn notch(kind: MouseEventKind) -> Option<Toward> {
+    match kind {
+        MouseEventKind::ScrollDown => Some(Toward::Next),
+        MouseEventKind::ScrollUp => Some(Toward::Previous),
+        _ => None,
+    }
+}
+
+fn arrow(toward: Toward) -> KeyEvent {
+    KeyEvent::from(if toward == Toward::Next { KeyCode::Down } else { KeyCode::Up })
+}
+
 impl List {
     fn pane(self) -> Focus {
         match self {
@@ -210,13 +242,65 @@ mod tests {
     }
 
     #[test]
-    fn the_wheel_does_nothing_under_an_overlay() {
+    fn the_wheel_scrolls_help_as_three_arrows_would() {
         let mut app = with_long_review();
+        let mut walked = with_long_review();
         render(&mut app, 160, 30);
         let before = app.open.as_ref().unwrap().selected;
         press(&mut app, "?");
         wheel(&mut app, true, 80, 10);
+        press(&mut walked, "?jjj");
+        assert_ne!(app.help.map(|help| help.scroll), Some(0), "the help scrolled");
+        assert_eq!(app.help, walked.help);
         assert_eq!(app.open.as_ref().unwrap().selected, before);
+    }
+
+    #[test]
+    fn the_wheel_moves_the_palette_cursor_one_row_a_notch() {
+        let mut app = with_queue();
+        press_keys(&mut app, &[ctrl_k()]);
+        wheel(&mut app, true, 80, 10);
+        assert_eq!(app.palette.as_ref().unwrap().selected, 1);
+    }
+
+    #[test]
+    fn the_wheel_moves_the_command_list_and_leaves_the_typed_line() {
+        let mut app = with_queue();
+        press(&mut app, ":");
+        press(&mut app, "re");
+        wheel(&mut app, true, 80, 10);
+        let palette = app.palette.as_ref().unwrap();
+        assert_eq!((palette.input(), palette.selected), ("re", 1));
+    }
+
+    #[test]
+    fn the_wheel_does_not_complete_the_argument_being_typed() {
+        let mut app = with_queue();
+        press(&mut app, ":");
+        press(&mut app, "go ");
+        wheel(&mut app, true, 80, 10);
+        assert_eq!(app.palette.as_ref().unwrap().input(), "go ");
+    }
+
+    #[test]
+    fn the_wheel_up_on_an_empty_command_line_recalls_nothing() {
+        let mut app = with_queue();
+        app.palette_history = vec!["help".to_owned()];
+        press(&mut app, ":");
+        wheel(&mut app, false, 80, 10);
+        assert_eq!(app.palette.as_ref().unwrap().input(), "");
+    }
+
+    #[test]
+    fn a_box_being_typed_in_over_an_overlay_ignores_the_wheel() {
+        let mut app = with_review();
+        on_line(&mut app);
+        press(&mut app, "c");
+        press(&mut app, "looks good");
+        app.open_palette(crate::tui::palette::Mode::Mrs);
+        let before = (app.input.clone(), app.palette.clone());
+        assert_eq!(wheel(&mut app, true, 80, 10), vec![]);
+        assert_eq!((app.input, app.palette), before);
     }
 
     #[test]

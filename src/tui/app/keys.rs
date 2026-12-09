@@ -27,7 +27,7 @@ impl App {
         self.after_input(actions)
     }
 
-    fn route_key(&mut self, key: KeyEvent) -> Vec<Action> {
+    pub(super) fn route_key(&mut self, key: KeyEvent) -> Vec<Action> {
         self.news = None;
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             return self.quit_key(super::quit::QuitKey::CtrlC);
