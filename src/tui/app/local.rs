@@ -835,12 +835,18 @@ mod tests {
     }
 
     #[test]
-    fn cmd_enter_on_a_local_diff_saves_a_draft_since_nothing_posts() {
+    fn the_compose_box_of_a_local_diff_offers_no_post() {
         let mut app = local_app();
         on_line(&mut app);
         press(&mut app, "c");
         assert_eq!(app.input_legend().keys, "enter save · ⌥enter newline");
-        press(&mut app, "nit");
+    }
+
+    #[test]
+    fn cmd_enter_on_a_local_diff_saves_a_draft_since_nothing_posts() {
+        let mut app = local_app();
+        on_line(&mut app);
+        press(&mut app, "cnit");
         let actions = app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SUPER));
         assert_eq!(draft_saved_by(&actions).body, "nit");
     }

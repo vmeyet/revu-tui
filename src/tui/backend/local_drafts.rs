@@ -1,5 +1,5 @@
 //! The drafts of a worktree's diff: no forge holds them, so the cache does, in one file per worktree under `local/`.
-//! Each change reads and writes that file under its lock, so two revu on one worktree never lose each other's draft.
+//! Each change reads and writes that file under its lock, so two revu writing on one worktree at once never overwrite each other.
 use crate::cache::{Cache, keys};
 use crate::forge::{Draft as HeldDraft, MrKey, NewDraft};
 use anyhow::{Context as _, Result, bail};

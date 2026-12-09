@@ -188,14 +188,26 @@ mod tests {
         assert_eq!(kept.iter().map(|note| (note.id, note.body.as_str())).collect::<Vec<_>>(), [(1, "rename this")]);
     }
 
-    #[tokio::test]
-    async fn a_worktree_draft_is_changed_then_deleted_in_the_cache() {
-        let dir = tempfile::tempdir().unwrap();
-        let drafts = drafts(crate::tui::backend::test_support::homes_in(dir.path()));
+    /// Drafts on a worktree whose cache is in `dir`, holding one draft, `nit`, under id 1.
+    async fn worktree_with_a_draft(dir: &std::path::Path) -> (Drafts, MrKey) {
+        let drafts = drafts(crate::tui::backend::test_support::homes_in(dir));
         let worktree = MrKey { host: Some(crate::forge::local::HOST.to_owned()), ..MrKey::new("local/widgets", 7) };
         drafts.save(worktree.clone(), Box::new(draft_at(12, "nit"))).await.unwrap();
+        (drafts, worktree)
+    }
+
+    #[tokio::test]
+    async fn a_worktree_draft_is_changed_in_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let (drafts, worktree) = worktree_with_a_draft(dir.path()).await;
         drafts.update(&worktree, 1, &draft_at(12, "nit: rename")).await.unwrap();
         assert_eq!(held(&drafts.homes, &worktree).await.unwrap()[0].body, "nit: rename");
+    }
+
+    #[tokio::test]
+    async fn a_worktree_draft_is_deleted_from_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let (drafts, worktree) = worktree_with_a_draft(dir.path()).await;
         drafts.delete(&worktree, 1).await.unwrap();
         assert_eq!(held(&drafts.homes, &worktree).await.unwrap(), vec![]);
     }

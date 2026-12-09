@@ -160,7 +160,9 @@ The comments are out: press `A` to approve again once the cause is fixed.
 
 `c`, `C`, `V` then `c`, and `E` write drafts on a worktree's diff too.
 They show on their lines as an MR's drafts do, and `e` and `d` on one edit and delete it.
-No forge holds them: revu keeps them in its cache, per worktree, until you delete them.
+No forge holds them: revu keeps them in its cache, per worktree, until 30 days after you last open it.
+A draft stays on its line number, so it may move to other code when the lines above it change.
+A draft whose line left the diff shows only under `T`.
 `⌘enter` saves a draft as `enter` does, since there is nothing to post to.
 
 ## Draft or ready

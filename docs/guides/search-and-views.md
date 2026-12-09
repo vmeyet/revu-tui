@@ -49,9 +49,8 @@ Your terminal's `⌘F` only sees the screen, so use `/` instead.
 | `/Users/nina/widgets/src/pay/charge.rs:70` | On line 70 of the file of the diff that path ends with |
 | ``see `charge.rs:70-84` please`` | On the first reference that names a file of the diff |
 
-On an MR, `c` comments on the selected lines and `y` copies them.
+On an MR and on `revu local`, `c` comments on the selected lines and `y` copies them.
 One commit's diff is read-only, so only `y` works there.
-`revu local` has no `V`, so a range only moves the cursor.
 The next `/`, or the `esc` that clears the search, drops the range.
 A selection you made with `V` stays, unless you search for another range.
 

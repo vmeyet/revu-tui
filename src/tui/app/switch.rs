@@ -64,7 +64,7 @@ impl App {
     pub(super) fn switch_space(&mut self, to: Space, open: Option<MrKey>) {
         let unsaved = self.unsaved_drafts();
         if unsaved > 0 {
-            self.warn(format!("{unsaved} draft{} not saved yet: switch once the forge holds them", if unsaved == 1 { "" } else { "s" }));
+            self.warn(format!("{unsaved} draft{} not saved yet: switch once they are saved", if unsaved == 1 { "" } else { "s" }));
             return;
         }
         self.switch = Some(Switch { to, open });
@@ -148,7 +148,7 @@ mod tests {
         type_text(&mut app, "nit");
         type_text(&mut app, ":local");
         assert!(!app.session_over());
-        assert_eq!(toast(&app), "1 draft not saved yet: switch once the forge holds them");
+        assert_eq!(toast(&app), "1 draft not saved yet: switch once they are saved");
     }
 
     #[test]
