@@ -127,7 +127,7 @@ pub(crate) struct Host {
 pub(crate) struct Review {
     /// Glob patterns of files that open folded: lockfiles, snapshots, generated code.
     #[serde(default)]
-    pub(crate) fold: Vec<String>,
+    pub(crate) fold: Vec<crate::diff::fold::FoldGlob>,
 }
 
 impl Review {
@@ -378,5 +378,14 @@ mod tests {
         assert!(err.contains("config.toml") && err.contains("comment"), "{err}");
         std::fs::write(&path, "[keys]\nlayout = \"dvorak\"\n").unwrap();
         assert!(Config::load_from(&path).is_err(), "an unknown layout fails");
+    }
+
+    #[test]
+    fn a_fold_glob_that_does_not_read_fails_with_the_config_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[review]\nfold = [\"*.lock\", \"[generated\"]\n").unwrap();
+        let err = format!("{:#}", Config::load_from(&path).unwrap_err());
+        assert!(err.contains("config.toml") && err.contains("fold"), "{err}");
     }
 }

@@ -16,7 +16,7 @@ pub(crate) use place::{Conversation, Entry, EntryKind, Mark, Marker, Markers, Pl
 pub(crate) use rows::{LineAt, Row};
 pub(crate) use thread::{Anchor, Side, Thread, anchor_of};
 
-use crate::diff::fold::{FileMeta, FoldState};
+use crate::diff::fold::{FileMeta, FoldGlob, FoldState};
 pub(crate) use crate::forge::FileKind;
 use crate::forge::{DiffFile, Discussion, Mr, ThreadId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -79,7 +79,7 @@ pub(crate) struct Context {
 }
 
 impl Review {
-    pub(crate) fn new(mr: Mr, diffs: &[DiffFile], discussions: Vec<Discussion>, fold_globs: &[String]) -> Self {
+    pub(crate) fn new(mr: Mr, diffs: &[DiffFile], discussions: Vec<Discussion>, fold_globs: &[FoldGlob]) -> Self {
         let files: Vec<File> = diffs.iter().map(File::from_diff).collect();
         let threads = threads_of(discussions, &files);
         let metas: Vec<FileMeta> = files.iter().map(File::meta).collect();

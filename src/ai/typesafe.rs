@@ -122,7 +122,11 @@ impl TypeSafe {
     }
 
     fn new(url: &str, key: &str) -> Result<Self, Unavailable> {
-        let http = crate::http::client().timeout(TIMEOUT).build().map_err(|e| Unavailable(e.to_string()))?;
+        let http = crate::http::client()
+            .timeout(TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| Unavailable(e.to_string()))?;
         Ok(Self { http, url: url.to_owned(), key: key.to_owned(), slots: Arc::new(Semaphore::new(PARALLEL_REQUESTS)) })
     }
 
@@ -281,6 +285,20 @@ mod tests {
         let client = TypeSafe::new(&server.uri(), "test-key").unwrap();
         let answers = client.ask(&json!({"text": "prod is down"}), &QUESTIONS).await.unwrap();
         assert_eq!((answers.noul("urgent"), answers.choice("team"), answers.score("mood")), (Ok(0.97), Ok("ops"), Ok(0.8)));
+    }
+
+    #[tokio::test]
+    async fn a_redirect_is_not_followed_with_the_key() {
+        let server = MockServer::start().await;
+        let elsewhere = format!("{}/elsewhere", server.uri());
+        Mock::given(method("POST"))
+            .and(wiremock::matchers::path("/"))
+            .respond_with(ResponseTemplate::new(307).insert_header("location", elsewhere.as_str()))
+            .mount(&server)
+            .await;
+        Mock::given(wiremock::matchers::path("/elsewhere")).respond_with(ResponseTemplate::new(200)).expect(0).mount(&server).await;
+        let client = TypeSafe::new(&server.uri(), "test-key").unwrap();
+        assert!(client.ask(&json!("x"), &QUESTIONS).await.is_err());
     }
 
     #[tokio::test]

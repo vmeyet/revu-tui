@@ -27,6 +27,38 @@ impl FoldMove {
     }
 }
 
+/// A `[review] fold` glob, read when the config loads: a typo is an error there, not a file left open.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub(crate) struct FoldGlob(glob::Pattern);
+
+impl FoldGlob {
+    fn matches(&self, path: &str) -> bool {
+        self.0.matches(path)
+    }
+}
+
+impl TryFrom<String> for FoldGlob {
+    type Error = glob::PatternError;
+
+    fn try_from(written: String) -> Result<Self, Self::Error> {
+        glob::Pattern::new(&written).map(Self)
+    }
+}
+
+impl From<FoldGlob> for String {
+    fn from(glob: FoldGlob) -> Self {
+        glob.0.as_str().to_owned()
+    }
+}
+
+#[cfg(test)]
+impl From<&str> for FoldGlob {
+    fn from(written: &str) -> Self {
+        Self::try_from(written.to_owned()).unwrap()
+    }
+}
+
 /// What `initial` needs to know about a file; kept apart from the API types on purpose.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FileMeta {
@@ -49,9 +81,8 @@ pub(crate) struct FoldState {
 
 impl FoldState {
     /// Closes what nobody wants to read first: huge files, binaries and the configured globs.
-    pub(crate) fn initial(files: &[FileMeta], fold_globs: &[String]) -> Self {
-        let patterns: Vec<glob::Pattern> = fold_globs.iter().filter_map(|g| glob::Pattern::new(g).ok()).collect();
-        let closed = |file: &FileMeta| file.too_large || file.binary || patterns.iter().any(|p| p.matches(&file.path));
+    pub(crate) fn initial(files: &[FileMeta], fold_globs: &[FoldGlob]) -> Self {
+        let closed = |file: &FileMeta| file.too_large || file.binary || fold_globs.iter().any(|glob| glob.matches(&file.path));
         let files = files.iter().filter(|f| closed(f)).map(|f| (f.path.clone(), Fold::Closed)).collect();
         Self { files, hunks: BTreeMap::new() }
     }
@@ -126,14 +157,14 @@ mod tests {
             file("Cargo.lock"),
             file("src/snapshots/x.snap"),
         ];
-        let globs = ["*.lock".to_owned(), "**/*.snap".to_owned(), "[".to_owned()];
+        let globs = ["*.lock".into(), "**/*.snap".into()];
         let state = FoldState::initial(&files, &globs);
         assert!(state.file_is_open("src/a.rs"));
         assert!(!state.file_is_open("data.json"));
         assert!(!state.file_is_open("logo.png"));
         assert!(!state.file_is_open("Cargo.lock"));
         assert!(!state.file_is_open("src/snapshots/x.snap"));
-        assert_eq!(state.files.len(), 4, "an invalid glob is ignored");
+        assert_eq!(state.files.len(), 4);
     }
 
     #[test]

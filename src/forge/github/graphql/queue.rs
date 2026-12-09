@@ -70,29 +70,33 @@ struct OpenRepository {
     pull_requests: Nodes<Value>,
 }
 
-/// Search answers every issue type; only pull requests carry the fragment's fields.
-fn prs(nodes: Nodes<Value>) -> Vec<QueueMr> {
-    nodes.nodes.into_iter().filter_map(|node| serde_json::from_value::<QueuePr>(node).ok()).map(QueueMr::from).collect()
+/// Search answers every issue type, and only pull requests carry the fragment's fields: any other is an empty node,
+/// and a hit it could not resolve is `null`.
+/// A pull request revu cannot read is an error, so a change in GitHub's answer never empties the queue unseen.
+fn prs(nodes: Nodes<Value>) -> Result<Vec<QueueMr>> {
+    let is_pr = |node: &Value| !node.is_null() && node.as_object().is_none_or(|fields| !fields.is_empty());
+    let read = |node| serde_json::from_value::<QueuePr>(node).map(QueueMr::from).context("a pull request in GitHub's answer does not read");
+    nodes.nodes.into_iter().filter(is_pr).map(read).collect()
 }
 
 /// Reviewed and requested once more both land in `review_requested`, each MR once: the queue
 /// sorts them into To review or Done by my state.
-fn queue_from(data: QueueData, project: Option<&ProjectPath>, open: Vec<QueueMr>) -> Queue {
-    let mut review_requested = prs(data.requested);
-    for mr in prs(data.reviewed) {
+fn queue_from(data: QueueData, project: Option<&ProjectPath>, open: Vec<QueueMr>) -> Result<Queue> {
+    let mut review_requested = prs(data.requested)?;
+    for mr in prs(data.reviewed)? {
         if !review_requested.iter().any(|r| r.key() == mr.key()) {
             review_requested.push(mr);
         }
     }
-    Queue {
+    Ok(Queue {
         host: None,
         me: data.viewer.login.into(),
         project: project.cloned(),
         review_requested,
-        authored: prs(data.authored),
-        assigned: prs(data.assigned),
+        authored: prs(data.authored)?,
+        assigned: prs(data.assigned)?,
         open,
-    }
+    })
 }
 
 impl Client {
@@ -101,16 +105,16 @@ impl Client {
     pub(crate) async fn queue(&self, project: Option<&ProjectPath>) -> Result<Fetched> {
         let mine_query = format!("{QUEUE}{PR_FIELDS}");
         let mine = self.graphql::<QueueData>(&mine_query, searches(project));
-        let Some(project) = project else { return Ok(Fetched { queue: queue_from(mine.await?, None, vec![]), missing: None }) };
+        let Some(project) = project else { return Ok(Fetched { queue: queue_from(mine.await?, None, vec![])?, missing: None }) };
         let (mine, open) = tokio::join!(mine, self.open_prs(project));
-        Ok(Fetched::scoped(queue_from(mine?, Some(project), vec![]), project, open))
+        Ok(Fetched::scoped(queue_from(mine?, Some(project), vec![])?, project, open))
     }
 
     async fn open_prs(&self, project: &ProjectPath) -> Result<Vec<QueueMr>> {
         let (owner, name) = owner_and_name(project)?;
         let open: OpenData = self.graphql(&format!("{OPEN}{PR_FIELDS}"), json!({"owner": owner, "name": name})).await?;
         let repository = open.repository.with_context(|| format!("repository {project} not found, or not visible with this token"))?;
-        Ok(prs(repository.pull_requests))
+        prs(repository.pull_requests)
     }
 
     /// Which of `numbers` in `project` are merged or closed: one query per fifty, each PR an alias.
@@ -140,9 +144,9 @@ mod tests {
     /// A queue straight from GraphQL answer bodies, for tests.
     fn queue_from_json(mine: &str, open: Option<(&str, &str)>) -> Result<Queue> {
         let mine: QueueData = serde_json::from_str::<wire::Answer<QueueData>>(mine)?.into_data()?;
-        let Some((body, project)) = open else { return Ok(queue_from(mine, None, vec![])) };
+        let Some((body, project)) = open else { return queue_from(mine, None, vec![]) };
         let open: OpenData = serde_json::from_str::<wire::Answer<OpenData>>(body)?.into_data()?;
-        Ok(queue_from(mine, Some(&project.into()), prs(open.repository.context("no repository")?.pull_requests)))
+        queue_from(mine, Some(&project.into()), prs(open.repository.context("no repository")?.pull_requests)?)
     }
 
     fn numbers(mrs: &[QueueMr]) -> Vec<u64> {
@@ -166,6 +170,17 @@ mod tests {
         assert!(sections.done[0].conflicts);
         assert_eq!(sections.done[0].my_state(&"nina".into()), Some(ReviewState::Reviewed));
         assert!(sections.mine[0].approved && sections.mine[0].approved_by == ["lea"]);
+    }
+
+    #[test]
+    fn a_pull_request_that_does_not_read_is_an_error_not_a_shorter_queue() {
+        let nodes = Nodes { nodes: vec![json!({}), json!({"number": "forty-two"})] };
+        assert!(prs(nodes).is_err());
+    }
+
+    #[test]
+    fn a_search_hit_that_is_not_a_pull_request_is_skipped() {
+        assert_eq!(prs(Nodes { nodes: vec![json!({}), Value::Null] }).unwrap(), []);
     }
 
     #[test]

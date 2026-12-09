@@ -2,7 +2,7 @@
 //! set aside as unreadable long ago.
 use super::{Homes, warn_stopped};
 use crate::blocking;
-use crate::cache::{Cache, keys};
+use crate::cache::{Cache, Kept, keys};
 use crate::forge::{Forge, ProjectPath};
 use crate::log::OrWarn as _;
 use chrono::Utc;
@@ -55,14 +55,12 @@ async fn prune(forge: &Forge, cache: &Cache) {
             finished.extend(done.into_iter().map(|number| (project.clone(), number)));
         }
     }
-    let gone: Vec<(ProjectPath, u64)> = crate::cache::to_forget(&kept, &finished, std::time::SystemTime::now(), KEEP_UNTOUCHED)
-        .into_iter()
-        .map(|mr| (mr.project.clone(), mr.number))
-        .collect();
+    let gone: Vec<Kept> =
+        crate::cache::to_forget(&kept, &finished, std::time::SystemTime::now(), KEEP_UNTOUCHED).into_iter().cloned().collect();
     let cache = cache.clone();
     blocking::run(move || {
-        for (project, number) in &gone {
-            cache.forget_mr(project, *number).or_warn("pruning the cache");
+        for mr in &gone {
+            cache.forget_kept(mr).or_warn("pruning the cache");
         }
         Ok(())
     })

@@ -2,7 +2,7 @@
 use super::saves::Saves;
 use super::{Homes, drafts, read_cache, run_blocking, warn_stopped, write_cache};
 use crate::cache::{Entry, keys};
-use crate::diff::fold::FoldState;
+use crate::diff::fold::{FoldGlob, FoldState};
 use crate::forge::{DiffFile, Discussion, Draft as HeldDraft, Forge, Mr, MrKey, Sha, local};
 use crate::log::OrWarn as _;
 use crate::review::{Draft, Review};
@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 pub(in crate::tui) struct Reviews {
     pub(super) homes: Arc<Homes>,
     pub(super) saves: Saves,
-    pub(super) fold_globs: Vec<String>,
+    pub(super) fold_globs: Vec<FoldGlob>,
     /// MRs being opened right now, counted by every task: loading ahead waits while there are any.
     pub(super) opening: Arc<AtomicUsize>,
 }

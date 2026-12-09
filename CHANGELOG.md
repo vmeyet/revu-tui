@@ -45,6 +45,14 @@ Each entry says what changed, then where, then how to use it.
   In the agent session of an MR or a worktree, `a`.
 - **An error printed by a program revu runs no longer reaches the terminal with its escape sequences.**
   In the toasts of the ready and share commands, the agent, `revu local` and TypeSafe.
+- **A `[review] fold` glob that does not read stops revu at start, naming the config file, instead of being ignored.**
+  In `config.toml`, under `[review]`.
+- **A GitHub queue revu cannot read says so, instead of showing fewer pull requests.**
+  In the queue, on github.com.
+- **A pull request that asks a team for review shows in the queue again.**
+  In the queue, on github.com.
+- **revu no longer starts a second agent session when it cannot read Claude Code's list of sessions.**
+  In the agent session of an MR or a worktree, `a`.
 
 ## 0.20.0 - 2026-12-04
 

@@ -79,10 +79,10 @@ impl Cache {
         Self::in_dir(root())
     }
 
-    /// A folder for files that are not JSON, created on first use.
+    /// A folder for files that are not JSON, created private on first use.
     pub(crate) fn folder(&self, name: &str) -> Result<PathBuf> {
         let path = self.dir.join(name);
-        std::fs::create_dir_all(&path).with_context(|| format!("creating {}", path.display()))?;
+        create_private_dirs(&self.dir, &path)?;
         Ok(path)
     }
 
@@ -108,9 +108,14 @@ impl Cache {
         kept
     }
 
-    /// Drops everything kept for one MR; a folder already gone is fine.
-    pub(crate) fn forget_mr(&self, project: &ProjectPath, number: u64) -> Result<()> {
-        let path = self.dir.join(keys::mr_dir(project, number));
+    /// Drops everything kept for one MR, unless something was written there since `kept` listed it: the reader
+    /// opened it meanwhile, and a later prune decides again. A write landing between that check and the removal is
+    /// still lost, a window of one folder read. A folder already gone is fine.
+    pub(crate) fn forget_kept(&self, kept: &Kept) -> Result<()> {
+        let path = self.dir.join(keys::mr_dir(&kept.project, kept.number));
+        if newest_write(&path).is_some_and(|written| written > kept.touched) {
+            return Ok(());
+        }
         match std::fs::remove_dir_all(&path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).with_context(|| format!("removing {}", path.display())),
             _ => Ok(()),
@@ -143,6 +148,21 @@ impl Cache {
     /// Reads, changes and writes one entry while holding `<key>.lock`, so revu processes sharing
     /// the cache take turns and none loses another's change; a missing or broken entry starts from the default.
     pub(crate) fn update<T: Serialize + DeserializeOwned + Default>(&self, key: &str, change: impl FnOnce(T) -> T) -> Result<T> {
+        let _lock = self.lock(key)?;
+        let changed = change(self.read(key).unwrap_or_default());
+        self.write(key, &changed)?;
+        Ok(changed)
+    }
+
+    /// `update` for a file that is not JSON: `change` gets its text, empty when missing, and gives the new text.
+    pub(crate) fn update_text(&self, key: &str, change: impl FnOnce(&str) -> Result<String>) -> Result<()> {
+        let _lock = self.lock(key)?;
+        let text = self.read_bytes(key).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default();
+        self.write_bytes(key, change(&text)?.as_bytes())
+    }
+
+    /// `<key>.lock`, held until the file it gives back is dropped.
+    fn lock(&self, key: &str) -> Result<std::fs::File> {
         let lock = self.dir.join(format!("{key}.lock"));
         create_private_dirs(&self.dir, lock.parent().context("cache key has no parent")?)?;
         let file = std::fs::OpenOptions::new()
@@ -153,9 +173,7 @@ impl Cache {
             .with_context(|| format!("opening {}", lock.display()))?;
         std::fs::set_permissions(&lock, private(FILE_MODE))?;
         file.lock().with_context(|| format!("locking {}", lock.display()))?;
-        let changed = change(self.read(key).unwrap_or_default());
-        self.write(key, &changed)?;
-        Ok(changed)
+        Ok(file)
     }
 
     /// A file that is not JSON, such as a downloaded picture; a missing one is a miss.
@@ -478,6 +496,17 @@ mod tests {
         assert!(second.join("kept").exists(), "a second call keeps what the folder holds");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Cache::in_dir(dir.path().join("root"));
+        let folder = cache.folder("cargo_target").unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&cache.dir), mode(&folder)), (0o700, 0o700));
+    }
+
     #[test]
     fn round_trip_under_a_nested_key() {
         let (_dir, cache) = cache();
@@ -571,8 +600,18 @@ mod tests {
         let mut kept = cache.kept_mrs();
         kept.sort_by_key(|k| k.number);
         assert_eq!(kept.iter().map(|k| (k.project.as_str(), k.number)).collect::<Vec<_>>(), [("acme/widgets", 41), ("acme/widgets", 42)]);
-        cache.forget_mr(&"acme/widgets".into(), 42).unwrap();
-        cache.forget_mr(&"acme/widgets".into(), 42).unwrap();
+        cache.forget_kept(&kept[1]).unwrap();
+        cache.forget_kept(&kept[1]).unwrap();
+        assert_eq!(cache.kept_mrs().len(), 1);
+    }
+
+    #[test]
+    fn a_kept_mr_written_since_it_was_listed_is_not_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Cache::in_dir(dir.path());
+        cache.write("mr/acme+widgets/42/mr.json", &1).unwrap();
+        let listed = Kept { touched: SystemTime::UNIX_EPOCH, ..cache.kept_mrs().remove(0) };
+        cache.forget_kept(&listed).unwrap();
         assert_eq!(cache.kept_mrs().len(), 1);
     }
 

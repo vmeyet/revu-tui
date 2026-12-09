@@ -35,11 +35,14 @@ struct Listed {
     state: Option<String>,
 }
 
-/// The background sessions in what `claude agents --json` printed; an item revu cannot read is left out.
-fn sessions(printed: &str) -> Vec<Session> {
-    let items: Vec<Value> = serde_json::from_str(printed).unwrap_or_default();
-    let listed = items.into_iter().filter_map(|item| serde_json::from_value::<Listed>(item).ok());
-    listed.filter(|item| item.kind == "background").map(session_of).collect()
+/// The background sessions in what `claude agents --json` printed; an item revu cannot read is left out and logged.
+/// A listing that is not a list is an error: read as no session, it would start a second one beside the first.
+fn sessions(printed: &str) -> Result<Vec<Session>> {
+    let items: Vec<Value> = serde_json::from_str(printed).context("`claude agents --json` printed something other than a list")?;
+    let listed = items.into_iter().filter_map(|item| {
+        serde_json::from_value::<Listed>(item).inspect_err(|error| tracing::warn!("skipping a session claude listed: {error}")).ok()
+    });
+    Ok(listed.filter(|item| item.kind == "background").map(session_of).collect())
 }
 
 fn session_of(item: Listed) -> Session {
@@ -68,7 +71,7 @@ fn state_of(listed: &str, live: bool) -> Option<SessionState> {
 
 /// The background sessions Claude Code knows, the stopped ones too.
 fn every_session(run: &dyn Run) -> Result<Vec<Session>> {
-    Ok(sessions(&run.output(&Call::new(&[PROGRAM, "agents", "--json", "--all"]))?))
+    sessions(&run.output(&Call::new(&[PROGRAM, "agents", "--json", "--all"]))?)
 }
 
 /// What every session Claude Code knows is doing, by the id that resumes it, which is the one revu remembers.
@@ -265,7 +268,7 @@ fn start_in(agent: &Agent, subject: &Subject, folder: Folder, case: Case, messag
     let run = agent.run.as_ref();
     let name = subject.session_name();
     let printed = run.output(&start_call(subject, &name, message).in_dir(&folder.dir).slow())?;
-    let active = sessions(&run.output(&Call::new(&[PROGRAM, "agents", "--json"]))?);
+    let active = sessions(&run.output(&Call::new(&[PROGRAM, "agents", "--json"]))?)?;
     let session =
         started(&active, &printed, &name).with_context(|| format!("claude started a session it does not list: {}", printed.trim()))?;
     Ok(Ready { notice: folder.notice, ..ready(session, case) })
@@ -390,11 +393,11 @@ mod tests {
             r#"[{}, {{"id": "cc", "kind": "interactive", "sessionId": "cc-1"}}, {{"id": 7}}, "noise", {{"id": "dd", "sessionId": "dd-1", "kind": "background"}}]"#,
             item("ab12cd34", "revu: nxt", REPO, true, 1_782_983_839_707)
         );
-        let sessions = sessions(&printed);
+        let sessions = sessions(&printed).unwrap();
         assert_eq!(sessions.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["ab12cd34", "dd"]);
         assert!(sessions[0].live && sessions[0].started.is_some_and(|at| at.timestamp() == 1_782_983_839));
         assert_eq!((sessions[1].name.as_str(), sessions[1].live, sessions[1].started), ("dd", false, None), "a name falls back to the id");
-        assert_eq!(super::sessions("claude: not logged in"), []);
+        assert!(super::sessions("claude: not logged in").is_err(), "a listing that is not a list is an error, not no session");
     }
 
     #[test]
@@ -458,7 +461,8 @@ mod tests {
     #[test]
     fn of_two_sessions_that_opened_the_mr_the_live_one_wins_then_the_newest() {
         let known =
-            sessions(&list(&[item("aa", "old", REPO, false, 9), item("bb", "live", REPO, true, 1), item("cc", "new", REPO, false, 5)]));
+            sessions(&list(&[item("aa", "old", REPO, false, 9), item("bb", "live", REPO, true, 1), item("cc", "new", REPO, false, 5)]))
+                .unwrap();
         let pick = |openers: &[&str]| {
             let openers: Vec<String> = openers.iter().map(|id| (*id).to_owned()).collect();
             opened_by(&known, &openers).unwrap().id.clone()
@@ -502,7 +506,7 @@ mod tests {
     #[test]
     fn a_picked_session_is_resumed_when_stopped_attached_and_remembered() {
         let jobs = tempfile::tempdir().unwrap();
-        let picked = sessions(&list(&[item("01d00000", "old", REPO, false, 1)])).remove(0);
+        let picked = sessions(&list(&[item("01d00000", "old", REPO, false, 1)])).unwrap().remove(0);
         let (agent, script) = claude(Script::default(), jobs.path(), false);
         let (_dir, cache) = cache();
         let handoff = handed(agent.open(&Subject::Mr(mr()), &cache, Choice::Session(Box::new(picked))).unwrap());
@@ -588,7 +592,7 @@ mod tests {
         let (_dir, cache) = cache();
         let subject = Subject::Branch(branch());
         remembering(&cache, &subject.cache_key(), "old", WORKTREE, "01d00000");
-        let picked = sessions(&listed).remove(1);
+        let picked = sessions(&listed).unwrap().remove(1);
         agent.open(&subject, &cache, Choice::Session(Box::new(picked))).unwrap();
         let handoff = handed(agent.open(&subject, &cache, Choice::Find).unwrap());
         assert_eq!((handoff.call, handoff.said.as_str()), (attach("ma1n0000"), "the session revu remembered for feat/checkout · on main"));
@@ -671,7 +675,10 @@ mod tests {
     fn a_fork_branch_or_an_unknown_checkout_starts_no_session_and_says_why() {
         let jobs = tempfile::tempdir().unwrap();
         let (agent, script) = claude(
-            Script::default().fails("git rev-parse", "no").fails("git fetch", "`git fetch` failed: couldn't find remote ref"),
+            Script::default()
+                .says(LIST, "[]")
+                .fails("git rev-parse", "no")
+                .fails("git fetch", "`git fetch` failed: couldn't find remote ref"),
             jobs.path(),
             false,
         );
@@ -704,7 +711,8 @@ mod tests {
 
     #[test]
     fn the_session_just_started_is_the_one_printed_else_the_newest_of_its_name() {
-        let active = sessions(&list(&[item("aaaa1111", "revu: !42 x", REPO, true, 1), item("bbbb2222", "revu: !42 x", REPO, true, 2)]));
+        let active =
+            sessions(&list(&[item("aaaa1111", "revu: !42 x", REPO, true, 1), item("bbbb2222", "revu: !42 x", REPO, true, 2)])).unwrap();
         assert_eq!(started(&active, "session aaaa1111 is running", "revu: !42 x").unwrap().id, "aaaa1111");
         assert_eq!(started(&active, "started", "revu: !42 x").unwrap().id, "bbbb2222");
         assert_eq!(started(&active, "started", "another name"), None);
@@ -871,7 +879,7 @@ mod tests {
             in_state("dead0000", "working", false),
             in_state("unkn0wn0", "thinking", true),
         ]);
-        let states: Vec<Option<SessionState>> = sessions(&listed).into_iter().map(|session| session.state).collect();
+        let states: Vec<Option<SessionState>> = sessions(&listed).unwrap().into_iter().map(|session| session.state).collect();
         assert_eq!(states, [Some(Working), Some(Waiting), Some(Done), Some(Stopped), Some(Stopped), None]);
     }
 
