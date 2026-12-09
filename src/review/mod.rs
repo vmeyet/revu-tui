@@ -16,11 +16,15 @@ pub(crate) use place::{Conversation, Entry, EntryKind, Mark, Marker, Markers, Pl
 pub(crate) use rows::{LineAt, Row};
 pub(crate) use thread::{Anchor, Side, Thread, anchor_of};
 
+use crate::diff::Hunk;
 use crate::diff::fold::{FileMeta, FoldGlob, FoldState};
 pub(crate) use crate::forge::FileKind;
 use crate::forge::{DiffFile, Discussion, Mr, ThreadId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+
+/// About as many diff lines as a tall terminal shows: what [`Review::colour_first_screen`] colours ahead.
+const FIRST_SCREEN_LINES: usize = 150;
 
 /// How far a review went: a file that opens folded counts only once marked viewed, the rest wait apart as `folded`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -168,6 +172,29 @@ impl Review {
 
     pub(crate) fn with_drafts(self, drafts: Vec<Draft>) -> Self {
         Self { drafts: drafts.into(), ..self }
+    }
+
+    /// Builds the grammar of every file and colours the open hunks a first screen shows, so the first frames draw
+    /// from colours already made; for the blocking thread that builds the review, never the loop.
+    pub(crate) fn colour_first_screen(&self) {
+        self.files.iter().for_each(File::load_grammar);
+        let mut lines = 0;
+        for (file, index, hunk) in self.open_hunks() {
+            if lines >= FIRST_SCREEN_LINES {
+                break;
+            }
+            file.colour_hunk(index);
+            lines += hunk.lines.len();
+        }
+    }
+
+    /// Every hunk the diff shows open, with its file and its index there, in reading order.
+    fn open_hunks(&self) -> impl Iterator<Item = (&File, usize, &Hunk)> {
+        let open_files = self.files.iter().filter(|file| self.fold.file_is_open(&file.new_path));
+        open_files.flat_map(|file| {
+            let open = |&(index, _): &(usize, &Hunk)| self.fold.hunk_is_open(&file.new_path, index);
+            file.hunks.iter().enumerate().filter(open).map(move |(index, hunk)| (file, index, hunk))
+        })
     }
 
     /// The colours already highlighted in `old` for every file that did not change, so a refresh highlights only what moved.
@@ -509,5 +536,30 @@ pub(crate) mod tests {
         assert_eq!(by_hand.progress().files, 1, "a file folded by hand still counts");
         let unfolded = review.clone().with_fold(review.fold.with_file("Cargo.lock", Fold::Open));
         assert_eq!(unfolded.progress().folded, 1, "unfolding the lock file does not make it count");
+    }
+
+    fn typescript_file(path: &str, lines: usize) -> DiffFile {
+        let added: String = (0..lines).map(|n| format!("+const n{n} = {n};\n")).collect();
+        DiffFile { diff: format!("@@ -0,0 +1,{lines} @@\n{added}"), old_path: path.into(), new_path: path.into(), ..DiffFile::default() }
+    }
+
+    fn coloured(review: &Review) -> Vec<usize> {
+        review.files.iter().map(File::coloured_hunks).collect()
+    }
+
+    #[test]
+    fn the_first_screen_colours_open_files_and_skips_folded_ones() {
+        let files = [typescript_file("src/folded.ts", 3), typescript_file("src/open.ts", 3)];
+        let review = Review::new(mr(), &files, vec![], &["src/folded.ts".into()]);
+        review.colour_first_screen();
+        assert_eq!(coloured(&review), [0, 1]);
+    }
+
+    #[test]
+    fn the_first_screen_stops_colouring_after_a_screen_of_lines() {
+        let files = [typescript_file("src/a.ts", FIRST_SCREEN_LINES), typescript_file("src/b.ts", 3)];
+        let review = Review::new(mr(), &files, vec![], &[]);
+        review.colour_first_screen();
+        assert_eq!(coloured(&review), [1, 0]);
     }
 }

@@ -85,10 +85,27 @@ impl File {
 
     /// The syntax colours of one diff line, its hunk highlighted on the first ask; empty when the file is not coloured.
     pub(crate) fn spans(&self, hunk: usize, line: usize) -> &[(std::ops::Range<usize>, syntax::Token)] {
+        self.hunk_spans(hunk).and_then(|lines| lines.get(line)).map_or(&[], Vec::as_slice)
+    }
+
+    /// Highlights a hunk now, so drawing it later finds its colours made.
+    pub(super) fn colour_hunk(&self, hunk: usize) {
+        self.hunk_spans(hunk);
+    }
+
+    /// The syntax colours of every line of a hunk, highlighted on the first ask; `None` when the file is not coloured.
+    fn hunk_spans(&self, hunk: usize) -> Option<&[Spans]> {
         let (Some(language), Some(cell), Some(lines)) = (self.colours.language, self.colours.hunks.get(hunk), self.hunks.get(hunk)) else {
-            return &[];
+            return None;
         };
-        cell.get_or_init(|| colour(language, lines)).get(line).map_or(&[], Vec::as_slice)
+        Some(cell.get_or_init(|| colour(language, lines)))
+    }
+
+    /// Builds the grammar of this file's language now, so the first hunk drawn does not wait for it.
+    pub(super) fn load_grammar(&self) {
+        if let Some(language) = self.colours.language {
+            syntax::load(language);
+        }
     }
 
     /// How many hunks were highlighted so far.

@@ -25,7 +25,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `forge/identity.rs` | `Me`, my username on one host, compared without case, and `Identities`, one per host of the queue |
 | `review/` | `Review`: the value the TUI edits; `file.rs` (hunks and syntax colours), `rows.rs` (the pane in reading order), folds, drafts, where threads hang; `markdown.rs`, the drafts as one message for an agent session |
 | `diff/` | Unified diff parsing, which lines are twins (`align.rs`), word highlighting inside them (`words.rs`), change labels (`label.rs`), fold state; `arbitrary.rs` builds diffs for property tests |
-| `syntax/` | Syntax colours from tree-sitter grammars, loaded on first use |
+| `syntax/` | Syntax colours from tree-sitter grammars, loaded on first use or when a review needing them is built |
 | `act.rs` | Every action in one table: name, default keys, palette verb, panes, usage group; the lines of the `?` help in a table beside it |
 | `keymap.rs` | The user's `[keys]` on top of the defaults |
 | `tui/mod.rs` | The event loop: terminal events, answers and ticks in, frames out; one session after another as `:local` and `:forge` switch space |
@@ -218,7 +218,7 @@ State shared between tasks, and why:
 | `Files::pictures: Arc<Semaphore>` | At most 4 pictures are fetched and decoded at once, so a thread full of screenshots does not hold gigabytes while they decode |
 | `TypeSafe::slots: Arc<Semaphore>` | At most 8 Jev requests run at once, across every task that asks |
 | `log` subscriber: `Mutex<File>` | Every task writes the one log file |
-| `OnceLock` in `syntax`, `review`; `LazyLock` in `act`, `version` | Grammars, hunk colours, the default keys and the version label are built once, on first use |
+| `OnceLock` in `syntax`, `review`; `LazyLock` in `act`, `version` | Grammars, hunk colours, the default keys and the version label are built once, on first use; `Reviews::build` builds the grammars of a review and the colours of its first screen ahead, off the loop |
 
 ## Caching
 

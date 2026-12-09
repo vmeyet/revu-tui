@@ -27,7 +27,7 @@ impl Language {
         Self { name, extensions, config, loaded: OnceLock::new() }
     }
 
-    /// The configuration, built the first time a file of this language is highlighted.
+    /// The configuration, built the first time a file of this language is highlighted or [`load`]ed.
     fn configuration(&self) -> Option<&HighlightConfiguration> {
         self.loaded
             .get_or_init(|| {
@@ -74,6 +74,13 @@ pub(crate) fn language_for(path: &str, languages: &'static [Language]) -> Option
 /// The language a code fence's tag names, by its name or one of its extensions: `ts`, `python`, `JSON`.
 pub(crate) fn language_named(tag: &str, languages: &'static [Language]) -> Option<&'static Language> {
     languages.iter().find(|language| language.name.eq_ignore_ascii_case(tag) || language.claims(tag))
+}
+
+/// Builds the grammar of `language` ahead of its first highlight; its query takes a while to compile.
+pub(crate) fn load(language: &Language) {
+    if language.configuration().is_none() {
+        tracing::warn!(language = language.name, "its highlight query does not build");
+    }
 }
 
 /// The spans of each line of `source`, split on `\n`; one entry per line, empty for uncoloured ones.
@@ -425,5 +432,12 @@ mod tests {
         assert_eq!(language_for("a.never", &ONLY).map(|l| l.name), Some("Never"));
         assert_eq!(language_for("a.rs", &ONLY).map(|l| l.name), None);
         assert!(ONLY[0].loaded.get().is_none());
+    }
+
+    #[test]
+    fn loading_a_language_builds_its_grammar_before_any_highlight() {
+        static ONLY: [Language; 1] = [Language::new("JSON", &["json"], json)];
+        load(&ONLY[0]);
+        assert!(ONLY[0].loaded.get().is_some_and(Option::is_some));
     }
 }

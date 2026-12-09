@@ -63,9 +63,11 @@ const NO_NEWLINE: &str = "\\ No newline at end of file";
 
 pub(crate) fn parse(unified: &str) -> Vec<Hunk> {
     let mut hunks: Vec<Hunk> = Vec::new();
+    let mut next = Numbers { old: 0, new: 0 };
     for raw in unified.split('\n') {
         let line = raw.strip_suffix('\r').unwrap_or(raw);
         if let Some(hunk) = parse_header(line) {
+            next = Numbers { old: hunk.old_start, new: hunk.new_start };
             hunks.push(hunk);
             continue;
         }
@@ -76,7 +78,8 @@ pub(crate) fn parse(unified: &str) -> Vec<Hunk> {
             }
             continue;
         }
-        if let Some(parsed) = parse_line(hunk, line) {
+        if let Some(parsed) = parse_line(next, line) {
+            next = next.after(&parsed);
             hunk.lines.push(parsed);
         }
     }
@@ -103,8 +106,8 @@ fn start_of(range: &str) -> Option<u32> {
     range.split(',').next()?.parse().ok()
 }
 
-fn parse_line(hunk: &Hunk, line: &str) -> Option<Line> {
-    let (old, new) = next_numbers(hunk);
+fn parse_line(next: Numbers, line: &str) -> Option<Line> {
+    let Numbers { old, new } = next;
     let (kind, text) = match line.chars().next()? {
         '+' => (LineKind::Added, &line[1..]),
         '-' => (LineKind::Removed, &line[1..]),
@@ -119,11 +122,18 @@ fn parse_line(hunk: &Hunk, line: &str) -> Option<Line> {
     Some(Line { kind, old, new, text: text.to_owned(), words: vec![], no_newline: false })
 }
 
-/// The numbers the next line takes: one past the last seen on each side, or the hunk start.
-fn next_numbers(hunk: &Hunk) -> (u32, u32) {
-    let old = hunk.lines.iter().rev().find_map(|l| l.old).map_or(hunk.old_start, |n| n + 1);
-    let new = hunk.lines.iter().rev().find_map(|l| l.new).map_or(hunk.new_start, |n| n + 1);
-    (old, new)
+/// The numbers the next line of a hunk takes on each side: the hunk's start, then one past the last line on that side.
+#[derive(Clone, Copy)]
+struct Numbers {
+    old: u32,
+    new: u32,
+}
+
+impl Numbers {
+    fn after(self, line: &Line) -> Self {
+        let step = |side: Option<u32>, next: u32| side.map_or(next, |n| n.saturating_add(1));
+        Self { old: step(line.old, self.old), new: step(line.new, self.new) }
+    }
 }
 
 #[cfg(test)]

@@ -190,7 +190,7 @@ impl Backend {
 }
 
 /// `work` with its own copy of `part` on tokio's blocking pool: the cache is plain file I/O, and
-/// building a review highlights every hunk.
+/// building a review parses every diff, marks its words and colours what the first screen shows.
 pub(super) async fn run_blocking<P, T>(part: &P, work: impl FnOnce(&P) -> T + Send + 'static) -> Result<T>
 where
     P: Clone + Send + 'static,
