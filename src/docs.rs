@@ -234,6 +234,14 @@ const SETTINGS: &[Setting] = &[
         example: "false",
     },
     Setting {
+        table: "display",
+        key: "people",
+        kind: "`handle`, `name` or `first-name`",
+        default: "`handle`",
+        meaning: "How people read in threads, the queue, the header and the cover: their handle, their name, or their first name, in full when two people there share it. Someone with no name keeps the handle; what you type, copy or send keeps it too.",
+        example: "\"first-name\"",
+    },
+    Setting {
         table: "open",
         key: "default",
         kind: "command",
@@ -613,6 +621,7 @@ mod tests {
             ("Notify", "notify"),
             ("Usage", "usage"),
             ("Tui", "tui"),
+            ("Display", "display"),
             ("Typesafe", "ai.typesafe"),
             ("Open", "open"),
             ("Share", "share"),
@@ -620,7 +629,7 @@ mod tests {
             ("Agent", "agent"),
             ("AgentReview", "agent.review"),
         ];
-        let nested = ["queue", "review", "tui", "ai", "open", "notify", "keys", "hosts", "share", "usage", "agent"];
+        let nested = ["queue", "review", "tui", "display", "ai", "open", "notify", "keys", "hosts", "share", "usage", "agent"];
         for (name, table) in tables {
             let start = source.find(&format!("pub(crate) struct {name} {{")).unwrap_or_else(|| panic!("struct {name}"));
             let body = &source[start..start + source[start..].find("\n}").unwrap()];

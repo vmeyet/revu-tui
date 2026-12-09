@@ -1,4 +1,5 @@
 use crate::forge::Kind;
+use crate::people::People;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -29,6 +30,8 @@ pub(crate) struct Config {
     pub(crate) review: Review,
     #[serde(default, skip_serializing_if = "Tui::is_default")]
     pub(crate) tui: Tui,
+    #[serde(default, skip_serializing_if = "Display::is_default")]
+    pub(crate) display: Display,
     #[serde(default, skip_serializing_if = "Ai::is_default")]
     pub(crate) ai: Ai,
     #[serde(default, skip_serializing_if = "Open::is_default")]
@@ -128,6 +131,20 @@ pub(crate) struct Review {
 }
 
 impl Review {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// `[display]`: how revu writes what it shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Display {
+    /// How a person reads where revu shows who wrote, approved or reviews something.
+    #[serde(default, skip_serializing_if = "People::is_default")]
+    pub(crate) people: People,
+}
+
+impl Display {
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -281,6 +298,7 @@ mod tests {
             queue: Queue { watch_labels: vec!["infra".into()], ..Queue::default() },
             review: Review { fold: vec!["*.lock".into()] },
             tui: Tui { theme: Some("nord".into()), ..Tui::default() },
+            display: Display { people: People::FirstName },
             ai: Ai::default(),
             open: Open { default: Some("hx".into()), files: BTreeMap::from([("*.md".into(), "glow -p".into())]) },
             hosts: BTreeMap::from([("git.acme.dev".into(), Host { forge: Some(Kind::GitHub), ..Host::default() })]),

@@ -5,7 +5,8 @@ use super::marks::{Glyph, Marks, Slot};
 use super::theme::Theme;
 use super::ui::{Link, draw_empty, short_age};
 use crate::config::QueueLayout;
-use crate::forge::{QueueMr, WorktreeRow};
+use crate::forge::{QueueMr, Sections, WorktreeRow};
+use crate::people::Person;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -243,7 +244,7 @@ fn comfortable(app: &App, mr: &QueueMr, selected: bool, indent: usize, width: us
 /// number starts, for its link.
 fn meta(app: &App, mr: &QueueMr, room: usize) -> (Vec<Span<'static>>, usize) {
     let dim = Style::default().fg(app.theme.faded);
-    let who = short_name(&mr.author);
+    let who = author_of(app, mr);
     let number = number_of(app, mr);
     let age = short_age((app.today - mr.updated_at).to_std().unwrap_or_default());
     let host = app.host_tag(mr).map(|h| format!(" · {h}")).unwrap_or_default();
@@ -256,7 +257,7 @@ fn meta(app: &App, mr: &QueueMr, room: usize) -> (Vec<Span<'static>>, usize) {
         .unwrap_or_default();
     let number = format!("{number}{finished}{started}");
     let base = number.width() + 3 + 1 + age.width();
-    let who = truncate(who, room.saturating_sub(base).max(1));
+    let who = truncate(&who, room.saturating_sub(base).max(1));
     let left = |extra: &str| who.width() + 3 + number.width() + extra.width();
     let host = if left(&host) + 1 + age.width() <= room { host } else { String::new() };
     let size = if left(&(host.clone() + &size)) + 1 + age.width() <= room { size } else { String::new() };
@@ -305,7 +306,7 @@ fn stack_lines(app: &App, mrs: &[&QueueMr], open: bool, selected: bool, width: u
     let (kind, title) = stack_title(mrs);
     let chip = kind.map(|k| Span::styled(format!("{k} "), Style::default().fg(kind_colour(theme, k)).add_modifier(Modifier::BOLD)));
     let tail = right_marks(app, &Marks::for_stack(app, mrs));
-    let who = short_name(&base.author);
+    let who = author_of(app, base);
     let count = format!("{} MRs", mrs.len());
     let title_style = if selected { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
     match app.row_layout() {
@@ -358,13 +359,13 @@ fn stack_title<'m>(mrs: &[&'m QueueMr]) -> (Option<&'m str>, String) {
     (kind, title)
 }
 
-/// `romain.courtois` is `romain`: the handle up to its first `.`, `_` or `-`, the rest being a
-/// surname or a company suffix the eye does not need.
-pub(crate) fn short_name(author: &str) -> &str {
-    match author.split(['.', '_', '-']).next() {
-        Some(first) if !first.is_empty() => first,
-        _ => author,
-    }
+/// Who wrote `mr`, short, as people read among every author of the queue.
+fn author_of(app: &App, mr: &QueueMr) -> String {
+    app.people.short_name_of(author(mr), app.sections.iter().flat_map(Sections::all).map(author))
+}
+
+fn author(mr: &QueueMr) -> Person<'_> {
+    Person { handle: &mr.author, name: &mr.author_name }
 }
 
 /// The agent session's mark (two cells while any session has a state), Jev's mark (two cells when Jev is on), `@`
@@ -453,23 +454,6 @@ mod tests {
         ];
         for (title, kind, rest) in cases {
             assert_eq!(conventional(title), (kind, rest), "{title}");
-        }
-    }
-
-    #[test]
-    fn a_handle_shortens_to_its_first_part() {
-        let cases = [
-            ("romain.courtois", "romain"),
-            ("cyrille_enroll", "cyrille"),
-            ("adumoulin-enroll", "adumoulin"),
-            ("vivien11", "vivien11"),
-            ("nina", "nina"),
-            ("_hidden", "_hidden"),
-            (".dot", ".dot"),
-            ("", ""),
-        ];
-        for (handle, short) in cases {
-            assert_eq!(short_name(handle), short, "{handle}");
         }
     }
 

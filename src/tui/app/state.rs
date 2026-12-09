@@ -56,6 +56,8 @@ pub(crate) struct Settings {
     pub(crate) cutoff_days: u32,
     /// `[tui] ascii`: reactions in plain words, for terminals that draw emoji at the wrong width.
     pub(crate) ascii: bool,
+    /// `[display] people`: how a person reads where revu shows who wrote, approved or reviews something.
+    pub(crate) people: crate::people::People,
     /// The reactions I gave on each host, read once at start: the picker offers the most used first.
     pub(crate) reactions: crate::reactions::History,
     /// `[keys] quit_confirm`: `q` and `ctrl-c` need a second press.
@@ -141,6 +143,8 @@ pub(crate) struct App {
     /// What `/` looks for in the diff, while it is typed and after, until `esc`.
     pub(crate) search: Option<super::Search>,
     pub(crate) ascii: bool,
+    /// `[display] people`: how a person reads where revu shows who wrote, approved or reviews something.
+    pub(crate) people: crate::people::People,
     pub(crate) notify: bool,
     pub(crate) hosts: crate::forge::Hosts,
     /// What To review held at the last fresh answer, so only newcomers are announced.
@@ -315,6 +319,7 @@ impl App {
             reactions: settings.reactions,
             search: None,
             ascii: settings.ascii,
+            people: settings.people,
             notify: settings.notify,
             hosts: settings.hosts,
             token: settings.token,

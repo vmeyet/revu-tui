@@ -189,6 +189,7 @@ impl Session {
             prefetch: ctx.config.queue.prefetch,
             cutoff_days: ctx.config.queue.cutoff_days,
             ascii: ctx.config.tui.ascii,
+            people: ctx.config.display.people,
             reactions: crate::reactions::read(&Cache::shared()),
             quit_confirm: ctx.config.keys.quit_confirm,
             usage: ctx.config.usage.enabled.then(crate::usage::Tally::default),

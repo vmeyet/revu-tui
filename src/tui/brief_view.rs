@@ -6,7 +6,8 @@ use super::prose::Drawn;
 use super::theme::Theme;
 use super::thread_view::body_lines;
 use super::ui::{DEPLOYED, Link, centred, short_age};
-use crate::forge::ReviewState;
+use crate::forge::{ReviewState, User};
+use crate::people::{People, Person};
 use chrono::{DateTime, Utc};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -16,6 +17,13 @@ use ratatui::widgets::{Clear, Padding, Paragraph, Wrap};
 use unicode_width::UnicodeWidthStr;
 use vtui::pane;
 use vtui::text::truncate;
+
+/// How the cover draws: its palette, and how people read.
+#[derive(Clone, Copy)]
+struct Look {
+    theme: Theme,
+    people: People,
+}
 
 /// Share of the screen the cover takes each way, and the widest it gets: past that, lines are too long to read.
 const SIZE_PCT: u16 = 90;
@@ -27,6 +35,7 @@ const THREAD_ROWS: usize = 2;
 
 pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     let theme = app.theme;
+    let people = app.people;
     let today = app.today;
     let from_review = app.open.as_ref().is_some_and(|o| app.brief.as_ref().is_some_and(|b| b.key == o.key));
     let Some(brief) = app.brief.as_mut() else { return };
@@ -34,7 +43,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     let text_w = width.saturating_sub(2 + 2 * PAD_X);
     let description = DescriptionLayout::kept_or_new(app.description_layout.take(), &brief.description, usize::from(text_w), theme);
     let description = &app.description_layout.insert(description).lines.rows;
-    let (lines, target_lines, app_lines) = lines(brief, description, theme, today, usize::from(text_w));
+    let (lines, target_lines, app_lines) = lines(brief, description, Look { theme, people }, today, usize::from(text_w));
     let rows = wrapped_rows(&lines, text_w);
     let frame_y = 2 + 2 * PAD_Y;
     let height = (rows as u16).saturating_add(frame_y).min(area.height * SIZE_PCT / 100).max(area.height.min(10));
@@ -124,11 +133,12 @@ impl DescriptionLayout {
 fn lines<'a>(
     brief: &Brief,
     description: &[Line<'a>],
-    theme: Theme,
+    look: Look,
     today: DateTime<Utc>,
     width: usize,
 ) -> (Vec<Line<'a>>, Vec<usize>, Vec<usize>) {
-    let mut lines = head(brief, theme, today);
+    let Look { theme, people } = look;
+    let mut lines = head(brief, look, today);
     lines.push(Line::default());
     lines.extend_from_slice(description);
     section(&mut lines, "checks", "", theme);
@@ -139,14 +149,16 @@ fn lines<'a>(
     let apps: Vec<usize> = (lines.len()..lines.len() + brief.deployments.len()).collect();
     lines.extend(brief.deployments.iter().map(|d| deployment_line(d, theme, width)));
     section(&mut lines, "review", "", theme);
-    lines.extend(review_lines(brief, theme, width));
+    lines.extend(review_lines(brief, look, width));
     let mut targets = vec![];
     if let Some(threads) = &brief.threads {
         let open = if threads.is_empty() { "none open".to_owned() } else { format!("{} open", threads.len()) };
         section(&mut lines, "threads", &open, theme);
+        let authors = || threads.iter().map(|thread| Person::from(&thread.author));
         for (i, thread) in threads.iter().enumerate() {
             targets.push(lines.len());
-            lines.extend(thread_lines(thread, brief.selected == Some(i), theme, width));
+            let author = people.name_of(Person::from(&thread.author), authors());
+            lines.extend(thread_lines(thread, &author, brief.selected == Some(i), theme, width));
         }
     } else {
         section(&mut lines, "threads", &format!("{} open", brief.unresolved), theme);
@@ -155,11 +167,16 @@ fn lines<'a>(
     (lines, targets, apps)
 }
 
-fn head<'a>(brief: &Brief, theme: Theme, today: DateTime<Utc>) -> Vec<Line<'a>> {
+fn head<'a>(brief: &Brief, look: Look, today: DateTime<Utc>) -> Vec<Line<'a>> {
+    let Look { theme, people } = look;
+    let author = &brief.author;
     let muted = Style::default().fg(theme.muted);
     let age = short_age((today - brief.updated_at).to_std().unwrap_or_default());
     let mut spans = vec![
-        Span::styled(brief.author.clone(), Style::default().fg(theme.user(&brief.author)).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            people.name_of(Person::from(author), []),
+            Style::default().fg(theme.user(&author.username)).add_modifier(Modifier::BOLD),
+        ),
         Span::styled(format!("  {} → {}", brief.source_branch, brief.target_branch), muted),
         Span::styled(format!("  {age}"), Style::default().fg(theme.faded)),
     ];
@@ -199,7 +216,8 @@ fn checks_line<'a>(brief: &Brief, theme: Theme, width: usize) -> Line<'a> {
     Line::from(spans)
 }
 
-fn review_lines<'a>(brief: &Brief, theme: Theme, width: usize) -> Vec<Line<'a>> {
+fn review_lines<'a>(brief: &Brief, look: Look, width: usize) -> Vec<Line<'a>> {
+    let Look { theme, people } = look;
     let review = &brief.review;
     let count = review.approved_by.len();
     let approvals = match review.approvals_left {
@@ -220,19 +238,23 @@ fn review_lines<'a>(brief: &Brief, theme: Theme, width: usize) -> Vec<Line<'a>> 
         Span::styled(me.0, Style::default().fg(me.1)),
     ]);
     let mut lines = vec![first];
-    let is_reviewer = |name: &String| review.reviewers.iter().any(|(reviewer, _)| reviewer == name);
-    let other_approvers = review.approved_by.iter().filter(|name| !is_reviewer(name)).map(|name| (name, None));
+    let same = |a: &User, b: &User| a.username == b.username;
+    let is_reviewer = |user: &User| review.reviewers.iter().any(|(reviewer, _)| same(reviewer, user));
+    let has_approved = |user: &User| review.approved_by.iter().any(|approver| same(approver, user));
+    let other_approvers = review.approved_by.iter().filter(|user| !is_reviewer(user)).map(|user| (user, None));
     let (approved, others): (Vec<_>, Vec<_>) = review
         .reviewers
         .iter()
-        .map(|(name, state)| (name, *state))
+        .map(|(user, state)| (user, *state))
         .chain(other_approvers)
-        .partition(|(name, state)| review.approved_by.contains(name) || *state == Some(ReviewState::Approved));
-    let approved = approved.into_iter().map(|(name, _)| format!("{name} ✓"));
-    let others = others.into_iter().map(|(name, state)| match state {
-        Some(ReviewState::RequestedChanges) => format!("{name} ✗ changes asked"),
-        Some(ReviewState::Reviewed | ReviewState::ReviewStarted) => format!("{name} reviewed"),
-        _ => name.clone(),
+        .partition(|(user, state)| has_approved(user) || *state == Some(ReviewState::Approved));
+    let everyone = || review.reviewers.iter().map(|(user, _)| user).chain(&review.approved_by).map(Person::from);
+    let name = |user: &User| people.name_of(Person::from(user), everyone());
+    let approved = approved.into_iter().map(|(user, _)| format!("{} ✓", name(user)));
+    let others = others.into_iter().map(|(user, state)| match state {
+        Some(ReviewState::RequestedChanges) => format!("{} ✗ changes asked", name(user)),
+        Some(ReviewState::Reviewed | ReviewState::ReviewStarted) => format!("{} reviewed", name(user)),
+        _ => name(user),
     });
     let people: Vec<String> = approved.chain(others).collect();
     if !people.is_empty() {
@@ -242,12 +264,12 @@ fn review_lines<'a>(brief: &Brief, theme: Theme, width: usize) -> Vec<Line<'a>> 
 }
 
 /// The comment first, on the whole width; where it sits comes second, short and quiet.
-fn thread_lines<'a>(thread: &super::app::ThreadRow, selected: bool, theme: Theme, width: usize) -> [Line<'a>; 2] {
-    let author = format!("{} · ", thread.author);
+fn thread_lines<'a>(thread: &super::app::ThreadRow, author: &str, selected: bool, theme: Theme, width: usize) -> [Line<'a>; 2] {
+    let author = format!("{author} · ");
     let room = width.saturating_sub(2 + author.width());
     let what = Line::from(vec![
         bar(selected, theme),
-        Span::styled(author, Style::default().fg(if selected { theme.accent } else { theme.user(&thread.author) })),
+        Span::styled(author, Style::default().fg(if selected { theme.accent } else { theme.user(&thread.author.username) })),
         Span::raw(truncate(&thread.first_words, room)),
     ]);
     let replies = match thread.replies {

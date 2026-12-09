@@ -56,6 +56,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `docs.rs`, `sources.rs` | Tests only: `docs/reference/` checked against the code, written with `UPDATE_DOCS=1`; the crate's own source files for checks that read them |
 | `usage.rs`, `reactions.rs`, `log.rs` | Local usage counts (revu's `Rules` for vtui's `usage`: the actions it lists, their groups and the file in the cache), the reactions used most, the log file |
 | `vtui` (crate) | The TUI pieces no app owns, shared with the other vmeyet TUIs: `screen` (raw mode, the alternate screen, `Screen::lend`), `ground` (the terminal's background, asked once at startup), `clipboard` (OSC 52), `motion` (how often the screen moves on its own), `field` (the input box), `text` (text cut to terminal columns), `theme` (the colour tokens and named palettes), `pane` (the frame of a pane or modal), `fuzzy` (fzf-style matching), `toward` (which way a move goes through a list that wraps around), `palette` (the `ctrl-k` line with tab completion, generic over revu's modes), `help` (the `?` overlay over the groups revu builds), `usage` (the counts, the screen-time clock, the `usage.jsonl` format and the report) |
+| `people.rs` | How a person reads where revu shows who wrote, approved or reviews something, as `[display] people` says: the handle, the name or the first name; every view asks it, and keys colours and actions on the handle |
 | `mrref.rs`, `query.rs`, `render.rs` | Parsing `group/project!42`, the filter language, terminal output |
 
 ## Data flow

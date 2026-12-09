@@ -253,6 +253,7 @@ fn lay_out_pane(app: &App, width: usize) -> Option<Laid> {
         today: app.today,
         me: app.me.on(&open.key),
         ascii: app.ascii,
+        people: app.people,
         width,
         link_base: open.link_base.as_ref(),
         deadline: Deadline::from_now(),
@@ -486,7 +487,7 @@ fn title(review: &Review, pane: &Pane, count: usize, here: bool) -> String {
     }
 }
 
-/// How notes read: the palette, today for ages, who "you" is, emoji or their plain words, and
+/// How notes read: the palette, today for ages, who "you" is, emoji or their plain words, how people read, and
 /// the columns a table may take.
 #[derive(Clone, Copy)]
 pub(super) struct Look<'a> {
@@ -494,6 +495,7 @@ pub(super) struct Look<'a> {
     pub(super) today: DateTime<Utc>,
     pub(super) me: &'a Me,
     pub(super) ascii: bool,
+    pub(super) people: crate::people::People,
     pub(super) width: usize,
     /// Where a note's relative links lead; `None` leaves them as text.
     pub(super) link_base: Option<&'a LinkBase>,
