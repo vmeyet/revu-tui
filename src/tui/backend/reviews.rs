@@ -194,15 +194,11 @@ impl Reviews {
     }
 
     /// Writes what a fetch brought where opening reads it; a failed write only costs a later fetch.
-    /// The diffs of a head never change, so those the cache holds are not written again.
     fn keep(&self, key: &MrKey, fetched: &Fetched) {
         if key.is_local() {
             return;
         }
-        let (cache, diffs) = (self.homes.cache_of(key), keys::diffs(key, &fetched.mr.refs.head));
-        if !cache.has(&diffs) {
-            cache.write(&diffs, &fetched.diffs).or_warn("caching the diffs");
-        }
+        self.homes.cache_of(key).write(&keys::diffs(key, &fetched.mr.refs.head), &fetched.diffs).or_warn("caching the diffs");
         self.keep_threads(key, &fetched.mr, &fetched.discussions, &fetched.drafts);
     }
 
@@ -499,18 +495,5 @@ mod tests {
         let reviews = reviews(homes_on(&server, dir.path()));
         reviews.homes.forge.me().await.unwrap();
         reviews.load_ahead(ahead("2026-09-22T09:00:00Z")).await;
-    }
-
-    #[test]
-    fn keeping_a_fetch_leaves_the_diffs_the_cache_holds_for_its_head() {
-        let dir = tempfile::tempdir().unwrap();
-        let reviews = reviews(homes_in(dir.path()));
-        let mr = serde_json::from_str::<Entry<Mr>>(include_str!("fixtures/mr.json")).unwrap().value;
-        let held = vec![DiffFile { new_path: "held.rs".into(), ..DiffFile::default() }];
-        let at = keys::diffs(&key(), &mr.refs.head);
-        reviews.homes.cache.write(&at, &held).unwrap();
-        let fetched = vec![DiffFile { new_path: "fetched.rs".into(), ..DiffFile::default() }];
-        reviews.keep(&key(), &Fetched { mr, diffs: fetched, discussions: vec![], drafts: vec![] });
-        assert_eq!(reviews.homes.cache.read::<Vec<DiffFile>>(&at), Some(held));
     }
 }

@@ -174,10 +174,9 @@ impl Review {
         Self { drafts: drafts.into(), ..self }
     }
 
-    /// Builds the grammar of every file and colours the open hunks a first screen shows, so the first frames draw
-    /// from colours already made; for the blocking thread that builds the review, never the loop.
+    /// Colours the open hunks a first screen shows, grammars included, so the first frames draw from colours already
+    /// made; for the blocking thread that builds the review, never the loop.
     pub(crate) fn colour_first_screen(&self) {
-        self.files.iter().for_each(File::load_grammar);
         let mut lines = 0;
         for (file, index, hunk) in self.open_hunks() {
             if lines >= FIRST_SCREEN_LINES {

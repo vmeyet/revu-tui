@@ -101,13 +101,6 @@ impl File {
         Some(cell.get_or_init(|| colour(language, lines)))
     }
 
-    /// Builds the grammar of this file's language now, so the first hunk drawn does not wait for it.
-    pub(super) fn load_grammar(&self) {
-        if let Some(language) = self.colours.language {
-            syntax::load(language);
-        }
-    }
-
     /// How many hunks were highlighted so far.
     #[cfg(test)]
     pub(crate) fn coloured_hunks(&self) -> usize {
