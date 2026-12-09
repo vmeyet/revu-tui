@@ -7,7 +7,7 @@ When an MR changes a boundary or a flow, it updates `ARCHITECTURE.md` too.
 
 ## Ground rules
 
-- One MR per change a reviewer can read in one sitting, under 500 changed lines excluding fixtures and snapshots.
+- One MR per change a reviewer can read in one sitting, under 800 changed lines excluding fixtures and snapshots.
 - Branches: `<scope>/<kebab-title>` with scope in `feat fix chore refactor docs test ci`; worktrees under `.claude/worktrees/<scope>+<kebab-title>`.
 - Commits follow conventional commits; body in two short imperative sentences at most.
 - `docs/` is for users; `UPDATE_DOCS=1 cargo test docs` writes `docs/reference/` from the code, and `cargo test` fails when it is stale.
