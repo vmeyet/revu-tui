@@ -1,15 +1,17 @@
 //! The mouse wheel scrolls the pane under the pointer, as its arrow keys would, and leaves the focus where it is.
+//! Over an overlay the wheel scrolls the overlay as its arrow keys would, and only its links answer a click.
 //! A drag with the left button selects the text of the pane it starts in and copies it on release.
 //! A click on a link opens it: the terminal hands revu the clicks, so it no longer opens links itself.
 //! A click on a list row picks it, and a click on the picked row does what `enter` does on it.
 //! A click on a label of the tap bar presses its keys.
+use super::receiver::Receiver;
 use super::{Action, App, Focus, Pane, Tree};
 use crate::tui::drag::Drag;
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 
-/// Rows of the diff one notch of the wheel moves; the queue and the right pane move one item.
-const DIFF_ROWS: usize = 3;
+/// Rows of the diff or of a page one notch of the wheel moves; a list moves one item.
+const NOTCH_ROWS: usize = 3;
 
 /// Where each pane was drawn in the last frame; a hidden pane has no area.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,7 +51,7 @@ pub(crate) struct ListRow {
 }
 
 impl App {
-    /// The wheel, a left drag, a click on a link or on a list row; over an overlay only its links answer, over a prompt nothing.
+    /// The wheel, a left drag, a click on a link or on a list row; over an overlay the wheel and its links answer, over a prompt nothing.
     pub(crate) fn handle_mouse(&mut self, mouse: MouseEvent) -> Vec<Action> {
         let actions = self.route_mouse(mouse);
         self.after_input(actions)
@@ -62,8 +64,7 @@ impl App {
             return vec![];
         }
         if self.modal() {
-            let released = matches!(mouse.kind, MouseEventKind::Up(MouseButton::Left));
-            return self.link_at(at).filter(|_| released).map(|url| vec![Action::OpenUrl(url)]).unwrap_or_default();
+            return self.overlay_mouse(mouse.kind, at);
         }
         match mouse.kind {
             MouseEventKind::ScrollDown => self.wheel(at, KeyCode::Down),
@@ -86,12 +87,26 @@ impl App {
         self.drag = None;
         let Some(pane) = self.areas.under(at) else { return vec![] };
         self.repeat = None;
-        let times = if pane == Focus::Review { DIFF_ROWS } else { 1 };
+        let times = if pane == Focus::Review { NOTCH_ROWS } else { 1 };
         let moved: Vec<Action> = (0..times).flat_map(|_| self.pane_key(pane, KeyEvent::from(arrow))).collect();
         if pane != Focus::Queue {
             return moved;
         }
         [moved, self.show_selected_worktree()].concat()
+    }
+
+    fn overlay_mouse(&mut self, kind: MouseEventKind, at: Position) -> Vec<Action> {
+        match kind {
+            MouseEventKind::ScrollDown => self.wheel_overlay(KeyCode::Down),
+            MouseEventKind::ScrollUp => self.wheel_overlay(KeyCode::Up),
+            MouseEventKind::Up(MouseButton::Left) => self.link_at(at).map(|url| vec![Action::OpenUrl(url)]).unwrap_or_default(),
+            _ => vec![],
+        }
+    }
+
+    fn wheel_overlay(&mut self, arrow: KeyCode) -> Vec<Action> {
+        let times = arrows_per_notch(self.receiver());
+        (0..times).flat_map(|_| self.route_key(KeyEvent::from(arrow))).collect()
     }
 
     /// A release where the press was is a click, on a link, a label of the tap bar or a list row; any other ends
@@ -178,6 +193,16 @@ impl App {
     }
 }
 
+/// The arrows one notch of the wheel presses over what takes the keys: a page scrolls as the diff does, a list moves one row, a prompt
+/// or a box being typed in takes none.
+fn arrows_per_notch(receiver: Receiver) -> usize {
+    match receiver {
+        Receiver::Help(_) | Receiver::Brief | Receiver::NewsPage => NOTCH_ROWS,
+        Receiver::Share | Receiver::Palette | Receiver::Publish => 1,
+        Receiver::Confirm | Receiver::React | Receiver::Compose | Receiver::Filter | Receiver::Search | Receiver::Panes => 0,
+    }
+}
+
 impl List {
     fn pane(self) -> Focus {
         match self {
@@ -210,13 +235,33 @@ mod tests {
     }
 
     #[test]
-    fn the_wheel_does_nothing_under_an_overlay() {
+    fn the_wheel_scrolls_help_as_three_arrows_would() {
         let mut app = with_long_review();
+        let mut walked = with_long_review();
         render(&mut app, 160, 30);
         let before = app.open.as_ref().unwrap().selected;
         press(&mut app, "?");
         wheel(&mut app, true, 80, 10);
+        press(&mut walked, "?jjj");
+        assert_ne!(app.help.map(|help| help.scroll), Some(0), "the help scrolled");
+        assert_eq!(app.help, walked.help);
         assert_eq!(app.open.as_ref().unwrap().selected, before);
+    }
+
+    #[test]
+    fn the_wheel_moves_the_palette_cursor_one_row_a_notch() {
+        let mut app = with_queue();
+        press_keys(&mut app, &[ctrl_k()]);
+        wheel(&mut app, true, 80, 10);
+        assert_eq!(app.palette.as_ref().unwrap().selected, 1);
+    }
+
+    #[test]
+    fn a_confirm_prompt_ignores_the_wheel() {
+        let mut app = with_mr(approved_and_mine);
+        press(&mut app, "M");
+        assert_eq!(wheel(&mut app, true, 80, 10), vec![]);
+        assert!(app.confirm.is_some());
     }
 
     #[test]

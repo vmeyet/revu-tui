@@ -15,6 +15,9 @@ Each entry says what changed, then where, then how to use it.
 - **The status row says what the marks of the row under the cursor mean.**
   In the queue, and on `revu local`'s worktrees, in place of the host and your name.
   Move the cursor to a row with marks to read `✗ pipeline failed or conflicts · @ someone mentioned you`; a toast or a prompt still comes first.
+- **The mouse wheel scrolls any overlay.**
+  In help, the description, the news page, the palette, publish and share.
+  Use the wheel or the trackpad as you would the arrows: a page moves three rows a notch, a list one row.
 
 ## 0.20.0 - 2026-12-04
 
