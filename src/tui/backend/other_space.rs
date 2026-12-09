@@ -1,6 +1,6 @@
 //! What the palette lists of the other space: the worktrees of the checkout from the forge, the forge's cached queue
 //! from the worktrees. Neither reads a token nor asks the network, and one that cannot be read lists nothing.
-use crate::auth::{self, Env, SecurityCli};
+use crate::auth::{self, Env};
 use crate::blocking;
 use crate::cache::Cache;
 use crate::config::Config;
@@ -57,7 +57,7 @@ impl OtherSpace {
 async fn find_cached_queue(launch: Launch) -> Option<CachedQueue> {
     let found = blocking::run(move || {
         let config = Config::load()?;
-        let ForgeQueue { host, kind, project } = launch.forge_queue(&Env::from_process(), &SecurityCli::new(auth::SERVICE), &config)?;
+        let ForgeQueue { host, kind, project } = launch.forge_queue(&Env::from_process(), &auth::keychain(), &config)?;
         Ok(CachedQueue { cache: Cache::for_host(&host)?, project, kind })
     });
     found.await.inspect_err(|e| tracing::warn!("finding the forge's queue for the palette: {e:#}")).ok()

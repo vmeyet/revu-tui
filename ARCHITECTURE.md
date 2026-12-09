@@ -47,7 +47,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `tui/drag.rs` | Text selection by drag; `$EDITOR` for a comment is `vtui::editor` |
 | `cache.rs`, `blocking.rs` | JSON files under the cache folder; `cache::keys` spells the path of every entry; `blocking::run`, blocking work on tokio's blocking pool |
 | `config/` | `config.toml`: one file per section group (`queue`, `tui`, `programs`), load, and `save` that rewrites only the changed keys; keys this revu does not read are warned, secrets refused (`ignored`) |
-| `auth/` | Credentials and the keychain through `/usr/bin/security` |
+| `auth/` | Credentials and the keychain, `auth::keychain()`: `/usr/bin/security` on macOS (`security.rs`), the Secret Service through `secret-tool` elsewhere (`secret_tool.rs`) |
 | `ai/` | Jev (`typesafe.rs`, `triage.rs`, marks on the queue) and where its key comes from |
 | `agent/` | Coding-agent sessions per MR, or per branch on `revu local` (`a`, `subject.rs`): find or start one, show it in tmux or a terminal split; `Agent::states` reads what the remembered session of every queue row is doing, in one `claude agents` listing; `quick_review.rs` runs `claude -p` with read-only tools on an MR (`K`) and turns its findings into drafts |
 | `notify.rs` | The macOS notification for an MR to review: `terminal-notifier`, whose click switches tmux to revu's pane and brings its terminal in front, else `osascript` |
@@ -157,7 +157,7 @@ Switching space, `:local`, `:forge` and the palette:
 7. No loop runs between two sessions: opening the next one may block, as startup does.
 8. The palette on MRs also lists the other space: opening it sends `Action::FindOtherSpace`, unless one is still on its way, and `backend::OtherSpace` answers with `Incoming::OtherSpace`.
    From the forge in a checkout, its worktrees from `git worktree list` alone (`local::worktrees`); outside one, nothing.
-   From the worktrees, the queue `revu` would show, read from its host's cache: the host is picked once a session as `auth::resolve` picks it, the keychain only asked whether it holds a token (`SecretStore::has`), so no token is read and no network asked.
+   From the worktrees, the queue `revu` would show, read from its host's cache: the host is picked once a session as `auth::resolve` picks it, the keychain only asked whether it holds a token (`SecretStore::has`), so no unlock is asked and no network either.
    Typed words rank both spaces together; an empty line keeps a few rows for the other space.
    A space it cannot read is logged and lists nothing.
 9. Picking one of those rows sets `App::switch` with the MR in it, `Switch::open`, and the next session starts on it.

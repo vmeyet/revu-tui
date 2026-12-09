@@ -123,10 +123,10 @@ flowchart LR
 
 | What | Where |
 |---|---|
-| Tokens and AI keys | macOS keychain, service `revu` |
+| Tokens and AI keys | The system's keychain, service `revu`: the login keychain on macOS, the Secret Service (GNOME Keyring, KWallet) on Linux |
 | Config | `~/.config/revu/config.toml` |
-| Cache | `~/Library/Caches/revu/` |
-| Log | `~/Library/Caches/revu/revu.log` |
+| Cache | `~/Library/Caches/revu/` on macOS, `~/.cache/revu/` (or `$XDG_CACHE_HOME/revu/`) on Linux |
+| Log | `revu.log` in the cache folder |
 
 The cache keeps each MR's diff and threads.
 Once a day revu drops what it keeps for merged or closed MRs, and for MRs you have not opened in 30 days.

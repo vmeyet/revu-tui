@@ -5,7 +5,7 @@ revu reads `~/.config/revu/config.toml`, or `$XDG_CONFIG_HOME/revu/config.toml`.
 Every key is optional.
 A key revu does not know is ignored, with a warning that names it.
 A key that looks like a secret stops revu at start.
-Tokens never go here: they live in the macOS keychain.
+Tokens never go here: they live in the system's keychain.
 
 ## Top level
 

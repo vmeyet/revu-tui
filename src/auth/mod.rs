@@ -1,15 +1,25 @@
-pub(crate) mod store;
+#[cfg(not(target_os = "macos"))]
+mod secret_tool;
+#[cfg(target_os = "macos")]
+mod security;
+mod store;
 
 #[cfg(test)]
 pub(crate) use store::MemoryStore;
-pub(crate) use store::{SecretStore, SecurityCli};
+pub(crate) use store::SecretStore;
 
 use crate::config::Config;
 use crate::forge::Kind;
 use anyhow::{Context, Result, bail, ensure};
 use std::fmt;
 
-pub(crate) const SERVICE: &str = "revu";
+/// The keychain of this system: macOS's own, the Secret Service elsewhere.
+#[cfg(target_os = "macos")]
+pub(crate) type Keychain = security::SecurityCli;
+#[cfg(not(target_os = "macos"))]
+pub(crate) type Keychain = secret_tool::SecretTool;
+
+const SERVICE: &str = "revu";
 const DEFAULT_HOST: &str = "gitlab.com";
 const GITHUB_HOST: &str = "github.com";
 
@@ -23,6 +33,11 @@ impl fmt::Debug for Credentials {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Credentials").field("host", &self.host).field("token", &"<redacted>").finish()
     }
+}
+
+/// The system's keychain, where revu keeps its tokens and AI keys.
+pub(crate) fn keychain() -> Keychain {
+    Keychain::new(SERVICE)
 }
 
 /// Where the token came from, so `whoami` can say it.
