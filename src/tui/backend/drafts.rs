@@ -1,7 +1,8 @@
-//! Draft writes and publishing, one at a time per MR.
-use super::{Homes, write_cache};
-use crate::cache::keys;
-use crate::forge::{Draft as HeldDraft, MrKey, ReviewKind};
+//! Draft writes and publishing, one at a time per MR. The forge holds an MR's drafts; the cache holds a worktree's
+//! (`local_drafts`), which nothing publishes.
+use super::{Homes, local_drafts, run_blocking, write_cache};
+use crate::cache::{Cache, keys};
+use crate::forge::{Draft as HeldDraft, MrKey, NewDraft, ReviewKind};
 use crate::review::Draft;
 use crate::tui::app::Incoming;
 use crate::tui::lanes::Lanes;
@@ -19,22 +20,46 @@ impl Drafts {
     /// Posts the draft unless the forge already lists it: a retry after a lost answer never doubles a note.
     pub(in crate::tui) async fn save(&self, key: MrKey, draft: Box<Draft>) -> Result<Incoming> {
         let _lane = self.lanes.enter(&key).await;
-        let held = self.homes.forge_of(&key).drafts(&key).await?;
+        let held = held(&self.homes, &key).await?;
         let saved = match held.into_iter().find(|note| draft.same_as(&Draft::from_held(note))) {
             Some(note) => note,
-            None => self.homes.forge_of(&key).create_draft(&key, &draft.payload()).await?,
+            None => self.create(&key, draft.payload()).await?,
         };
         Ok(Incoming::DraftSaved { key, draft, id: saved.id, body: saved.body })
     }
 
+    async fn create(&self, key: &MrKey, draft: NewDraft) -> Result<HeldDraft> {
+        if key.is_local() {
+            return self.in_cache(key, move |cache, key| local_drafts::create(cache, key, &draft)).await;
+        }
+        self.homes.forge_of(key).create_draft(key, &draft).await
+    }
+
     pub(in crate::tui) async fn update(&self, key: &MrKey, id: u64, draft: &Draft) -> Result<()> {
         let _lane = self.lanes.enter(key).await;
-        self.homes.forge_of(key).update_draft(key, id, &draft.payload()).await.map(|_| ())
+        let draft = draft.payload();
+        if key.is_local() {
+            return self.in_cache(key, move |cache, key| local_drafts::replace(cache, key, id, &draft)).await;
+        }
+        self.homes.forge_of(key).update_draft(key, id, &draft).await.map(|_| ())
     }
 
     pub(in crate::tui) async fn delete(&self, key: &MrKey, id: u64) -> Result<()> {
         let _lane = self.lanes.enter(key).await;
+        if key.is_local() {
+            return self.in_cache(key, move |cache, key| local_drafts::delete(cache, key, &[id])).await;
+        }
         self.homes.forge_of(key).delete_draft(key, id).await
+    }
+
+    /// `change` on the cache of `key`, off the loop.
+    async fn in_cache<T: Send + 'static>(
+        &self,
+        key: &MrKey,
+        change: impl FnOnce(&Cache, &MrKey) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let key = key.clone();
+        run_blocking(&self.homes, move |homes| change(homes.cache_of(&key), &key)).await?
     }
 
     pub(in crate::tui) async fn publish(&self, key: MrKey, kind: ReviewKind, count: usize) -> Result<Incoming> {
@@ -47,6 +72,15 @@ impl Drafts {
         .await;
         Ok(Incoming::Published { key, approval, count })
     }
+}
+
+/// My drafts on `key`: the forge's for an MR, the cache's for a worktree.
+pub(super) async fn held(homes: &Arc<Homes>, key: &MrKey) -> Result<Vec<HeldDraft>> {
+    if !key.is_local() {
+        return homes.forge_of(key).drafts(key).await;
+    }
+    let wanted = key.clone();
+    run_blocking(homes, move |homes| local_drafts::held(homes.cache_of(&wanted), &wanted)).await
 }
 
 #[cfg(test)]
@@ -140,6 +174,42 @@ mod tests {
         };
         assert!(matches!(approval, crate::forge::Approval::Refused(_)), "{approval:?}");
         assert_eq!(drafts.homes.cache.read::<Vec<HeldDraft>>(&keys::drafts(&key())), Some(vec![]));
+    }
+
+    #[tokio::test]
+    async fn a_draft_on_a_worktree_is_kept_in_the_cache_once_however_often_it_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let drafts = drafts(crate::tui::backend::test_support::homes_in(dir.path()));
+        let worktree = MrKey { host: Some(crate::forge::local::HOST.to_owned()), ..MrKey::new("local/widgets", 7) };
+        let draft = Box::new(draft_at(12, "rename this"));
+        let first = drafts.save(worktree.clone(), draft.clone()).await.unwrap();
+        assert_eq!(drafts.save(worktree.clone(), draft).await.unwrap(), first);
+        let kept = held(&drafts.homes, &worktree).await.unwrap();
+        assert_eq!(kept.iter().map(|note| (note.id, note.body.as_str())).collect::<Vec<_>>(), [(1, "rename this")]);
+    }
+
+    /// Drafts on a worktree whose cache is in `dir`, holding one draft, `nit`, under id 1.
+    async fn worktree_with_a_draft(dir: &std::path::Path) -> (Drafts, MrKey) {
+        let drafts = drafts(crate::tui::backend::test_support::homes_in(dir));
+        let worktree = MrKey { host: Some(crate::forge::local::HOST.to_owned()), ..MrKey::new("local/widgets", 7) };
+        drafts.save(worktree.clone(), Box::new(draft_at(12, "nit"))).await.unwrap();
+        (drafts, worktree)
+    }
+
+    #[tokio::test]
+    async fn a_worktree_draft_is_changed_in_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let (drafts, worktree) = worktree_with_a_draft(dir.path()).await;
+        drafts.update(&worktree, 1, &draft_at(12, "nit: rename")).await.unwrap();
+        assert_eq!(held(&drafts.homes, &worktree).await.unwrap()[0].body, "nit: rename");
+    }
+
+    #[tokio::test]
+    async fn a_worktree_draft_is_deleted_from_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let (drafts, worktree) = worktree_with_a_draft(dir.path()).await;
+        drafts.delete(&worktree, 1).await.unwrap();
+        assert_eq!(held(&drafts.homes, &worktree).await.unwrap(), vec![]);
     }
 
     #[tokio::test]

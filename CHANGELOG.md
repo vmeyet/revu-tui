@@ -9,6 +9,9 @@ Each entry says what changed, then where, then how to use it.
 
 ### New
 
+- **Comment on the lines of a worktree's diff, as drafts revu keeps.**
+  On `revu local`, in the diff of a worktree, inline and side by side.
+  Press `c` on a line, or `V` then `c` on a range, then `enter`; `e` and `d` on the draft edit and delete it.
 - **`?` on the queue explains the marks its rows carry.**
   In the queue, and on `revu local`'s worktrees.
   Press `?` on the queue: MARKS, under the keys, lists the marks it shows now; `docs/reference/marks.md` lists them all.

@@ -376,12 +376,12 @@ impl Forge {
         self.found_mr(key, discussions)
     }
 
-    /// My unpublished notes on the MR.
+    /// My unpublished notes on the MR; a worktree's are in revu's cache, not here.
     pub(crate) async fn drafts(&self, key: &MrKey) -> Result<Vec<Draft>> {
         let drafts = match self {
             Forge::GitLab(client) => client.drafts(key).await,
             Forge::GitHub(client) => client.drafts(key).await,
-            Forge::Local(_) => Ok(vec![]),
+            Forge::Local(_) => local::forge_only(),
         };
         self.found_mr(key, drafts)
     }

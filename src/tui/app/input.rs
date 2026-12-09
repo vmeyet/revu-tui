@@ -8,6 +8,8 @@ use vtui::field::adds_a_line;
 
 /// The keys of a box whose `enter` saves: a comment or a reply as a draft, a draft changed, the share note.
 pub(crate) const SAVE_KEYS: &str = "enter save · ⌘enter post · ⌥enter newline";
+/// The same on a local diff, where nothing posts: `⌘enter` saves too.
+const LOCAL_SAVE_KEYS: &str = "enter save · ⌥enter newline";
 
 /// What frames a compose box: what it writes in the top border, its keys in the bottom one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -102,10 +104,11 @@ impl App {
         vec![Action::Compose { input, draft: text }]
     }
 
-    /// `⌘enter`, `ctrl-s`: a new thread or a reply goes public at once; any other box saves as
-    /// `enter` does. The text waits under its target until the forge takes it, so a failure loses nothing.
+    /// `⌘enter`, `ctrl-s`: a new thread or a reply goes public at once; any other box, and any box on a local diff,
+    /// saves as `enter` does. The text waits under its target until the forge takes it, so a failure loses nothing.
     fn post_input(&mut self) -> Vec<Action> {
-        let Some(to) = self.input.as_ref().and_then(Post::from_input) else { return self.submit_input() };
+        let to = self.input.as_ref().filter(|_| !self.is_local()).and_then(Post::from_input);
+        let Some(to) = to else { return self.submit_input() };
         let Some(key) = self.open.as_ref().map(|o| o.key.clone()) else { return vec![] };
         let body = self.buffer.text().trim().to_owned();
         if body.is_empty() {
@@ -234,7 +237,8 @@ impl App {
 
     /// The frame of the compose box: its title, and the keys of what is being written.
     pub(crate) fn input_legend(&self) -> Legend {
-        Legend { label: self.input_label(), keys: self.input.as_ref().map_or(SAVE_KEYS, Input::keys) }
+        let keys = if self.is_local() { LOCAL_SAVE_KEYS } else { self.input.as_ref().map_or(SAVE_KEYS, Input::keys) };
+        Legend { label: self.input_label(), keys }
     }
 
     /// The compose box's title: `new thread · charge.rs:57`, `new thread · charge.rs:55–57`,
