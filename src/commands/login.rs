@@ -1,4 +1,4 @@
-use crate::auth::{self, Credentials, Env, SecretStore, SecurityCli};
+use crate::auth::{self, Credentials, Env, SecretStore};
 use crate::cache::Cache;
 use crate::cli::LoginArgs;
 use crate::config::Config;
@@ -16,7 +16,7 @@ pub async fn run(args: LoginArgs, host_flag: Option<&str>, json: bool) -> Result
     let credentials = Credentials { host: host.clone(), token };
     let forge = Forge::connect(kind, &credentials)?;
     let me = forge.me().await.with_context(|| format!("token rejected: it needs the `{}` scope", scope(kind)))?;
-    SecurityCli::new(auth::SERVICE).set(&host, &credentials.token)?;
+    auth::keychain().set(&host, &credentials.token)?;
     remember(&mut config, &host, &me.username);
     config.save()?;
     if json {
@@ -42,7 +42,7 @@ fn remember(config: &mut Config, host: &str, username: &str) {
 pub fn logout(host: Option<&str>) -> Result<()> {
     let mut config = Config::load()?;
     let host = auth::pick_host(&Env::default(), &config, host, |_| true)?.name;
-    SecurityCli::new(auth::SERVICE).delete(&host)?;
+    auth::keychain().delete(&host)?;
     if let Some(entry) = config.hosts.get_mut(&host) {
         entry.username = None;
     }

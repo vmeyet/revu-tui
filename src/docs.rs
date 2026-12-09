@@ -460,7 +460,7 @@ fn config_page() -> String {
         "Every key is optional.".to_owned(),
         "A key revu does not know is ignored, with a warning that names it.".to_owned(),
         "A key that looks like a secret stops revu at start.".to_owned(),
-        "Tokens never go here: they live in the macOS keychain.".to_owned(),
+        "Tokens never go here: they live in the system's keychain.".to_owned(),
     ];
     let mut tables: Vec<&str> = vec![];
     for setting in SETTINGS {

@@ -454,7 +454,7 @@ fn jev(ai: &crate::config::Ai) -> Option<TypeSafe> {
         tracing::info!("Jev is off: {reason}");
         return None;
     }
-    let keychain = crate::auth::SecurityCli::new(crate::auth::SERVICE);
+    let keychain = crate::auth::keychain();
     let found = ai::key(ai::Provider::Typesafe, &ai::KeyEnv::from_process(), &keychain);
     let (key, _) = found.inspect_err(|e| tracing::warn!("reading the Jev key failed: {e:#}")).ok().flatten()?;
     TypeSafe::connect(&key).inspect_err(|e| tracing::warn!("Jev is off: {e}")).ok()

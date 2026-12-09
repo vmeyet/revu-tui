@@ -1,6 +1,6 @@
 //! `revu ai login|logout|status`: the AI keys live in the keychain, never in the config.
 use crate::ai::{self, KeyEnv, KeySource, Provider, Secret, Status};
-use crate::auth::{self, SecretStore, SecurityCli};
+use crate::auth::{self, SecretStore};
 use crate::cli::{AiArgs, AiCommand, AiLoginArgs};
 use crate::config::Config;
 use crate::render::{Style, Theme};
@@ -9,7 +9,7 @@ use std::io::{IsTerminal, Read};
 
 /// Runs one `revu ai` subcommand.
 pub fn run(args: AiArgs, json: bool) -> Result<()> {
-    let store = SecurityCli::new(auth::SERVICE);
+    let store = auth::keychain();
     match args.command {
         AiCommand::Login(login) => self::login(&login, &store),
         AiCommand::Logout { provider } => logout(provider, &store),

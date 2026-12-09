@@ -1,5 +1,5 @@
 //! What every command opens first: the forge, the config, the cache and the checkout's project.
-use crate::auth::{self, Credentials, Env, HostOrigin, Login, SecretStore, SecurityCli, Source};
+use crate::auth::{self, Credentials, Env, HostOrigin, Login, SecretStore, Source};
 use crate::cache::Cache;
 use crate::config::Config;
 use crate::forge::{Forge, Identities, Kind, Me, Mr, MrKey, NotFound, ProjectPath, local};
@@ -77,7 +77,7 @@ impl Ctx {
     /// Reads the config, finds the token and the checkout's project.
     pub fn open(host: Option<&str>, json: bool) -> Result<Self> {
         let config = Config::load()?;
-        let store = SecurityCli::new(auth::SERVICE);
+        let store = auth::keychain();
         let ctx = Self::build(&Env::from_process(), &store, config, host, json)?;
         Ok(Self { project: project_here(&ctx.credentials.host), ..ctx })
     }
@@ -189,7 +189,7 @@ impl Ctx {
 
     /// The other hosts the config remembers a login for, each with a token found for it.
     pub(crate) fn others(&self) -> Vec<Home> {
-        let store = SecurityCli::new(auth::SERVICE);
+        let store = auth::keychain();
         others(&store, &self.config, &self.credentials.host)
     }
 }

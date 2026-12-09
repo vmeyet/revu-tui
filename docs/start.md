@@ -21,7 +21,9 @@ revu login github.com --from-gh   # GitHub, with the token gh already holds
 revu whoami
 ```
 
-The token goes to the macOS keychain, never to a file.
+The token goes to the system's keychain, never to a file: the login keychain on macOS, the Secret Service on Linux.
+On Linux, revu reaches it through `secret-tool`, from `libsecret-tools` on Debian and Ubuntu.
+With no Secret Service running, on a server or in a container, set `GITLAB_TOKEN` or `GITHUB_TOKEN` instead.
 Without `glab` or `gh`, run `revu login` and paste a token.
 
 ## 3. Open the queue
