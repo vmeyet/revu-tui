@@ -19,8 +19,7 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           ssh-key: ${{ secrets.RELEASE_TAGGER_KEY }}
-          fetch-tags: true
       - run: |
-          tag="v$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+          tag="v$(sed -n '/^version = /{s/^version = "\(.*\)"/\1/p;q;}' Cargo.toml)"
           git ls-remote --exit-code --tags origin "refs/tags/$tag" && exit 0
           git tag "$tag" && git push origin "$tag"
