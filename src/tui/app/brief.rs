@@ -4,7 +4,7 @@
 use super::{Action, App, Focus};
 use crate::act::{self, Act, Pane};
 use crate::forge::checks::JobState;
-use crate::forge::{Me, MrKey, PipelineStatus, QueueMr, ReviewState, ThreadId};
+use crate::forge::{Me, MrKey, PipelineStatus, QueueMr, ReviewState, ThreadId, User};
 use crate::review::{Place, Review, Row};
 use chrono::{DateTime, Utc};
 use crossterm::event::KeyEvent;
@@ -20,7 +20,7 @@ pub(crate) struct Brief {
     pub(crate) sigil: char,
     pub(crate) number: u64,
     pub(crate) title: String,
-    pub(crate) author: String,
+    pub(crate) author: User,
     pub(crate) source_branch: String,
     pub(crate) target_branch: String,
     pub(crate) labels: Vec<String>,
@@ -53,10 +53,10 @@ pub(crate) struct Checks {
 /// Approvals and reviewers, and where I stand.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ReviewLine {
-    pub(crate) approved_by: Vec<String>,
+    pub(crate) approved_by: Vec<User>,
     pub(crate) approvals_left: Option<u32>,
     /// Reviewers with their state when the forge gave it (the queue does, one MR's page does not).
-    pub(crate) reviewers: Vec<(String, Option<ReviewState>)>,
+    pub(crate) reviewers: Vec<(User, Option<ReviewState>)>,
     pub(crate) i_approved: bool,
     pub(crate) i_review: bool,
 }
@@ -68,20 +68,20 @@ pub(crate) struct ThreadRow {
     pub(crate) place: String,
     /// The same place with the file name only, for the row's quiet second line.
     pub(crate) short_place: String,
-    pub(crate) author: String,
+    pub(crate) author: User,
     pub(crate) first_words: String,
     pub(crate) replies: usize,
 }
 
 impl Brief {
     fn of_queue(mr: &QueueMr, sigil: char, me: &Me) -> Self {
-        let reviewers = mr.reviewers.iter().map(|r| (r.username.clone(), Some(r.state))).collect();
+        let reviewers = mr.reviewers.iter().map(|r| (unnamed(&r.username), Some(r.state))).collect();
         Self {
             key: mr.key(),
             sigil,
             number: mr.number,
             title: mr.title.clone(),
-            author: mr.author.clone(),
+            author: User { id: 0, username: mr.author.clone(), name: mr.author_name.clone() },
             source_branch: mr.source_branch.clone(),
             target_branch: mr.target_branch.clone(),
             labels: mr.labels.clone(),
@@ -90,7 +90,7 @@ impl Brief {
             updated_at: mr.updated_at,
             checks: Checks { status: mr.pipeline, failed: vec![] },
             review: ReviewLine {
-                approved_by: mr.approved_by.clone(),
+                approved_by: mr.approved_by.iter().map(|username| unnamed(username)).collect(),
                 approvals_left: mr.approvals_left,
                 reviewers,
                 i_approved: mr.approved_by_me(me),
@@ -117,7 +117,7 @@ impl Brief {
             sigil,
             number: mr.number,
             title: mr.title.clone(),
-            author: mr.author.username.clone(),
+            author: mr.author.clone(),
             source_branch: mr.source_branch.clone(),
             target_branch: mr.target_branch.clone(),
             labels: mr.labels.clone(),
@@ -126,9 +126,9 @@ impl Brief {
             updated_at: mr.updated_at,
             checks: Checks { status: mr.pipeline.as_ref().map(|p| p.status), failed },
             review: ReviewLine {
-                approved_by: mr.approvals.approved_by.iter().map(|u| u.username.clone()).collect(),
+                approved_by: mr.approvals.approved_by.clone(),
                 approvals_left: Some(mr.approvals.approvals_left),
-                reviewers: mr.reviewers.iter().map(|u| (u.username.clone(), None)).collect(),
+                reviewers: mr.reviewers.iter().map(|u| (u.clone(), None)).collect(),
                 i_approved: mr.approvals.user_has_approved,
                 i_review: mr.reviewers.iter().any(|u| me.is(&u.username)),
             },
@@ -170,6 +170,11 @@ impl Brief {
     }
 }
 
+/// Someone the queue names by handle only: the cover reads them as their handle.
+fn unnamed(username: &str) -> User {
+    User { id: 0, username: username.to_owned(), name: String::new() }
+}
+
 /// Unresolved threads: those on lines first in file order, then outdated ones, then the MR's own.
 fn open_threads(review: &Review) -> Vec<ThreadRow> {
     let mut threads: Vec<&crate::review::Thread> = review.threads.iter().filter(|t| t.unresolved()).collect();
@@ -190,7 +195,7 @@ fn open_threads(review: &Review) -> Vec<ThreadRow> {
             let note = t.first();
             let first_words = note.body.split_whitespace().take(FIRST_WORDS).collect::<Vec<_>>().join(" ");
             let replies = t.notes.len().saturating_sub(1);
-            ThreadRow { id: t.id.clone(), place, short_place, author: note.author.username.clone(), first_words, replies }
+            ThreadRow { id: t.id.clone(), place, short_place, author: note.author.clone(), first_words, replies }
         })
         .collect()
 }
@@ -329,8 +334,8 @@ mod tests {
         let mut app = with_review();
         press(&mut app, "i");
         let review = super::ReviewLine {
-            reviewers: reviewers.iter().map(|name| ((*name).to_owned(), None)).collect(),
-            approved_by: approved_by.iter().map(|name| (*name).to_owned()).collect(),
+            reviewers: reviewers.iter().map(|name| (super::unnamed(name), None)).collect(),
+            approved_by: approved_by.iter().map(|name| super::unnamed(name)).collect(),
             approvals_left: Some(1),
             ..Default::default()
         };

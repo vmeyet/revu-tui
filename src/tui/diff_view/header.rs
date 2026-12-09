@@ -1,6 +1,7 @@
 //! The review header: the MR's title link, its author, size, pipeline, approvals, progress and review app; or the
 //! one commit whose diff shows in its place.
 use crate::forge::{Approvals, Deployment, Kind, Mr, PipelineStatus};
+use crate::people::{People, Person};
 use crate::review::{Review, Side};
 use crate::tui::app::{OneCommit, Open, progress_bar};
 use crate::tui::theme::Theme;
@@ -39,7 +40,7 @@ pub(super) fn mr_ref(review: &Review, kind: Kind) -> String {
     format!("{}{}{}", review.mr.project, kind.sigil(), review.mr.number)
 }
 
-pub(super) fn header_lines<'a>(open: &Open, theme: Theme, today: DateTime<Utc>, width: usize) -> Vec<Line<'a>> {
+pub(super) fn header_lines<'a>(open: &Open, people: People, theme: Theme, today: DateTime<Utc>, width: usize) -> Vec<Line<'a>> {
     let mr = &open.review.mr;
     let muted = Style::default().fg(theme.muted);
     let dot = || Span::styled(" · ", Style::default().fg(theme.faded));
@@ -52,7 +53,7 @@ pub(super) fn header_lines<'a>(open: &Open, theme: Theme, today: DateTime<Utc>, 
     let branches = format!("{} → {}", mr.source_branch, mr.target_branch);
     let mut first = vec![Span::raw(" ")];
     first.extend(badge);
-    first.push(Span::styled(mr.author.username.clone(), Style::default().fg(theme.user(&mr.author.username))));
+    first.push(Span::styled(people.name_of(Person::from(&mr.author), []), Style::default().fg(theme.user(&mr.author.username))));
     if branch_room >= MIN_BRANCH_W {
         first.push(dot());
         first.push(Span::styled(truncate(&branches, branch_room), muted));
@@ -117,7 +118,7 @@ pub(super) fn header_lines<'a>(open: &Open, theme: Theme, today: DateTime<Utc>, 
     if second.len() == 1 {
         return vec![first];
     }
-    let names = approver_names(approvals).map_or_else(Vec::new, |names| vec![dot(), Span::styled(names, muted)]);
+    let names = approver_names(approvals, people).map_or_else(Vec::new, |names| vec![dot(), Span::styled(names, muted)]);
     if second.iter().chain(&names).map(Span::width).sum::<usize>() <= width {
         second.splice(names_at..names_at, names);
     }
@@ -155,8 +156,9 @@ pub(super) fn commit_header(
 }
 
 /// Who approved, to read after the count: every name or none, so the row never loses what follows to a name.
-fn approver_names(approvals: &Approvals) -> Option<String> {
-    let names: Vec<String> = approvals.approved_by.iter().map(|user| format!("{} ✓", user.username)).collect();
+fn approver_names(approvals: &Approvals, people: People) -> Option<String> {
+    let approvers = || approvals.approved_by.iter().map(Person::from);
+    let names: Vec<String> = approvers().map(|approver| format!("{} ✓", people.name_of(approver, approvers()))).collect();
     (!names.is_empty()).then(|| names.join(", "))
 }
 
@@ -267,13 +269,14 @@ pub(super) fn deployment_link(open: &Open, header: &[Line<'_>], area: Rect) -> O
 }
 
 /// Zen's one line on top: which MR, whose, its size, its pipeline and its unresolved threads, all quiet.
-pub(super) fn zen_header<'a>(open: &Open, sigil: char, theme: Theme, width: usize) -> Line<'a> {
+pub(super) fn zen_header<'a>(open: &Open, sigil: char, people: People, theme: Theme, width: usize) -> Line<'a> {
     let mr = &open.review.mr;
     let (adds, dels) = line_totals(open);
     let pipeline = mr.pipeline.as_ref().map(|p| format!(" {}", pipeline_glyph(p.status, theme).0)).unwrap_or_default();
     let unresolved = open.review.unresolved();
     let threads = if unresolved > 0 { format!(" · ◆{unresolved}") } else { String::new() };
-    let tail = format!(" · {} · +{adds} −{dels}{pipeline}{threads}", mr.author.username);
+    let author = people.name_of(Person::from(&mr.author), []);
+    let tail = format!(" · {author} · +{adds} −{dels}{pipeline}{threads}");
     let head = format!("{sigil}{} ", mr.number);
     let badge = peek_badge(open.review.peek, theme);
     let room = width.saturating_sub(badge.iter().map(Span::width).sum::<usize>() + head.width() + tail.width());

@@ -70,6 +70,7 @@ pub(super) fn settings() -> Settings {
         prefetch: 0,
         cutoff_days: 7,
         ascii: false,
+        people: crate::people::People::default(),
         reactions: crate::reactions::History::default(),
         quit_confirm: true,
         usage: None,
@@ -241,7 +242,7 @@ pub(super) fn cover_with_threads(count: usize) -> App {
             id: format!("t{i}").into(),
             place: format!("apps/backend/src/domain/integration/slack/useCases/sync/syncSlackUsers.ts:{}", 10 + i),
             short_place: format!("syncSlackUsers.ts:{}", 10 + i),
-            author: "nina".into(),
+            author: crate::forge::User { id: 2, username: "nina".into(), name: "Nina".into() },
             first_words: "should this retry on timeout, the provider says keys are safe to reuse".into(),
             replies: i,
         })

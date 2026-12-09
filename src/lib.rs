@@ -20,6 +20,7 @@ pub mod log;
 mod mrref;
 mod notify;
 mod open;
+mod people;
 mod program;
 mod query;
 mod reactions;

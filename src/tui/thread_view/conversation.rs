@@ -2,6 +2,7 @@
 use super::body::{Fences, Replaced, body_pieces};
 use super::{Look, Piece, lay_out};
 use crate::forge::{Me, Note, ThreadId};
+use crate::people::Person;
 use crate::review::{Anchor, Conversation, Place, Review, Side, Spot, Thread};
 use crate::tui::app::{Entry, EntryKind, Open, ReviewInputs};
 use crate::tui::images::Thumbs;
@@ -40,6 +41,7 @@ struct InlineInputs {
     ages: Vec<String>,
     me: Me,
     ascii: bool,
+    people: crate::people::People,
 }
 
 impl InlineLayout {
@@ -53,6 +55,7 @@ impl InlineLayout {
             ages: shown_ages(&open.review, look.today),
             me: look.me.clone(),
             ascii: look.ascii,
+            people: look.people,
         };
         if self.inputs.as_ref() != Some(&inputs) {
             *self = Self { inputs: Some(inputs), ..Self::default() };
@@ -109,10 +112,10 @@ fn inline_stops(review: &Review, place: &Place, look: Look<'_>) -> Drawn<Vec<Sto
 /// A folded thread on one row: its state, who started it, the first line they wrote, how many notes follow, and
 /// a `◇` while replies of mine wait in it.
 fn summary(thread: &Thread, drafts: usize, look: Look<'_>) -> Line<'static> {
-    let Look { theme, me, width, .. } = look;
+    let Look { theme, width, .. } = look;
     let faded = Style::default().fg(theme.faded);
     let first = thread.first();
-    let author = author_of(first, me);
+    let author = author_span(first, thread, look);
     let replies = match thread.notes.len().saturating_sub(1) {
         0 => String::new(),
         1 => " · 1 reply".to_owned(),
@@ -125,7 +128,7 @@ fn summary(thread: &Thread, drafts: usize, look: Look<'_>) -> Line<'static> {
     let mut spans = state.spans;
     spans.extend([
         Span::styled(SEPARATOR, faded),
-        Span::styled(author.clone(), Style::default().fg(theme.user(&author)).add_modifier(Modifier::BOLD)),
+        author,
         Span::styled(SEPARATOR, faded),
         Span::raw(vtui::text::truncate(words, width.saturating_sub(taken))),
         Span::styled(replies, faded),
@@ -152,7 +155,7 @@ pub(super) fn conversation_lines(
         let replaced = Replaced::at(review, thread.first().position.as_ref());
         for (n, note) in thread.notes.iter().take(shown).enumerate() {
             let entry = stop(EntryKind::Note(n));
-            parts.push(note_lines(note, &replaced, look).map_rows(|line| (entry, line)));
+            parts.push(note_lines(note, thread, &replaced, look).map_rows(|line| (entry, line)));
         }
     }
     for &draft in &conversation.drafts {
@@ -221,9 +224,14 @@ fn draft_lines(draft: &crate::review::Draft, replaced: &Replaced, look: Look<'_>
     Drawn { rows: std::iter::once(head).chain(body.rows).collect(), late: body.late }
 }
 
-/// Who wrote a note, `you` for me.
-fn author_of(note: &Note, me: &Me) -> String {
-    if note.written_by(me) { "you".to_owned() } else { note.author.username.clone() }
+/// Who wrote a note of `thread`, `you` for me, in the colour of their handle whatever name it reads as.
+fn author_span(note: &Note, thread: &Thread, look: Look<'_>) -> Span<'static> {
+    let shown = if note.written_by(look.me) {
+        "you".to_owned()
+    } else {
+        look.people.name_of(Person::from(&note.author), thread.notes.iter().map(|other| Person::from(&other.author)))
+    };
+    Span::styled(shown, Style::default().fg(look.theme.user(&note.author.username)).add_modifier(Modifier::BOLD))
 }
 
 fn note_age(note: &Note, today: DateTime<Utc>) -> String {
@@ -235,14 +243,11 @@ pub(in crate::tui) fn shown_ages(review: &Review, today: DateTime<Utc>) -> Vec<S
     review.threads.iter().flat_map(|thread| &thread.notes).map(|note| note_age(note, today)).collect()
 }
 
-fn note_lines(note: &Note, replaced: &Replaced, look: Look<'_>) -> Drawn<Vec<Piece>> {
-    let Look { theme, today, me, ascii, width, link_base, deadline } = look;
-    let author = author_of(note, me);
+fn note_lines(note: &Note, thread: &Thread, replaced: &Replaced, look: Look<'_>) -> Drawn<Vec<Piece>> {
+    let Look { theme, today, ascii, width, link_base, deadline, .. } = look;
     let age = note_age(note, today);
-    let head = Piece::Text(Line::from(vec![
-        Span::styled(author.clone(), Style::default().fg(theme.user(&author)).add_modifier(Modifier::BOLD)),
-        Span::styled(format!(" · {age}"), Style::default().fg(theme.muted)),
-    ]));
+    let head =
+        Piece::Text(Line::from(vec![author_span(note, thread, look), Span::styled(format!(" · {age}"), Style::default().fg(theme.muted))]));
     let body = body_pieces(&note.body, &Fences::Coloured { replaced, link_base }, deadline, width, theme);
     let reactions = (!note.reactions.is_empty()).then(|| Piece::Text(reactions_line(&note.reactions, theme, ascii)));
     Drawn { rows: std::iter::once(head).chain(body.rows).chain(reactions).collect(), late: body.late }

@@ -148,6 +148,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, gutter: Gutter)
     let compose_row = app.compose_row();
     let compose_legend = app.input_legend();
     let composes_at_foot = app.composes_outside_the_diff() && app.areas.side.is_empty();
+    let people = app.people;
     let Some(open) = app.open.as_mut() else { return };
     let local = open.key.is_local();
     let header = match &open.one_commit {
@@ -155,10 +156,10 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, gutter: Gutter)
             commit_header(open, one, theme, today, inner.width as usize, usize::from(inner.height / COMMIT_SHARE))
         }
         _ if zen && local => vec![local_zen_header(open, theme, inner.width as usize), Line::default()],
-        _ if zen => vec![zen_header(open, sigil, theme, inner.width as usize), Line::default()],
+        _ if zen => vec![zen_header(open, sigil, people, theme, inner.width as usize), Line::default()],
         _ if short => vec![],
         _ if local => local_header(open, theme, today, inner.width as usize),
-        _ => header_lines(open, theme, today, inner.width as usize),
+        _ => header_lines(open, people, theme, today, inner.width as usize),
     };
     app.drawn.diff_header = header.len() as u16;
     let body = Rect { y: inner.y + header.len() as u16, height: inner.height.saturating_sub(header.len() as u16), ..inner };
@@ -180,6 +181,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, gutter: Gutter)
         today,
         me: app.me.on(&open.key),
         ascii: app.ascii,
+        people: app.people,
         width: gutter.thread_width(usize::from(body.width)),
         link_base: open.link_base.as_ref(),
         deadline: Deadline::from_now(),

@@ -84,6 +84,12 @@ Tokens never go here: they live in the system's keychain.
 | `wide_width` | number | 150 | From this many columns the queue, the diff and the right pane sit side by side. |
 | `ascii` | true or false | false | Reactions in plain words (`+1 2`) for terminals that draw emoji at the wrong width. |
 
+## `[display]`
+
+| Key | Type | Default | Does |
+|---|---|---|---|
+| `people` | `handle`, `name` or `first-name` | `handle` | How people read in threads, the queue, the header and the cover: their handle, their name, or their first name, in full when two people there share it. Someone with no name keeps the handle; what you type, copy or send keeps it too. |
+
 ## `[open]`
 
 | Key | Type | Default | Does |
@@ -205,6 +211,9 @@ tap_bar = true
 narrow_width = 100
 wide_width = 140
 ascii = false
+
+[display]
+people = "first-name"
 
 [open]
 default = "hx"

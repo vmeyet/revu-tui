@@ -1,4 +1,5 @@
 use super::test_support::*;
+use crate::people::People;
 
 #[test]
 fn a_first_queue_failure_stays_in_the_pane_until_r_retries() {
@@ -60,6 +61,40 @@ fn snapshot_thread_open() {
     walk_to_any_thread(&mut app, Toward::Next);
     app.handle_key(code(KeyCode::Enter));
     insta::assert_snapshot!("thread_open", render(&mut app, 120, 24));
+}
+
+/// The review with people read as `people`, lea's thread on the MR open in the right pane.
+fn thread_read_as(people: People) -> App {
+    let mut app = on_the_mr_thread();
+    app.people = people;
+    app
+}
+
+#[test]
+fn snapshot_people_read_by_first_name_in_the_queue_the_header_and_the_thread() {
+    let mut app = thread_read_as(People::FirstName);
+    insta::assert_snapshot!("people_first_name", render(&mut app, 160, 24));
+}
+
+#[test]
+fn my_own_note_reads_you_whatever_the_setting() {
+    for people in [People::Handle, People::Name, People::FirstName] {
+        let mut app = thread_read_as(people);
+        app.me = Identities::on_main("lea".into());
+        let screen = render(&mut app, 120, 24);
+        let pane = |line: &str| line.rsplit('│').nth(1).unwrap_or_default().to_owned();
+        let pane: String = screen.lines().map(pane).collect::<Vec<_>>().join("\n");
+        assert!(pane.contains("you ·") && !pane.contains("Léa ·") && !pane.contains("lea ·"), "{people:?}\n{screen}");
+    }
+}
+
+#[test]
+fn a_person_keeps_their_colour_whatever_name_they_read_as() {
+    let mut by_handle = thread_read_as(People::Handle);
+    let mut by_name = thread_read_as(People::Name);
+    let handle = cell_of(&render_buffer(&mut by_handle, 120, 24), "lea ·");
+    let name = cell_of(&render_buffer(&mut by_name, 120, 24), "Léa ·");
+    assert_eq!(handle.fg, name.fg);
 }
 
 #[test]
