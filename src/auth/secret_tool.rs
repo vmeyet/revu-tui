@@ -1,5 +1,5 @@
 use super::store::{SecretStore, plain};
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use std::io::{ErrorKind, Write};
 use std::process::{Command, Output, Stdio};
 
@@ -12,11 +12,14 @@ pub(crate) struct SecretTool {
 
 const PROGRAM: &str = "secret-tool";
 
+/// `secret-tool store` keeps the first 8 KiB of its input and drops the rest without failing.
+const MAX_SECRET: usize = 8192;
+
 /// A server or a container runs no Secret Service: the token variables still work there.
 const NO_SECRET_SERVICE: &str = "with no Secret Service running, set the token variable instead, such as GITLAB_TOKEN or GITHUB_TOKEN";
 
 impl SecretTool {
-    pub(crate) fn new(service: &str) -> Self {
+    pub(super) fn new(service: &str) -> Self {
         Self { service: service.to_owned() }
     }
 
@@ -30,10 +33,13 @@ impl SecretTool {
         let mut command = self.command(args, account)?;
         let stdin = if input.is_some() { Stdio::piped() } else { Stdio::null() };
         let mut child = command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(not_started)?;
-        if let Some(input) = input {
-            child.stdin.take().context("secret-tool took no input")?.write_all(input.as_bytes())?;
-        }
-        stdout_or_missing(child.wait_with_output().context("running secret-tool")?)
+        let written = match (input, child.stdin.take()) {
+            (Some(input), Some(mut stdin)) => stdin.write_all(input.as_bytes()),
+            _ => Ok(()),
+        };
+        let found = stdout_or_missing(child.wait_with_output().context("running secret-tool")?)?;
+        written.context("writing to secret-tool")?;
+        Ok(found)
     }
 }
 
@@ -45,13 +51,14 @@ impl SecretStore for SecretTool {
     }
 
     /// `search` without `--unlock` never asks to unlock a collection; the secret of an unlocked item still
-    /// comes over the pipe, and is dropped.
+    /// comes over the pipe, and is dropped, so a provider that confirms every read (KeePassXC) may ask.
     fn has(&self, account: &str) -> Result<bool> {
         Ok(self.run(&["search"], account, None)?.is_some_and(|listed| !listed.is_empty()))
     }
 
     /// An item with the same service and account is replaced, so a second login overwrites the first.
     fn set(&self, account: &str, secret: &str) -> Result<()> {
+        ensure!(secret.len() < MAX_SECRET, "a secret of {} bytes is longer than the Secret Service keeps", secret.len());
         let label = format!("--label={} {account}", self.service);
         self.run(&["store", &label], account, Some(secret))?
             .with_context(|| format!("secret-tool store failed without a reason; {NO_SECRET_SERVICE}"))?;
@@ -123,6 +130,12 @@ mod tests {
         let said = "secret-tool: Cannot autolaunch D-Bus without X11 $DISPLAY";
         let err = stdout_or_missing(exited(1, "", said)).unwrap_err().to_string();
         assert!(err.contains(said) && err.contains("GITLAB_TOKEN"), "{err}");
+    }
+
+    #[test]
+    fn a_secret_secret_tool_would_cut_is_refused() {
+        let err = SecretTool::new("revu").set("typesafe", &"x".repeat(MAX_SECRET)).unwrap_err().to_string();
+        assert!(err.contains("longer than the Secret Service keeps"), "{err}");
     }
 
     #[test]

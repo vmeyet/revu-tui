@@ -93,7 +93,7 @@ Fixtures are invented: `acme/widgets!42`, user `nina`, token `glpat-xxxx`.
 
 - The token lives in the system's keychain (service `revu`, account `<host>`), `auth::keychain()`; the account is checked to be a plain name first.
   On macOS, the login keychain through `/usr/bin/security`: written with `-i` so it never shows in `argv`, read back on a pipe.
-  Elsewhere, the Secret Service through `secret-tool`: written on its stdin so it never shows in `argv`, read back on a pipe; the account comes after `--` so it never reads as an option.
+  Elsewhere, the Secret Service through `secret-tool`, found on `PATH` as distributions put it in different places: written on its stdin so it never shows in `argv`, read back on a pipe; the account comes after `--` so it never reads as an option.
   A machine with no Secret Service (a server, a container) fails with a message pointing to the token variables.
 - `GITLAB_TOKEN`, `GITHUB_TOKEN` (or `GH_TOKEN`) override the keychain for one host of their forge only: `--host`, else `GITLAB_HOST`, else the forge's default host; the config's `host` and the extra hosts of the queue use their keychain entry.
 - The token reaches one host: `forge::http::Transport` refuses any other scheme, host or port, and follows no redirect.

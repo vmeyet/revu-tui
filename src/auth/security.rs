@@ -14,7 +14,7 @@ pub(crate) struct SecurityCli {
 const NOT_FOUND: i32 = 44;
 
 impl SecurityCli {
-    pub(crate) fn new(service: &str) -> Self {
+    pub(super) fn new(service: &str) -> Self {
         Self { service: service.to_owned() }
     }
 
