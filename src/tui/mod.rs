@@ -404,6 +404,7 @@ struct Hyperlink {
 fn hyperlinks(buffer: &ratatui::buffer::Buffer, links: &[ui::Link]) -> Vec<Hyperlink> {
     links
         .iter()
+        .filter(|link| crate::desktop::is_web(&link.url))
         .filter(|link| drawn_at(buffer, link).is_some_and(|drawn| drawn == link.text))
         .filter_map(|link| {
             let cell = buffer.cell((link.x, link.y))?;
@@ -553,5 +554,13 @@ mod tests {
         buffer.set_string(1, 0, "文 🚀 ok", ratatui::style::Style::default());
         let link = ui::Link { x: 1, y: 0, text: "文 🚀 ok".into(), url: "https://x/a".into() };
         assert_eq!(hyperlinks(&buffer, &[link]).len(), 1);
+    }
+
+    #[test]
+    fn a_link_that_is_not_a_web_page_stays_plain_text() {
+        let mut buffer = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 10, 1));
+        buffer.set_string(1, 0, "deploy", ratatui::style::Style::default());
+        let link = ui::Link { x: 1, y: 0, text: "deploy".into(), url: "file:///tmp/x.command".into() };
+        assert!(hyperlinks(&buffer, &[link]).is_empty());
     }
 }

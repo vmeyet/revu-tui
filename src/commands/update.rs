@@ -3,7 +3,7 @@ use crate::cli::UpdateArgs;
 use crate::render::{Style, Theme};
 use crate::update::{self, Decision, FORMULA, REPO, decide};
 use crate::version;
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 /// Rebuilds and installs `revu` when the repo moved past the running commit, or hands over to brew when brew installed it.
 pub fn run(args: &UpdateArgs) -> Result<()> {
@@ -11,12 +11,12 @@ pub fn run(args: &UpdateArgs) -> Result<()> {
     if update::installed_by_brew() {
         return upgrade_with_brew(theme, args.force);
     }
-    let latest = if args.force { None } else { latest(theme) };
-    match decide(version::COMMIT, latest.as_deref(), args.force) {
+    let latest = update::latest().context("finding the latest commit to install")?;
+    match decide(version::COMMIT, &latest, args.force) {
         Decision::UpToDate => println!("{} already up to date ({})", theme.paint("✓", Style::Ok), version::label()),
         Decision::Install => {
-            println!("{} installing the latest revu from {REPO}…", theme.paint("→", Style::Accent));
-            update::install()?;
+            println!("{} installing revu {} from {REPO}…", theme.paint("→", Style::Accent), latest.short());
+            update::install(&latest)?;
             println!("{} updated, run `revu --version` to see it", theme.paint("✓", Style::Ok));
             show_news(theme);
         }
@@ -39,8 +39,4 @@ fn show_news(theme: Theme) {
     if let Err(err) = shown {
         eprintln!("{} could not show what is new: {err}", theme.paint("!", Style::Warn));
     }
-}
-
-fn latest(theme: Theme) -> Option<String> {
-    update::latest().inspect_err(|err| eprintln!("{} could not check the latest version: {err}", theme.paint("!", Style::Warn))).ok()
 }

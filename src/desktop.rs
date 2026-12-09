@@ -16,9 +16,16 @@ const LINUX_CLIPBOARDS: [(&str, &str, &[&str]); 3] = [
 /// Opens `url` in the browser. Nothing of the screen goes to the opener: `xdg-open` may run the browser
 /// in the foreground, which would print over the TUI, and a terminal browser would fight it for the keys.
 pub(crate) async fn open_url(url: &str) -> Result<()> {
+    ensure!(is_web(url), "revu only opens http and https links, not {url}");
     let status = quiet(tokio::process::Command::new(OPENER).arg(url)).status().await.with_context(|| format!("running {OPENER}"))?;
     ensure!(status.success(), "{OPENER} failed");
     Ok(())
+}
+
+/// Whether `url` is a web page: the forge writes most links revu opens or prints, and any other scheme, `file:` or an
+/// app's own, would launch a program instead of a page.
+pub(crate) fn is_web(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
 }
 
 /// A program kept off the screen: its output would print over the TUI.
@@ -93,6 +100,19 @@ mod tests {
         let clipboard = Clipboard { program: "pbcopy".to_owned(), args: &[] };
         future(open_url("https://gitlab.com"));
         future(clipboard.write("text"));
+    }
+
+    #[test]
+    fn only_http_and_https_links_are_web_pages() {
+        assert!(is_web("https://gitlab.com/acme/widgets") && is_web("http://ci.example/42"));
+        let others = ["file:///tmp/x.command", "mailto:nina@example.com", "vscode://file/etc", "-a Terminal", "javascript:alert(1)"];
+        assert!(others.iter().all(|url| !is_web(url)), "{others:?}");
+    }
+
+    #[tokio::test]
+    async fn a_link_that_is_not_a_web_page_is_refused_before_anything_runs() {
+        let refused = open_url("file:///tmp/x.command").await.unwrap_err();
+        assert_eq!(refused.to_string(), "revu only opens http and https links, not file:///tmp/x.command");
     }
 
     #[test]

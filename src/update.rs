@@ -1,6 +1,7 @@
 //! Where a newer `revu` comes from, and whether the running one is already it.
 use crate::cache::Cache;
 use crate::changelog::Position;
+use crate::forge::Sha;
 use crate::version;
 use anyhow::{Context, Result, bail};
 use std::path::Path;
@@ -16,25 +17,29 @@ pub(crate) const FORMULA: &str = "vmeyet/tap/revu";
 /// Hosts are the other names at the cache root and always hold a dot, so this one cannot collide.
 const BUILD_FOLDER: &str = "cargo_target";
 
-/// The newest commit of the repo.
-pub(crate) fn latest() -> Result<String> {
+/// The newest commit of the repo: the one `install` builds.
+pub(crate) fn latest() -> Result<Sha> {
     let listing = git(&["ls-remote", REPO, "HEAD"])?;
-    listing.split_whitespace().next().map(str::to_owned).with_context(|| format!("{REPO} has no HEAD"))
+    let head = listing.split_whitespace().next().with_context(|| format!("{REPO} has no HEAD"))?;
+    Sha::parse(head).with_context(|| format!("{REPO} answered {head:?} for HEAD, not a commit"))
 }
 
-/// Rebuilds and installs from the repo with cargo, reusing the dependencies built last time.
-pub(crate) fn install() -> Result<()> {
+/// Rebuilds and installs `commit` of the repo with cargo, reusing the dependencies built last time.
+pub(crate) fn install(commit: &Sha) -> Result<()> {
     let build = Cache::shared().folder(BUILD_FOLDER)?;
     forget_revu(&build)?;
-    let status = Command::new("cargo")
-        .args(["install", "--git", REPO, "--force", "--target-dir"])
-        .arg(&build)
-        .status()
-        .context("running cargo install")?;
+    let status = install_command(commit, &build).status().context("running cargo install")?;
     if !status.success() {
         bail!("cargo install failed");
     }
     Ok(())
+}
+
+/// Builds the commit that was checked, never a newer one pushed since, with the dependency versions its `Cargo.lock` pins.
+fn install_command(commit: &Sha, build: &Path) -> Command {
+    let mut command = Command::new("cargo");
+    command.args(["install", "--git", REPO, "--rev", commit.as_str(), "--locked", "--force", "--target-dir"]).arg(build);
+    command
 }
 
 /// Whether brew installed the running binary, so brew is the one to upgrade it.
@@ -88,12 +93,10 @@ pub(crate) enum Decision {
     UpToDate,
 }
 
-/// Only a commit we know we already run spares the rebuild; anything unanswered installs.
-pub(crate) fn decide(installed: &str, latest: Option<&str>, force: bool) -> Decision {
-    match latest {
-        Some(latest) if !force && installed != version::UNKNOWN && latest == installed => Decision::UpToDate,
-        _ => Decision::Install,
-    }
+/// Only a commit we know we already run spares the rebuild.
+pub(crate) fn decide(installed: &str, latest: &Sha, force: bool) -> Decision {
+    let running = installed != version::UNKNOWN && latest.as_str() == installed;
+    if running && !force { Decision::UpToDate } else { Decision::Install }
 }
 
 fn git(args: &[&str]) -> Result<String> {
@@ -150,28 +153,34 @@ mod tests {
         assert!(matches!(cli.command, Some(crate::cli::Command::News(args)) if args.after_update && args.since == Some(had)));
     }
 
+    fn sha(text: &str) -> Sha {
+        Sha::parse(text).unwrap()
+    }
+
     #[test]
     fn same_commit_needs_no_install() {
-        assert_eq!(decide(INSTALLED, Some(INSTALLED), false), Decision::UpToDate);
+        assert_eq!(decide(INSTALLED, &sha(INSTALLED), false), Decision::UpToDate);
     }
 
     #[test]
     fn a_newer_commit_installs() {
-        assert_eq!(decide(INSTALLED, Some(NEWER), false), Decision::Install);
+        assert_eq!(decide(INSTALLED, &sha(NEWER), false), Decision::Install);
     }
 
     #[test]
     fn force_installs_over_the_same_commit() {
-        assert_eq!(decide(INSTALLED, Some(INSTALLED), true), Decision::Install);
+        assert_eq!(decide(INSTALLED, &sha(INSTALLED), true), Decision::Install);
     }
 
     #[test]
-    fn a_failed_check_installs() {
-        assert_eq!(decide(INSTALLED, None, false), Decision::Install);
+    fn a_build_without_git_history_installs() {
+        assert_eq!(decide(version::UNKNOWN, &sha(NEWER), false), Decision::Install);
     }
 
     #[test]
-    fn an_unknown_installed_commit_installs() {
-        assert_eq!(decide(version::UNKNOWN, Some(version::UNKNOWN), false), Decision::Install);
+    fn cargo_builds_the_checked_commit_with_its_locked_dependencies() {
+        let command = install_command(&sha(NEWER), Path::new("/cache/cargo_target"));
+        let words: Vec<_> = command.get_args().map(|word| word.to_string_lossy().into_owned()).collect();
+        assert_eq!(words, ["install", "--git", REPO, "--rev", NEWER, "--locked", "--force", "--target-dir", "/cache/cargo_target"]);
     }
 }

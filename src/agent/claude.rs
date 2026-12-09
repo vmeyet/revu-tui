@@ -259,6 +259,10 @@ fn page(url: &str) -> String {
     path.trim_end_matches('/').replace("/-/", "/").to_ascii_lowercase()
 }
 
+/// How a session on someone else's MR starts: it plans, and the branch's own Claude settings and MCP servers stay unread,
+/// since their hooks and servers would run as me the moment the session starts in its worktree.
+const OTHERS_MR: [&str; 5] = ["--permission-mode", "plan", "--setting-sources", "user", "--strict-mcp-config"];
+
 /// A new background session in a worktree on the branch: a plan only on someone else's MR.
 fn start(agent: &Agent, subject: &Subject) -> Result<Ready> {
     start_in(agent, subject, agent.folder(subject)?, Case::New, None)
@@ -276,12 +280,12 @@ fn start_in(agent: &Agent, subject: &Subject, folder: Folder, case: Case, messag
 
 /// A new session of `subject`, told what it belongs to, then `message`, else to wait.
 fn start_call(subject: &Subject, name: &str, message: Option<&str>) -> Call {
-    let mode: &[&str] = if subject.is_mine() { &[] } else { &["--permission-mode", "plan"] };
+    let guard = if subject.is_mine() { &[][..] } else { &OTHERS_MR[..] };
     let prompt = match subject {
         Subject::Mr(mr) => mr_prompt(mr),
         Subject::Branch(branch) => branch_prompt(branch, message),
     };
-    Call::new(&[&[PROGRAM, "--bg", "--name", name], mode, &[prompt.as_str()]].concat())
+    Call::new(&[&[PROGRAM, "--bg", "--name", name], guard, &[prompt.as_str()]].concat())
 }
 
 /// `claude -p` answering `prompt`, read on its stdin, in `dir` as JSON shaped by `schema`, with tools that only read inside
@@ -622,7 +626,21 @@ mod tests {
                       (branch <branch>feat/checkout</branch> into <target_branch>main</target_branch>). \
                       `revu show 42`, `revu diff 42` and `revu comment 42 --at <path>:<line> <text>` \
                       read it and comment on it. Do nothing yet: wait for my instructions.";
-        assert_eq!(started.argv, ["claude", "--bg", "--name", "revu: !42 charge cards at checkout", "--permission-mode", "plan", prompt]);
+        assert_eq!(
+            started.argv,
+            [
+                "claude",
+                "--bg",
+                "--name",
+                "revu: !42 charge cards at checkout",
+                "--permission-mode",
+                "plan",
+                "--setting-sources",
+                "user",
+                "--strict-mcp-config",
+                prompt
+            ]
+        );
         assert_eq!(started.dir.as_deref(), Some(Path::new(WORKTREE)));
         assert_eq!(
             script.lines()[..5],

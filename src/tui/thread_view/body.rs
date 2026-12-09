@@ -203,8 +203,7 @@ impl LinkUrl {
     /// A link revu can open: `http(s)://…`; mrk keeps no other target but `mailto:` and `file:`,
     /// which would open the wrong thing, so they stay text.
     fn parse(url: &str) -> Option<Self> {
-        let web = url.starts_with("http://") || url.starts_with("https://");
-        web.then(|| Self(url.to_owned()))
+        crate::desktop::is_web(url).then(|| Self(url.to_owned()))
     }
 
     pub(super) fn as_str(&self) -> &str {

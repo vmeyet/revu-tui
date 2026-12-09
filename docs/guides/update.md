@@ -1,6 +1,7 @@
 # Update revu
 
 `revu update` installs the latest version from GitHub.
+It builds the commit it checked, with the library versions that commit's `Cargo.lock` pins.
 When brew installed revu, it runs `brew upgrade vmeyet/tap/revu` instead, and `-f` runs `brew reinstall`.
 
 ```sh

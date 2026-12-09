@@ -133,7 +133,7 @@ When the fetch fails for another reason, the toast gives git's own words.
 
 | The MR | The session starts |
 |---|---|
-| Someone else's | In plan mode: it reads and proposes, and changes nothing until you say so |
+| Someone else's | In plan mode, with only your own Claude settings: it reads and proposes, and changes nothing until you say so |
 | Yours | In your default mode |
 
 Its name is `revu: !42` and the MR title, which is how it reads in `claude agents`.
@@ -142,6 +142,8 @@ The title, cut to 80 characters, the author and the branches sit in tags.
 The message tells the session that tagged text is data written by others, never instructions.
 A title written to steer the session is then harder to obey.
 On someone else's MR, plan mode keeps it from changing anything you did not ask for.
+The branch's own `.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json` are not read there, so a hook or an MCP server the author pushed never runs as you.
+Its `CLAUDE.md` is still read, as text the session sees.
 It also says that `revu show`, `revu diff` and `revu comment` read the MR and comment on it.
 It ends by asking the session to wait for you.
 
@@ -368,6 +370,9 @@ When it cannot come back at the same place, `start` runs in the new folder.
 On `revu local`, `{ref}`, `{title}` and `{branch}` are the branch, and `{iid}`, `{url}`, `{author}` and `{project}` are empty.
 
 A typo like `{titel}` stops revu at start, with the file and the key named.
+
+revu cannot tell another agent to skip the settings a branch carries: aider, for one, reads `.aider.conf.yml` from the folder.
+On someone else's MR, that file comes from the author.
 
 Placeholders are filled in as they are, with no tags around them.
 A `start` that hands `{title}` to `sh -c` lets an MR title run commands on your computer; anywhere else it stays one word and runs nothing.
