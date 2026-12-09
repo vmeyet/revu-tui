@@ -165,6 +165,18 @@ impl Backend {
         Ok(Incoming::QuickReviewed { key, drafts: count })
     }
 
+    /// `P` on a worktree: its drafts `drafts`, written as `message`, become the next turn of the session of `branch`,
+    /// then leave the cache. The session lane is held first, as `a` holds it, so both find the same session.
+    pub(super) async fn send_drafts(&self, branch: crate::agent::Branch, message: String, drafts: Vec<u64>) -> Result<Incoming> {
+        let agent = self.agent.clone().context("agent sessions are off")?;
+        let key = branch.key.clone();
+        let cache = self.homes.cache_of(&key).clone();
+        let _lane = self.session_lanes.enter(&key).await;
+        let deliver = blocking::run(move || agent.send(&branch, &cache, &message));
+        let outcome = self.drafts.hand_over(&key, &drafts, deliver).await?;
+        Ok(Incoming::DraftsSent { key, drafts, outcome })
+    }
+
     /// What the session of each of `subjects` is doing, read off the loop: the cache says which session is theirs.
     pub(super) async fn session_states(
         &self,

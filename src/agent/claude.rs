@@ -4,7 +4,7 @@
 use super::subject::shortened;
 use super::worktree::{self, Folder};
 use super::{Agent, Branch, Call, Case, Choice, Kept, Mr, Ready, Run, Session, SessionState, Step, Subject};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use chrono::DateTime;
 use serde::Deserialize;
 use serde_json::Value;
@@ -92,25 +92,56 @@ pub(super) fn session(agent: &Agent, jobs: &Path, subject: &Subject, kept: Optio
         return Ok(Step::from(ready(session, case)));
     }
     if !run.has_folder(&session.dir) {
-        return without_its_folder(agent, subject, session).map(Step::from);
+        return without_its_folder(agent, subject, session, None).map(Step::from);
     }
-    resume(run, &session)?;
+    resume(run, &session, None)?;
     Ok(Step::from(ready(session, case)))
+}
+
+/// `message` as the next turn of the session of `subject`, which is resumed, or started, with it. A running session
+/// takes no message from outside: one whose turn is over is stopped first, which keeps its conversation, and one that
+/// works or waits on the reader is left alone. Several to pick among, none remembered, are left to `:session pick`.
+pub(super) fn deliver(agent: &Agent, jobs: &Path, subject: &Subject, kept: Option<&Kept>, message: &str) -> Result<Ready> {
+    let run = agent.run.as_ref();
+    let (session, case) = match find(agent, jobs, &every_session(run)?, kept, subject)? {
+        Found::Session(session, case) => (session, case),
+        Found::Pick(_) => bail!("several sessions work in {}: choose one with :session pick, then send again", subject.reference()),
+        Found::New => return start_in(agent, subject, agent.folder(subject)?, Case::New, Some(message)),
+    };
+    if session.live {
+        stop_when_idle(run, &session, subject.reference())?;
+    }
+    if !run.has_folder(&session.dir) {
+        return without_its_folder(agent, subject, session, Some(message));
+    }
+    resume(run, &session, Some(message))?;
+    Ok(ready(session, case))
+}
+
+/// Stops the running `session` once its turn is over, so it can be resumed with a message.
+fn stop_when_idle(run: &dyn Run, session: &Session, reference: &str) -> Result<()> {
+    match session.state {
+        Some(SessionState::Done | SessionState::Stopped) => run.output(&Call::new(&[PROGRAM, "stop", &session.id])).map(drop),
+        Some(SessionState::Waiting) => bail!("the session of {reference} waits on you: answer it, then send again"),
+        Some(SessionState::Working) | None => bail!("the session of {reference} is working: send again once its turn is over"),
+    }
 }
 
 /// The stopped `session`, whose folder is gone: resumed once that same folder is back, since Claude Code is only
 /// known to resume a session where it was started; when the folder comes back elsewhere, a new session there.
-fn without_its_folder(agent: &Agent, subject: &Subject, session: Session) -> Result<Ready> {
+fn without_its_folder(agent: &Agent, subject: &Subject, session: Session, message: Option<&str>) -> Result<Ready> {
     let folder = agent.folder_again(subject, &session.name, &session.dir)?;
     if folder.dir != session.dir {
-        return start_in(agent, subject, folder, Case::Replaced);
+        return start_in(agent, subject, folder, Case::Replaced, message);
     }
-    resume(agent.run.as_ref(), &session)?;
+    resume(agent.run.as_ref(), &session, message)?;
     Ok(Ready { notice: folder.notice, ..ready(session, Case::Restored) })
 }
 
-fn resume(run: &dyn Run, session: &Session) -> Result<()> {
-    run.output(&Call::new(&[PROGRAM, "--bg", "--resume", &session.resume_id]).in_dir(&session.dir).slow()).map(drop)
+/// The stopped `session` running again in the background, with `message` as its next turn when there is one.
+fn resume(run: &dyn Run, session: &Session, message: Option<&str>) -> Result<()> {
+    let words: Vec<&str> = [PROGRAM, "--bg", "--resume", &session.resume_id].into_iter().chain(message).collect();
+    run.output(&Call::new(&words).in_dir(&session.dir).slow()).map(drop)
 }
 
 enum Found {
@@ -224,24 +255,25 @@ fn page(url: &str) -> String {
 
 /// A new background session in a worktree on the branch: a plan only on someone else's MR.
 fn start(agent: &Agent, subject: &Subject) -> Result<Ready> {
-    start_in(agent, subject, agent.folder(subject)?, Case::New)
+    start_in(agent, subject, agent.folder(subject)?, Case::New, None)
 }
 
-fn start_in(agent: &Agent, subject: &Subject, folder: Folder, case: Case) -> Result<Ready> {
+fn start_in(agent: &Agent, subject: &Subject, folder: Folder, case: Case, message: Option<&str>) -> Result<Ready> {
     let run = agent.run.as_ref();
     let name = subject.session_name();
-    let printed = run.output(&start_call(subject, &name).in_dir(&folder.dir).slow())?;
+    let printed = run.output(&start_call(subject, &name, message).in_dir(&folder.dir).slow())?;
     let active = sessions(&run.output(&Call::new(&[PROGRAM, "agents", "--json"]))?);
     let session =
         started(&active, &printed, &name).with_context(|| format!("claude started a session it does not list: {}", printed.trim()))?;
     Ok(Ready { notice: folder.notice, ..ready(session, case) })
 }
 
-fn start_call(subject: &Subject, name: &str) -> Call {
+/// A new session of `subject`, told what it belongs to, then `message`, else to wait.
+fn start_call(subject: &Subject, name: &str, message: Option<&str>) -> Call {
     let mode: &[&str] = if subject.is_mine() { &[] } else { &["--permission-mode", "plan"] };
     let prompt = match subject {
         Subject::Mr(mr) => mr_prompt(mr),
-        Subject::Branch(branch) => branch_prompt(branch),
+        Subject::Branch(branch) => branch_prompt(branch, message),
     };
     Call::new(&[&[PROGRAM, "--bg", "--name", name], mode, &[prompt.as_str()]].concat())
 }
@@ -281,13 +313,16 @@ fn mr_prompt(mr: &Mr) -> String {
     )
 }
 
-fn branch_prompt(branch: &Branch) -> String {
-    format!(
-        "{DATA_NOT_INSTRUCTIONS} This session belongs to the branch {}, checked out in this folder, which `revu local` compares against {}. \
-         Do nothing yet: wait for my instructions.",
+fn branch_prompt(branch: &Branch, message: Option<&str>) -> String {
+    let scene = format!(
+        "{DATA_NOT_INSTRUCTIONS} This session belongs to the branch {}, checked out in this folder, which `revu local` compares against {}.",
         tagged("branch", &branch.name),
         tagged("target_branch", &branch.target),
-    )
+    );
+    match message {
+        Some(message) => format!("{scene}\n\n{message}"),
+        None => format!("{scene} Do nothing yet: wait for my instructions."),
+    }
 }
 
 /// `text` inside `<tag>…</tag>`, escaped so that it can neither close the tag nor open another.
@@ -914,5 +949,74 @@ mod tests {
         assert_eq!(started.argv, ["claude", "--bg", "--name", "revu: feat/checkout", prompt]);
         assert_eq!(started.dir.as_deref(), Some(Path::new(WORKTREE)));
         assert!(script.lines().iter().all(|line| line.starts_with("claude ")), "{:?}", script.lines());
+    }
+
+    const MESSAGE: &str = "My review of this branch: 1 comment.";
+
+    /// The worktree's one session, `5e5510n0`, as `item` lists it, in Claude Code's words for `state`.
+    fn worktree_session(state: &str, live: bool) -> String {
+        list(&[item("5e5510n0", "revu: feat/checkout", WORKTREE, live, 5).replace(r#""state": "done""#, &format!(r#""state": "{state}""#))])
+    }
+
+    #[test]
+    fn a_message_to_a_running_session_whose_turn_is_over_stops_it_then_resumes_it_with_the_message() {
+        let jobs = tempfile::tempdir().unwrap();
+        let (agent, script) = claude(Script::default().says(LIST, &worktree_session("done", true)), jobs.path(), false);
+        let (_dir, cache) = cache();
+        let handoff = handed(agent.send(&branch(), &cache, MESSAGE).unwrap());
+        assert_eq!(handoff.call, attach("5e5510n0"));
+        let resume = format!("claude --bg --resume {} {MESSAGE}", resume_id("5e5510n0"));
+        assert_eq!(script.lines(), [LIST.to_owned(), "claude stop 5e5510n0".to_owned(), resume]);
+    }
+
+    #[test]
+    fn a_message_to_a_stopped_session_resumes_it_with_the_message() {
+        let jobs = tempfile::tempdir().unwrap();
+        let (agent, script) = claude(Script::default().says(LIST, &worktree_session("stopped", false)), jobs.path(), false);
+        let (_dir, cache) = cache();
+        agent.send(&branch(), &cache, MESSAGE).unwrap();
+        assert_eq!(script.lines(), [LIST.to_owned(), format!("claude --bg --resume {} {MESSAGE}", resume_id("5e5510n0"))]);
+    }
+
+    #[test]
+    fn a_message_to_a_session_at_work_is_refused_and_leaves_it_alone() {
+        let jobs = tempfile::tempdir().unwrap();
+        let (agent, script) = claude(Script::default().says(LIST, &worktree_session("working", true)), jobs.path(), false);
+        let (_dir, cache) = cache();
+        let refused = agent.send(&branch(), &cache, MESSAGE).unwrap_err().to_string();
+        assert!(refused.contains("is working"), "{refused}");
+        assert_eq!(script.lines(), [LIST]);
+    }
+
+    #[test]
+    fn a_message_to_a_session_that_waits_on_me_is_refused() {
+        let jobs = tempfile::tempdir().unwrap();
+        let (agent, _script) = claude(Script::default().says(LIST, &worktree_session("blocked", true)), jobs.path(), false);
+        let (_dir, cache) = cache();
+        assert!(agent.send(&branch(), &cache, MESSAGE).unwrap_err().to_string().contains("waits on you"));
+    }
+
+    #[test]
+    fn a_message_with_no_session_starts_one_that_reads_it_first() {
+        let jobs = tempfile::tempdir().unwrap();
+        let after = list(&[item("5e5510n0", "revu: feat/checkout", WORKTREE, true, 5)]);
+        let script =
+            Script::default().says(LIST, "[]").says("claude --bg", "backgrounded · 5e5510n0\n").says("claude agents --json", &after);
+        let (agent, script) = claude(script, jobs.path(), false);
+        let (_dir, cache) = cache();
+        agent.send(&branch(), &cache, MESSAGE).unwrap();
+        let prompt = start_call_of(&script).argv.last().cloned().unwrap();
+        assert!(prompt.contains("compares against <target_branch>main</target_branch>.\n\nMy review"), "{prompt}");
+        assert!(!prompt.contains("Do nothing yet"), "{prompt}");
+    }
+
+    #[test]
+    fn a_message_with_several_sessions_to_pick_from_is_refused_until_one_is_picked() {
+        let jobs = tempfile::tempdir().unwrap();
+        let listed = list(&[item("01d00000", "old", WORKTREE, false, 1), item("11ve0000", "live", WORKTREE, true, 2)]);
+        let (agent, script) = claude(Script::default().says(LIST, &listed), jobs.path(), false);
+        let (_dir, cache) = cache();
+        assert!(agent.send(&branch(), &cache, MESSAGE).unwrap_err().to_string().contains(":session pick"));
+        assert_eq!(script.lines(), [LIST]);
     }
 }

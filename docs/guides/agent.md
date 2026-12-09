@@ -163,6 +163,33 @@ A remembered session whose own folder is gone gives way to a new one there, and 
 Its name is `revu: feat/checkout`.
 revu remembers one session per branch, so a worktree that checks out another branch finds that branch's session.
 
+## Send your comments to the session
+
+On `revu local`, write drafts on the worktree's diff with `c`, or `V` then `c`, as in [Review and publish](review-and-publish.md#on-revu-local).
+Then press `P`, or type `:send`: every draft goes to the branch's session as one message.
+
+1. Open a worktree's diff and write your drafts.
+2. Press `P`.
+3. The session shows, as `a` shows it, with your comments as its next message.
+
+The message names each file and line, quotes the diff's lines the comment is about, then gives your comment.
+It asks the session to address each comment, then say what it changed.
+Once the session has it, the drafts are gone from revu.
+
+revu finds the session as `a` does, and hands it the message this way:
+
+| The session | What revu does |
+|---|---|
+| None yet | Starts one in the worktree, with the message as its first turn |
+| Stopped | Starts it again with the message |
+| Running, its turn over | Stops it, which keeps what it knew, then starts it again with the message |
+| Working, or waiting on you | Sends nothing: the toast says why, and your drafts stay |
+| Several in the worktree, none remembered | Sends nothing: pick one with `:session pick`, then press `P` again |
+
+Claude Code takes no message from outside while a session runs, so revu stops an idle one first.
+A hidden character in the quoted code reaches the session as its marker, `⟨U+202E⟩`, as revu shows it.
+Sending works with Claude Code only, not with an agent of `[agent] start`.
+
 ## Where the checkout is
 
 revu uses the checkout it was started in when the MR is of that project.
@@ -353,7 +380,7 @@ A `start` that hands `{title}` to `sh -c` lets an MR title run commands on your 
 - revu finds a session's pane by a mark it sets on it, so only a pane revu opened is found again.
 - In Ghostty, iTerm2 and WezTerm, revu keeps one split per MR or branch: pick another session, then the first again, and it opens twice.
 - In Ghostty, switch to another tab right after `a` and the split may open there: revu cannot ask Ghostty which terminal it runs in.
-- revu does not send the line or the thread under the cursor to the session.
+- revu does not send the line or the thread under the cursor to the session; on `revu local`, `P` sends your drafts.
 - The marks come from `claude agents --json`: a state it names in other words shows no mark, and an agent of `[agent] start` shows none.
 - revu remembers one session per MR or branch, in its cache, for as long as it keeps the MR or the worktree there.
 - revu never removes a worktree it added for a session: `git worktree remove` does; the one of a quick review goes once it answered.

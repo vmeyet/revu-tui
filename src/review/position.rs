@@ -40,7 +40,7 @@ fn position(review: &Review, file: usize, end: &Line, start: Option<LineRef>) ->
 }
 
 /// The numbers of a diff line on the sides it exists on.
-fn line_ref(line: &Line) -> LineRef {
+pub(super) fn line_ref(line: &Line) -> LineRef {
     LineRef { old: line.old.filter(|_| line.kind != LineKind::Added), new: line.new.filter(|_| line.kind != LineKind::Removed) }
 }
 

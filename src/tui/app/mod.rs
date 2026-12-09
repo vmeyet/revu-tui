@@ -17,6 +17,7 @@ mod keys;
 mod layout;
 mod legend;
 mod local;
+mod local_drafts;
 mod mention;
 mod merge;
 mod mouse;
@@ -359,6 +360,12 @@ pub(crate) enum Action {
     ReadSessionStates(Vec<crate::agent::Subject>),
     /// `K`: the agent's quick review of the MR, its findings written as the reader's drafts.
     QuickReview(Box<crate::agent::Mr>),
+    /// `P` on a local diff: the worktree's drafts `drafts`, written as `message`, to the agent session of `branch`.
+    SendDrafts {
+        branch: Box<crate::agent::Branch>,
+        message: String,
+        drafts: Vec<u64>,
+    },
     /// `B` or `I` on a local diff: every worktree answers the new way, and `key`'s diff is read again whole.
     ChangeLocal {
         key: MrKey,
@@ -439,6 +446,8 @@ pub(crate) enum Failure {
         held: Box<Draft>,
     },
     Publish,
+    /// The worktree's drafts did not reach its agent session; they stay.
+    Send,
     /// The forge kept the published comment.
     DeleteNote,
     /// The forge kept the text of the published comment; the new one waits in the box.
@@ -690,6 +699,12 @@ pub(crate) enum Incoming {
     SessionPick {
         subject: Box<crate::agent::Subject>,
         sessions: Vec<crate::agent::Session>,
+    },
+    /// The agent session of the worktree `key` has the drafts `drafts`, and shows as `outcome` says.
+    DraftsSent {
+        key: MrKey,
+        drafts: Vec<u64>,
+        outcome: crate::agent::Outcome,
     },
     /// The quick review of `key` wrote this many drafts.
     QuickReviewed {

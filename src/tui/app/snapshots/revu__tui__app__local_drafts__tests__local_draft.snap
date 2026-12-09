@@ -1,6 +1,6 @@
 ---
-source: src/tui/app/local.rs
-assertion_line: 855
+source: src/tui/app/local_drafts.rs
+assertion_line: 105
 expression: "render(&mut app, 110, 16)"
 ---
 ╭ widgets ~ feat/checkout ───────────────────────────────────────────────────────────────────────────────────╮
@@ -18,4 +18,4 @@ expression: "render(&mut app, 110, 16)"
 │      14 +    let attempt = Attempt::first();                                                               │
 │      15      let response = client.charge(amount).await?;                                                  │
 ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- local · widgets · 1 draft                                                                 ⠋ loading · ? help
+ local · widgets · 1 draft · P to send                                                     ⠋ loading · ? help

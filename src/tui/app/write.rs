@@ -34,10 +34,7 @@ impl App {
             Act::Approve => self.toggle_approval(),
             Act::Merge => self.merge_here(),
             Act::Ready => self.toggle_draft(),
-            Act::Publish => {
-                self.open_publish();
-                vec![]
-            }
+            Act::Publish => self.publish_drafts(),
             Act::Back if selecting => {
                 self.drop_select();
                 vec![]
@@ -195,6 +192,15 @@ impl App {
     /// The MR's drafts the forge does not hold yet, whatever shows over the MR.
     pub(crate) fn unsaved_drafts(&self) -> usize {
         self.open.as_ref().map_or(0, |o| o.mr_layer().review.drafts.iter().filter(|d| d.id.is_none()).count())
+    }
+
+    /// `P`: the publish modal on a forge; on a local diff, which has none, the drafts go to the agent session.
+    pub(super) fn publish_drafts(&mut self) -> Vec<Action> {
+        if self.is_local() {
+            return self.send_drafts();
+        }
+        self.open_publish();
+        vec![]
     }
 
     pub(super) fn open_publish(&mut self) {
@@ -401,6 +407,7 @@ impl App {
                 }
                 self.warn(format!("not published: {message}"));
             }
+            Failure::Send => self.warn(format!("drafts not sent: {message}")),
             Failure::Resolve { thread, resolved } => {
                 self.update_open(|open| open.relaid(|review| review.with_resolved(&thread, !resolved)));
                 self.warn(message);

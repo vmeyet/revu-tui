@@ -197,6 +197,7 @@ impl App {
             Command::Go(reference) => self.open_reference(&reference),
             Command::Copy => self.link_here().map(|url| vec![Action::copy_link(url)]).unwrap_or_default(),
             Command::Approve => self.toggle_approval(),
+            Command::Send => self.send_drafts(),
             Command::Publish => {
                 self.open_publish();
                 vec![]

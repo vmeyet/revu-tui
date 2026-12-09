@@ -3,10 +3,11 @@
 use super::{Homes, local_drafts, run_blocking, write_cache};
 use crate::cache::{Cache, keys};
 use crate::forge::{Draft as HeldDraft, MrKey, NewDraft, ReviewKind};
+use crate::log::OrWarn as _;
 use crate::review::Draft;
 use crate::tui::app::Incoming;
 use crate::tui::lanes::Lanes;
-use anyhow::Result;
+use anyhow::{Result, bail};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -50,6 +51,21 @@ impl Drafts {
             return self.in_cache(key, move |cache, key| local_drafts::delete(cache, key, &[id])).await;
         }
         self.homes.forge_of(key).delete_draft(key, id).await
+    }
+
+    /// Hands the worktree's drafts `ids` over with `deliver`, then forgets them; the lane is held throughout, so no edit
+    /// lands in between. Drafts no longer all kept were sent already, or changed: nothing is delivered twice.
+    /// Once delivered, a draft the cache fails to forget is only logged: the session has it.
+    pub(in crate::tui) async fn hand_over<T>(&self, key: &MrKey, ids: &[u64], deliver: impl Future<Output = Result<T>>) -> Result<T> {
+        let _lane = self.lanes.enter(key).await;
+        let kept = held(&self.homes, key).await?;
+        if !ids.iter().all(|id| kept.iter().any(|draft| draft.id == *id)) {
+            bail!("these drafts were sent already, or changed meanwhile: nothing was sent");
+        }
+        let delivered = deliver.await?;
+        let sent = ids.to_vec();
+        self.in_cache(key, move |cache, key| local_drafts::delete(cache, key, &sent)).await.or_warn("forgetting the drafts sent");
+        Ok(delivered)
     }
 
     /// `change` on the cache of `key`, off the loop.
@@ -210,6 +226,36 @@ mod tests {
         let (drafts, worktree) = worktree_with_a_draft(dir.path()).await;
         drafts.delete(&worktree, 1).await.unwrap();
         assert_eq!(held(&drafts.homes, &worktree).await.unwrap(), vec![]);
+    }
+
+    #[tokio::test]
+    async fn handed_over_drafts_leave_the_cache_once_delivered() {
+        let dir = tempfile::tempdir().unwrap();
+        let (drafts, worktree) = worktree_with_a_draft(dir.path()).await;
+        assert_eq!(drafts.hand_over(&worktree, &[1], async { Ok("delivered") }).await.unwrap(), "delivered");
+        assert_eq!(held(&drafts.homes, &worktree).await.unwrap(), vec![]);
+    }
+
+    #[tokio::test]
+    async fn drafts_whose_delivery_fails_stay_in_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let (drafts, worktree) = worktree_with_a_draft(dir.path()).await;
+        assert!(drafts.hand_over(&worktree, &[1], async { anyhow::bail!("claude is not logged in") as Result<()> }).await.is_err());
+        assert_eq!(held(&drafts.homes, &worktree).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn drafts_handed_over_twice_are_delivered_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (drafts, worktree) = worktree_with_a_draft(dir.path()).await;
+        let delivered = std::sync::atomic::AtomicUsize::new(0);
+        let deliver = || async {
+            delivered.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        };
+        drafts.hand_over(&worktree, &[1], deliver()).await.unwrap();
+        assert!(drafts.hand_over(&worktree, &[1], deliver()).await.is_err());
+        assert_eq!(delivered.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
