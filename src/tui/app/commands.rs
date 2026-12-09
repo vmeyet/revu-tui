@@ -56,6 +56,23 @@ impl App {
         vec![]
     }
 
+    /// A notch of the wheel moves the highlight one row of the list shown, and never touches the typed line: a flick
+    /// of the trackpad sends dozens, which as arrows would complete the line or walk the history.
+    pub(super) fn wheel_palette(&mut self, toward: Toward) {
+        let Some(mut palette) = self.palette.take() else { return };
+        let delta = if toward == Toward::Next { 1 } else { -1 };
+        palette.move_by(delta, self.listed_rows(&palette));
+        self.palette = Some(palette);
+    }
+
+    /// The rows the palette lists: the commands while one is being named, none while its arguments are typed.
+    fn listed_rows(&self, palette: &Palette) -> usize {
+        match palette.mode {
+            Mode::Commands if palette.naming_command() => palette::verbs_for(palette.input(), self.open_diff()).len(),
+            _ => self.palette_candidates(palette).len(),
+        }
+    }
+
     /// ↑ ↓ pick a command from the list, ↑ on an empty line at the top of it recalls the last line, then they walk
     /// the options of the argument as tab does; ^p ^n walk the history from any line, as in a shell.
     fn command_key(&self, palette: &mut Palette, code: KeyCode) {
