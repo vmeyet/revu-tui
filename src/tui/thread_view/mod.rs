@@ -562,7 +562,11 @@ mod tests {
         let [Mark::Link { url, .. }] = rows[0].1.as_slice() else { panic!("a link") };
         assert_eq!(url, "https://gitlab.com/acme/widgets/uploads/ab12/chart.png");
         assert_eq!(fallback(&Image { alt: " ".into(), url: "u".into() }), "[image]");
-        assert_eq!(text(&body_lines("![c](https://x/c.png)", 80, Theme::default()).rows), ["[image: c]"], "other panes show the line");
+        assert_eq!(
+            text(&body_lines("![c](https://x/c.png)", &Me::default(), 80, Theme::default()).rows),
+            ["[image: c]"],
+            "other panes show the line"
+        );
     }
 
     #[test]

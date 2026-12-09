@@ -9,6 +9,9 @@ Each entry says what changed, then where, then how to use it.
 
 ### New
 
+- **Your name stands out where a comment mentions you.**
+  In the thread pane, the threads under the diff and the description on the cover.
+  Read on: `@` and your username show in the accent colour, bold; in code and links they stay plain.
 - **revu runs on Linux.**
   On x86_64 and arm64, with tokens in the Secret Service, links through `xdg-open`, copies through `wl-copy`, `xclip` or `xsel`.
   Install with `brew install vmeyet/tap/revu` or cargo; on a server with no keyring, set `GITLAB_TOKEN` or `GITHUB_TOKEN`.
