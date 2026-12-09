@@ -166,7 +166,9 @@ impl Reviews {
             if fresh {
                 reviews.homes.cache_of(&wanted).write(&cache_key, &files).or_warn("caching the commit's diff");
             }
-            Review::new(at, &files, vec![], &reviews.fold_globs)
+            let review = Review::new(at, &files, vec![], &reviews.fold_globs);
+            review.colour_first_screen();
+            review
         })
         .await
     }
@@ -237,11 +239,13 @@ impl Reviews {
         let review = Review::new(mr, diffs, discussions, &self.fold_globs);
         let fold = merged_fold(review.fold.clone(), state.fold);
         let viewed = review.still_viewed(&state.viewed_files);
-        review
+        let review = review
             .with_fold(fold)
             .with_viewed(viewed)
             .with_side_by_side(state.side_by_side)
-            .with_drafts(drafts.iter().map(Draft::from_held).collect())
+            .with_drafts(drafts.iter().map(Draft::from_held).collect());
+        review.colour_first_screen();
+        review
     }
 }
 

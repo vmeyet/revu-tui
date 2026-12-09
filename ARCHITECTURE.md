@@ -218,7 +218,7 @@ State shared between tasks, and why:
 | `Files::pictures: Arc<Semaphore>` | At most 4 pictures are fetched and decoded at once, so a thread full of screenshots does not hold gigabytes while they decode |
 | `TypeSafe::slots: Arc<Semaphore>` | At most 8 Jev requests run at once, across every task that asks |
 | `log` subscriber: `Mutex<File>` | Every task writes the one log file |
-| `OnceLock` in `syntax`, `review`; `LazyLock` in `act`, `version` | Grammars, hunk colours, the default keys and the version label are built once, on first use |
+| `OnceLock` in `syntax`, `review`; `LazyLock` in `act`, `version` | Grammars, hunk colours, the default keys and the version label are built once, on first use; `Reviews::build` colours the first screen of a review ahead, off the loop |
 
 ## Caching
 
