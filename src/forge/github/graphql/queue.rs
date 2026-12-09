@@ -70,10 +70,11 @@ struct OpenRepository {
     pull_requests: Nodes<Value>,
 }
 
-/// Search answers every issue type, and only pull requests carry the fragment's fields: any other is an empty node.
+/// Search answers every issue type, and only pull requests carry the fragment's fields: any other is an empty node,
+/// and a hit it could not resolve is `null`.
 /// A pull request revu cannot read is an error, so a change in GitHub's answer never empties the queue unseen.
 fn prs(nodes: Nodes<Value>) -> Result<Vec<QueueMr>> {
-    let is_pr = |node: &Value| node.as_object().is_none_or(|fields| !fields.is_empty());
+    let is_pr = |node: &Value| !node.is_null() && node.as_object().is_none_or(|fields| !fields.is_empty());
     let read = |node| serde_json::from_value::<QueuePr>(node).map(QueueMr::from).context("a pull request in GitHub's answer does not read");
     nodes.nodes.into_iter().filter(is_pr).map(read).collect()
 }
@@ -175,6 +176,11 @@ mod tests {
     fn a_pull_request_that_does_not_read_is_an_error_not_a_shorter_queue() {
         let nodes = Nodes { nodes: vec![json!({}), json!({"number": "forty-two"})] };
         assert!(prs(nodes).is_err());
+    }
+
+    #[test]
+    fn a_search_hit_that_is_not_a_pull_request_is_skipped() {
+        assert_eq!(prs(Nodes { nodes: vec![json!({}), Value::Null] }).unwrap(), []);
     }
 
     #[test]

@@ -109,7 +109,8 @@ impl Cache {
     }
 
     /// Drops everything kept for one MR, unless something was written there since `kept` listed it: the reader
-    /// opened it meanwhile, and a later prune decides again. A folder already gone is fine.
+    /// opened it meanwhile, and a later prune decides again. A write landing between that check and the removal is
+    /// still lost, a window of one folder read. A folder already gone is fine.
     pub(crate) fn forget_kept(&self, kept: &Kept) -> Result<()> {
         let path = self.dir.join(keys::mr_dir(&kept.project, kept.number));
         if newest_write(&path).is_some_and(|written| written > kept.touched) {

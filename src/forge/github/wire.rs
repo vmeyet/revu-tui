@@ -115,8 +115,21 @@ pub(crate) struct Review {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ReviewRequest {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "user_or_team")]
     pub(crate) requested_reviewer: Option<Actor>,
+}
+
+/// The user asked to review, or `None` for a team, which `... on User { login }` answers as `{}`.
+fn user_or_team<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Actor>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Asked {
+        login: Option<String>,
+        name: Option<String>,
+        database_id: Option<u64>,
+    }
+    let asked = Option::<Asked>::deserialize(deserializer)?;
+    Ok(asked.and_then(|asked| Some(Actor { login: asked.login?, name: asked.name, database_id: asked.database_id })))
 }
 
 #[derive(Deserialize)]
@@ -329,6 +342,14 @@ mod tests {
 
     fn refs() -> Refs {
         Refs { base: "a".into(), start: "a".into(), head: "b".into() }
+    }
+
+    #[test]
+    fn a_team_asked_to_review_reads_as_no_user() {
+        let request = |json| serde_json::from_value::<ReviewRequest>(json).unwrap().requested_reviewer.map(|actor| actor.login);
+        assert_eq!(request(serde_json::json!({"requestedReviewer": {}})), None);
+        assert_eq!(request(serde_json::json!({"requestedReviewer": null})), None);
+        assert_eq!(request(serde_json::json!({"requestedReviewer": {"login": "nina"}})), Some("nina".to_owned()));
     }
 
     mod properties {
