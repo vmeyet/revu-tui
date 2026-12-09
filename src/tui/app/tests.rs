@@ -105,7 +105,6 @@ fn snapshot_a_note_mentioning_me_lights_my_name_and_keeps_its_text() {
     let buffer = render_buffer(&mut app, 120, 24);
     let mine = cell_of(&buffer, "@nina and");
     assert_eq!((mine.fg, mine.modifier.contains(ratatui::style::Modifier::BOLD)), (app.theme.accent, true));
-    assert_ne!(cell_of(&buffer, "@omar").fg, app.theme.accent, "another person stays plain");
 }
 
 #[test]

@@ -118,7 +118,7 @@ fn markdown(lines: &[String], me: &Me, deadline: Deadline, width: usize, fences:
         Fences::Plain => Links::Printed,
     };
     prose::markdown(deadline, &text, width, shown, theme).map_rows(|row| {
-        let row = prose::with_my_mentions(row, me, theme);
+        let row: Vec<Linked> = row.into_iter().flat_map(|linked| linked.with_my_mentions(me, theme)).collect();
         let links = anchors(&row);
         let line = Line::from(row.into_iter().map(|linked| linked.span).collect::<Vec<_>>());
         let raw = line.to_string();
@@ -248,15 +248,21 @@ mod tests {
     }
 
     fn in_thread_resolved(body: &str, width: usize, link_base: Option<&LinkBase>) -> Vec<Piece> {
-        body_pieces(
-            body,
-            &Fences::Coloured { replaced: &Replaced::default(), link_base },
-            &Me::default(),
-            Deadline::from_now(),
-            width,
-            tokyonight(),
-        )
-        .rows
+        in_thread_for(body, &Me::default(), width, link_base)
+    }
+
+    /// A body as the thread pane draws it for `me`.
+    fn in_thread_for(body: &str, me: &Me, width: usize, link_base: Option<&LinkBase>) -> Vec<Piece> {
+        body_pieces(body, &Fences::Coloured { replaced: &Replaced::default(), link_base }, me, Deadline::from_now(), width, tokyonight())
+            .rows
+    }
+
+    fn lit(pieces: Vec<Piece>, theme: Theme) -> Vec<String> {
+        let is_lit = |span: &&Span<'_>| span.style.fg == Some(theme.accent) && span.style.add_modifier.contains(Modifier::BOLD);
+        texts(pieces)
+            .iter()
+            .flat_map(|line| line.spans.iter().filter(is_lit).map(|span| span.content.to_string()).collect::<Vec<_>>())
+            .collect()
     }
 
     fn style_of(line: &Line<'_>, content: &str) -> Style {
@@ -265,20 +271,7 @@ mod tests {
 
     /// The spans of `body`, drawn for nina in the thread pane, that carry my mention's look.
     fn lit_for_nina(body: &str) -> Vec<String> {
-        let theme = tokyonight();
-        let pieces = body_pieces(
-            body,
-            &Fences::Coloured { replaced: &Replaced::default(), link_base: None },
-            &Me::from("nina"),
-            Deadline::from_now(),
-            80,
-            theme,
-        );
-        let lit = |span: &&Span<'_>| span.style.fg == Some(theme.accent) && span.style.add_modifier.contains(Modifier::BOLD);
-        texts(pieces.rows)
-            .iter()
-            .flat_map(|line| line.spans.iter().filter(lit).map(|span| span.content.to_string()).collect::<Vec<_>>())
-            .collect()
+        lit(in_thread_for(body, &Me::from("nina"), 80, None), tokyonight())
     }
 
     #[test]
@@ -288,19 +281,10 @@ mod tests {
 
     #[test]
     fn my_mention_keeps_the_text_as_written() {
-        let pieces = in_thread("thanks @nina, can you look?", 80);
-        let plain = body_pieces(
-            "thanks @nina, can you look?",
-            &Fences::Coloured { replaced: &Replaced::default(), link_base: None },
-            &Me::from("nina"),
-            Deadline::from_now(),
-            80,
-            tokyonight(),
-        );
-        assert_eq!(
-            texts(plain.rows).iter().map(Line::to_string).collect::<Vec<_>>(),
-            texts(pieces).iter().map(Line::to_string).collect::<Vec<_>>()
-        );
+        let as_text = |pieces: Vec<Piece>| texts(pieces).iter().map(Line::to_string).collect::<Vec<_>>();
+        let unlit = in_thread("thanks @nina, can you look?", 80);
+        let lit = in_thread_for("thanks @nina, can you look?", &Me::from("nina"), 80, None);
+        assert_eq!(as_text(lit), as_text(unlit));
     }
 
     #[test]
@@ -309,9 +293,20 @@ mod tests {
     }
 
     #[test]
-    fn my_mention_in_a_code_block_is_not_lit() {
+    fn my_mention_in_a_fenced_code_block_is_not_lit() {
         assert_eq!(lit_for_nina("```\ncc @nina\n```"), [] as [String; 0]);
-        assert_eq!(lit_for_nina("Before:\n\n    cc @nina\n"), [] as [String; 0], "an indented block is code too");
+    }
+
+    #[test]
+    fn my_mention_in_an_indented_code_block_is_not_lit() {
+        assert_eq!(lit_for_nina("Before:\n\n    cc @nina\n"), [] as [String; 0]);
+    }
+
+    #[test]
+    fn my_mention_in_a_printed_link_target_is_not_lit() {
+        let pieces =
+            body_pieces("[profile](https://gitlab.com/@nina)", &Fences::Plain, &Me::from("nina"), Deadline::from_now(), 80, tokyonight());
+        assert_eq!(lit(pieces.rows, tokyonight()), [] as [String; 0]);
     }
 
     #[test]

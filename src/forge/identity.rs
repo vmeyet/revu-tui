@@ -24,16 +24,13 @@ impl Me {
     }
 
     /// Where `text` writes `@` and my username, without case as the forges read it: a longer username that starts
-    /// with mine (`@ninab`), or an `@` inside a word (`nina@acme.dev`), is not me.
+    /// with mine (`@ninab`), an `@` inside a word (`ops@nina.dev`) or a path (`gitlab.com/@nina`) is not me.
     pub(crate) fn mentions_in(&self, text: &str) -> Vec<Range<usize>> {
-        if !self.is_known() {
-            return vec![];
-        }
         let length = 1 + self.0.len();
         text.match_indices('@')
             .map(|(at, _)| at..at + length)
             .filter(|mention| text.get(mention.start + 1..mention.end).is_some_and(|name| self.is(name)))
-            .filter(|mention| !text[..mention.start].chars().next_back().is_some_and(is_username_char))
+            .filter(|mention| !text[..mention.start].chars().next_back().is_some_and(|before| is_username_char(before) || before == '/'))
             .filter(|mention| !continues_username(&text[mention.end..]))
             .collect()
     }
@@ -155,7 +152,17 @@ mod tests {
 
     #[test]
     fn my_mention_is_found_whatever_its_case() {
-        assert_eq!(Me::from("nina").mentions_in("thanks @Nina, and @nina."), [7..12, 18..23]);
+        assert_eq!(Me::from("nina").mentions_in("thanks @Nina, and @nINA"), [7..12, 18..23]);
+    }
+
+    #[test]
+    fn a_dot_ending_the_sentence_keeps_my_mention() {
+        assert_eq!(Me::from("nina").mentions_in("ask @nina.").first(), Some(&(4..9)));
+    }
+
+    #[test]
+    fn a_path_through_my_name_is_not_my_mention() {
+        assert_eq!(Me::from("nina").mentions_in("https://gitlab.com/@nina"), [] as [Range<usize>; 0]);
     }
 
     #[test]

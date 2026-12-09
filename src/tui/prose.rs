@@ -135,14 +135,10 @@ pub(super) struct Linked {
     pub(super) link: Option<Arc<str>>,
 }
 
-/// `row` with each mention of me in the accent colour, bold, its characters unchanged: code and links keep their own
-/// look, since a username written there is not someone calling me.
-pub(super) fn with_my_mentions(row: Vec<Linked>, me: &Me, theme: Theme) -> Vec<Linked> {
-    row.into_iter().flat_map(|linked| linked.with_my_mentions(me, theme)).collect()
-}
-
 impl Linked {
-    fn with_my_mentions(self, me: &Me, theme: Theme) -> Vec<Self> {
+    /// This span cut where it mentions me, each mention in the accent colour, bold, its characters unchanged: code and
+    /// links keep their own look, since a username written there is not someone calling me.
+    pub(super) fn with_my_mentions(self, me: &Me, theme: Theme) -> Vec<Self> {
         let style = self.span.style;
         let is_prose = self.link.is_none() && style.bg.is_none() && !style.add_modifier.contains(Modifier::UNDERLINED);
         let mentions = if is_prose { me.mentions_in(&self.span.content) } else { vec![] };
