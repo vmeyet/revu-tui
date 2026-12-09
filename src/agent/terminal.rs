@@ -152,7 +152,8 @@ impl Terminal {
             Terminal::Ghostty => run.output(&osascript(GHOSTTY_FOCUS, &[pane])).is_ok_and(|said| said.trim() == FOCUSED),
             Terminal::ITerm { .. } => run.output(&osascript(ITERM_FOCUS, &[pane])).is_ok_and(|said| said.trim() == FOCUSED),
             Terminal::WezTerm { program } => {
-                let listed = run.output(&Call::new(&[program.as_str(), "cli", "list", "--format", "json"])).unwrap_or_default();
+                let listed = run.output(&Call::new(&[program.as_str(), "cli", "list", "--format", "json"]));
+                let listed = listed.inspect_err(|error| tracing::warn!("listing WezTerm's panes failed: {error:#}")).unwrap_or_default();
                 has_pane(&listed, pane) && run.output(&Call::new(&[program.as_str(), "cli", "activate-pane", "--pane-id", pane])).is_ok()
             }
         }
@@ -177,9 +178,11 @@ fn in_folder(call: &Call, command: &str) -> String {
     shell_words::join(["/bin/sh", "-c", script.as_str()])
 }
 
-/// Whether `pane` is one of the panes `wezterm cli list --format json` printed.
+/// Whether `pane` is one of the panes `wezterm cli list --format json` printed; a listing that does not read has none,
+/// and is logged.
 fn has_pane(listed: &str, pane: &str) -> bool {
-    let panes: Vec<serde_json::Value> = serde_json::from_str(listed).unwrap_or_default();
+    let panes: Vec<serde_json::Value> =
+        serde_json::from_str(listed).inspect_err(|error| tracing::warn!("WezTerm's pane list does not read: {error}")).unwrap_or_default();
     panes.iter().filter_map(|listed| listed.get("pane_id")?.as_u64()).any(|id| id.to_string() == pane)
 }
 

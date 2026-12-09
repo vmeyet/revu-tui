@@ -59,7 +59,7 @@ impl Homes {
 
 /// What startup read from the config and found on the machine.
 pub(super) struct Setup {
-    pub(super) fold_globs: Vec<String>,
+    pub(super) fold_globs: Vec<crate::diff::fold::FoldGlob>,
     pub(super) watch_labels: Vec<String>,
     pub(super) rules: crate::forge::rules::Rules,
     pub(super) ready_command: Option<String>,

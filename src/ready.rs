@@ -3,7 +3,7 @@
 //! tracker, a label search, a script.
 use crate::ctx::Home;
 use crate::forge::rules::Rules;
-use crate::forge::{Forge, MrKey, ProjectPath, Queue, QueueMr, Sections};
+use crate::forge::{Forge, Mr, MrKey, ProjectPath, Queue, QueueMr, Sections};
 use anyhow::Result;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -116,8 +116,14 @@ pub(crate) async fn resolve(output: String, main: &Forge, others: &[Home], scope
         named(&output, main.host(), others, scope).into_iter().filter(|k| !listed.contains(k)).take(MAX_OUTSIDE).collect()
     };
     let fetched = crate::ctx::fetch_each(main, others, &missing).await;
-    let outside = missing.iter().zip(fetched).filter_map(|(key, mr)| QueueMr::from_mr(&mr.ok()?, key.host.clone())).collect();
+    let outside = missing.iter().zip(fetched).filter_map(|(key, mr)| QueueMr::from_mr(&loaded(key, mr)?, key.host.clone())).collect();
     Source { output, outside }
+}
+
+/// The MR the ready command named, or `None` with the reason logged when it did not load.
+fn loaded(key: &MrKey, mr: Result<Mr>) -> Option<Mr> {
+    mr.inspect_err(|error| tracing::warn!("the ready command names MR {} of {}, which did not load: {error:#}", key.number, key.project))
+        .ok()
 }
 
 /// The command reads as words; checked when the config loads.

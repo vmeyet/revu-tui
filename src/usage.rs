@@ -27,10 +27,9 @@ pub(crate) fn rules() -> Rules {
     }
 }
 
-/// Adds `counts` to today's line in the cache's usage file, privately and atomically.
+/// Adds `counts` to today's line in the cache's usage file, privately and atomically; two revu processes take turns.
 pub(crate) fn record(cache: &Cache, date: NaiveDate, counts: &Counts) -> Result<()> {
-    let text = cache.read_bytes(FILE).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default();
-    cache.write_bytes(FILE, rules().merge(&text, date, counts)?.as_bytes())
+    cache.update_text(FILE, |text| Ok(rules().merge(text, date, counts)?))
 }
 
 /// Every recorded day in the cache's usage file.
@@ -62,6 +61,27 @@ mod tests {
             let mode = std::fs::metadata(dir.path().join("revu").join(FILE)).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn counts_saved_by_many_revus_at_once_lose_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Cache::in_dir(dir.path().join("revu"));
+        let savers: Vec<_> = (0..8)
+            .map(|_| {
+                let cache = cache.clone();
+                std::thread::spawn(move || {
+                    let counts = Counts { actions: BTreeMap::from([("zen".to_owned(), 1)]), ..Counts::default() };
+                    for _ in 0..10 {
+                        record(&cache, date("2026-09-24"), &counts).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for saver in savers {
+            saver.join().unwrap();
+        }
+        assert_eq!(read(&cache)[0].counts.actions["zen"], 80);
     }
 
     #[test]

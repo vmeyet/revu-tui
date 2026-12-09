@@ -44,7 +44,10 @@ impl Queues {
         let (ready, failure) = match said {
             Ok(Some(output)) => (Some(self.fresh_ready(scope.as_ref(), output, &queue, &others).await), None),
             Ok(None) => (None, None),
-            Err(e) => (self.cached_ready(scope.as_ref()), Some(format!("{e:#}"))),
+            Err(e) => {
+                let wanted = scope.clone();
+                (read_cache(self, move |queues| queues.cached_ready(wanted.as_ref())).await, Some(format!("{e:#}")))
+            }
         };
         let held = ready.iter().flat_map(|source| &source.outside);
         let listed = std::iter::once(&queue).chain(&others).flat_map(Queue::listed).chain(held.map(QueueMr::key)).collect();
