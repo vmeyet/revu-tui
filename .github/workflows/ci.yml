@@ -29,7 +29,11 @@ jobs:
       - run: cargo test --all-targets
 
   msrv:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - id: msrv

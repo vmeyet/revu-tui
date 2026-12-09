@@ -10,7 +10,8 @@ revu --version
 ```
 
 You need macOS or Linux, and Rust 1.92 or newer.
-`brew install vmeyet/tap/revu` installs a built binary instead, on both.
+On Debian and Ubuntu, cargo also needs `build-essential` for the C parts.
+`brew install vmeyet/tap/revu` installs a built binary instead, on both; on Linux it needs glibc 2.34 or newer.
 
 ## 2. Log in
 

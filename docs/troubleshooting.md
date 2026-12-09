@@ -21,7 +21,7 @@ Find your problem in the left column, then apply the fix.
 | `the Secret Service failed` on Linux | No keyring runs, as on a server or in a container: set `GITLAB_TOKEN` or `GITHUB_TOKEN` instead |
 | `no token` on Linux right after a login | Unlock your keyring: a dismissed unlock prompt reads as no token |
 | A copy does not reach my clipboard on Linux | Install `wl-clipboard` on Wayland, `xclip` or `xsel` on X11, and start revu again |
-| `the notifier failed` on Linux | Install `notify-send` (`libnotify-bin` on Debian and Ubuntu), or set `[notify] enabled = false` |
+| `running the notifier` or `the notifier failed` on Linux | Install `notify-send` (`libnotify-bin` on Debian and Ubuntu), or set `[notify] enabled = false` |
 | `no token for gitlab.com` | Run `revu login --from-glab`, or set `GITLAB_TOKEN` |
 | `no token for gitlab.acme.dev` | Run `revu login gitlab.acme.dev`, or set `GITLAB_TOKEN` and `GITLAB_HOST=gitlab.acme.dev` |
 | `no token for github.com` | Run `revu login --from-gh github.com`, or set `GITHUB_TOKEN` (`GH_TOKEN` works too) |
