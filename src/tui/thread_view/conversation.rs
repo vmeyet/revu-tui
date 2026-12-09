@@ -41,6 +41,7 @@ struct InlineInputs {
     ages: Vec<String>,
     me: Me,
     ascii: bool,
+    people: crate::people::People,
 }
 
 impl InlineLayout {
@@ -54,6 +55,7 @@ impl InlineLayout {
             ages: shown_ages(&open.review, look.today),
             me: look.me.clone(),
             ascii: look.ascii,
+            people: look.people,
         };
         if self.inputs.as_ref() != Some(&inputs) {
             *self = Self { inputs: Some(inputs), ..Self::default() };

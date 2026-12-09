@@ -365,7 +365,7 @@ fn author_of(app: &App, mr: &QueueMr) -> String {
 }
 
 fn author(mr: &QueueMr) -> Person<'_> {
-    Person { handle: &mr.author, name: &mr.author_name }
+    Person { username: &mr.author, name: &mr.author_name }
 }
 
 /// The agent session's mark (two cells while any session has a state), Jev's mark (two cells when Jev is on), `@`

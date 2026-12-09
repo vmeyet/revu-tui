@@ -266,4 +266,5 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | mark | One glyph a queue row carries to say something about its MR or worktree, in the `Slot` the row keeps for it; `tui::marks::Glyph`. `app::Mark` is Jev's kind of mark, `AgentMark` the session's |
 | pin | An MR kept on top of the queue, in `PINNED`, until it is merged or closed |
 | mention | Someone wrote my name, or to me, on an MR and I have not answered; a GitLab to-do item of kind `mentioned` or `directly_addressed`; `forge::Mention` |
+| username | Who someone is on the forge, their `@` handle: what revu types, copies and sends, and what colours a person; `[display] people` may show their name in its place, `people::Person` |
 | sticky header | The file row, and the cursor's hunk row, kept on top of the diff once they scroll off; `tui/app/sticky.rs` |

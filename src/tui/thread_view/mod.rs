@@ -91,6 +91,7 @@ struct PaneInputs {
     ages: Vec<String>,
     me: Me,
     ascii: bool,
+    people: crate::people::People,
     pictures: u64,
 }
 
@@ -107,6 +108,7 @@ impl PaneInputs {
             ages: shown_ages(&open.review, app.today),
             me: app.me.on(&open.key).clone(),
             ascii: app.ascii,
+            people: app.people,
             pictures: app.thumbs.changes(),
         })
     }

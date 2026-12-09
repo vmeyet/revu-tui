@@ -25,7 +25,7 @@ Each entry says what changed, then where, then how to use it.
   In the review of your own open MR while its pipeline runs; the header then shows `auto-merge on`.
   Press `M`, then `y` to set auto-merge; press `M` again on that MR to cancel it.
 - **People can read by their name instead of their handle.**
-  In threads, the queue, the review header and the cover; what you type, copy or send keeps the handle, and your own notes still read `you`.
+  In threads, the queue, the review header and the cover; what you type or copy keeps the handle, and your notes read `you`.
   Set `[display] people = "name"`, or `"first-name"`, which shows the full name when two people there share a first name.
 
 ## 0.20.0 - 2026-12-04
