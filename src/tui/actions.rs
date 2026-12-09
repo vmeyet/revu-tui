@@ -113,7 +113,11 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                 }
             }
             Action::OpenUrl(url) => {
-                send(open_url(&url).await.map_or_else(|e| failed(Failure::Local, &e), |()| Incoming::Done("opened in the browser".into())));
+                send(
+                    crate::desktop::open_url(&url)
+                        .await
+                        .map_or_else(|e| failed(Failure::Local, &e), |()| Incoming::Done("opened in the browser".into())),
+                );
             }
             Action::SaveTheme(name) => {
                 if let Err(e) = blocking::run(move || save_theme(&name)).await {
@@ -133,7 +137,13 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                     .await
                     .or_warn("saving my corrected username");
             }
-            Action::Copy { text, done } => send(copy(&text).await.map_or_else(|e| failed(Failure::Local, &e), |()| Incoming::Done(done))),
+            Action::Copy { text, done } => {
+                let copied = match &backend.clipboard {
+                    Some(clipboard) => clipboard.write(&text).await,
+                    None => Ok(()),
+                };
+                send(copied.map_or_else(|e| failed(Failure::Local, &e), |()| Incoming::Done(done)));
+            }
             Action::SaveDraft { key, draft } => send(match backend.drafts.save(key.clone(), draft).await {
                 Ok(saved) => saved,
                 Err(e) => failed(Failure::Draft { key }, &e),
@@ -345,22 +355,6 @@ async fn notify(notifier: &crate::notify::Notifier, title: &str, body: &str) -> 
     Ok(())
 }
 
-async fn open_url(url: &str) -> Result<()> {
-    let status = tokio::process::Command::new("open").arg(url).status().await.context("running open")?;
-    anyhow::ensure!(status.success(), "open failed");
-    Ok(())
-}
-
-async fn copy(text: &str) -> Result<()> {
-    use tokio::io::AsyncWriteExt;
-    let mut child = tokio::process::Command::new("pbcopy").stdin(std::process::Stdio::piped()).spawn().context("running pbcopy")?;
-    let mut stdin = child.stdin.take().context("pbcopy stdin")?;
-    stdin.write_all(text.as_bytes()).await?;
-    drop(stdin);
-    anyhow::ensure!(child.wait().await?.success(), "pbcopy failed");
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,11 +362,9 @@ mod tests {
 
     /// Never polled, so nothing runs: the types alone prove the helpers wait without blocking a runtime thread.
     #[test]
-    fn the_macos_helpers_are_futures_so_they_never_block_the_runtime() {
+    fn the_notifier_is_a_future_so_it_never_blocks_the_runtime() {
         fn future<F: Future<Output = Result<()>>>(_: F) {}
         future(notify(&crate::notify::Notifier::default(), "title", "body"));
-        future(open_url("https://gitlab.com"));
-        future(copy("text"));
     }
 
     #[tokio::test(start_paused = true)]

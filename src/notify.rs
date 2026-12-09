@@ -1,8 +1,8 @@
-//! The macOS notification for an MR that lands in To review, and the way back to revu when it is
-//! clicked. `terminal-notifier` runs a line on the click that switches tmux to revu's session, window and
-//! pane and brings its terminal in front; without it, `osascript` shows a notification nothing happens on.
-//! Every value goes to a program as an argument, never into a script, so an MR title cannot run
-//! AppleScript or shell.
+//! The desktop notification for an MR that lands in To review, and on macOS the way back to revu when it
+//! is clicked. `terminal-notifier` runs a line on the click that switches tmux to revu's session, window and
+//! pane and brings its terminal in front; without it, `osascript` shows a notification nothing happens on,
+//! and on Linux `notify-send` does. Every value goes to a program as an argument, never into a script, so
+//! an MR title cannot run AppleScript or shell.
 
 /// `display notification`, with the title and the body as arguments.
 const OSASCRIPT: [&str; 6] =
@@ -36,11 +36,7 @@ impl Notifier {
 
     /// The command that shows `title` over `body`; the caller runs it.
     pub(crate) fn command(&self, title: &str, body: &str) -> tokio::process::Command {
-        let Some(program) = &self.program else {
-            let mut command = tokio::process::Command::new("osascript");
-            command.args(OSASCRIPT).args([title, body]);
-            return command;
-        };
+        let Some(program) = &self.program else { return plain_notification(title, body) };
         let mut command = tokio::process::Command::new(program);
         command.args(["-title", title, "-message", body, "-group", GROUP]);
         if let Some(terminal) = &self.terminal {
@@ -51,6 +47,23 @@ impl Notifier {
         }
         command
     }
+}
+
+/// A notification nothing happens on when clicked: `osascript` on macOS, `notify-send` elsewhere, whose
+/// servers read the body as markup, so a title of the forge cannot draw a link.
+fn plain_notification(title: &str, body: &str) -> tokio::process::Command {
+    if cfg!(target_os = "macos") {
+        let mut command = tokio::process::Command::new("osascript");
+        command.args(OSASCRIPT).args([title, body]);
+        return command;
+    }
+    let mut command = tokio::process::Command::new("notify-send");
+    command.args(["--app-name", "revu", "--", title, &markup_escaped(body)]);
+    command
+}
+
+fn markup_escaped(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
 /// `/opt/homebrew/bin/tmux -S /private/tmp/tmux-501/default switch-client -t '%5'`: a pane as the target
@@ -80,8 +93,8 @@ mod tests {
         move |program| Some(format!("{folder}/{program}"))
     }
 
-    fn words(notifier: &Notifier) -> Vec<String> {
-        let command = notifier.command(TITLE, BODY);
+    fn words(notifier: &Notifier, title: &str) -> Vec<String> {
+        let command = notifier.command(title, BODY);
         let command = command.as_std();
         std::iter::once(command.get_program()).chain(command.get_args()).map(|word| word.to_string_lossy().into_owned()).collect()
     }
@@ -105,7 +118,7 @@ mod tests {
             "-execute",
             on_click,
         ];
-        assert_eq!(words(&notifier), wanted);
+        assert_eq!(words(&notifier, TITLE), wanted);
     }
 
     #[test]
@@ -122,13 +135,13 @@ mod tests {
             "-activate",
             "com.googlecode.iterm2",
         ];
-        assert_eq!(words(&notifier), wanted);
+        assert_eq!(words(&notifier, TITLE), wanted);
     }
 
     #[test]
     fn a_pane_without_a_tmux_server_adds_no_click_line() {
         let notifier = Notifier::detect(env(&[("TMUX_PANE", "%5")]), under("/opt/homebrew/bin"));
-        assert_eq!(words(&notifier), ["/opt/homebrew/bin/terminal-notifier", "-title", TITLE, "-message", BODY, "-group", "revu"]);
+        assert_eq!(words(&notifier, TITLE), ["/opt/homebrew/bin/terminal-notifier", "-title", TITLE, "-message", BODY, "-group", "revu"]);
     }
 
     #[test]
@@ -136,14 +149,30 @@ mod tests {
         let machine = [("TMUX", "/tmp/tmux-501/default,1,0"), ("TMUX_PANE", "%82")];
         let locate = |program: &str| (program == TERMINAL_NOTIFIER).then(|| "/usr/local/bin/terminal-notifier".to_owned());
         let notifier = Notifier::detect(env(&machine), locate);
-        assert_eq!(words(&notifier), ["/usr/local/bin/terminal-notifier", "-title", TITLE, "-message", BODY, "-group", "revu"]);
+        assert_eq!(words(&notifier, TITLE), ["/usr/local/bin/terminal-notifier", "-title", TITLE, "-message", BODY, "-group", "revu"]);
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn without_terminal_notifier_osascript_shows_the_text_as_arguments() {
         let machine = [("__CFBundleIdentifier", "com.mitchellh.ghostty"), ("TMUX", "/tmp/tmux-501/default,1,0"), ("TMUX_PANE", "%5")];
         let notifier = Notifier::detect(env(&machine), |_| None);
         let script = "display notification (item 2 of argv) with title (item 1 of argv)";
-        assert_eq!(words(&notifier), ["osascript", "-e", "on run argv", "-e", script, "-e", "end run", TITLE, BODY]);
+        assert_eq!(words(&notifier, TITLE), ["osascript", "-e", "on run argv", "-e", script, "-e", "end run", TITLE, BODY]);
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn without_terminal_notifier_notify_send_shows_the_text_as_arguments() {
+        let notifier = Notifier::detect(env(&[("TMUX", "/tmp/tmux-1000/default,1,0"), ("TMUX_PANE", "%5")]), |_| None);
+        assert_eq!(words(&notifier, TITLE), ["notify-send", "--app-name", "revu", "--", TITLE, BODY]);
+    }
+
+    #[test]
+    fn a_body_with_markup_reads_as_text_on_linux() {
+        assert_eq!(
+            markup_escaped("<a href=\"https://evil.example\">fix</a> a < b && c"),
+            "&lt;a href=\"https://evil.example\"&gt;fix&lt;/a&gt; a &lt; b &amp;&amp; c"
+        );
     }
 }

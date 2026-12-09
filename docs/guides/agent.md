@@ -222,7 +222,8 @@ show = "split"    # or "window"; "auto" is the default
 
 ## In Ghostty
 
-Ghostty 1.3.0 or later splits to the right of revu and gives the keys to the session.
+On macOS, Ghostty 1.3.0 or later splits to the right of revu and gives the keys to the session.
+On Linux, Ghostty has no AppleScript, so revu treats it like any other terminal.
 The first time, macOS asks whether your terminal may control Ghostty: allow it.
 Say no, and the session takes the terminal instead, with the reason in the toast.
 

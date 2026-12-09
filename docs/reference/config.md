@@ -106,7 +106,7 @@ Tokens never go here: they live in the system's keychain.
 
 | Key | Type | Default | Does |
 |---|---|---|---|
-| `enabled` | true or false | true | A macOS notification when an MR lands in TO REVIEW; with `terminal-notifier` installed, a click brings revu back. |
+| `enabled` | true or false | true | A desktop notification when an MR lands in TO REVIEW; on macOS with `terminal-notifier` installed, a click brings revu back. |
 
 ## `[usage]`
 

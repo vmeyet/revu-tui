@@ -50,7 +50,8 @@ When a boundary or a flow changes, change this page in the same MR.
 | `auth/` | Credentials and the keychain, `auth::keychain()`: `/usr/bin/security` on macOS (`security.rs`), the Secret Service through `secret-tool` elsewhere (`secret_tool.rs`) |
 | `ai/` | Jev (`typesafe.rs`, `triage.rs`, marks on the queue) and where its key comes from |
 | `agent/` | Coding-agent sessions per MR, or per branch on `revu local` (`a`, `subject.rs`): find or start one, show it in tmux or a terminal split; `Agent::states` reads what the remembered session of every queue row is doing, in one `claude agents` listing; `quick_review.rs` runs `claude -p` with read-only tools on an MR (`K`) and turns its findings into drafts |
-| `notify.rs` | The macOS notification for an MR to review: `terminal-notifier`, whose click switches tmux to revu's pane and brings its terminal in front, else `osascript` |
+| `notify.rs` | The desktop notification for an MR to review: `terminal-notifier`, whose click switches tmux to revu's pane and brings its terminal in front, else `osascript` on macOS and `notify-send` on Linux |
+| `desktop.rs` | The programs a link or a copy goes to, their output kept off the screen: `open` and `pbcopy` on macOS; on Linux `xdg-open`, and the first of `wl-copy`, `xclip`, `xsel` the display allows, found once at start |
 | `open.rs`, `program.rs`, `share.rs`, `ready.rs` | Programs the user configures: a viewer, a share target, a ready source |
 | `changelog.rs`, `update.rs`, `version.rs` | `CHANGELOG.md` built into the binary, `revu update`, the version label |
 | `docs.rs`, `sources.rs` | Tests only: `docs/reference/` checked against the code, written with `UPDATE_DOCS=1`; the crate's own source files for checks that read them |
@@ -91,7 +92,7 @@ Handling a key:
 2. `keymap.rs` maps the user's keys to revu's own, then `act.rs` turns a key into an `Act` for the focused pane.
 3. The pane's handler in `tui/app/` changes the state and returns a list of `Action`s.
 4. The loop hands each `Action` to `actions::spawn`, which runs it in its own task through `Backend`; only `Action::Compose` runs in the loop, which hands the terminal to the editor.
-   `Action::Copy` also writes the terminal's clipboard from the loop before its task runs `pbcopy`.
+   `Action::Copy` also writes the terminal's clipboard from the loop (OSC 52) before its task runs the system's clipboard program, when `desktop::Clipboard` found one.
 5. The answer comes back as an `Incoming`, applied like any other.
 
 A quick review, `K`:
