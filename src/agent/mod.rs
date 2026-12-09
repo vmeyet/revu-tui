@@ -443,12 +443,23 @@ impl Agent {
     /// branch's own worktree. The folder is there once this returns.
     fn folder(&self, subject: &Subject) -> Result<worktree::Folder> {
         match subject {
-            Subject::Mr(mr) => worktree::on_branch(self.run.as_ref(), self.checkout(&mr.fields.project)?, &mr.fields.branch),
+            Subject::Mr(mr) => self.mr_folder(mr),
             Subject::Branch(branch) if !self.run.has_folder(&branch.dir) => {
                 bail!("the folder of the branch `{}`, {}, is gone", branch.name, branch.dir.display())
             }
             Subject::Branch(branch) => Ok(worktree::Folder { dir: branch.dir.clone(), notice: None }),
         }
+    }
+
+    /// The worktree on the branch of `mr`, marked as someone else's when it is not mine.
+    fn mr_folder(&self, mr: &Mr) -> Result<worktree::Folder> {
+        let run = self.run.as_ref();
+        let repo = self.checkout(&mr.fields.project)?;
+        let folder = worktree::on_branch(run, repo, &mr.fields.branch)?;
+        if !mr.mine {
+            worktree::mark_as_others_mr(run, repo, &mr.fields.branch)?;
+        }
+        Ok(folder)
     }
 
     /// The folder for a stopped session of `subject` whose own folder `gone` is no longer there; a failure says so
@@ -599,6 +610,10 @@ pub(crate) mod tests {
     pub(crate) const WORKTREE: &str = "/code/widgets/.claude/worktrees/feat+checkout";
     /// A folder Claude Code made for a session of its own: not where revu puts the MR's branch.
     pub(super) const ELSEWHERE: &str = "/code/widgets/.claude/worktrees/agent-0pener00";
+
+    /// How revu marks `feat/checkout` as the branch of someone else's MR, then reads that mark back.
+    pub(super) const MARK: &str = "git config --type=bool branch.feat/checkout.revuOthersMr true";
+    pub(super) const IS_MARKED: &str = "git config --type=bool --default=false --get branch.feat/checkout.revuOthersMr";
 
     pub(crate) fn branch() -> Branch {
         Branch {

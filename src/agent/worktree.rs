@@ -88,6 +88,30 @@ fn clear_leftover(run: &dyn Run, repo: &Path, dir: &Path) -> Result<()> {
     git(run, repo, &["worktree", "prune"]).map(drop)
 }
 
+/// The git setting revu puts on the branch of someone else's MR it opens a session on, so a session on that branch from
+/// `revu local` is guarded too; git drops it with the branch.
+fn others_mr_setting(branch: &str) -> String {
+    format!("branch.{branch}.revuOthersMr")
+}
+
+/// Marks `branch` of `repo` as the branch of someone else's MR.
+pub(super) fn mark_as_others_mr(run: &dyn Run, repo: &Path, branch: &str) -> Result<()> {
+    git(run, repo, &["config", "--type=bool", &others_mr_setting(branch), "true"]).map(drop)
+}
+
+/// Whether revu marked `branch`, checked out in `dir`, as the branch of someone else's MR; a mark git cannot read counts
+/// as one, so a failure guards the session instead of trusting the branch.
+pub(super) fn is_others_mr(run: &dyn Run, dir: &Path, branch: &str) -> bool {
+    let read = git(run, dir, &["config", "--type=bool", "--default=false", "--get", &others_mr_setting(branch)]);
+    read.map_or_else(
+        |error| {
+            tracing::warn!("guarding the session of `{branch}`, whose mark git could not read: {error:#}");
+            true
+        },
+        |value| value.trim() == "true",
+    )
+}
+
 fn trusted(branch: &str) -> Result<()> {
     if branch.starts_with('-') || branch.contains("..") {
         bail!("revu does not trust the branch name {}", branch.escape_debug());

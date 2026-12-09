@@ -190,6 +190,8 @@ Switching space, `:local`, `:forge` and the palette:
   What revu sends goes through `sanitize::outgoing`, which turns the markers of a suggestion block back into their characters, so a suggestion written over marked lines commits the code it shows.
   `revu local` cleans its branches, paths and repository name like forge text.
 - Secrets are sent only by `forge::http` (to the forge's API host, and its web host for GitHub attachments) and Jev's client.
+- A Claude Code session that is not mine (`agent::Subject::is_mine`) starts and resumes with `claude::OTHERS_MR`: plan mode, the user's settings alone, no MCP server, so the author's hooks never run as me.
+  A branch revu checked out for someone else's MR carries `branch.<name>.revuOthersMr` in git's config (`worktree::mark_as_others_mr`), so its sessions stay guarded on `revu local` too.
 
 ## Concurrency
 

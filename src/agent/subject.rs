@@ -1,4 +1,6 @@
 //! What a session belongs to: an MR on a forge, or on `revu local` the branch of a worktree.
+use super::Run;
+use super::worktree;
 use crate::cache::keys;
 use crate::forge::MrKey;
 use crate::share::Fields;
@@ -51,11 +53,11 @@ impl Subject {
         }
     }
 
-    /// The session may change it: my own MR, or any branch of mine on this machine.
-    pub(super) fn is_mine(&self) -> bool {
+    /// The session may change it: my own MR, or a branch revu did not check out for someone else's MR.
+    pub(super) fn is_mine(&self, run: &dyn Run) -> bool {
         match self {
             Self::Mr(mr) => mr.mine,
-            Self::Branch(_) => true,
+            Self::Branch(branch) => !worktree::is_others_mr(run, &branch.dir, &branch.name),
         }
     }
 
@@ -88,7 +90,7 @@ pub(super) fn shortened(text: &str, chars: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{branch, mr};
+    use super::super::tests::{IS_MARKED, Script, branch, mr};
     use super::*;
 
     #[test]
@@ -106,6 +108,27 @@ mod tests {
         assert_eq!((subject.session_name().as_str(), subject.reference()), ("revu: feat/checkout", "feat/checkout"));
         let other = Subject::Branch(Branch { name: "fix/cache".into(), ..branch() });
         assert_ne!(subject.cache_key(), other.cache_key());
-        assert!(subject.is_mine() && !Subject::Mr(mr()).is_mine(), "a branch on this machine is mine");
+    }
+
+    #[test]
+    fn a_branch_revu_did_not_mark_as_someone_elses_is_mine() {
+        assert!(Subject::Branch(branch()).is_mine(&Script::default()));
+    }
+
+    #[test]
+    fn a_branch_revu_marked_as_someone_elses_mr_is_not_mine() {
+        let marked = Script::default().says(IS_MARKED, "true\n");
+        assert!(!Subject::Branch(branch()).is_mine(&marked));
+    }
+
+    #[test]
+    fn a_branch_whose_mark_git_cannot_read_is_not_mine() {
+        let unreadable = Script::default().fails(IS_MARKED, "`git config` failed: fatal: bad config line 3");
+        assert!(!Subject::Branch(branch()).is_mine(&unreadable));
+    }
+
+    #[test]
+    fn someone_elses_mr_is_not_mine() {
+        assert!(!Subject::Mr(mr()).is_mine(&Script::default()));
     }
 }

@@ -103,8 +103,12 @@ mod tests {
     }
 
     #[test]
-    fn only_http_and_https_links_are_web_pages() {
+    fn http_and_https_links_are_web_pages() {
         assert!(is_web("https://gitlab.com/acme/widgets") && is_web("http://ci.example/42"));
+    }
+
+    #[test]
+    fn a_link_of_any_other_scheme_is_not_a_web_page() {
         let others = ["file:///tmp/x.command", "mailto:nina@example.com", "vscode://file/etc", "-a Terminal", "javascript:alert(1)"];
         assert!(others.iter().all(|url| !is_web(url)), "{others:?}");
     }
