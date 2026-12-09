@@ -461,11 +461,6 @@ impl App {
         self.thumbs.request_new(urls).into_iter().map(|url| Action::LoadImage { key: key.clone(), url, bounds }).collect()
     }
 
-    /// The terminal answered that it draws pictures, after the first frame was already on screen.
-    pub(in crate::tui) fn pictures_found(&mut self, picker: ratatui_image::picker::Picker) {
-        self.thumbs = crate::tui::images::Thumbs::with_picker(picker);
-    }
-
     pub(super) fn schedule_queue(&mut self) {
         self.poll.queue_due = Some(self.now + self.paced(QUEUE_EVERY));
     }
@@ -563,7 +558,7 @@ mod tests {
     fn the_pane_asks_for_each_of_its_pictures_once() {
         let mut app = with_note("Look:\n![chart](/uploads/0123456789abcdef0123456789abcdef/chart.png)");
         assert!(app.tick().iter().all(|a| !matches!(a, Action::LoadImage { .. })), "a terminal without pictures asks for none");
-        app.pictures_found(ratatui_image::picker::Picker::halfblocks());
+        app.thumbs = crate::tui::images::tests::test_thumbs();
         let url = "/uploads/0123456789abcdef0123456789abcdef/chart.png".to_owned();
         let asked: Vec<Action> = app.tick().into_iter().filter(|a| matches!(a, Action::LoadImage { .. })).collect();
         let bounds = app.thumbs.bounds().unwrap();

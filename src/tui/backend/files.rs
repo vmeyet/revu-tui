@@ -103,6 +103,7 @@ impl Files {
     /// A picture from the disk cache, else from the forge and then kept; decoded and shrunk to `bounds` off the loop.
     /// Only a picture that decodes is kept, so a failed one is asked again next time.
     pub(in crate::tui) async fn image(&self, key: &MrKey, url: &str, bounds: images::Bounds) -> Option<image::DynamicImage> {
+        // The semaphore is never closed, so waiting for a turn cannot fail.
         let Ok(_turn) = self.pictures.acquire().await else { return None };
         let (owner, name) = (key.clone(), keys::image(url));
         let cached = read_cache(&self.homes, move |homes| homes.cache_of(&owner).read_bytes(&name)).await;

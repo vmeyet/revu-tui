@@ -25,8 +25,8 @@ pub(crate) enum Thumb {
 /// The most pixels a thumbnail can show: a picture is shrunk to fit them as it is decoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Bounds {
-    pub(crate) width: u32,
-    pub(crate) height: u32,
+    width: u32,
+    height: u32,
 }
 
 /// Whether the terminal can draw pictures, and each picture's state, by the link its note gave.
@@ -115,7 +115,7 @@ impl Thumbs {
         new
     }
 
-    /// A picture still loading stays, so its answer is not asked for twice.
+    /// Only ready pictures go: one loading would be asked for twice, and one that failed would be fetched again.
     fn forget_unseen(&mut self) {
         if self.slots.len() <= KEPT {
             return;
@@ -123,12 +123,11 @@ impl Thumbs {
         let mut unseen: Vec<(u64, String)> = self
             .slots
             .iter()
-            .filter(|(_, slot)| slot.asked < self.asks && !matches!(slot.thumb, Thumb::Loading))
+            .filter(|(_, slot)| slot.asked < self.asks && matches!(slot.thumb, Thumb::Ready(..)))
             .map(|(url, slot)| (slot.asked, url.clone()))
             .collect();
         unseen.sort_unstable();
-        let extra = self.slots.len() - KEPT;
-        for (_, url) in unseen.into_iter().take(extra) {
+        for (_, url) in unseen.into_iter().take(self.slots.len() - KEPT) {
             self.slots.remove(&url);
             self.changes += 1;
         }
@@ -278,6 +277,19 @@ pub(crate) mod tests {
         }
         assert_eq!(thumbs.request_new(urls), [] as [String; 0]);
         assert_eq!(thumbs.slots.len(), KEPT + 4);
+    }
+
+    #[test]
+    fn a_picture_that_failed_stays_so_it_is_not_fetched_again() {
+        let mut thumbs = test_thumbs();
+        thumbs.request_new(["https://x/broken.png".to_owned()]);
+        thumbs.arrived("https://x/broken.png", None);
+        for n in 0..=KEPT {
+            let url = format!("https://x/{n}.png");
+            thumbs.request_new([url.clone()]);
+            thumbs.arrived(&url, Some(DynamicImage::new_rgb8(4, 4)));
+        }
+        assert!(matches!(thumbs.get("https://x/broken.png"), Some(Thumb::Failed)));
     }
 
     #[test]
