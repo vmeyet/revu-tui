@@ -111,7 +111,7 @@ impl Backend {
             reviews: Reviews { homes: Arc::clone(&homes), saves: saves.clone(), fold_globs: setup.fold_globs, opening: Arc::default() },
             drafts: Drafts { homes: Arc::clone(&homes), lanes: Lanes::default() },
             ai: Ai { homes: Arc::clone(&homes), jev: setup.jev },
-            files: Files { homes: Arc::clone(&homes), open: setup.open, checkout: setup.checkout },
+            files: Files::new(Arc::clone(&homes), setup.open, setup.checkout),
             agent: setup.agent,
             host_origin: setup.host_origin,
             notifier: setup.notifier,

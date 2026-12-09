@@ -53,6 +53,8 @@ Each entry says what changed, then where, then how to use it.
   In the queue, on github.com.
 - **revu no longer starts a second agent session when it cannot read Claude Code's list of sessions.**
   In the agent session of an MR or a worktree, `a`.
+- **A thread full of screenshots no longer freezes keys or fills memory.**
+  In the thread pane: each picture shrinks to the size it shows at, and a few load at once.
 
 ## 0.20.0 - 2026-12-04
 

@@ -306,10 +306,11 @@ pub(crate) enum Action {
         branch: String,
         suggestion: Box<crate::forge::Suggestion>,
     },
-    /// A picture a comment of `key` points at, `url` as the note wrote it.
+    /// A picture a comment of `key` points at, `url` as the note wrote it, shrunk to fit `bounds`.
     LoadImage {
         key: MrKey,
         url: String,
+        bounds: crate::tui::images::Bounds,
     },
     /// `p`: the jobs of the CI run on the head commit `head`.
     LoadChecks {

@@ -8,16 +8,26 @@ use crate::tui::app::{Incoming, Sides, Versions};
 use crate::tui::images;
 use anyhow::{Context as _, Result};
 use std::sync::Arc;
+use tokio::sync::Semaphore;
+
+/// How many pictures are fetched and decoded at once: each may take 64 MiB while it decodes.
+const PICTURES_AT_ONCE: usize = 4;
 
 #[derive(Clone)]
 pub(in crate::tui) struct Files {
-    pub(super) homes: Arc<Homes>,
-    pub(super) open: crate::config::Open,
+    homes: Arc<Homes>,
+    open: crate::config::Open,
     /// The checkout `revu` runs in, when its origin is on this forge: `v` opens its real files.
-    pub(super) checkout: Option<crate::open::Checkout>,
+    checkout: Option<crate::open::Checkout>,
+    /// Shared by every picture task, so a thread full of screenshots decodes a few at a time.
+    pictures: Arc<Semaphore>,
 }
 
 impl Files {
+    pub(super) fn new(homes: Arc<Homes>, open: crate::config::Open, checkout: Option<crate::open::Checkout>) -> Self {
+        Self { homes, open, checkout, pictures: Arc::new(Semaphore::new(PICTURES_AT_ONCE)) }
+    }
+
     /// The file ready for the reader's program: the checkout's own when it sits on `sha`,
     /// else a private read-only copy of what the forge serves.
     pub(in crate::tui) async fn view(&self, key: MrKey, path: &str, sha: &Sha, line: u32, note: Option<String>) -> Result<Incoming> {
@@ -90,9 +100,11 @@ impl Files {
         Ok(text)
     }
 
-    /// A picture from the disk cache, else from the forge and then kept; decoded off the loop.
+    /// A picture from the disk cache, else from the forge and then kept; decoded and shrunk to `bounds` off the loop.
     /// Only a picture that decodes is kept, so a failed one is asked again next time.
-    pub(in crate::tui) async fn image(&self, key: &MrKey, url: &str) -> Option<image::DynamicImage> {
+    pub(in crate::tui) async fn image(&self, key: &MrKey, url: &str, bounds: images::Bounds) -> Option<image::DynamicImage> {
+        // The semaphore is never closed, so waiting for a turn cannot fail.
+        let Ok(_turn) = self.pictures.acquire().await else { return None };
         let (owner, name) = (key.clone(), keys::image(url));
         let cached = read_cache(&self.homes, move |homes| homes.cache_of(&owner).read_bytes(&name)).await;
         let fresh = cached.is_none();
@@ -103,7 +115,7 @@ impl Files {
         };
         let (owner, name) = (key.clone(), keys::image(url));
         run_blocking(&self.homes, move |homes| {
-            let picture = images::decode(&bytes)?;
+            let picture = images::decode(&bytes, bounds)?;
             if fresh {
                 homes.cache_of(&owner).write_bytes(&name, &bytes).or_warn("caching a picture");
             }
@@ -139,7 +151,7 @@ mod tests {
         let (client, key) = repo.open().await;
         let head = client.mr(&key).await.unwrap().refs.head;
         let homes = Homes { forge: Forge::Local(client), cache: crate::cache::Cache::in_dir(dir.path()), others: vec![] };
-        let files = Files { homes: homes.into(), open: crate::config::Open::default(), checkout: None };
+        let files = Files::new(homes.into(), crate::config::Open::default(), None);
         let refused = files.file_text(&key, "big.txt", &head).await.unwrap_err().to_string();
         assert_eq!(refused, "too large to open here (10 MB) · it is in your worktree");
     }
@@ -151,7 +163,7 @@ mod tests {
         let head = client.mr(&key).await.unwrap().refs.head;
         let homes = Homes { forge: Forge::Local(client), cache: crate::cache::Cache::in_dir(dir.path()), others: vec![] };
         let open = crate::config::Open { default: Some("nvim".into()), files: BTreeMap::new() };
-        let files = Files { homes: homes.into(), open, checkout: None };
+        let files = Files::new(homes.into(), open, None);
         let Incoming::ViewReady { view, .. } = files.view(key, "a.txt", &head, 2, None).await.unwrap() else { panic!("not ready") };
         assert_eq!(view.argv, ["nvim", "+2", repo.path().join("a.txt").to_str().unwrap()], "not read-only, not a copy");
         assert_eq!(view.note.as_deref(), Some("your worktree · edits are real"));
@@ -172,7 +184,7 @@ mod tests {
             .await;
         let dir = tempfile::tempdir().unwrap();
         let open = crate::config::Open { default: Some("nvim".into()), files: BTreeMap::new() };
-        let files = Files { homes: homes_on(&server, dir.path()).into(), open, checkout: None };
+        let files = Files::new(homes_on(&server, dir.path()).into(), open, None);
         for _ in 0..2 {
             let Incoming::ViewReady { view, .. } = files.view(key(), "src/pay/charge.rs", &"bbbb".into(), 12, None).await.unwrap() else {
                 panic!("not ready")

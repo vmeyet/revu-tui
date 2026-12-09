@@ -447,6 +447,7 @@ impl App {
 
     /// The pictures of the conversations the right pane shows that were never asked for.
     fn picture_requests(&mut self) -> Vec<Action> {
+        let Some(bounds) = self.thumbs.bounds() else { return vec![] };
         let Some(open) = &self.open else { return vec![] };
         let Some(ConversationList { conversations, .. }) = self.kept.pane_view(open) else { return vec![] };
         let review = &open.review;
@@ -457,7 +458,7 @@ impl App {
         });
         let urls: Vec<String> = bodies.flat_map(crate::review::image::images_in).map(|image| image.url).collect();
         let key = open.key.clone();
-        self.thumbs.request_new(urls).into_iter().map(|url| Action::LoadImage { key: key.clone(), url }).collect()
+        self.thumbs.request_new(urls).into_iter().map(|url| Action::LoadImage { key: key.clone(), url, bounds }).collect()
     }
 
     pub(super) fn schedule_queue(&mut self) {
@@ -560,7 +561,8 @@ mod tests {
         app.thumbs = crate::tui::images::tests::test_thumbs();
         let url = "/uploads/0123456789abcdef0123456789abcdef/chart.png".to_owned();
         let asked: Vec<Action> = app.tick().into_iter().filter(|a| matches!(a, Action::LoadImage { .. })).collect();
-        assert_eq!(asked, vec![Action::LoadImage { key: mr_key(), url: url.clone() }]);
+        let bounds = app.thumbs.bounds().unwrap();
+        assert_eq!(asked, vec![Action::LoadImage { key: mr_key(), url: url.clone(), bounds }]);
         assert!(app.tick().iter().all(|a| !matches!(a, Action::LoadImage { .. })), "asked once");
         app.apply(Incoming::Image { url: url.clone(), image: Some(image::DynamicImage::new_rgb8(200, 100)) });
         assert!(matches!(app.thumbs.get(&url), Some(crate::tui::images::Thumb::Ready(..))));
