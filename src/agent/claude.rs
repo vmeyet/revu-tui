@@ -146,7 +146,8 @@ fn without_its_folder(agent: &Agent, subject: &Subject, session: Session, messag
 
 /// The stopped `session` of `subject` running again in the background, with `message` as its next turn when there is one.
 fn resume(run: &dyn Run, subject: &Subject, session: &Session, message: Option<&str>) -> Result<()> {
-    let words = [&[PROGRAM, "--bg"], guard_flags(run, subject), &["--resume", &session.resume_id], message.as_slice()].concat();
+    let words =
+        [&[PROGRAM, "--bg"], guard_flags(run, subject, &session.dir), &["--resume", &session.resume_id], message.as_slice()].concat();
     run.output(&Call::new(&words).in_dir(&session.dir).slow()).map(drop)
 }
 
@@ -263,9 +264,10 @@ fn page(url: &str) -> String {
 /// since their hooks and servers would run as me the moment the session starts in its worktree.
 const OTHERS_MR: [&str; 5] = ["--permission-mode", "plan", "--setting-sources", "user", "--strict-mcp-config"];
 
-/// The flags a session of `subject` starts or resumes with: `OTHERS_MR` unless it is mine.
-fn guard_flags(run: &dyn Run, subject: &Subject) -> &'static [&'static str] {
-    if subject.is_mine(run) { &[] } else { &OTHERS_MR }
+/// The flags a session of `subject` starts or resumes with in `dir`: `OTHERS_MR` on someone else's MR, or in a folder
+/// on a branch revu checked out for one, whatever MR or branch the session was picked from.
+fn guard_flags(run: &dyn Run, subject: &Subject, dir: &Path) -> &'static [&'static str] {
+    if subject.is_others_mr() || worktree::holds_others_mr(run, dir) { &OTHERS_MR } else { &[] }
 }
 
 /// A new background session in a worktree on the branch: a plan only on someone else's MR.
@@ -276,7 +278,7 @@ fn start(agent: &Agent, subject: &Subject) -> Result<Ready> {
 fn start_in(agent: &Agent, subject: &Subject, folder: Folder, case: Case, message: Option<&str>) -> Result<Ready> {
     let run = agent.run.as_ref();
     let name = subject.session_name();
-    let printed = run.output(&start_call(subject, guard_flags(run, subject), &name, message).in_dir(&folder.dir).slow())?;
+    let printed = run.output(&start_call(subject, guard_flags(run, subject, &folder.dir), &name, message).in_dir(&folder.dir).slow())?;
     let active = sessions(&run.output(&Call::new(&[PROGRAM, "agents", "--json"]))?)?;
     let session =
         started(&active, &printed, &name).with_context(|| format!("claude started a session it does not list: {}", printed.trim()))?;
@@ -359,7 +361,7 @@ fn ready(session: Session, case: Case) -> Ready {
 #[cfg(test)]
 mod tests {
     use super::super::Outcome;
-    use super::super::tests::{ELSEWHERE, IS_MARKED, MARK, REPO, Script, WORKTREE, branch, cache, claude, handed, mr};
+    use super::super::tests::{ELSEWHERE, HEAD, IS_MARKED, MARK, REPO, Script, WORKTREE, branch, cache, claude, handed, mr};
     use super::*;
     const LIST: &str = "claude agents --json --all";
 
@@ -610,7 +612,7 @@ mod tests {
         let after = list(&[item("5e5510n0", "revu: !42 charge cards at checkout", WORKTREE, true, 5)]);
         Script::default()
             .says(LIST, listed_before)
-            .fails("git rev-parse", "`git rev-parse` failed: no message")
+            .fails("git rev-parse --verify", "`git rev-parse` failed: no message")
             .says("claude --bg", "backgrounded · 5e5510n0 · revu: !42 charge cards at checkout\n")
             .says("claude agents --json", &after)
     }
@@ -701,7 +703,7 @@ mod tests {
         let (agent, script) = claude(
             Script::default()
                 .says(LIST, "[]")
-                .fails("git rev-parse", "no")
+                .fails("git rev-parse --verify", "no")
                 .fails("git fetch", "`git fetch` failed: couldn't find remote ref"),
             jobs.path(),
             false,
@@ -888,7 +890,7 @@ mod tests {
         assert_eq!(handoff.said, "a new session for feat/checkout, the old one's folder is gone · revu: feat/checkout");
         let started = start_call_of(&script);
         assert_eq!(started.dir.as_deref(), Some(Path::new(WORKTREE)));
-        assert!(script.lines().iter().all(|line| line.starts_with("claude ") || line == IS_MARKED), "{:?}", script.lines());
+        assert!(script.lines().iter().all(|line| line.starts_with("claude ") || line == HEAD), "{:?}", script.lines());
     }
 
     fn in_state(id: &str, state: &str, live: bool) -> String {
@@ -986,7 +988,7 @@ mod tests {
                       which `revu local` compares against <target_branch>main</target_branch>. Do nothing yet: wait for my instructions.";
         assert_eq!(started.argv, ["claude", "--bg", "--name", "revu: feat/checkout", prompt]);
         assert_eq!(started.dir.as_deref(), Some(Path::new(WORKTREE)));
-        assert!(script.lines().iter().all(|line| line.starts_with("claude ") || line == IS_MARKED), "{:?}", script.lines());
+        assert!(script.lines().iter().all(|line| line.starts_with("claude ") || line == HEAD), "{:?}", script.lines());
     }
 
     const MESSAGE: &str = "My review of this branch: 1 comment.";
@@ -1004,7 +1006,7 @@ mod tests {
         let handoff = handed(agent.send(&branch(), &cache, MESSAGE).unwrap());
         assert_eq!(handoff.call, attach("5e5510n0"));
         let resume = format!("claude --bg --resume {} {MESSAGE}", resume_id("5e5510n0"));
-        assert_eq!(script.lines(), [LIST, "claude stop 5e5510n0", IS_MARKED, &resume]);
+        assert_eq!(script.lines(), [LIST, "claude stop 5e5510n0", HEAD, &resume]);
     }
 
     #[test]
@@ -1013,13 +1015,14 @@ mod tests {
         let (agent, script) = claude(Script::default().says(LIST, &worktree_session("stopped", false)), jobs.path(), false);
         let (_dir, cache) = cache();
         agent.send(&branch(), &cache, MESSAGE).unwrap();
-        assert_eq!(script.lines(), [LIST, IS_MARKED, &format!("claude --bg --resume {} {MESSAGE}", resume_id("5e5510n0"))]);
+        assert_eq!(script.lines(), [LIST, HEAD, &format!("claude --bg --resume {} {MESSAGE}", resume_id("5e5510n0"))]);
     }
 
     #[test]
     fn a_message_to_a_stopped_session_on_a_branch_marked_as_someone_elses_resumes_it_guarded() {
         let jobs = tempfile::tempdir().unwrap();
-        let marked = Script::default().says(LIST, &worktree_session("stopped", false)).says(IS_MARKED, "true\n");
+        let marked =
+            Script::default().says(LIST, &worktree_session("stopped", false)).says(HEAD, "feat/checkout\n").says(IS_MARKED, "true\n");
         let (agent, script) = claude(marked, jobs.path(), false);
         let (_dir, cache) = cache();
         agent.send(&branch(), &cache, MESSAGE).unwrap();
@@ -1033,7 +1036,18 @@ mod tests {
         let (agent, script) = claude(Script::default(), jobs.path(), false);
         let (_dir, cache) = cache();
         agent.open(&Subject::Mr(Mr { mine: true, ..mr() }), &cache, Choice::Session(Box::new(picked))).unwrap();
-        assert_eq!(script.lines(), [format!("claude --bg --resume {}", resume_id("01d00000"))]);
+        assert_eq!(script.lines(), [HEAD, &format!("claude --bg --resume {}", resume_id("01d00000"))]);
+    }
+
+    #[test]
+    fn a_session_picked_from_my_own_mr_in_a_folder_on_someone_elses_branch_resumes_guarded() {
+        let jobs = tempfile::tempdir().unwrap();
+        let picked = sessions(&list(&[item("01d00000", "old", WORKTREE, false, 1)])).unwrap().remove(0);
+        let marked = Script::default().says(HEAD, "feat/checkout\n").says(IS_MARKED, "true\n");
+        let (agent, script) = claude(marked, jobs.path(), false);
+        let (_dir, cache) = cache();
+        agent.open(&Subject::Mr(Mr { mine: true, ..mr() }), &cache, Choice::Session(Box::new(picked))).unwrap();
+        assert_eq!(script.lines().last().unwrap(), &format!("{RESUME_GUARDED} {}", resume_id("01d00000")));
     }
 
     #[test]
@@ -1042,6 +1056,7 @@ mod tests {
         let after = list(&[item("5e5510n0", "revu: feat/checkout", WORKTREE, true, 5)]);
         let script = Script::default()
             .says(LIST, "[]")
+            .says(HEAD, "feat/checkout\n")
             .says(IS_MARKED, "true\n")
             .says("claude --bg", "backgrounded · 5e5510n0\n")
             .says("claude agents --json", &after);

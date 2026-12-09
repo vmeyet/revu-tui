@@ -163,8 +163,9 @@ The same `[agent]` settings apply.
 
 A session started in a worktree under the main checkout belongs to that worktree, not to the main checkout.
 A new session starts in the branch's own folder, in your default mode: revu fetches nothing and adds no worktree.
-A branch revu checked out for someone else's MR stays theirs here too.
+A worktree revu added for someone else's MR stays theirs here too.
 Its sessions start and come back in plan mode, with only your own Claude settings.
+revu marks that branch in git's config; `git config --unset branch.<name>.revuOthersMr` makes it yours again.
 A remembered session whose own folder is gone gives way to a new one there, and the toast says so.
 Its name is `revu: feat/checkout`.
 revu remembers one session per branch, so a worktree that checks out another branch finds that branch's session.

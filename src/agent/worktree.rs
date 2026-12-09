@@ -34,7 +34,7 @@ pub(super) fn on_branch(run: &dyn Run, repo: &Path, branch: &str) -> Result<Fold
         Listed::Gone => git(run, repo, &["worktree", "prune"]).map(drop)?,
         Listed::Nowhere => {}
     }
-    let dir = repo.join(WORKTREES).join(branch.replace('/', "+"));
+    let dir = folder_of(repo, branch);
     let place = dir.to_string_lossy();
     let is_here = git(run, repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok();
     if is_here {
@@ -94,22 +94,32 @@ fn others_mr_setting(branch: &str) -> String {
     format!("branch.{branch}.revuOthersMr")
 }
 
-/// Marks `branch` of `repo` as the branch of someone else's MR.
-pub(super) fn mark_as_others_mr(run: &dyn Run, repo: &Path, branch: &str) -> Result<()> {
+/// Where revu adds the worktree of `branch`.
+fn folder_of(repo: &Path, branch: &str) -> PathBuf {
+    repo.join(WORKTREES).join(branch.replace('/', "+"))
+}
+
+/// Marks `branch` of `repo` as the branch of someone else's MR when `dir` is the worktree revu adds for it: the main
+/// checkout and the reader's own worktrees, which a fork's branch of the same name may land on, stay unmarked.
+pub(super) fn mark_as_others_mr(run: &dyn Run, repo: &Path, branch: &str, dir: &Path) -> Result<()> {
+    if dir != folder_of(repo, branch) {
+        return Ok(());
+    }
     git(run, repo, &["config", "--type=bool", &others_mr_setting(branch), "true"]).map(drop)
 }
 
-/// Whether revu marked `branch`, checked out in `dir`, as the branch of someone else's MR; a mark git cannot read counts
-/// as one, so a failure guards the session instead of trusting the branch.
-pub(super) fn is_others_mr(run: &dyn Run, dir: &Path, branch: &str) -> bool {
-    let read = git(run, dir, &["config", "--type=bool", "--default=false", "--get", &others_mr_setting(branch)]);
-    read.map_or_else(
-        |error| {
-            tracing::warn!("guarding the session of `{branch}`, whose mark git could not read: {error:#}");
-            true
-        },
-        |value| value.trim() == "true",
-    )
+/// Whether the branch checked out in `dir` is one revu marked as someone else's MR. A detached `HEAD` is not; a folder
+/// or a mark git cannot read is, so a failure guards the session instead of trusting the folder.
+pub(super) fn holds_others_mr(run: &dyn Run, dir: &Path) -> bool {
+    let read = git(run, dir, &["rev-parse", "--abbrev-ref", "HEAD"]).and_then(|head| match head.trim() {
+        "" | "HEAD" => Ok(false),
+        branch => git(run, dir, &["config", "--type=bool", "--default=false", "--get", &others_mr_setting(branch)])
+            .map(|value| value.trim() == "true"),
+    });
+    read.unwrap_or_else(|error| {
+        tracing::warn!("guarding the session in {}, whose branch git could not read: {error:#}", dir.display());
+        true
+    })
 }
 
 fn trusted(branch: &str) -> Result<()> {
@@ -183,7 +193,7 @@ fn checked_out(listed: &str, branch: &str) -> Listed {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{REPO, Script};
+    use super::super::tests::{HEAD, IS_MARKED, MARK, REPO, Script, on_checkout};
     use super::*;
 
     const LISTED: &str = "worktree /code/widgets\nHEAD aaaa\nbranch refs/heads/main\n\nworktree /code/widgets/.claude/worktrees/fix+cache\nHEAD bbbb\nbranch refs/heads/fix/cache\n\nworktree /code/widgets/.claude/worktrees/old\nHEAD cccc\ndetached\n";
@@ -381,6 +391,47 @@ mod tests {
         assert_eq!(script.calls()[0].dir.as_deref(), Some(worktree));
         let unknown = Script::default().fails("git worktree list", "not a git repository");
         assert_eq!(main_checkout(&unknown, Path::new("/tmp/elsewhere")).unwrap_err().to_string(), "not a git repository");
+    }
+
+    #[test]
+    fn the_worktree_revu_adds_for_someone_elses_branch_is_marked() {
+        let script = Script::default();
+        mark_as_others_mr(&script, Path::new(REPO), "feat/checkout", Path::new(NEW)).unwrap();
+        assert_eq!(script.lines(), [MARK]);
+    }
+
+    #[test]
+    fn the_main_checkout_or_a_worktree_of_my_own_on_that_branch_is_never_marked() {
+        let script = Script::default();
+        for dir in [REPO, "/code/widgets/.claude/worktrees/mine"] {
+            mark_as_others_mr(&script, Path::new(REPO), "feat/checkout", Path::new(dir)).unwrap();
+        }
+        assert_eq!(script.lines(), [] as [String; 0]);
+    }
+
+    #[test]
+    fn a_folder_on_a_marked_branch_holds_someone_elses_mr() {
+        assert!(holds_others_mr(&on_checkout().says(IS_MARKED, "true\n"), Path::new(NEW)));
+    }
+
+    #[test]
+    fn a_folder_on_an_unmarked_branch_does_not_hold_someone_elses_mr() {
+        let script = on_checkout().says(IS_MARKED, "false\n");
+        assert!(!holds_others_mr(&script, Path::new(NEW)));
+        assert_eq!(script.lines(), [HEAD, IS_MARKED]);
+    }
+
+    #[test]
+    fn a_folder_on_a_detached_head_does_not_hold_someone_elses_mr() {
+        let script = Script::default().says(HEAD, "HEAD\n");
+        assert!(!holds_others_mr(&script, Path::new(NEW)));
+        assert_eq!(script.lines(), [HEAD]);
+    }
+
+    #[test]
+    fn a_folder_whose_branch_or_mark_git_cannot_read_counts_as_someone_elses() {
+        assert!(holds_others_mr(&Script::default().fails(HEAD, "not a git repository"), Path::new(NEW)));
+        assert!(holds_others_mr(&on_checkout().fails(IS_MARKED, "bad config line 3"), Path::new(NEW)));
     }
 
     #[test]

@@ -1,6 +1,4 @@
 //! What a session belongs to: an MR on a forge, or on `revu local` the branch of a worktree.
-use super::Run;
-use super::worktree;
 use crate::cache::keys;
 use crate::forge::MrKey;
 use crate::share::Fields;
@@ -53,12 +51,9 @@ impl Subject {
         }
     }
 
-    /// The session may change it: my own MR, or a branch revu did not check out for someone else's MR.
-    pub(super) fn is_mine(&self, run: &dyn Run) -> bool {
-        match self {
-            Self::Mr(mr) => mr.mine,
-            Self::Branch(branch) => !worktree::is_others_mr(run, &branch.dir, &branch.name),
-        }
+    /// Someone else's MR, which a session may only plan on; a branch says whose it is through its folder.
+    pub(super) fn is_others_mr(&self) -> bool {
+        matches!(self, Self::Mr(mr) if !mr.mine)
     }
 
     /// Where revu remembers its session: per MR, or per branch of a worktree, which may check out another one later.
@@ -90,7 +85,7 @@ pub(super) fn shortened(text: &str, chars: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{IS_MARKED, Script, branch, mr};
+    use super::super::tests::{branch, mr};
     use super::*;
 
     #[test]
@@ -111,24 +106,9 @@ mod tests {
     }
 
     #[test]
-    fn a_branch_revu_did_not_mark_as_someone_elses_is_mine() {
-        assert!(Subject::Branch(branch()).is_mine(&Script::default()));
-    }
-
-    #[test]
-    fn a_branch_revu_marked_as_someone_elses_mr_is_not_mine() {
-        let marked = Script::default().says(IS_MARKED, "true\n");
-        assert!(!Subject::Branch(branch()).is_mine(&marked));
-    }
-
-    #[test]
-    fn a_branch_whose_mark_git_cannot_read_is_not_mine() {
-        let unreadable = Script::default().fails(IS_MARKED, "`git config` failed: fatal: bad config line 3");
-        assert!(!Subject::Branch(branch()).is_mine(&unreadable));
-    }
-
-    #[test]
-    fn someone_elses_mr_is_not_mine() {
-        assert!(!Subject::Mr(mr()).is_mine(&Script::default()));
+    fn only_someone_elses_mr_is_one_whatever_its_folder_holds() {
+        assert!(Subject::Mr(mr()).is_others_mr());
+        assert!(!Subject::Mr(Mr { mine: true, ..mr() }).is_others_mr());
+        assert!(!Subject::Branch(branch()).is_others_mr());
     }
 }

@@ -457,7 +457,7 @@ impl Agent {
         let repo = self.checkout(&mr.fields.project)?;
         let folder = worktree::on_branch(run, repo, &mr.fields.branch)?;
         if !mr.mine {
-            worktree::mark_as_others_mr(run, repo, &mr.fields.branch)?;
+            worktree::mark_as_others_mr(run, repo, &mr.fields.branch, &folder.dir)?;
         }
         Ok(folder)
     }
@@ -611,9 +611,15 @@ pub(crate) mod tests {
     /// A folder Claude Code made for a session of its own: not where revu puts the MR's branch.
     pub(super) const ELSEWHERE: &str = "/code/widgets/.claude/worktrees/agent-0pener00";
 
-    /// How revu marks `feat/checkout` as the branch of someone else's MR, then reads that mark back.
+    /// How revu marks `feat/checkout` as the branch of someone else's MR, then reads a folder's branch and its mark back.
     pub(super) const MARK: &str = "git config --type=bool branch.feat/checkout.revuOthersMr true";
+    pub(super) const HEAD: &str = "git rev-parse --abbrev-ref HEAD";
     pub(super) const IS_MARKED: &str = "git config --type=bool --default=false --get branch.feat/checkout.revuOthersMr";
+
+    /// Every folder is on `feat/checkout`.
+    pub(super) fn on_checkout() -> Script {
+        Script::default().says(HEAD, "feat/checkout\n")
+    }
 
     pub(crate) fn branch() -> Branch {
         Branch {
