@@ -292,6 +292,23 @@ mod tests {
     }
 
     #[test]
+    fn walking_history_then_a_wheel_notch_leaves_the_line_and_what_enter_runs() {
+        let recalled = || {
+            let mut app = with_queue();
+            app.palette_history = vec!["re".to_owned()];
+            press(&mut app, ":");
+            app.handle_key(code(KeyCode::Up));
+            app
+        };
+        let mut app = recalled();
+        let mut still = recalled();
+        wheel(&mut app, true, 80, 10);
+        assert_eq!(app.palette, still.palette);
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), still.handle_key(code(KeyCode::Enter)));
+        assert_eq!(app.palette, still.palette);
+    }
+
+    #[test]
     fn a_box_being_typed_in_over_an_overlay_ignores_the_wheel() {
         let mut app = with_review();
         on_line(&mut app);

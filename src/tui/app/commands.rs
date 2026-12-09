@@ -58,10 +58,13 @@ impl App {
 
     /// A notch of the wheel moves the highlight one row of the list shown, and never touches the typed line: a flick
     /// of the trackpad sends dozens, which as arrows would complete the line or walk the history.
+    /// While a recalled line shows, `enter` runs that line and not a row of the list, so a notch does nothing.
     pub(super) fn wheel_palette(&mut self, toward: Toward) {
         let Some(mut palette) = self.palette.take() else { return };
-        let delta = if toward == Toward::Next { 1 } else { -1 };
-        palette.move_by(delta, self.listed_rows(&palette));
+        if !palette.walking_history() {
+            let delta = if toward == Toward::Next { 1 } else { -1 };
+            palette.move_by(delta, self.listed_rows(&palette));
+        }
         self.palette = Some(palette);
     }
 
