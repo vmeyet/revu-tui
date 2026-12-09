@@ -96,7 +96,7 @@ impl Mr {
                 method: if self.squash_on_merge || self.squash { forge::MergeMethod::Squash } else { forge::MergeMethod::Merge },
                 remove_branch: self.should_remove_source_branch.or(self.force_remove_source_branch).unwrap_or(false),
             },
-            auto_merge: self.merge_when_pipeline_succeeds,
+            auto_merge: self.merge_when_pipeline_succeeds && mr_state(&self.state) == forge::MrState::Open,
             mine: false,
             uncommitted: 0,
             no_diff: None,

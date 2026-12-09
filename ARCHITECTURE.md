@@ -105,15 +105,17 @@ Merging an MR:
 
 1. Reading one MR, each backend turns the forge's own answer into `Mr::merge_verdict`: GitLab's `detailed_merge_status` and `user.can_merge` in `forge/gitlab/merge.rs`, GitHub's `mergeStateStatus` and `viewerPermission` in `forge/github/graphql/pr.rs`.
    GitHub's `BLOCKED` names no reason, so its backend takes one from the review decision, then from the checks.
-   Once approved, running checks still read as `PipelineRunning`, the wait auto-merge can take over; failing ones name no reason.
+   Once approved, running checks read as `PipelineRunning`, the wait auto-merge can take over; failing ones name no reason.
+   The trade-off: a hidden rule (required deployments, push restrictions) beside running checks reads as running too, and GitHub's auto-merge still waits on it.
    A value the backend does not know, or none, is `Unknown`.
 2. `Mr::merge_refusal` decides for `M` (`tui/app/merge.rs`) and `revu merge` alike, in this order: an MR that is not mine is refused, which is revu's own rule; then one that is no longer open; then the verdict decides.
 3. `Mergeable` merges whatever revu's other fields show, and every other verdict refuses in its own words.
 4. `Unknown` always refuses with "the forge did not say": revu never guesses a reason from the fields it holds.
 5. Neither waits nor polls: under `Checking` or `Unknown`, `M` reads my MR again once, alone, with `Action::PollMr`, so the next `M` decides on a fresh verdict.
 6. Under `PipelineRunning`, `M` on my open MR hands the wait to the forge instead (`Mr::waits_on_its_pipeline`): after a `y`, `Action::AutoMerge` sends `forge::AutoMerge::Set` with the plan and the head, so a moved branch is refused.
-   GitLab gets the merge with `auto_merge` and its older `merge_when_pipeline_succeeds`; GitHub gets `enablePullRequestAutoMerge` with `expectedHeadOid`, and a repository that does not allow it answers an error the toast shows; a refusal reads the MR again, as its verdict may be stale.
-7. Each backend reads it back into `Mr::auto_merge` (`merge_when_pipeline_succeeds`, `autoMergeRequest`), which the header shows as `auto-merge on`; `M` on such an MR offers `AutoMerge::Cancel` before anything else, and cancelling one already off changes nothing.
+   GitLab gets the merge with `auto_merge` and its older `merge_when_pipeline_succeeds`; GitHub gets `enablePullRequestAutoMerge` with `expectedHeadOid`, and a repository that does not allow it answers an error the toast shows, a PR that can merge now `MergeableNow`; a refusal reads the MR again, as its verdict may be stale.
+7. Each backend reads it back into `Mr::auto_merge` (`merge_when_pipeline_succeeds`, `autoMergeRequest`), only on an open MR, which the header shows as `auto-merge on`; `M` on such an MR offers `AutoMerge::Cancel` before anything else.
+   GitLab cancels on `cancel_auto_merge`, where 409 means it was off, so cancelling twice cancels once; before 17.11 that path is a 404 and the older one answers 201 with any refusal in its body, which fails.
    Set or cancelled, `Incoming::AutoMergeChanged` toasts and reads the MR and the queue again, as a merge does.
 8. The rows of the queue hold no verdict: only reading one MR asks for it.
 

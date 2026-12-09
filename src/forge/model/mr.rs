@@ -39,7 +39,7 @@ pub(crate) struct Mr {
     /// Whether the forge would merge it now; an MR cached before revu read it holds `Unknown`.
     #[serde(default)]
     pub(crate) merge_verdict: MergeVerdict,
-    /// The forge merges it on its own once its pipeline passes.
+    /// The forge merges it on its own once its pipeline passes; each backend sets it on an open MR only.
     #[serde(default)]
     pub(crate) auto_merge: bool,
     /// I wrote it, as the host that holds it knows me: a queue can mix hosts, and names differ on each.
@@ -208,6 +208,18 @@ pub(crate) enum AutoMerge {
     },
     Cancel,
 }
+
+/// The forge refuses to set auto-merge on an MR that can merge now: read again, `M` merges it.
+#[derive(Debug)]
+pub(crate) struct MergeableNow;
+
+impl std::fmt::Display for MergeableNow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("it can merge now: press M")
+    }
+}
+
+impl std::error::Error for MergeableNow {}
 
 /// The diff a review reads: its base, where the branch started (GitLab tells it apart from the
 /// base; elsewhere it is the base), and its head. Notes on lines are made against these.

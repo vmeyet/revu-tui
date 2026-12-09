@@ -202,7 +202,7 @@ impl Pr {
             approvals,
             merge: forge::MergePlan::default(),
             merge_verdict: forge::MergeVerdict::Unknown,
-            auto_merge: self.auto_merge_request.is_some(),
+            auto_merge: self.state == "OPEN" && self.auto_merge_request.is_some(),
         }
     }
 }
@@ -262,7 +262,7 @@ impl Client {
     }
 
     /// Asks GitHub to merge the PR once its checks pass, only while its head is still `head`, or no longer.
-    /// A repository that does not allow auto-merge refuses in its own words.
+    /// A repository that does not allow auto-merge refuses in its own words; a PR that can merge now is `MergeableNow`.
     pub(crate) async fn auto_merge(&self, key: &MrKey, change: &forge::AutoMerge) -> Result<()> {
         let pr = self.pr_node(key).await?;
         let (query, variables) = match change {
@@ -271,7 +271,7 @@ impl Client {
             }
             forge::AutoMerge::Cancel => (DISABLE_AUTO_MERGE, json!({"id": pr.id})),
         };
-        self.graphql::<Value>(query, variables).await.map(|_| ())
+        self.graphql::<Value>(query, variables).await.map(|_| ()).map_err(mergeable_now)
     }
 
     async fn pr_node(&self, key: &MrKey) -> Result<DraftState> {
@@ -279,6 +279,11 @@ impl Client {
         let data: DraftStateData = self.graphql(DRAFT_STATE, json!({"owner": owner, "name": name, "number": key.number})).await?;
         data.repository.and_then(|r| r.pull_request).with_context(|| format!("{}#{} not found", key.project, key.number))
     }
+}
+
+/// GitHub names no error type for a PR that needs no wait, only "Pull request is in clean status".
+fn mergeable_now(err: anyhow::Error) -> anyhow::Error {
+    if err.to_string().contains("is in clean status") { forge::MergeableNow.into() } else { err }
 }
 
 /// `PullRequestMergeMethod` of GitHub's GraphQL.
@@ -568,20 +573,38 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn auto_merge_a_repository_does_not_allow_fails_with_the_words_of_github() {
+    async fn a_pr_no_longer_open_is_never_set_to_auto_merge() {
+        let merged = my_pr(json!({"state": "MERGED", "autoMergeRequest": {"enabledAt": "2026-09-22T10:00:00Z"}}), "WRITE").await;
+        assert!(!merged.auto_merge);
+    }
+
+    /// What enabling auto-merge answers when GitHub refuses it with `message`.
+    async fn enable_refused_with(message: &str) -> anyhow::Error {
         let server = MockServer::start().await;
         draft_state_mock(false).mount(&server).await;
         Mock::given(method("POST"))
             .and(path("/graphql"))
             .and(body_string_contains("enablePullRequestAutoMerge"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({"data": {"enablePullRequestAutoMerge": null}, "errors": [{"message": "Auto merge is not allowed for this repository"}]}),
-            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"data": {"enablePullRequestAutoMerge": null}, "errors": [{"message": message}]})),
+            )
             .mount(&server)
             .await;
         let plan = forge::MergePlan::default();
-        let err = client(&server).auto_merge(&key(), &forge::AutoMerge::Set { head: "bbbb".into(), plan }).await.unwrap_err().to_string();
+        client(&server).auto_merge(&key(), &forge::AutoMerge::Set { head: "bbbb".into(), plan }).await.unwrap_err()
+    }
+
+    #[tokio::test]
+    async fn auto_merge_a_repository_does_not_allow_fails_with_the_words_of_github() {
+        let err = enable_refused_with("Auto merge is not allowed for this repository").await.to_string();
         assert!(err.contains("Auto merge is not allowed"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn auto_merge_on_a_pr_that_can_merge_now_says_so() {
+        let err = enable_refused_with("Pull request Pull request is in clean status").await;
+        assert!(err.is::<forge::MergeableNow>(), "{err}");
     }
 
     #[tokio::test]

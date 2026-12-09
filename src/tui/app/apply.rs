@@ -16,8 +16,10 @@ pub(crate) enum Confirm {
     Apply { suggestion: Suggestion, branch: String },
     /// The MR `name` (`!42`) into `into`, only while its head is still `head`.
     Merge { key: MrKey, name: String, head: crate::forge::Sha, into: String, plan: MergePlan },
-    /// The MR `name` merged into `into` by the forge once its pipeline passes, or no longer.
-    AutoMerge { key: MrKey, name: String, into: String, change: AutoMerge },
+    /// The MR `name` merged into `into` by the forge once it allows it, only while its head is still `head`.
+    AutoMerge { key: MrKey, name: String, head: crate::forge::Sha, into: String, plan: MergePlan },
+    /// The auto-merge of the MR `name`, cancelled.
+    CancelAutoMerge { key: MrKey, name: String },
     /// My published `note` of `thread`, off the forge for everyone who reads the MR.
     DeleteNote { key: MrKey, thread: ThreadId, note: Box<Note> },
 }
@@ -31,11 +33,11 @@ impl Confirm {
             Confirm::Merge { name, into, plan, .. } => {
                 format!("merge {name} into {into} ({})? y merges · any other key cancels", plan_words(*plan))
             }
-            Confirm::AutoMerge { name, into, change: AutoMerge::Set { plan, .. }, .. } => format!(
-                "merge {name} into {into} when its pipeline passes ({})? y sets auto-merge · any other key cancels",
+            Confirm::AutoMerge { name, into, plan, .. } => format!(
+                "merge {name} into {into} once the forge allows it (checks still running, {})? y sets auto-merge · any other key cancels",
                 plan_words(*plan)
             ),
-            Confirm::AutoMerge { name, change: AutoMerge::Cancel, .. } => {
+            Confirm::CancelAutoMerge { name, .. } => {
                 format!("cancel auto-merge of {name}? y cancels it · any other key keeps it")
             }
             Confirm::DeleteNote { note, .. } => {
@@ -49,8 +51,8 @@ impl Confirm {
         match self {
             Confirm::Apply { .. } => "not applied",
             Confirm::Merge { .. } => "not merged",
-            Confirm::AutoMerge { change: AutoMerge::Set { .. }, .. } => "auto-merge not set",
-            Confirm::AutoMerge { change: AutoMerge::Cancel, .. } => "auto-merge kept",
+            Confirm::AutoMerge { .. } => "auto-merge not set",
+            Confirm::CancelAutoMerge { .. } => "auto-merge kept",
             Confirm::DeleteNote { .. } => "not deleted",
         }
     }
@@ -84,7 +86,8 @@ impl App {
                 vec![Action::Apply { key: open.key.clone(), branch, suggestion: Box::new(suggestion) }]
             }
             Confirm::Merge { key, head, plan, .. } => vec![Action::Merge { key, head, plan }],
-            Confirm::AutoMerge { key, change, .. } => vec![Action::AutoMerge { key, change }],
+            Confirm::AutoMerge { key, head, plan, .. } => vec![Action::AutoMerge { key, change: AutoMerge::Set { head, plan } }],
+            Confirm::CancelAutoMerge { key, .. } => vec![Action::AutoMerge { key, change: AutoMerge::Cancel }],
             Confirm::DeleteNote { key, thread, note } => vec![Action::DeleteNote { key, thread, note }],
         }
     }

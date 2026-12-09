@@ -1,10 +1,11 @@
 //! Merging on GitLab: its verdict on an MR, the merge itself, and its refusals in words.
 use super::Client;
 use super::rest::mr_path;
-use crate::forge::http::HttpError;
+use crate::forge::http::{self, HttpError};
 use crate::forge::{self, MergeVerdict, MrKey};
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use reqwest::StatusCode;
+use serde::Deserialize;
 use serde_json::json;
 
 /// GitLab's verdict on merging this MR, for me. The status is the same for everyone, so my right to
@@ -56,7 +57,7 @@ impl Client {
     }
 
     /// The merge above, left to GitLab until the pipeline passes: `auto_merge` replaced the older flag in 17.11, so
-    /// both go. Cancelling takes the older path, which every GitLab still answers.
+    /// both go.
     pub(crate) async fn auto_merge(&self, key: &MrKey, change: &forge::AutoMerge) -> Result<()> {
         match change {
             forge::AutoMerge::Set { head, plan } => {
@@ -65,16 +66,45 @@ impl Client {
                 body["merge_when_pipeline_succeeds"] = json!(true);
                 self.put_merge(key, &body).await
             }
-            forge::AutoMerge::Cancel => {
-                let path = format!("{}/cancel_merge_when_pipeline_succeeds", mr_path(key));
-                self.http.post_json::<serde_json::Value>(&path, &json!({})).await.map(|_| ()).or_else(already_off)
-            }
+            forge::AutoMerge::Cancel => self.cancel_auto_merge(key).await,
         }
     }
 
     async fn put_merge(&self, key: &MrKey, body: &serde_json::Value) -> Result<()> {
         self.http.put_json::<serde_json::Value>(&format!("{}/merge", mr_path(key)), body).await.map(|_| ()).map_err(merge_refused)
     }
+
+    /// GitLab 17.11 on answers 409 to an auto-merge that is not set, so cancelling twice cancels once; an older GitLab
+    /// has no such path and answers 404, and then its older path cancels.
+    async fn cancel_auto_merge(&self, key: &MrKey) -> Result<()> {
+        let path = format!("{}/cancel_auto_merge", mr_path(key));
+        let Err(err) = self.http.post_json::<serde_json::Value>(&path, &json!({})).await else { return Ok(()) };
+        match http::status(&err) {
+            Some(StatusCode::CONFLICT) => Ok(()),
+            Some(StatusCode::NOT_FOUND) => self.cancel_merge_when_pipeline_succeeds(key).await,
+            _ => Err(err),
+        }
+    }
+
+    /// The older path answers 201 even when it refuses, the reason in its body; that body does not tell "not set"
+    /// apart from another refusal, so any refusal is one.
+    async fn cancel_merge_when_pipeline_succeeds(&self, key: &MrKey) -> Result<()> {
+        let path = format!("{}/cancel_merge_when_pipeline_succeeds", mr_path(key));
+        let answer: CancelAnswer = self.http.post_json(&path, &json!({})).await?;
+        match answer.status.as_deref() {
+            Some("error") => bail!("GitLab did not cancel it: {}", answer.message.unwrap_or_default()),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// What the older cancel path answers: `{"status": "error", "message": …}` when it refuses.
+#[derive(Deserialize)]
+struct CancelAnswer {
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    message: Option<String>,
 }
 
 fn merge_body(head: &str, plan: forge::MergePlan) -> serde_json::Value {
@@ -83,15 +113,6 @@ fn merge_body(head: &str, plan: forge::MergePlan) -> serde_json::Value {
         "squash": plan.method == forge::MergeMethod::Squash,
         "should_remove_source_branch": plan.remove_branch,
     })
-}
-
-/// GitLab refuses to cancel an auto-merge that is not set, 406 on the older path and 409 on the newer: cancelled twice is
-/// cancelled once.
-fn already_off(err: anyhow::Error) -> Result<()> {
-    match err.downcast_ref::<HttpError>() {
-        Some(refused) if matches!(refused.status, StatusCode::NOT_ACCEPTABLE | StatusCode::CONFLICT) => Ok(()),
-        _ => Err(err),
-    }
 }
 
 /// The answers GitLab gives a merge it will not do, in words the reader can act on.
@@ -242,28 +263,62 @@ mod tests {
         client(&server).auto_merge(&key(), &forge::AutoMerge::Set { head: "bbbb".into(), plan }).await.unwrap();
     }
 
-    /// A server whose cancel path answers `status`, once.
-    async fn cancel_answering(status: u16) -> MockServer {
-        let server = MockServer::start().await;
+    #[tokio::test]
+    async fn an_mr_no_longer_open_is_never_set_to_auto_merge() {
+        assert!(!my_mr(json!({"state": "merged", "merge_when_pipeline_succeeds": true})).await.auto_merge);
+    }
+
+    /// `server` answers a POST to the cancel path `on` with `status` and `body`; a 429 is asked again, at once.
+    async fn cancel_answers(server: &MockServer, on: &str, status: u16, body: serde_json::Value) {
         Mock::given(method("POST"))
-            .and(path("/api/v4/projects/acme%2Fwidgets/merge_requests/42/cancel_merge_when_pipeline_succeeds"))
-            .respond_with(ResponseTemplate::new(status).set_body_json(json!({"message": "Method Not Allowed"})))
-            .expect(1)
-            .mount(&server)
+            .and(path(format!("/api/v4/projects/acme%2Fwidgets/merge_requests/42/{on}")))
+            .respond_with(ResponseTemplate::new(status).insert_header("retry-after", "0").set_body_json(body))
+            .expect(1..)
+            .mount(server)
             .await;
-        server
+    }
+
+    /// What cancelling answers when the newer path answers `status` and `body`.
+    async fn cancel_with(status: u16, body: serde_json::Value) -> Result<()> {
+        let server = MockServer::start().await;
+        cancel_answers(&server, "cancel_auto_merge", status, body).await;
+        client(&server).auto_merge(&key(), &forge::AutoMerge::Cancel).await
     }
 
     #[tokio::test]
     async fn cancelling_auto_merge_posts_to_its_own_path() {
-        let server = cancel_answering(201).await;
-        client(&server).auto_merge(&key(), &forge::AutoMerge::Cancel).await.unwrap();
+        cancel_with(201, json!({"iid": 42, "merge_when_pipeline_succeeds": false})).await.unwrap();
     }
 
     #[tokio::test]
     async fn cancelling_an_auto_merge_already_off_changes_nothing_and_raises_nothing() {
-        let server = cancel_answering(406).await;
-        client(&server).auto_merge(&key(), &forge::AutoMerge::Cancel).await.unwrap();
+        cancel_with(409, json!({"message": "Can't cancel the automatic merge"})).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancelling_too_often_fails_in_the_words_of_gitlab() {
+        let err = cancel_with(429, json!({"message": "This endpoint has been requested too many times"})).await.unwrap_err();
+        assert!(err.to_string().contains("requested too many times"), "{err}");
+    }
+
+    /// What cancelling answers on a GitLab older than 17.11, its older path answering 201 with `body`.
+    async fn cancel_on_an_older_gitlab(body: serde_json::Value) -> Result<()> {
+        let server = MockServer::start().await;
+        cancel_answers(&server, "cancel_auto_merge", 404, json!({"error": "404 Not Found"})).await;
+        cancel_answers(&server, "cancel_merge_when_pipeline_succeeds", 201, body).await;
+        client(&server).auto_merge(&key(), &forge::AutoMerge::Cancel).await
+    }
+
+    #[tokio::test]
+    async fn an_older_gitlab_cancels_on_its_older_path() {
+        cancel_on_an_older_gitlab(json!({"status": "success"})).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_older_gitlab_refusing_in_its_body_fails_with_its_words() {
+        let body = json!({"status": "error", "message": "Can't cancel the automatic merge", "http_status": 406});
+        let err = cancel_on_an_older_gitlab(body).await.unwrap_err().to_string();
+        assert_eq!(err, "GitLab did not cancel it: Can't cancel the automatic merge");
     }
 
     #[tokio::test]
