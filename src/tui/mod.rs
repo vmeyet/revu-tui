@@ -51,14 +51,20 @@ const IDLE_TICK: Duration = Duration::from_secs(1);
 /// Runs the review TUI until the user quits, restoring the terminal on the way out; on `start` in zen when given.
 /// `launch` opens the other space again when `:local` or `:forge` asks.
 pub(crate) async fn run(ctx: Ctx, start: Option<MrKey>, launch: Launch) -> Result<()> {
-    let answers = TerminalAnswers::ask(&ctx.config);
-    let session = Session::start(&ctx, start, &answers, &launch)?;
+    let mut answers = TerminalAnswers { ground: vtui::ground::ask(), pictures: None };
+    let mut session = Session::start(&ctx, start, &answers, &launch)?;
     tokio::spawn({
         let backend = session.backend.clone();
         async move { backend.homes.prune_daily().await }
     });
     let (mut terminal, screen) = Screen::enter();
-    let outcome = Box::pin(run_sessions(&mut terminal, &screen, session, &answers, &launch)).await;
+    let outcome = match ask_pictures(&mut terminal, &mut session.app, &ctx.config) {
+        Ok(pictures) => {
+            answers.pictures = pictures;
+            Box::pin(run_sessions(&mut terminal, &screen, session, &answers, &launch)).await
+        }
+        Err(err) => Err(err.into()),
+    };
     screen.leave();
     outcome
 }
@@ -69,12 +75,23 @@ struct TerminalAnswers {
     pictures: Option<ratatui_image::picker::Picker>,
 }
 
-impl TerminalAnswers {
-    fn ask(config: &crate::config::Config) -> Self {
-        let ground = vtui::ground::ask();
-        let pictures = if config.tui.images.unwrap_or(true) { images::ask_terminal() } else { None };
-        Self { ground, pictures }
+/// Asks the terminal whether it draws pictures once the first frame is on screen: a terminal that never
+/// answers holds the query for seconds, and the reader should not stare at a blank screen meanwhile.
+/// Done before the event loop reads keys, so the answer is not taken for typing.
+fn ask_pictures(
+    terminal: &mut ratatui::DefaultTerminal,
+    app: &mut App,
+    config: &crate::config::Config,
+) -> std::io::Result<Option<ratatui_image::picker::Picker>> {
+    if !config.tui.images.unwrap_or(true) {
+        return Ok(None);
     }
+    terminal.draw(|f| ui::draw(f, app))?;
+    let picker = images::ask_terminal();
+    if let Some(picker) = &picker {
+        app.pictures_found(picker.clone());
+    }
+    Ok(picker)
 }
 
 /// One space's app, the backend it runs on, and the channel the answers of its tasks come back on.

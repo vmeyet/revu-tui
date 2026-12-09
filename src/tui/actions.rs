@@ -219,8 +219,8 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                 let outcome = backend.homes.forge_of(&key).apply(&key, &branch, &suggestion).await;
                 send(outcome.map_or_else(|e| failed(Failure::Apply, &e), |()| Incoming::Applied { key, branch }));
             }
-            Action::LoadImage { key, url } => {
-                let image = backend.files.image(&key, &url).await;
+            Action::LoadImage { key, url, bounds } => {
+                let image = backend.files.image(&key, &url, bounds).await;
                 send(Incoming::Image { url, image });
             }
             Action::LoadChecks { key, head } => {
