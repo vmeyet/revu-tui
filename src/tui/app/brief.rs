@@ -415,6 +415,13 @@ mod tests {
     }
 
     #[test]
+    fn the_cover_lights_my_mention_in_the_description() {
+        let mut app = cover_described("Needs a look from @nina before Friday.");
+        let mine = cell_of(&render_buffer(&mut app, 100, 30), "@nina");
+        assert_eq!(mine.fg, app.theme.accent);
+    }
+
+    #[test]
     fn the_cover_shows_a_changed_description_on_the_next_frame() {
         let mut app = cover_described("Adds the refund flow.");
         render(&mut app, 100, 30);

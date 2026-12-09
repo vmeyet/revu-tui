@@ -220,7 +220,8 @@ fn draft_lines(draft: &crate::review::Draft, replaced: &Replaced, look: Look<'_>
         Span::styled("you", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
         Span::styled(format!(" · {state} ◇"), Style::default().fg(colour)),
     ]));
-    let body = body_pieces(&draft.body, &Fences::Coloured { replaced, link_base: look.link_base }, look.deadline, look.width, theme);
+    let body =
+        body_pieces(&draft.body, &Fences::Coloured { replaced, link_base: look.link_base }, look.me, look.deadline, look.width, theme);
     Drawn { rows: std::iter::once(head).chain(body.rows).collect(), late: body.late }
 }
 
@@ -248,7 +249,7 @@ fn note_lines(note: &Note, thread: &Thread, replaced: &Replaced, look: Look<'_>)
     let age = note_age(note, today);
     let head =
         Piece::Text(Line::from(vec![author_span(note, thread, look), Span::styled(format!(" · {age}"), Style::default().fg(theme.muted))]));
-    let body = body_pieces(&note.body, &Fences::Coloured { replaced, link_base }, deadline, width, theme);
+    let body = body_pieces(&note.body, &Fences::Coloured { replaced, link_base }, look.me, deadline, width, theme);
     let reactions = (!note.reactions.is_empty()).then(|| Piece::Text(reactions_line(&note.reactions, theme, ascii)));
     Drawn { rows: std::iter::once(head).chain(body.rows).chain(reactions).collect(), late: body.late }
 }

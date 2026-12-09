@@ -14,6 +14,11 @@ It reads them from your GitLab to-do list: only the `mentioned` and `directly ad
 MENTIONS hides when it is empty, and the `@` column only shows while a mention waits.
 Inside a checkout, mentions keep to that project; `*` shows every project.
 
+## In a comment
+
+`@` and your username show in the accent colour, bold, in notes and in the description on the cover.
+Inside code or a link they stay plain, and `@ninab` is not `@nina`.
+
 ## Go there
 
 `enter` on a mentioned MR opens it with the cursor on the thread that mentions you.

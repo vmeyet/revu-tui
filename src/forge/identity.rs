@@ -2,6 +2,7 @@
 use super::{MrKey, Queue, QueueMr};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 /// My username on one host; empty until the config or the forge names me.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,6 +21,33 @@ impl Me {
 
     pub(crate) fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Where `text` writes `@` and my username, without case as the forges read it: a longer username that starts
+    /// with mine (`@ninab`), an `@` inside a word (`ops@nina.dev`) or a path (`gitlab.com/@nina`) is not me.
+    pub(crate) fn mentions_in(&self, text: &str) -> Vec<Range<usize>> {
+        let length = 1 + self.0.len();
+        text.match_indices('@')
+            .map(|(at, _)| at..at + length)
+            .filter(|mention| text.get(mention.start + 1..mention.end).is_some_and(|name| self.is(name)))
+            .filter(|mention| !text[..mention.start].chars().next_back().is_some_and(|before| is_username_char(before) || before == '/'))
+            .filter(|mention| !continues_username(&text[mention.end..]))
+            .collect()
+    }
+}
+
+/// A character GitLab and GitHub allow inside a username.
+fn is_username_char(character: char) -> bool {
+    character.is_alphanumeric() || matches!(character, '_' | '-' | '.')
+}
+
+/// Whether `rest`, read right after a username, makes it a longer one: a `.` ending a sentence does not.
+fn continues_username(rest: &str) -> bool {
+    let mut next = rest.chars();
+    match next.next() {
+        Some('.') => next.next().is_some_and(is_username_char),
+        Some(character) => is_username_char(character),
+        None => false,
     }
 }
 
@@ -120,6 +148,36 @@ mod tests {
     fn a_username_is_mine_whatever_its_case() {
         assert!(Me::from("Nina").is("nina") && Me::from("nina").is("NINA"));
         assert!(!Me::from("nina").is("loic"));
+    }
+
+    #[test]
+    fn my_mention_is_found_whatever_its_case() {
+        assert_eq!(Me::from("nina").mentions_in("thanks @Nina, and @nINA"), [7..12, 18..23]);
+    }
+
+    #[test]
+    fn a_dot_ending_the_sentence_keeps_my_mention() {
+        assert_eq!(Me::from("nina").mentions_in("ask @nina.").first(), Some(&(4..9)));
+    }
+
+    #[test]
+    fn a_path_through_my_name_is_not_my_mention() {
+        assert_eq!(Me::from("nina").mentions_in("https://gitlab.com/@nina"), [] as [Range<usize>; 0]);
+    }
+
+    #[test]
+    fn a_longer_username_that_starts_with_mine_is_not_my_mention() {
+        assert_eq!(Me::from("nina").mentions_in("@ninab @nina.b @nina-b"), [] as [Range<usize>; 0]);
+    }
+
+    #[test]
+    fn an_at_inside_a_word_is_not_my_mention() {
+        assert_eq!(Me::from("nina").mentions_in("mail ops@nina.dev"), [] as [Range<usize>; 0]);
+    }
+
+    #[test]
+    fn nobody_is_mentioned_before_my_name_is_known() {
+        assert_eq!(Me::default().mentions_in("@ hello"), [] as [Range<usize>; 0]);
     }
 
     #[test]

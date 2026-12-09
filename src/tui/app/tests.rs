@@ -98,6 +98,16 @@ fn a_person_keeps_their_colour_whatever_name_they_read_as() {
 }
 
 #[test]
+fn snapshot_a_note_mentioning_me_lights_my_name_and_keeps_its_text() {
+    let mut app = with_note("cc @nina and @omar: `@nina` in code stays plain");
+    let screen = render(&mut app, 120, 24);
+    insta::assert_snapshot!("note_mentions_me", screen);
+    let buffer = render_buffer(&mut app, 120, 24);
+    let mine = cell_of(&buffer, "@nina and");
+    assert_eq!((mine.fg, mine.modifier.contains(ratatui::style::Modifier::BOLD)), (app.theme.accent, true));
+}
+
+#[test]
 fn snapshot_help_for_the_queue() {
     let mut app = with_queue();
     press(&mut app, "?");

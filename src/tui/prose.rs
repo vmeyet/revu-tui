@@ -1,6 +1,7 @@
 //! Markdown drawn by mrk: a file block by block, each block marked same, added, removed or changed, and a note's text.
 use super::prose_view::Rows;
 use super::theme::Theme;
+use crate::forge::Me;
 use mrk::diff::SectionChange;
 use mrk::document::{self, Block, Rgb, Settings};
 use mrk::link::LinkBase;
@@ -132,6 +133,30 @@ pub(crate) fn settings(theme: Theme, width: usize) -> Settings {
 pub(super) struct Linked {
     pub(super) span: Span<'static>,
     pub(super) link: Option<Arc<str>>,
+}
+
+impl Linked {
+    /// This span cut where it mentions me, each mention in the accent colour, bold, its characters unchanged: code and
+    /// links keep their own look, since a username written there is not someone calling me.
+    pub(super) fn with_my_mentions(self, me: &Me, theme: Theme) -> Vec<Self> {
+        let style = self.span.style;
+        let is_prose = self.link.is_none() && style.bg.is_none() && !style.add_modifier.contains(Modifier::UNDERLINED);
+        let mentions = if is_prose { me.mentions_in(&self.span.content) } else { vec![] };
+        if mentions.is_empty() {
+            return vec![self];
+        }
+        let text = self.span.content;
+        let lit = style.fg(theme.accent).add_modifier(Modifier::BOLD);
+        let mut pieces = vec![];
+        let mut from = 0;
+        for mention in mentions {
+            pieces.push(Span::styled(text[from..mention.start].to_owned(), style));
+            pieces.push(Span::styled(text[mention.clone()].to_owned(), lit));
+            from = mention.end;
+        }
+        pieces.push(Span::styled(text[from..].to_owned(), style));
+        pieces.into_iter().filter(|span| !span.content.is_empty()).map(|span| Self { span, link: None }).collect()
+    }
 }
 
 /// Whether a link shows its text alone, in a pane where it clicks, a relative one resolved against the base, or its target after it.
