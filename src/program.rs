@@ -13,7 +13,9 @@ const STDERR_CAP: u64 = 16 * 1024;
 pub(crate) const AFTER_EXIT: Duration = Duration::from_millis(500);
 
 /// The process group of a program spawned with `process_group(0)`, so it and whatever it started stop together.
-/// Dropping it stops the group; `release` lets a program that ended cleanly keep what it started.
+/// Dropping it stops the group, so a program abandoned on a timeout leaves nothing behind.
+/// It is only stopped while its leader is unreaped or a member still holds the program's pipes: past that, the group id
+/// can name a new process, so a group done with is released instead.
 pub(crate) struct Group {
     leader: Option<libc::pid_t>,
 }
@@ -26,12 +28,17 @@ impl Group {
 
     /// Kills every process of the group; a second call does nothing.
     pub(crate) fn stop(&mut self) {
-        if let Some(leader) = self.leader.take() {
-            // SAFETY: `kill` only sends a signal; the group is the child's own, made by `process_group(0)`.
-            unsafe { libc::kill(-leader, libc::SIGKILL) };
+        let Some(leader) = self.leader.take() else { return };
+        // SAFETY: `kill` only sends a signal, and takes no pointer.
+        if unsafe { libc::kill(-leader, libc::SIGKILL) } != 0 {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() != Some(libc::ESRCH) {
+                tracing::warn!("stopping the process group {leader} failed: {error}");
+            }
         }
     }
 
+    /// Done with the group: what is left of it runs on, and dropping it stops nothing.
     pub(crate) fn release(mut self) {
         self.leader = None;
     }
@@ -58,18 +65,17 @@ pub(crate) async fn run(command: &str, input: Option<&str>, what: &str, limit: D
         .kill_on_drop(true)
         .spawn()
         .with_context(|| format!("{what}: cannot run `{program}`"))?;
-    let mut group = Group::led_by(child.id());
+    let group = Group::led_by(child.id());
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else { bail!("{what}: no output pipes") };
     let stdin = child.stdin.take();
     let run = async {
         let reading = async { tokio::join!(feed(stdin, input), read_capped(stdout, OUTPUT_CAP), read_capped(stderr, STDERR_CAP)) };
-        let (status, (written, out, err)) = read_until_closed(child.wait(), reading, &mut group).await;
+        let (status, (written, out, err)) = read_until_closed(child.wait(), reading, group).await;
         written?;
         anyhow::Ok((status?, out?, err?))
     };
     let (status, out, err) =
         tokio::time::timeout(limit, run).await.with_context(|| format!("{what} `{program}` took longer than {}s", limit.as_secs()))??;
-    group.release();
     let cut_at_cap = out.len() as u64 == OUTPUT_CAP;
     if !status.success() && !cut_at_cap {
         let err = crate::sanitize::text(&String::from_utf8_lossy(&err));
@@ -80,22 +86,30 @@ pub(crate) async fn run(command: &str, input: Option<&str>, what: &str, limit: D
 }
 
 /// What `reading` read and how the program `exited`. Once it has exited, a child it left behind holding the pipes
-/// gets `AFTER_EXIT` before the whole `group` is stopped, which closes them.
+/// gets `AFTER_EXIT` before the whole `group` is stopped, which closes them. Dropped before the end, it stops the group.
 async fn read_until_closed<T>(
     exited: impl Future<Output = std::io::Result<ExitStatus>>,
     reading: impl Future<Output = T>,
-    group: &mut Group,
+    mut group: Group,
 ) -> (std::io::Result<ExitStatus>, T) {
     let (mut exited, mut reading) = (pin!(exited), pin!(reading));
     let status = tokio::select! {
-        read = &mut reading => return (exited.await, read),
+        read = &mut reading => {
+            let status = exited.await;
+            group.release();
+            return (status, read);
+        }
         status = &mut exited => status,
     };
-    if let Ok(read) = tokio::time::timeout(AFTER_EXIT, &mut reading).await {
-        return (status, read);
-    }
-    group.stop();
-    (status, reading.await)
+    let read = match tokio::time::timeout(AFTER_EXIT, &mut reading).await {
+        Ok(read) => read,
+        Err(_still_open) => {
+            group.stop();
+            reading.await
+        }
+    };
+    group.release();
+    (status, read)
 }
 
 /// Writes the input and closes stdin, so the program sees the end of it. A program that exits
@@ -185,7 +199,7 @@ pub(crate) mod tests {
         let is_alive = || std::process::Command::new("kill").args(["-0", pid.trim()]).stderr(Stdio::null()).status().unwrap().success();
         let reaped_by = std::time::Instant::now() + Duration::from_secs(3);
         while is_alive() && std::time::Instant::now() < reaped_by {
-            std::thread::sleep(Duration::from_millis(20));
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert!(!is_alive(), "the program it started was stopped too");
     }

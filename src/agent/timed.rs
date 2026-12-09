@@ -28,8 +28,8 @@ pub(super) fn output_within(mut command: Command, input: Option<&str>, limit: Du
         std::thread::sleep(CHECK_EVERY);
     }
     let status = child.wait()?;
-    wait_for_pipes(&[&printed, &complained], &mut group);
-    group.release();
+    let all_closed = || printed.is_finished() && complained.is_finished() && fed.as_ref().is_none_or(JoinHandle::is_finished);
+    wait_for_pipes(all_closed, group)?;
     if let Some(fed) = fed {
         fed.join().map_err(|_panic| std::io::Error::other("writing the program's input panicked"))?;
     }
@@ -64,17 +64,30 @@ fn drained(drain: JoinHandle<std::io::Result<Vec<u8>>>) -> std::io::Result<Vec<u
     drain.join().map_err(|_panic| std::io::Error::other("reading the program's output panicked"))?
 }
 
-/// Once the program exited, its drains get `AFTER_EXIT` to reach the end of the pipes; a child it left behind still
-/// holding them, such as the `ssh` of a `git fetch` or a hook's background job, is stopped with the whole `group`.
-fn wait_for_pipes(drains: &[&JoinHandle<std::io::Result<Vec<u8>>>], group: &mut Group) {
-    let deadline = Instant::now() + AFTER_EXIT;
-    while !drains.iter().all(|drain| drain.is_finished()) {
+/// Once the program exited, its pipes get `AFTER_EXIT` to close; a child it left behind still holding them, such as
+/// the `ssh` of a `git fetch` or a hook's background job, is stopped with the whole `group`. One that left the group
+/// and still holds them after that is an error, so revu never waits on it.
+fn wait_for_pipes(all_closed: impl Fn() -> bool, mut group: Group) -> std::io::Result<()> {
+    if !closed_within(&all_closed, AFTER_EXIT) {
+        group.stop();
+    }
+    group.release();
+    if closed_within(&all_closed, AFTER_EXIT) {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("a program it started outside its process group kept its output open"))
+    }
+}
+
+fn closed_within(all_closed: &impl Fn() -> bool, grace: Duration) -> bool {
+    let deadline = Instant::now() + grace;
+    while !all_closed() {
         if Instant::now() >= deadline {
-            group.stop();
-            return;
+            return false;
         }
         std::thread::sleep(CHECK_EVERY);
     }
+    true
 }
 
 #[cfg(test)]
@@ -136,6 +149,19 @@ mod tests {
         let started = Instant::now();
         let output = output_within(sh("echo said; sleep 30 &"), None, Duration::from_secs(20)).unwrap().unwrap();
         assert_eq!(output.stdout, b"said\n");
+        assert!(started.elapsed() < Duration::from_secs(10), "it did not wait for the child: {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_child_that_left_the_group_holding_the_output_is_an_error_not_a_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let script = format!("perl -MPOSIX -e 'setsid(); sleep 30' & echo $! > '{}'", pid_file.display());
+        let started = Instant::now();
+        let error = output_within(sh(&script), None, Duration::from_secs(20)).unwrap_err();
+        let pid = std::fs::read_to_string(&pid_file).unwrap();
+        Command::new("kill").args(["-9", pid.trim()]).status().unwrap();
+        assert!(error.to_string().contains("kept its output open"), "{error}");
         assert!(started.elapsed() < Duration::from_secs(10), "it did not wait for the child: {:?}", started.elapsed());
     }
 }
