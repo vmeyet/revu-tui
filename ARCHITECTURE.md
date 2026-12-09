@@ -51,7 +51,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `ai/` | Jev (`typesafe.rs`, `triage.rs`, marks on the queue) and where its key comes from |
 | `agent/` | Coding-agent sessions per MR, or per branch on `revu local` (`a`, `subject.rs`): find or start one, show it in tmux or a terminal split; `Agent::states` reads what the remembered session of every queue row is doing, in one `claude agents` listing; `quick_review.rs` runs `claude -p` with read-only tools on an MR (`K`) and turns its findings into drafts |
 | `notify.rs` | The desktop notification for an MR to review: `terminal-notifier`, whose click switches tmux to revu's pane and brings its terminal in front, else `osascript` on macOS and `notify-send` on Linux |
-| `desktop.rs` | The programs a link or a copy goes to: `open` or `xdg-open`, and `pbcopy`, else `wl-copy`, `xclip` or `xsel`, found once at start |
+| `desktop.rs` | The programs a link or a copy goes to, their output kept off the screen: `open` and `pbcopy` on macOS; on Linux `xdg-open`, and the first of `wl-copy`, `xclip`, `xsel` the display allows, found once at start |
 | `open.rs`, `program.rs`, `share.rs`, `ready.rs` | Programs the user configures: a viewer, a share target, a ready source |
 | `changelog.rs`, `update.rs`, `version.rs` | `CHANGELOG.md` built into the binary, `revu update`, the version label |
 | `docs.rs`, `sources.rs` | Tests only: `docs/reference/` checked against the code, written with `UPDATE_DOCS=1`; the crate's own source files for checks that read them |

@@ -1,6 +1,7 @@
 //! The desktop programs revu hands a link or a copy to: `open` and `pbcopy` on macOS, `xdg-open` and
 //! `wl-copy`, `xclip` or `xsel` on Linux.
 use anyhow::{Context, Result, ensure};
+use std::process::Stdio;
 use tokio::io::AsyncWriteExt;
 
 const OPENER: &str = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
@@ -12,11 +13,17 @@ const LINUX_CLIPBOARDS: [(&str, &str, &[&str]); 3] = [
     ("DISPLAY", "xsel", &["--clipboard", "--input"]),
 ];
 
-/// Opens `url` in the browser.
+/// Opens `url` in the browser. Nothing of the screen goes to the opener: `xdg-open` may run the browser
+/// in the foreground, which would print over the TUI, and a terminal browser would fight it for the keys.
 pub(crate) async fn open_url(url: &str) -> Result<()> {
-    let status = tokio::process::Command::new(OPENER).arg(url).status().await.with_context(|| format!("running {OPENER}"))?;
+    let status = quiet(tokio::process::Command::new(OPENER).arg(url)).status().await.with_context(|| format!("running {OPENER}"))?;
     ensure!(status.success(), "{OPENER} failed");
     Ok(())
+}
+
+/// A program kept off the screen: its output would print over the TUI.
+fn quiet(command: &mut tokio::process::Command) -> &mut tokio::process::Command {
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
 }
 
 /// The program that writes the system clipboard from its stdin.
@@ -46,7 +53,7 @@ impl Clipboard {
     /// Puts `text` on the system clipboard.
     pub(crate) async fn write(&self, text: &str) -> Result<()> {
         let program = &self.program;
-        let mut child = self.command().stdin(std::process::Stdio::piped()).spawn().with_context(|| format!("running {program}"))?;
+        let mut child = quiet(&mut self.command()).stdin(Stdio::piped()).spawn().with_context(|| format!("running {program}"))?;
         let mut stdin = child.stdin.take().with_context(|| format!("{program} took no input"))?;
         stdin.write_all(text.as_bytes()).await?;
         drop(stdin);

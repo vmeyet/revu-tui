@@ -49,8 +49,8 @@ impl Notifier {
     }
 }
 
-/// A notification nothing happens on when clicked: `osascript` on macOS, `notify-send` elsewhere, where
-/// `--` keeps a title starting with `-` from reading as an option.
+/// A notification nothing happens on when clicked: `osascript` on macOS, `notify-send` elsewhere, whose
+/// servers read the body as markup, so a title of the forge cannot draw a link.
 fn plain_notification(title: &str, body: &str) -> tokio::process::Command {
     if cfg!(target_os = "macos") {
         let mut command = tokio::process::Command::new("osascript");
@@ -58,8 +58,12 @@ fn plain_notification(title: &str, body: &str) -> tokio::process::Command {
         return command;
     }
     let mut command = tokio::process::Command::new("notify-send");
-    command.args(["--app-name", "revu", "--", title, body]);
+    command.args(["--app-name", "revu", "--", title, &markup_escaped(body)]);
     command
+}
+
+fn markup_escaped(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
 /// `/opt/homebrew/bin/tmux -S /private/tmp/tmux-501/default switch-client -t '%5'`: a pane as the target
@@ -159,8 +163,16 @@ mod tests {
 
     #[test]
     #[cfg(not(target_os = "macos"))]
-    fn without_terminal_notifier_notify_send_shows_a_title_starting_with_a_dash_as_text() {
+    fn without_terminal_notifier_notify_send_shows_the_text_as_arguments() {
         let notifier = Notifier::detect(env(&[("TMUX", "/tmp/tmux-1000/default,1,0"), ("TMUX_PANE", "%5")]), |_| None);
-        assert_eq!(words(&notifier, "-u critical"), ["notify-send", "--app-name", "revu", "--", "-u critical", BODY]);
+        assert_eq!(words(&notifier, TITLE), ["notify-send", "--app-name", "revu", "--", TITLE, BODY]);
+    }
+
+    #[test]
+    fn a_body_with_markup_reads_as_text_on_linux() {
+        assert_eq!(
+            markup_escaped("<a href=\"https://evil.example\">fix</a> a < b && c"),
+            "&lt;a href=\"https://evil.example\"&gt;fix&lt;/a&gt; a &lt; b &amp;&amp; c"
+        );
     }
 }
