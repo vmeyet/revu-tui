@@ -150,9 +150,10 @@ impl Run for Programs {
     fn output(&self, call: &Call) -> Result<String> {
         let ended = timed::output_within(call.command(), call.input.as_deref(), call.limit).map_err(|error| not_started(call, error))?;
         let output = ended.with_context(|| format!("`{}` took longer than {}s: revu stopped it", call.named(), call.limit.as_secs()))?;
-        let (printed, complained) = (String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        let printed = String::from_utf8_lossy(&output.stdout);
         if !output.status.success() {
-            bail!("`{}` failed: {}", call.named(), reason(&complained, &printed));
+            let complained = crate::sanitize::text(&String::from_utf8_lossy(&output.stderr));
+            bail!("`{}` failed: {}", call.named(), reason(&complained, &crate::sanitize::text(&printed)));
         }
         Ok(printed.into_owned())
     }
@@ -863,6 +864,12 @@ pub(crate) mod tests {
         assert_eq!(Programs.output(&stuck).unwrap_err().to_string(), "`sh -c` took longer than 1s: revu stopped it");
         assert_eq!(Programs.foreground(&sh("exit 0")), Ok(()));
         assert!(Programs.foreground(&sh("exit 3")).unwrap_err().starts_with("sh ended with"));
+    }
+
+    #[test]
+    fn a_failed_programs_reason_reaches_revu_without_terminal_escapes() {
+        let failed = Programs.output(&sh("printf 'fatal: \\033[2Jbroken\\n' >&2; exit 3")).unwrap_err().to_string();
+        assert!(failed.contains("broken") && !failed.contains('\u{1b}'), "{failed:?}");
     }
 
     #[test]

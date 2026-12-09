@@ -1,7 +1,8 @@
 //! A program given a time to end in: past it, the program and whatever it started are stopped.
+use crate::program::{AFTER_EXIT, Group};
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -13,18 +14,22 @@ const CHECK_EVERY: Duration = Duration::from_millis(20);
 pub(super) fn output_within(mut command: Command, input: Option<&str>, limit: Duration) -> std::io::Result<Option<Output>> {
     let stdin = if input.is_some() { Stdio::piped() } else { Stdio::null() };
     let mut child = command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn()?;
+    let mut group = Group::led_by(Some(child.id()));
     let fed = input.map(|input| feed(child.stdin.take(), input.to_owned()));
     let printed = drain(child.stdout.take());
     let complained = drain(child.stderr.take());
     let deadline = Instant::now() + limit;
     while child.try_wait()?.is_none() {
         if Instant::now() >= deadline {
-            stop(&mut child)?;
+            group.stop();
+            child.wait()?;
             return Ok(None);
         }
         std::thread::sleep(CHECK_EVERY);
     }
     let status = child.wait()?;
+    wait_for_pipes(&[&printed, &complained], &mut group);
+    group.release();
     if let Some(fed) = fed {
         fed.join().map_err(|_panic| std::io::Error::other("writing the program's input panicked"))?;
     }
@@ -59,13 +64,17 @@ fn drained(drain: JoinHandle<std::io::Result<Vec<u8>>>) -> std::io::Result<Vec<u
     drain.join().map_err(|_panic| std::io::Error::other("reading the program's output panicked"))?
 }
 
-/// The whole process group, since a stuck `git fetch` is often the `ssh` it started.
-fn stop(child: &mut Child) -> std::io::Result<()> {
-    if let Ok(group) = libc::pid_t::try_from(child.id()) {
-        // SAFETY: `kill` only sends a signal; the group is the child's own, made by `process_group(0)`.
-        unsafe { libc::kill(-group, libc::SIGKILL) };
+/// Once the program exited, its drains get `AFTER_EXIT` to reach the end of the pipes; a child it left behind still
+/// holding them, such as the `ssh` of a `git fetch` or a hook's background job, is stopped with the whole `group`.
+fn wait_for_pipes(drains: &[&JoinHandle<std::io::Result<Vec<u8>>>], group: &mut Group) {
+    let deadline = Instant::now() + AFTER_EXIT;
+    while !drains.iter().all(|drain| drain.is_finished()) {
+        if Instant::now() >= deadline {
+            group.stop();
+            return;
+        }
+        std::thread::sleep(CHECK_EVERY);
     }
-    child.wait().map(drop)
 }
 
 #[cfg(test)]
@@ -120,5 +129,13 @@ mod tests {
             std::thread::sleep(CHECK_EVERY);
         }
         assert!(!is_alive(), "the program it started was stopped too");
+    }
+
+    #[test]
+    fn a_program_that_leaves_a_child_holding_its_output_still_gives_what_it_printed() {
+        let started = Instant::now();
+        let output = output_within(sh("echo said; sleep 30 &"), None, Duration::from_secs(20)).unwrap().unwrap();
+        assert_eq!(output.stdout, b"said\n");
+        assert!(started.elapsed() < Duration::from_secs(10), "it did not wait for the child: {:?}", started.elapsed());
     }
 }

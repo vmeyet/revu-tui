@@ -192,12 +192,13 @@ fn classify_failure(status: u16, message: &str) -> Failure {
 async fn read_error_message(response: reqwest::Response) -> String {
     let fallback = response.status().canonical_reason().unwrap_or("error").to_owned();
     let Ok(body) = response.json::<Value>().await else { return fallback };
-    match &body["detail"] {
+    let message = match &body["detail"] {
         Value::Object(detail) => detail.get("message").and_then(Value::as_str).map_or_else(|| body["detail"].to_string(), str::to_owned),
         Value::String(detail) => detail.clone(),
         Value::Null => fallback,
         other => other.to_string(),
-    }
+    };
+    crate::sanitize::text(&message)
 }
 
 /// Why the user switched TypeSafe off, when they did.
@@ -293,5 +294,17 @@ mod tests {
         let client = TypeSafe::new(&server.uri(), "test-key").unwrap();
         let error = client.ask(&json!("x"), &QUESTIONS).await.unwrap_err();
         assert_eq!(error, Unavailable("quota exhausted (HTTP 402: out of credits)".into()));
+    }
+
+    #[tokio::test]
+    async fn an_error_message_reaches_revu_without_terminal_escapes() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(json!({"detail": "bad \u{1b}[2Jstate"})))
+            .mount(&server)
+            .await;
+        let client = TypeSafe::new(&server.uri(), "test-key").unwrap();
+        let error = client.ask(&json!("x"), &QUESTIONS).await.unwrap_err();
+        assert!(error.0.contains("state") && !error.0.contains('\u{1b}'), "{error:?}");
     }
 }

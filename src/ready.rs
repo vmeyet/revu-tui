@@ -198,7 +198,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_slow_command_is_stopped() {
-        let (_dir, slow) = script("sleep 30");
+        let (_dir, slow) = script("exec sleep 30");
         let started = std::time::Instant::now();
         let err = output_within(&slow, Duration::from_secs(1)).await.unwrap_err().to_string();
         assert!(err.contains("took longer than 1s"), "{err}");

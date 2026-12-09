@@ -1,12 +1,47 @@
 //! Running a command the user wrote in the config: split into words, never through a shell,
 //! with a time limit and capped output, so a slow or loud program cannot hang revu.
 use anyhow::{Context, Result, bail};
-use std::process::Stdio;
+use std::pin::pin;
+use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub(crate) const OUTPUT_CAP: u64 = 1024 * 1024;
 const STDERR_CAP: u64 = 16 * 1024;
+
+/// How long the pipes of a program that exited may stay open: a child it left behind holding them is stopped after that.
+pub(crate) const AFTER_EXIT: Duration = Duration::from_millis(500);
+
+/// The process group of a program spawned with `process_group(0)`, so it and whatever it started stop together.
+/// Dropping it stops the group; `release` lets a program that ended cleanly keep what it started.
+pub(crate) struct Group {
+    leader: Option<libc::pid_t>,
+}
+
+impl Group {
+    /// The group `child_id` leads, from the child's `id()`; `None` (already reaped) gives a group with nothing to stop.
+    pub(crate) fn led_by(child_id: Option<u32>) -> Self {
+        Self { leader: child_id.and_then(|id| libc::pid_t::try_from(id).ok()) }
+    }
+
+    /// Kills every process of the group; a second call does nothing.
+    pub(crate) fn stop(&mut self) {
+        if let Some(leader) = self.leader.take() {
+            // SAFETY: `kill` only sends a signal; the group is the child's own, made by `process_group(0)`.
+            unsafe { libc::kill(-leader, libc::SIGKILL) };
+        }
+    }
+
+    pub(crate) fn release(mut self) {
+        self.leader = None;
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
 
 /// Runs `command` with `input` on its stdin (nothing when `None`) and returns what it printed.
 /// `what` names the command in errors (`ready command`, `share command`); a failure, a timeout or a
@@ -19,25 +54,48 @@ pub(crate) async fn run(command: &str, input: Option<&str>, what: &str, limit: D
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .process_group(0)
         .kill_on_drop(true)
         .spawn()
         .with_context(|| format!("{what}: cannot run `{program}`"))?;
+    let mut group = Group::led_by(child.id());
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else { bail!("{what}: no output pipes") };
     let stdin = child.stdin.take();
     let run = async {
-        let (written, out, err) = tokio::join!(feed(stdin, input), read_capped(stdout, OUTPUT_CAP), read_capped(stderr, STDERR_CAP));
-        let status = child.wait().await?;
+        let reading = async { tokio::join!(feed(stdin, input), read_capped(stdout, OUTPUT_CAP), read_capped(stderr, STDERR_CAP)) };
+        let (status, (written, out, err)) = read_until_closed(child.wait(), reading, &mut group).await;
         written?;
-        anyhow::Ok((status, out?, err?))
+        anyhow::Ok((status?, out?, err?))
     };
     let (status, out, err) =
         tokio::time::timeout(limit, run).await.with_context(|| format!("{what} `{program}` took longer than {}s", limit.as_secs()))??;
+    group.release();
     let cut_at_cap = out.len() as u64 == OUTPUT_CAP;
     if !status.success() && !cut_at_cap {
-        let why = String::from_utf8_lossy(&err).lines().find(|l| !l.trim().is_empty()).map_or("no message", str::trim).to_owned();
+        let err = crate::sanitize::text(&String::from_utf8_lossy(&err));
+        let why = err.lines().find(|l| !l.trim().is_empty()).map_or("no message", str::trim);
         bail!("{what} `{program}` failed: {why}");
     }
     Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// What `reading` read and how the program `exited`. Once it has exited, a child it left behind holding the pipes
+/// gets `AFTER_EXIT` before the whole `group` is stopped, which closes them.
+async fn read_until_closed<T>(
+    exited: impl Future<Output = std::io::Result<ExitStatus>>,
+    reading: impl Future<Output = T>,
+    group: &mut Group,
+) -> (std::io::Result<ExitStatus>, T) {
+    let (mut exited, mut reading) = (pin!(exited), pin!(reading));
+    let status = tokio::select! {
+        read = &mut reading => return (exited.await, read),
+        status = &mut exited => status,
+    };
+    if let Ok(read) = tokio::time::timeout(AFTER_EXIT, &mut reading).await {
+        return (status, read);
+    }
+    group.stop();
+    (status, reading.await)
 }
 
 /// Writes the input and closes stdin, so the program sees the end of it. A program that exits
@@ -101,5 +159,34 @@ pub(crate) mod tests {
         let (_dir, failing) = script("cat >/dev/null\necho 'channel not found' >&2\nexit 1");
         let err = run(&failing, Some("hi"), "share command", Duration::from_secs(5)).await.unwrap_err().to_string();
         assert!(err.starts_with("share command") && err.contains("channel not found"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn an_error_reaches_revu_without_terminal_escapes() {
+        let (_dir, failing) = script("printf 'channel \\033]52;c;aGk=\\007not found\\n' >&2\nexit 1");
+        let err = run(&failing, None, "share command", Duration::from_secs(5)).await.unwrap_err().to_string();
+        assert!(err.contains("not found") && !err.contains(['\u{1b}', '\u{7}']), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn a_program_that_leaves_a_child_holding_its_output_still_returns_what_it_printed() {
+        let (_dir, forking) = script("echo done\nsleep 30 &");
+        assert_eq!(run(&forking, None, "ready command", Duration::from_secs(20)).await.unwrap(), "done\n");
+    }
+
+    #[tokio::test]
+    async fn a_slow_program_is_stopped_with_what_it_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let (_script_dir, slow) = script(&format!("sleep 30 &\necho $! > '{}'\nwait", pid_file.display()));
+        let err = run(&slow, None, "ready command", Duration::from_secs(1)).await.unwrap_err().to_string();
+        assert!(err.contains("took longer than 1s"), "{err}");
+        let pid = std::fs::read_to_string(&pid_file).unwrap();
+        let is_alive = || std::process::Command::new("kill").args(["-0", pid.trim()]).stderr(Stdio::null()).status().unwrap().success();
+        let reaped_by = std::time::Instant::now() + Duration::from_secs(3);
+        while is_alive() && std::time::Instant::now() < reaped_by {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!is_alive(), "the program it started was stopped too");
     }
 }
