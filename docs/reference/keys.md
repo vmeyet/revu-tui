@@ -103,6 +103,7 @@ A key like `]n` is two keys in a row: `]`, then `n`.
 | `r` | refresh |
 | `B` | `revu local`: compare against another branch |
 | `I` | `revu local`: show uncommitted work, or hide it |
+| `P` | `revu local`: send every draft to the agent session |
 | `?` | this help |
 | `q` `^c` | quit: twice; q closes a pane first |
 

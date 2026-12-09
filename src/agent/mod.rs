@@ -380,24 +380,44 @@ impl Agent {
         if choice == Choice::List && matches!(self.harness, Harness::Custom { .. }) {
             bail!("no list of sessions: revu cannot ask the agent of `[agent] start` which ones it has");
         }
-        let run = self.run.as_ref();
-        let key = subject.cache_key();
-        let before = cache.read::<Kept>(&key);
-        let origin = self.place.origin(run);
+        let before = cache.read::<Kept>(&subject.cache_key());
+        let origin = self.place.origin(self.run.as_ref());
         let step = match &self.harness {
             Harness::Claude { jobs } => claude::session(self, jobs, subject, before.as_ref(), choice)?,
             Harness::Custom { start, open } => custom::session(self, start, open.as_deref(), subject, before.as_ref())?,
         };
-        let ready = match step {
-            Step::Pick(sessions) => return Ok(Outcome::Pick(sessions)),
-            Step::Ready(ready) => *ready,
+        match step {
+            Step::Pick(sessions) => Ok(Outcome::Pick(sessions)),
+            Step::Ready(ready) => self.show(subject, cache, before, origin.as_deref(), &ready),
+        }
+    }
+
+    /// Hands `message` to the session of `branch` as its next turn, Claude Code's only, then shows it as `open` does.
+    /// Once the session has the message, a failure to show it is only said: the message must not be sent again.
+    pub(crate) fn send(&self, branch: &Branch, cache: &Cache, message: &str) -> Result<Outcome> {
+        let Harness::Claude { jobs } = &self.harness else {
+            bail!("sending drafts needs Claude Code: revu cannot hand the agent of `[agent] start` a message");
         };
+        let subject = Subject::Branch(branch.clone());
+        let before = cache.read::<Kept>(&subject.cache_key());
+        let origin = self.place.origin(self.run.as_ref());
+        let ready = claude::deliver(self, jobs, &subject, before.as_ref(), message)?;
+        let shown = self.show(&subject, cache, before, origin.as_deref(), &ready);
+        Ok(shown.unwrap_or_else(|error| {
+            Outcome::Shown(format!("{} · not shown: {error:#}", show::session_notice(&ready, subject.reference())))
+        }))
+    }
+
+    /// Remembers the `ready` session of `subject` in `cache`, then shows it beside revu, in the pane it showed in
+    /// `before` when the terminal still has it.
+    fn show(&self, subject: &Subject, cache: &Cache, before: Option<Kept>, origin: Option<&str>, ready: &Ready) -> Result<Outcome> {
+        let key = subject.cache_key();
         let is_same = |kept: &Kept| kept.id == ready.kept.id && kept.name == ready.kept.name;
         let shown_in = before.filter(is_same).and_then(|kept| kept.pane);
         cache.write(&key, &Kept { pane: shown_in.clone(), ..ready.kept.clone() })?;
-        let placed = self.place.put(run, origin.as_deref(), &ready, shown_in.as_deref(), subject.reference())?;
+        let placed = self.place.put(self.run.as_ref(), origin, ready, shown_in.as_deref(), subject.reference())?;
         if placed.pane != shown_in {
-            cache.write(&key, &Kept { pane: placed.pane, ..ready.kept })?;
+            cache.write(&key, &Kept { pane: placed.pane, ..ready.kept.clone() })?;
         }
         Ok(placed.outcome)
     }

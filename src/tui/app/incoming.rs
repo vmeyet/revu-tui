@@ -155,6 +155,7 @@ impl App {
             Incoming::SessionPick { subject, sessions } => self.offer_sessions(*subject, sessions),
             Incoming::SessionReady(handoff) => self.handoff = Some(handoff),
             Incoming::SessionStates(states) => self.session_states = states,
+            Incoming::DraftsSent { key, drafts, outcome } => self.apply_drafts_sent(&key, &drafts, outcome),
             Incoming::QuickReviewed { key, drafts } => {
                 let follow = self.quick_reviewed(&key, drafts);
                 self.composed.extend(follow);

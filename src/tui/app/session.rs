@@ -12,6 +12,8 @@ use vtui::palette::MAX_SHOWN;
 /// How often the queue asks what its sessions are doing: one listing on this machine, no request to the forge.
 const SESSIONS_EVERY: Duration = Duration::from_secs(15);
 
+const AGENT_OFF: &str = "the agent is off: set `[agent] enabled = true` in the config (docs/guides/agent.md)";
+
 /// What a queue row's agent column shows, most pressing first, so the smallest of several is the one to show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum AgentMark {
@@ -52,7 +54,7 @@ impl App {
     /// What the agent works on, `a` and `K` alike: what is under the cursor; a toast says why there is none.
     pub(super) fn agent_subject_or_say_why(&mut self) -> Option<Subject> {
         if !self.agent {
-            self.toast("the agent is off: set `[agent] enabled = true` in the config (docs/guides/agent.md)");
+            self.toast(AGENT_OFF);
             return None;
         }
         let subject = self.session_subject();
@@ -60,6 +62,23 @@ impl App {
             self.toast("select an MR first");
         }
         subject
+    }
+
+    /// The branch of the open worktree, which its drafts are about; a toast says why there is none.
+    pub(super) fn open_branch_or_say_why(&mut self) -> Option<Branch> {
+        if !self.agent {
+            self.toast(AGENT_OFF);
+            return None;
+        }
+        let row = self.open.as_ref().and_then(|open| self.queue_mr(&open.key));
+        let branch = row.map(|row| self.subject_of(row)).and_then(|subject| match subject {
+            Subject::Branch(branch) => Some(branch),
+            Subject::Mr(_) => None,
+        });
+        if branch.is_none() {
+            self.toast("open a worktree first");
+        }
+        branch
     }
 
     /// What is under the cursor: the queue's row, or the open MR or worktree.

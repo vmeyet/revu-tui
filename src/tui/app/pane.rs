@@ -280,7 +280,7 @@ impl App {
             }
             Act::EveryThread => self.toggle_every_thread(),
             Act::Mine if lists_every_thread => self.toggle_mine(),
-            Act::Publish => self.open_publish(),
+            Act::Publish => return self.publish_drafts(),
             Act::ClosePane => self.close_pane(),
             _ => {
                 self.did_nothing();

@@ -293,6 +293,10 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                     message: crate::sanitize::text(&format!("{e:#}")),
                 }));
             }
+            Action::SendDrafts { branch, message, drafts } => {
+                let outcome = backend.send_drafts(*branch, message, drafts).await;
+                send(outcome.unwrap_or_else(|e| Incoming::Failed { what: Failure::Send, message: format!("{e:#}") }));
+            }
             Action::ChangeLocal { key, change } => {
                 send(backend.reviews.change_local(key, change).await.unwrap_or_else(|e| failed(Failure::Local, &e)));
             }

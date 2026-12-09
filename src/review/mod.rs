@@ -2,6 +2,7 @@
 pub(crate) mod draft;
 mod file;
 pub(crate) mod image;
+pub(crate) mod markdown;
 pub(crate) mod place;
 pub(crate) mod position;
 mod rows;

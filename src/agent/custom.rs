@@ -114,6 +114,14 @@ mod tests {
     }
 
     #[test]
+    fn drafts_cannot_be_sent_to_another_agent_and_nothing_runs() {
+        let (agent, script) = agent(custom(None), Script::default(), false);
+        let (_dir, cache) = cache();
+        assert!(agent.send(&branch(), &cache, "My review").unwrap_err().to_string().contains("Claude Code"));
+        assert_eq!(script.lines(), [] as [String; 0]);
+    }
+
+    #[test]
     fn the_first_time_the_start_command_runs_in_the_worktree_with_the_mr_filled_in() {
         let (agent, script) = agent(custom(Some("aider --restore {dir}")), Script::default(), false);
         let (_dir, cache) = cache();

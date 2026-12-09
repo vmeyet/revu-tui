@@ -93,6 +93,8 @@ pub(crate) enum Command {
     News,
     /// `:target main`: a local diff compares against this.
     Target(String),
+    /// `:send`: every draft of the worktree to its branch's agent session, as `P` does on `revu local`.
+    Send,
     /// `:title Count the widgets`: a new title for my MR under the cursor.
     Title(Title),
     /// `:local` and `:forge`: the other space, in the same screen.
@@ -118,6 +120,7 @@ impl Command {
             Self::QuickReview => Act::QuickReviewCommand,
             Self::News => Act::NewsCommand,
             Self::Target(_) => Act::TargetCommand,
+            Self::Send => Act::SendCommand,
             Self::Title(_) => Act::TitleCommand,
             Self::Switch(Space::Local) => Act::LocalCommand,
             Self::Switch(Space::Forge) => Act::ForgeCommand,
@@ -160,6 +163,7 @@ pub(crate) fn parse(line: &str) -> Result<Command, String> {
         "news" => Ok(Command::News),
         "target" if rest.is_empty() => Err(":target needs a branch, like main".into()),
         "target" => Ok(Command::Target(rest.to_owned())),
+        "send" => Ok(Command::Send),
         "title" => Title::parse(rest).map(Command::Title).ok_or_else(|| ":title needs the new title".into()),
         "quit" | "q" | "exit" => Ok(Command::Quit),
         word => Space::from_word(word).map(Command::Switch).ok_or_else(|| unknown_verb(word, act::verbs().map(|verb| verb.word))),

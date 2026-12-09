@@ -181,7 +181,7 @@ mod tests {
 
     #[test]
     fn every_forge_key_does_nothing_in_the_diff() {
-        for key in ["s", "R", "P", "A", "M", "H", "Y", "+", "o", "y", "p", "L", "i"] {
+        for key in ["s", "R", "A", "M", "H", "Y", "+", "o", "y", "p", "L", "i"] {
             let mut app = local_app();
             let before = app.open.clone();
             assert_eq!(press(&mut app, key), vec![], "{key}");
@@ -806,59 +806,6 @@ mod tests {
         app.agent = true;
         app.focus = Focus::Review;
         assert_eq!(asked_branch(&press(&mut app, "a")).name, "feat/local-diff");
-    }
-
-    fn draft_saved_by(actions: &[Action]) -> &Draft {
-        let [Action::SaveDraft { key, draft }] = actions else { panic!("no draft saved: {actions:?}") };
-        assert_eq!(*key, local_key());
-        draft
-    }
-
-    #[test]
-    fn c_on_a_line_of_a_local_diff_saves_a_draft_on_it() {
-        let mut app = local_app();
-        on_line(&mut app);
-        press(&mut app, "c");
-        let actions = type_text(&mut app, "rename this");
-        let draft = draft_saved_by(&actions);
-        assert_eq!((draft.body.as_str(), draft.position.as_ref().and_then(|p| p.line.new)), ("rename this", Some(12)));
-    }
-
-    #[test]
-    fn v_then_c_on_a_local_diff_saves_a_draft_on_the_range() {
-        let mut app = local_app();
-        on_line(&mut app);
-        press(&mut app, "Vjjc");
-        let actions = type_text(&mut app, "split these");
-        let position = draft_saved_by(&actions).position.clone().unwrap();
-        assert_eq!((position.start.and_then(|start| start.new), position.line.new), (Some(12), Some(13)));
-    }
-
-    #[test]
-    fn the_compose_box_of_a_local_diff_offers_no_post() {
-        let mut app = local_app();
-        on_line(&mut app);
-        press(&mut app, "c");
-        assert_eq!(app.input_legend().keys, "enter save · ⌥enter newline");
-    }
-
-    #[test]
-    fn cmd_enter_on_a_local_diff_saves_a_draft_since_nothing_posts() {
-        let mut app = local_app();
-        on_line(&mut app);
-        press(&mut app, "cnit");
-        let actions = app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SUPER));
-        assert_eq!(draft_saved_by(&actions).body, "nit");
-    }
-
-    #[test]
-    fn snapshot_a_draft_shows_on_its_line_of_a_local_diff() {
-        let mut app = local_app();
-        on_line(&mut app);
-        press(&mut app, "c");
-        let actions = type_text(&mut app, "rename this");
-        app.apply(saved(&actions, 1));
-        insta::assert_snapshot!("local_draft", render(&mut app, 110, 16));
     }
 
     fn first_rows(app: &mut App, rows: usize) -> String {

@@ -12,6 +12,9 @@ Each entry says what changed, then where, then how to use it.
 - **revu runs on Linux.**
   On x86_64 and arm64, with tokens in the Secret Service, links through `xdg-open`, copies through `wl-copy`, `xclip` or `xsel`.
   Install with `brew install vmeyet/tap/revu` or cargo; on a server with no keyring, set `GITLAB_TOKEN` or `GITHUB_TOKEN`.
+- **`P` sends your drafts on a worktree to its branch's agent session.**
+  On `revu local`, with `[agent] enabled = true` and Claude Code as the agent.
+  Press `P` or type `:send`: each comment goes with its file, line and quoted code, and the drafts are gone once sent.
 - **Comment on the lines of a worktree's diff, as drafts revu keeps.**
   On `revu local`, in the diff of a worktree, inline and side by side.
   Press `c` on a line, or `V` then `c` on a range, then `enter`; `e` and `d` on the draft edit and delete it.

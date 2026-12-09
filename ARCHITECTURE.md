@@ -23,7 +23,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `sanitize.rs` | Forge text made safe to show: every string of a forge's JSON answer and error body, cleaned with mrk's `sanitize` as the transport decodes it; code shown for review keeps its hidden characters as markers (`code`, `markers`, `unmarked`), and a suggestion revu sends gets them back (`outgoing`) |
 | `forge/queue.rs`, `rules.rs`, `checks.rs`, `budget.rs`, `image.rs` | The queue and its sections, the "needs me" rules, CI runs, the rate limit, pictures in notes |
 | `forge/identity.rs` | `Me`, my username on one host, compared without case, and `Identities`, one per host of the queue |
-| `review/` | `Review`: the value the TUI edits; `file.rs` (hunks and syntax colours), `rows.rs` (the pane in reading order), folds, drafts, where threads hang |
+| `review/` | `Review`: the value the TUI edits; `file.rs` (hunks and syntax colours), `rows.rs` (the pane in reading order), folds, drafts, where threads hang; `markdown.rs`, the drafts as one message for an agent session |
 | `diff/` | Unified diff parsing, which lines are twins (`align.rs`), word highlighting inside them (`words.rs`), change labels (`label.rs`), fold state; `arbitrary.rs` builds diffs for property tests |
 | `syntax/` | Syntax colours from tree-sitter grammars, loaded on first use |
 | `act.rs` | Every action in one table: name, default keys, palette verb, panes, usage group; the lines of the `?` help in a table beside it |
@@ -49,7 +49,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `config/` | `config.toml`: one file per section group (`queue`, `tui`, `programs`), load, and `save` that rewrites only the changed keys; keys this revu does not read are warned, secrets refused (`ignored`) |
 | `auth/` | Credentials and the keychain, `auth::keychain()`: `/usr/bin/security` on macOS (`security.rs`), the Secret Service through `secret-tool` elsewhere (`secret_tool.rs`) |
 | `ai/` | Jev (`typesafe.rs`, `triage.rs`, marks on the queue) and where its key comes from |
-| `agent/` | Coding-agent sessions per MR, or per branch on `revu local` (`a`, `subject.rs`): find or start one, show it in tmux or a terminal split; `Agent::states` reads what the remembered session of every queue row is doing, in one `claude agents` listing; `quick_review.rs` runs `claude -p` with read-only tools on an MR (`K`) and turns its findings into drafts |
+| `agent/` | Coding-agent sessions per MR, or per branch on `revu local` (`a`, `subject.rs`): find or start one, show it in tmux or a terminal split; `Agent::states` reads what the remembered session of every queue row is doing, in one `claude agents` listing; `quick_review.rs` runs `claude -p` with read-only tools on an MR (`K`) and turns its findings into drafts; `Agent::send` hands a session a message as its next turn (`P` on `revu local`) |
 | `notify.rs` | The desktop notification for an MR to review: `terminal-notifier`, whose click switches tmux to revu's pane and brings its terminal in front, else `osascript` on macOS and `notify-send` on Linux |
 | `desktop.rs` | The programs a link or a copy goes to, their output kept off the screen: `open` and `pbcopy` on macOS; on Linux `xdg-open`, and the first of `wl-copy`, `xclip`, `xsel` the display allows, found once at start |
 | `open.rs`, `program.rs`, `share.rs`, `ready.rs` | Programs the user configures: a viewer, a share target, a ready source |
@@ -102,6 +102,17 @@ A quick review, `K`:
 3. `Agent::quick_review` runs `claude -p` on the blocking pool, in a new detached worktree at the commit its diff was read at, fetched from the ref the forge keeps the MR's head under (`forge::Kind::head_ref`), so a fork's branch too (`worktree::fresh`: a `.review+<number>` folder no branch can name, symlinks off, removed after), with `Read`, `Grep` and `Glob` only, `dontAsk`, `--safe-mode`, the user's settings alone and no MCP server; the MR reaches it on stdin, fenced as data.
 4. Its JSON is decoded through `sanitize::json`; each finding becomes a draft on its line (`review::position::for_anchor`), and the summary and the findings off the diff one draft on the MR.
 5. `Drafts::save` writes each draft; nothing publishes. `Incoming::QuickReviewed` toasts the count and reads the open MR again.
+
+Sending a worktree's drafts, `P` or `:send` on `revu local`:
+
+1. `App::send_drafts` (`tui/app/local_drafts.rs`) refuses while a draft is not kept yet, then writes every draft as one Markdown message (`review::markdown`): its file and line, the diff's lines it covers in a fence, the comment.
+   Quoted code keeps its markers: Claude Code shows the message on a terminal, and the session reads the real file anyway.
+2. `Action::SendDrafts` carries the branch, the message and the ids of the drafts in it.
+3. `Backend::send_drafts` holds the branch's session lane, then `Drafts::hand_over` its draft lane, so no edit lands meanwhile; drafts no longer all kept were sent already, and nothing goes twice.
+4. `Agent::send` finds the session as `a` does and hands it the message as its next turn: `claude --bg --resume <id> <message>`, or a new session started with it.
+   A running session takes no message from outside: one whose turn is over is stopped first (`claude stop`, which keeps its conversation); one that works or waits on the reader is refused.
+   Several sessions in the worktree, none remembered, are refused too: `:session pick` chooses first.
+5. The drafts leave the cache once the session has the message; `Incoming::DraftsSent` drops them from the diff and shows the session as `a` does.
 
 Merging an MR:
 

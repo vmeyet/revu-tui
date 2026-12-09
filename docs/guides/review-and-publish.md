@@ -164,6 +164,7 @@ No forge holds them: revu keeps them in its cache, per worktree, until 30 days a
 A draft stays on its line number, so it may move to other code when the lines above it change.
 A draft whose line left the diff shows only under `T`.
 `⌘enter` saves a draft as `enter` does, since there is nothing to post to.
+`P`, or `:send`, sends every draft to the branch's agent session: see [Send your comments to the session](agent.md#send-your-comments-to-the-session).
 
 ## Draft or ready
 
