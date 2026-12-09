@@ -419,9 +419,9 @@ mod tests {
     }
 
     #[test]
-    fn a_range_on_a_local_diff_only_moves_and_still_warns() {
+    fn a_range_on_a_local_diff_selects_its_lines_and_still_warns() {
         let app = entered(local_opened(local_mr(0, "bbbb"), &[file_of("a.rs", "@@ -0,0 +1,2 @@\n+a\n+b\n")]), "a.rs:2-5");
-        assert_eq!((app.cursor_line(), app.open.as_ref().unwrap().select_from), (Some(2), None));
+        assert_eq!((app.cursor_line(), selected_lines(&app)), (Some(2), Some((2, 2))));
         assert_eq!(toast(&app), "2-5 is only partly in the diff");
     }
 

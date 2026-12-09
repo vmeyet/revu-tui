@@ -33,7 +33,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `tui/actions.rs` | The action runner: one task per `Action`, answers sent back as `Incoming` |
 | `tui/backend/mod.rs` | `Backend`: the parts behind the runner, one per concern, and `Homes`, each host's forge and cache |
 | `tui/backend/saves.rs`, `queue.rs`, `reviews.rs` | What the reader keeps (`state.json`, pins, queue view); the queue of every host; opening an MR and loading ahead, and `Reviews::commit_diff`, one commit's diff built into a `Review`, from the cache when it holds it |
-| `tui/backend/drafts.rs`, `tui/lanes.rs` | Draft writes and publishing; one lane per MR so they run one at a time |
+| `tui/backend/drafts.rs`, `local_drafts.rs`, `tui/lanes.rs` | Draft writes and publishing; a worktree's drafts, which the cache holds since no forge does; one lane per MR so they run one at a time |
 | `tui/backend/ai.rs`, `files.rs`, `prune.rs` | Jev's marks; files at a commit and pictures; the daily cache prune |
 | `tui/backend/other_space.rs` | What the palette lists of the other space: the worktrees from the forge, the forge's cached queue from the worktrees |
 | `tui/backend/cache_shapes.rs` | Tests only: one fixture per type written to the cache, so a change that stops reading an older file fails (the cache would drop it, and the reader's pins, viewed files and drafts with it); a new cached type adds its fixture here |
@@ -218,7 +218,7 @@ The internals:
 - One commit's diff is kept with its MR, by its sha, under a name of its own: it never changes, and it goes when the MR's folder is pruned.
 - Files holding forge text (queue, ready list, MR, diffs, one commit's diff, threads, files at a commit) carry `keys::FORGE_TEXT` in their name: files from before revu cleaned that text are never read, and the forge is asked again.
 - Each MR keeps `state.json`: folds, viewed files, the cursor spot, the side-by-side setting.
-- A local diff keeps its `state.json` and which sections are folded, under `local/`: one head can hold many diffs, so no diff, file or MR of it is cached. `revu logout` wipes `local/` with the host's folder.
+- A local diff keeps its `state.json`, which sections are folded and its drafts (`drafts.json`, written under its lock), under `local/`: one head can hold many diffs, so no diff, file or MR of it is cached. `revu logout` wipes `local/` with the host's folder.
 - MRs waiting on the reader load ahead, two at a time, so `enter` paints at once.
 - Once a day the cache drops MRs the forge says are merged or closed, any MR untouched for 30 days, and any file set aside as unreadable 30 days ago.
 

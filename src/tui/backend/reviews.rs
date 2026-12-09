@@ -1,6 +1,6 @@
 //! Opening an MR: painted from the cache, fetched again, built into a `Review`, and loaded ahead of time.
 use super::saves::Saves;
-use super::{Homes, read_cache, run_blocking, warn_stopped, write_cache};
+use super::{Homes, drafts, read_cache, run_blocking, warn_stopped, write_cache};
 use crate::cache::{Entry, keys};
 use crate::diff::fold::FoldState;
 use crate::forge::{DiffFile, Discussion, Draft as HeldDraft, Forge, Mr, MrKey, Sha, local};
@@ -92,7 +92,7 @@ impl Reviews {
             return Ok(Incoming::Mr { key, mr: Box::new(mr) });
         }
         let (diffs, discussions, drafts) =
-            tokio::try_join!(self.diffs_at(&key, &mr.refs.head), forge.discussions(&key), forge.drafts(&key))?;
+            tokio::try_join!(self.diffs_at(&key, &mr.refs.head), forge.discussions(&key), drafts::held(&self.homes, &key))?;
         self.reviewed(key, Fetched { mr, diffs, discussions, drafts }).await
     }
 
@@ -100,7 +100,7 @@ impl Reviews {
     /// `head`, no diff is read and the painted one stays; once it moved, the review is built again.
     pub(in crate::tui) async fn reopen(&self, key: MrKey, head: &Sha) -> Result<Incoming> {
         let forge = self.homes.forge_of(&key);
-        let (mr, discussions, drafts) = tokio::try_join!(forge.mr(&key), forge.discussions(&key), forge.drafts(&key))?;
+        let (mr, discussions, drafts) = tokio::try_join!(forge.mr(&key), forge.discussions(&key), drafts::held(&self.homes, &key))?;
         if &mr.refs.head != head {
             let diffs = self.diffs_at(&key, &mr.refs.head).await?;
             return self.reviewed(key, Fetched { mr, diffs, discussions, drafts }).await;
@@ -187,7 +187,7 @@ impl Reviews {
     async fn fetch(&self, key: &MrKey) -> Result<Fetched> {
         let forge = self.homes.forge_of(key);
         let (mr, diffs, discussions, drafts) =
-            tokio::try_join!(forge.mr(key), forge.diffs(key), forge.discussions(key), forge.drafts(key))?;
+            tokio::try_join!(forge.mr(key), forge.diffs(key), forge.discussions(key), drafts::held(&self.homes, key))?;
         Ok(Fetched { mr, diffs, discussions, drafts })
     }
 
@@ -409,6 +409,16 @@ mod tests {
         let kept = std::fs::read_dir(state.parent().unwrap()).unwrap().count();
         assert_eq!(kept, 1, "only state.json");
         assert_eq!(reviews.open_cached(&key), None);
+    }
+
+    #[tokio::test]
+    async fn a_worktree_opens_with_the_drafts_its_cache_keeps() {
+        let (repo, dir) = (local::tests::Repo::new(), tempfile::tempdir().unwrap());
+        let (reviews, key) = local_reviews(&repo, dir.path()).await;
+        let note = crate::forge::NewDraft { body: "rename this".into(), ..crate::forge::NewDraft::default() };
+        super::super::local_drafts::create(&reviews.homes.cache, &key, &note).unwrap();
+        let Ok(Incoming::Review { review, .. }) = reviews.fetch_review(key).await else { panic!("no review") };
+        assert_eq!(review.drafts.iter().map(|draft| (draft.id, draft.body.as_str())).collect::<Vec<_>>(), [(Some(1), "rename this")]);
     }
 
     #[tokio::test]

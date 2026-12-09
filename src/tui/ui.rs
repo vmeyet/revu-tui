@@ -472,7 +472,9 @@ fn draw_status(f: &mut Frame<'_>, app: &App, area: Rect) {
                     if unsaved > 0 {
                         spans.push(Span::styled(format!(" ({unsaved} unsaved)"), Style::default().fg(theme.danger)));
                     }
-                    spans.push(Span::styled(" · P to publish", muted));
+                    if !app.is_local() {
+                        spans.push(Span::styled(" · P to publish", muted));
+                    }
                 }
             }
             if !marks.is_empty() {
