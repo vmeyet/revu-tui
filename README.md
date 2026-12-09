@@ -3,7 +3,7 @@
 Review GitLab merge requests and GitHub pull requests in your terminal, with the keyboard only.
 
 > [!IMPORTANT]
-> revu runs on macOS only for now.
+> revu runs on macOS and Linux.
 > It is built for personal use: use it at your own risk.
 
 ## Install
@@ -14,7 +14,8 @@ revu login --from-glab            # GitLab: reuse the token glab holds
 revu login github.com --from-gh   # GitHub: reuse the token gh holds
 ```
 
-You need Rust 1.92 or newer.
+Building with cargo needs Rust 1.92 or newer; brew installs a built binary, on Linux too.
+On Linux, the token goes to the Secret Service through `secret-tool`, from `libsecret-tools` on Debian and Ubuntu.
 `revu update` installs the latest version later, and ends with what is new for you.
 When brew installed revu, `revu update` runs `brew upgrade` for you.
 

@@ -17,6 +17,11 @@ Find your problem in the left column, then apply the fix.
 | A picture leaves an empty gap over ssh, mosh or tmux | Set `[tui] images = false`: each picture reads as `[image: alt]`, and `U` copies its link |
 | `o` opens the browser on another machine | Over ssh or mosh, copy the link instead: `y`, `U` on a thread, or `:copy` |
 | A copy does not reach my clipboard over ssh or mosh | Use a terminal that takes OSC 52 copies; in tmux, add `set -g set-clipboard on` |
+| `` `secret-tool` not found `` on Linux | Install `libsecret-tools` (Debian, Ubuntu) or `libsecret` (Fedora, Arch), or set `GITLAB_TOKEN` or `GITHUB_TOKEN` |
+| `the Secret Service failed` on Linux | No keyring runs, as on a server or in a container: set `GITLAB_TOKEN` or `GITHUB_TOKEN` instead |
+| `no token` on Linux right after a login | Unlock your keyring: a dismissed unlock prompt reads as no token |
+| A copy does not reach my clipboard on Linux | Install `wl-clipboard` on Wayland, `xclip` or `xsel` on X11, and start revu again |
+| `running the notifier` or `the notifier failed` on Linux | Install `notify-send` (`libnotify-bin` on Debian and Ubuntu), or set `[notify] enabled = false` |
 | `no token for gitlab.com` | Run `revu login --from-glab`, or set `GITLAB_TOKEN` |
 | `no token for gitlab.acme.dev` | Run `revu login gitlab.acme.dev`, or set `GITLAB_TOKEN` and `GITLAB_HOST=gitlab.acme.dev` |
 | `no token for github.com` | Run `revu login --from-gh github.com`, or set `GITHUB_TOKEN` (`GH_TOKEN` works too) |
@@ -32,7 +37,8 @@ Open an issue with the message you see, and attach the log.
 
 ## The log
 
-revu writes what went wrong to `~/Library/Caches/revu/revu.log`, never to the screen.
+revu writes what went wrong to `revu.log` in its cache folder, never to the screen.
+That is `~/Library/Caches/revu/` on macOS, `~/.cache/revu/` on Linux.
 By default it keeps warnings: failed requests and failed actions.
 Start revu with `REVU_LOG=info` to also log every request.
 `REVU_LOG=debug` logs more, and `REVU_LOG=off` logs nothing.
