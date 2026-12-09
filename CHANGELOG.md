@@ -55,6 +55,12 @@ Each entry says what changed, then where, then how to use it.
   In the agent session of an MR or a worktree, `a`.
 - **A thread full of screenshots no longer freezes keys or fills memory.**
   In the thread pane: each picture shrinks to the size it shows at, and a few load at once.
+- **An agent session on someone else's MR leaves out the branch's Claude settings and MCP servers.**
+  With Claude Code as the agent, when a session starts or comes back, and on `revu local` in the worktree revu added for it.
+- **revu opens and prints as links only `http` and `https` addresses.**
+  Everywhere a link opens or is clickable: a `file:` or app link from the forge stays plain text.
+- **`revu update` builds the commit it checked, with the library versions its `Cargo.lock` pins.**
+  On a revu installed with cargo.
 
 ## 0.20.0 - 2026-12-04
 

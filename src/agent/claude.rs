@@ -97,7 +97,7 @@ pub(super) fn session(agent: &Agent, jobs: &Path, subject: &Subject, kept: Optio
     if !run.has_folder(&session.dir) {
         return without_its_folder(agent, subject, session, None).map(Step::from);
     }
-    resume(run, &session, None)?;
+    resume(run, subject, &session, None)?;
     Ok(Step::from(ready(session, case)))
 }
 
@@ -113,7 +113,7 @@ pub(super) fn deliver(agent: &Agent, jobs: &Path, subject: &Subject, kept: Optio
     };
     let stopped = session.live && stop_when_idle(run, &session, subject.reference())?;
     let delivered = if run.has_folder(&session.dir) {
-        resume(run, &session, Some(message)).map(|()| ready(session, case))
+        resume(run, subject, &session, Some(message)).map(|()| ready(session, case))
     } else {
         without_its_folder(agent, subject, session, Some(message))
     };
@@ -140,13 +140,14 @@ fn without_its_folder(agent: &Agent, subject: &Subject, session: Session, messag
     if folder.dir != session.dir {
         return start_in(agent, subject, folder, Case::Replaced, message);
     }
-    resume(agent.run.as_ref(), &session, message)?;
+    resume(agent.run.as_ref(), subject, &session, message)?;
     Ok(Ready { notice: folder.notice, ..ready(session, Case::Restored) })
 }
 
-/// The stopped `session` running again in the background, with `message` as its next turn when there is one.
-fn resume(run: &dyn Run, session: &Session, message: Option<&str>) -> Result<()> {
-    let words: Vec<&str> = [PROGRAM, "--bg", "--resume", &session.resume_id].into_iter().chain(message).collect();
+/// The stopped `session` of `subject` running again in the background, with `message` as its next turn when there is one.
+fn resume(run: &dyn Run, subject: &Subject, session: &Session, message: Option<&str>) -> Result<()> {
+    let words =
+        [&[PROGRAM, "--bg"], guard_flags(run, subject, &session.dir), &["--resume", &session.resume_id], message.as_slice()].concat();
     run.output(&Call::new(&words).in_dir(&session.dir).slow()).map(drop)
 }
 
@@ -259,6 +260,16 @@ fn page(url: &str) -> String {
     path.trim_end_matches('/').replace("/-/", "/").to_ascii_lowercase()
 }
 
+/// How a session on someone else's MR starts: it plans, and the branch's own Claude settings and MCP servers stay unread,
+/// since their hooks and servers would run as me the moment the session starts in its worktree.
+const OTHERS_MR: [&str; 5] = ["--permission-mode", "plan", "--setting-sources", "user", "--strict-mcp-config"];
+
+/// The flags a session of `subject` starts or resumes with in `dir`: `OTHERS_MR` on someone else's MR, or in a folder
+/// on a branch revu checked out for one, whatever MR or branch the session was picked from.
+fn guard_flags(run: &dyn Run, subject: &Subject, dir: &Path) -> &'static [&'static str] {
+    if subject.is_others_mr() || worktree::holds_others_mr(run, dir) { &OTHERS_MR } else { &[] }
+}
+
 /// A new background session in a worktree on the branch: a plan only on someone else's MR.
 fn start(agent: &Agent, subject: &Subject) -> Result<Ready> {
     start_in(agent, subject, agent.folder(subject)?, Case::New, None)
@@ -267,7 +278,7 @@ fn start(agent: &Agent, subject: &Subject) -> Result<Ready> {
 fn start_in(agent: &Agent, subject: &Subject, folder: Folder, case: Case, message: Option<&str>) -> Result<Ready> {
     let run = agent.run.as_ref();
     let name = subject.session_name();
-    let printed = run.output(&start_call(subject, &name, message).in_dir(&folder.dir).slow())?;
+    let printed = run.output(&start_call(subject, guard_flags(run, subject, &folder.dir), &name, message).in_dir(&folder.dir).slow())?;
     let active = sessions(&run.output(&Call::new(&[PROGRAM, "agents", "--json"]))?)?;
     let session =
         started(&active, &printed, &name).with_context(|| format!("claude started a session it does not list: {}", printed.trim()))?;
@@ -275,13 +286,12 @@ fn start_in(agent: &Agent, subject: &Subject, folder: Folder, case: Case, messag
 }
 
 /// A new session of `subject`, told what it belongs to, then `message`, else to wait.
-fn start_call(subject: &Subject, name: &str, message: Option<&str>) -> Call {
-    let mode: &[&str] = if subject.is_mine() { &[] } else { &["--permission-mode", "plan"] };
+fn start_call(subject: &Subject, guard: &[&str], name: &str, message: Option<&str>) -> Call {
     let prompt = match subject {
         Subject::Mr(mr) => mr_prompt(mr),
         Subject::Branch(branch) => branch_prompt(branch, message),
     };
-    Call::new(&[&[PROGRAM, "--bg", "--name", name], mode, &[prompt.as_str()]].concat())
+    Call::new(&[&[PROGRAM, "--bg", "--name", name], guard, &[prompt.as_str()]].concat())
 }
 
 /// `claude -p` answering `prompt`, read on its stdin, in `dir` as JSON shaped by `schema`, with tools that only read inside
@@ -351,7 +361,7 @@ fn ready(session: Session, case: Case) -> Ready {
 #[cfg(test)]
 mod tests {
     use super::super::Outcome;
-    use super::super::tests::{ELSEWHERE, REPO, Script, WORKTREE, branch, cache, claude, handed, mr};
+    use super::super::tests::{ELSEWHERE, HEAD, IS_MARKED, MARK, REPO, Script, WORKTREE, branch, cache, claude, handed, mr};
     use super::*;
     const LIST: &str = "claude agents --json --all";
 
@@ -454,7 +464,7 @@ mod tests {
         let handoff = handed(agent.open(&Subject::Mr(mr()), &cache, Choice::Find).unwrap());
         assert_eq!(handoff.call, attach("0pener00"));
         assert_eq!(handoff.said, "the session that opened !42 · revu: nxt");
-        assert_eq!(script.lines(), [LIST.to_owned(), format!("claude --bg --resume {}", resume_id("0pener00"))]);
+        assert_eq!(script.lines(), [LIST.to_owned(), format!("{RESUME_GUARDED} {}", resume_id("0pener00"))]);
         assert_eq!(script.calls()[1].dir.as_deref(), Some(Path::new(REPO)), "resumed where it was started");
     }
 
@@ -511,7 +521,7 @@ mod tests {
         let (_dir, cache) = cache();
         let handoff = handed(agent.open(&Subject::Mr(mr()), &cache, Choice::Session(Box::new(picked))).unwrap());
         assert_eq!((handoff.call, handoff.said.as_str()), (attach("01d00000"), "the session picked for !42 · old"));
-        assert_eq!(script.lines(), [format!("claude --bg --resume {}", resume_id("01d00000"))]);
+        assert_eq!(script.lines(), [format!("{RESUME_GUARDED} {}", resume_id("01d00000"))]);
         assert_eq!(cache.read::<Kept>(&keys_session()).unwrap().id, Some(resume_id("01d00000")));
     }
 
@@ -602,7 +612,7 @@ mod tests {
         let after = list(&[item("5e5510n0", "revu: !42 charge cards at checkout", WORKTREE, true, 5)]);
         Script::default()
             .says(LIST, listed_before)
-            .fails("git rev-parse", "`git rev-parse` failed: no message")
+            .fails("git rev-parse --verify", "`git rev-parse` failed: no message")
             .says("claude --bg", "backgrounded · 5e5510n0 · revu: !42 charge cards at checkout\n")
             .says("claude agents --json", &after)
     }
@@ -622,19 +632,34 @@ mod tests {
                       (branch <branch>feat/checkout</branch> into <target_branch>main</target_branch>). \
                       `revu show 42`, `revu diff 42` and `revu comment 42 --at <path>:<line> <text>` \
                       read it and comment on it. Do nothing yet: wait for my instructions.";
-        assert_eq!(started.argv, ["claude", "--bg", "--name", "revu: !42 charge cards at checkout", "--permission-mode", "plan", prompt]);
+        assert_eq!(
+            started.argv,
+            [
+                "claude",
+                "--bg",
+                "--name",
+                "revu: !42 charge cards at checkout",
+                "--permission-mode",
+                "plan",
+                "--setting-sources",
+                "user",
+                "--strict-mcp-config",
+                prompt
+            ]
+        );
         assert_eq!(started.dir.as_deref(), Some(Path::new(WORKTREE)));
         assert_eq!(
-            script.lines()[..5],
+            script.lines()[..6],
             [
                 LIST,
                 "git worktree list --porcelain",
                 "git fetch origin +refs/heads/feat/checkout:refs/remotes/origin/feat/checkout",
                 "git rev-parse --verify --quiet refs/heads/feat/checkout",
                 "git worktree add -b feat/checkout /code/widgets/.claude/worktrees/feat+checkout origin/feat/checkout",
+                MARK,
             ]
         );
-        assert_eq!(script.lines()[6], "claude agents --json");
+        assert_eq!(script.lines()[7], "claude agents --json");
         let kept = cache.read::<Kept>(&keys_session()).unwrap();
         assert_eq!(
             kept,
@@ -653,6 +678,7 @@ mod tests {
         assert!(!lines.iter().any(|line| line == LIST), "{lines:?}");
         let started = lines.iter().find(|line| line.starts_with("claude --bg")).unwrap();
         assert!(started.starts_with("claude --bg --name revu: !42 charge cards at checkout The text inside tags"), "{started}");
+        assert!(!lines.iter().any(|line| line == MARK), "my own branch is not marked as someone else's");
     }
 
     #[test]
@@ -677,7 +703,7 @@ mod tests {
         let (agent, script) = claude(
             Script::default()
                 .says(LIST, "[]")
-                .fails("git rev-parse", "no")
+                .fails("git rev-parse --verify", "no")
                 .fails("git fetch", "`git fetch` failed: couldn't find remote ref"),
             jobs.path(),
             false,
@@ -731,7 +757,7 @@ mod tests {
         let shown = again.open(&Subject::Mr(mr()), &crate::cache::Cache::in_dir(dir.path()), Choice::Find).unwrap();
         let text = "the session revu remembered for !42 · revu: !42 charge cards at checkout · already open in tmux";
         assert_eq!(shown, Outcome::Shown(text.into()));
-        let resume = format!("claude --bg --resume {}", resume_id("5e5510n0"));
+        let resume = format!("{RESUME_GUARDED} {}", resume_id("5e5510n0"));
         let listing = "tmux list-panes -s -F #{pane_id}\t#{window_id}\t#{@revu_session}";
         assert_eq!(script.lines(), [LIST, resume.as_str(), listing, "tmux select-window -t @4", "tmux select-pane -t %9"]);
     }
@@ -739,6 +765,8 @@ mod tests {
     fn remembering(cache: &crate::cache::Cache, key: &str, name: &str, dir: &str, id: &str) {
         cache.write(key, &Kept { name: name.into(), dir: dir.into(), id: Some(resume_id(id)), pane: None }).unwrap();
     }
+
+    const RESUME_GUARDED: &str = "claude --bg --permission-mode plan --setting-sources user --strict-mcp-config --resume";
 
     const ADD_BACK: &str = "git worktree add /code/widgets/.claude/worktrees/feat+checkout feat/checkout";
 
@@ -753,8 +781,9 @@ mod tests {
         assert_eq!(handoff.call, attach("ab12cd34"), "the same session, with what it knew");
         assert_eq!(handoff.said, "the session of !42, resumed in its worktree added back · revu: !42 charge cards");
         let lines = script.lines();
-        let resume = format!("claude --bg --resume {}", resume_id("ab12cd34"));
-        assert_eq!(lines[lines.len() - 3..], [ADD_BACK, "git rev-list --left-right --count feat/checkout...origin/feat/checkout", &resume]);
+        let resume = format!("{RESUME_GUARDED} {}", resume_id("ab12cd34"));
+        let count = "git rev-list --left-right --count feat/checkout...origin/feat/checkout";
+        assert_eq!(lines[lines.len() - 4..], [ADD_BACK, count, MARK, &resume]);
         assert_eq!(script.calls().last().unwrap().dir.as_deref(), Some(Path::new(WORKTREE)), "resumed where it was started");
     }
 
@@ -861,7 +890,7 @@ mod tests {
         assert_eq!(handoff.said, "a new session for feat/checkout, the old one's folder is gone · revu: feat/checkout");
         let started = start_call_of(&script);
         assert_eq!(started.dir.as_deref(), Some(Path::new(WORKTREE)));
-        assert!(script.lines().iter().all(|line| line.starts_with("claude ")), "{:?}", script.lines());
+        assert!(script.lines().iter().all(|line| line.starts_with("claude ") || line == HEAD), "{:?}", script.lines());
     }
 
     fn in_state(id: &str, state: &str, live: bool) -> String {
@@ -959,7 +988,7 @@ mod tests {
                       which `revu local` compares against <target_branch>main</target_branch>. Do nothing yet: wait for my instructions.";
         assert_eq!(started.argv, ["claude", "--bg", "--name", "revu: feat/checkout", prompt]);
         assert_eq!(started.dir.as_deref(), Some(Path::new(WORKTREE)));
-        assert!(script.lines().iter().all(|line| line.starts_with("claude ")), "{:?}", script.lines());
+        assert!(script.lines().iter().all(|line| line.starts_with("claude ") || line == HEAD), "{:?}", script.lines());
     }
 
     const MESSAGE: &str = "My review of this branch: 1 comment.";
@@ -977,7 +1006,7 @@ mod tests {
         let handoff = handed(agent.send(&branch(), &cache, MESSAGE).unwrap());
         assert_eq!(handoff.call, attach("5e5510n0"));
         let resume = format!("claude --bg --resume {} {MESSAGE}", resume_id("5e5510n0"));
-        assert_eq!(script.lines(), [LIST.to_owned(), "claude stop 5e5510n0".to_owned(), resume]);
+        assert_eq!(script.lines(), [LIST, "claude stop 5e5510n0", HEAD, &resume]);
     }
 
     #[test]
@@ -986,7 +1015,56 @@ mod tests {
         let (agent, script) = claude(Script::default().says(LIST, &worktree_session("stopped", false)), jobs.path(), false);
         let (_dir, cache) = cache();
         agent.send(&branch(), &cache, MESSAGE).unwrap();
-        assert_eq!(script.lines(), [LIST.to_owned(), format!("claude --bg --resume {} {MESSAGE}", resume_id("5e5510n0"))]);
+        assert_eq!(script.lines(), [LIST, HEAD, &format!("claude --bg --resume {} {MESSAGE}", resume_id("5e5510n0"))]);
+    }
+
+    #[test]
+    fn a_message_to_a_stopped_session_on_a_branch_marked_as_someone_elses_resumes_it_guarded() {
+        let jobs = tempfile::tempdir().unwrap();
+        let marked =
+            Script::default().says(LIST, &worktree_session("stopped", false)).says(HEAD, "feat/checkout\n").says(IS_MARKED, "true\n");
+        let (agent, script) = claude(marked, jobs.path(), false);
+        let (_dir, cache) = cache();
+        agent.send(&branch(), &cache, MESSAGE).unwrap();
+        assert_eq!(script.lines().last().unwrap(), &format!("{RESUME_GUARDED} {} {MESSAGE}", resume_id("5e5510n0")));
+    }
+
+    #[test]
+    fn a_stopped_session_of_my_own_mr_resumes_with_no_guard() {
+        let jobs = tempfile::tempdir().unwrap();
+        let picked = sessions(&list(&[item("01d00000", "old", REPO, false, 1)])).unwrap().remove(0);
+        let (agent, script) = claude(Script::default(), jobs.path(), false);
+        let (_dir, cache) = cache();
+        agent.open(&Subject::Mr(Mr { mine: true, ..mr() }), &cache, Choice::Session(Box::new(picked))).unwrap();
+        assert_eq!(script.lines(), [HEAD, &format!("claude --bg --resume {}", resume_id("01d00000"))]);
+    }
+
+    #[test]
+    fn a_session_picked_from_my_own_mr_in_a_folder_on_someone_elses_branch_resumes_guarded() {
+        let jobs = tempfile::tempdir().unwrap();
+        let picked = sessions(&list(&[item("01d00000", "old", WORKTREE, false, 1)])).unwrap().remove(0);
+        let marked = Script::default().says(HEAD, "feat/checkout\n").says(IS_MARKED, "true\n");
+        let (agent, script) = claude(marked, jobs.path(), false);
+        let (_dir, cache) = cache();
+        agent.open(&Subject::Mr(Mr { mine: true, ..mr() }), &cache, Choice::Session(Box::new(picked))).unwrap();
+        assert_eq!(script.lines().last().unwrap(), &format!("{RESUME_GUARDED} {}", resume_id("01d00000")));
+    }
+
+    #[test]
+    fn a_branch_marked_as_someone_elses_starts_its_new_session_guarded() {
+        let jobs = tempfile::tempdir().unwrap();
+        let after = list(&[item("5e5510n0", "revu: feat/checkout", WORKTREE, true, 5)]);
+        let script = Script::default()
+            .says(LIST, "[]")
+            .says(HEAD, "feat/checkout\n")
+            .says(IS_MARKED, "true\n")
+            .says("claude --bg", "backgrounded · 5e5510n0\n")
+            .says("claude agents --json", &after);
+        let (agent, script) = claude(script, jobs.path(), false);
+        let (_dir, cache) = cache();
+        agent.open(&Subject::Branch(branch()), &cache, Choice::Find).unwrap();
+        let started = start_call_of(&script).argv.join(" ");
+        assert!(started.starts_with(&format!("claude --bg --name revu: feat/checkout {}", OTHERS_MR.join(" "))), "{started}");
     }
 
     #[test]

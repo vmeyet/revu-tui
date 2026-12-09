@@ -51,12 +51,9 @@ impl Subject {
         }
     }
 
-    /// The session may change it: my own MR, or any branch of mine on this machine.
-    pub(super) fn is_mine(&self) -> bool {
-        match self {
-            Self::Mr(mr) => mr.mine,
-            Self::Branch(_) => true,
-        }
+    /// Someone else's MR, which a session may only plan on; a branch says whose it is through its folder.
+    pub(super) fn is_others_mr(&self) -> bool {
+        matches!(self, Self::Mr(mr) if !mr.mine)
     }
 
     /// Where revu remembers its session: per MR, or per branch of a worktree, which may check out another one later.
@@ -106,6 +103,12 @@ mod tests {
         assert_eq!((subject.session_name().as_str(), subject.reference()), ("revu: feat/checkout", "feat/checkout"));
         let other = Subject::Branch(Branch { name: "fix/cache".into(), ..branch() });
         assert_ne!(subject.cache_key(), other.cache_key());
-        assert!(subject.is_mine() && !Subject::Mr(mr()).is_mine(), "a branch on this machine is mine");
+    }
+
+    #[test]
+    fn only_someone_elses_mr_is_one_whatever_its_folder_holds() {
+        assert!(Subject::Mr(mr()).is_others_mr());
+        assert!(!Subject::Mr(Mr { mine: true, ..mr() }).is_others_mr());
+        assert!(!Subject::Branch(branch()).is_others_mr());
     }
 }
