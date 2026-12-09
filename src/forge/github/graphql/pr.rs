@@ -6,6 +6,7 @@ use crate::forge::{self, Approvals, MrKey, Pipeline, ProjectPath, Refs, Sha};
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 
 const MR: &str = r"
@@ -21,6 +22,7 @@ query Mr($owner: String!, $name: String!, $number: Int!) {
       latestReviews(first: 20) { nodes { state author { login ... on User { name databaseId } } } }
       labels(first: 20) { nodes { name } }
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+      autoMergeRequest { enabledAt }
     }
   }
 }";
@@ -29,6 +31,14 @@ const DRAFT_STATE: &str = r"
 query DraftState($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { id isDraft } }
 }";
+
+const ENABLE_AUTO_MERGE: &str = r"
+mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID!) {
+  enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: $method, expectedHeadOid: $head}) { clientMutationId }
+}";
+
+const DISABLE_AUTO_MERGE: &str = r"
+mutation($id: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId } }";
 
 #[derive(Deserialize)]
 struct MrData {
@@ -92,6 +102,8 @@ struct Pr {
     latest_reviews: Nodes<Review>,
     labels: Nodes<Label>,
     commits: Nodes<wire::CommitNode>,
+    #[serde(default)]
+    auto_merge_request: Option<IgnoredAny>,
 }
 
 impl Pr {
@@ -122,11 +134,13 @@ impl Pr {
     }
 
     /// GitHub's `BLOCKED` names no reason: the review decision, then the checks, say which one shows.
-    /// Once approved, failing checks may not be the ones the branch requires, so the rule stays unnamed.
+    /// Once approved, failing checks may not be the ones the branch requires, so the rule stays unnamed; running ones
+    /// still name the wait, which auto-merge can take over.
     fn blocked_by(&self) -> forge::MergeVerdict {
         match (self.review_decision.as_deref(), wire::pipeline(&self.commits)) {
             (Some("CHANGES_REQUESTED"), _) => forge::MergeVerdict::ChangesRequested,
             (Some("REVIEW_REQUIRED"), _) => forge::MergeVerdict::NotApproved,
+            (Some("APPROVED"), Some(forge::PipelineStatus::Running)) => forge::MergeVerdict::PipelineRunning,
             (Some("APPROVED"), _) => forge::MergeVerdict::Blocked,
             (_, Some(forge::PipelineStatus::Failed)) => forge::MergeVerdict::PipelineNotPassed,
             (_, Some(forge::PipelineStatus::Running)) => forge::MergeVerdict::PipelineRunning,
@@ -188,6 +202,7 @@ impl Pr {
             approvals,
             merge: forge::MergePlan::default(),
             merge_verdict: forge::MergeVerdict::Unknown,
+            auto_merge: self.auto_merge_request.is_some(),
         }
     }
 }
@@ -237,15 +252,41 @@ impl Client {
     /// Marks the PR a draft, or ready for review; asked first, so a PR already there is left alone.
     pub(crate) async fn set_readiness(&self, key: &MrKey, readiness: forge::Readiness) -> Result<()> {
         let draft = readiness == forge::Readiness::Draft;
-        let (owner, name) = owner_and_name(&key.project)?;
-        let data: DraftStateData = self.graphql(DRAFT_STATE, json!({"owner": owner, "name": name, "number": key.number})).await?;
-        let pr = data.repository.and_then(|r| r.pull_request).with_context(|| format!("{}#{} not found", key.project, key.number))?;
+        let pr = self.pr_node(key).await?;
         if pr.is_draft == draft {
             return Ok(());
         }
         let verb = if draft { "convertPullRequestToDraft" } else { "markPullRequestReadyForReview" };
         let query = format!("mutation($id: ID!) {{ {verb}(input: {{pullRequestId: $id}}) {{ clientMutationId }} }}");
         self.graphql::<Value>(&query, json!({"id": pr.id})).await.map(|_| ())
+    }
+
+    /// Asks GitHub to merge the PR once its checks pass, only while its head is still `head`, or no longer.
+    /// A repository that does not allow auto-merge refuses in its own words.
+    pub(crate) async fn auto_merge(&self, key: &MrKey, change: &forge::AutoMerge) -> Result<()> {
+        let pr = self.pr_node(key).await?;
+        let (query, variables) = match change {
+            forge::AutoMerge::Set { head, plan } => {
+                (ENABLE_AUTO_MERGE, json!({"id": pr.id, "method": merge_method(plan.method), "head": head}))
+            }
+            forge::AutoMerge::Cancel => (DISABLE_AUTO_MERGE, json!({"id": pr.id})),
+        };
+        self.graphql::<Value>(query, variables).await.map(|_| ())
+    }
+
+    async fn pr_node(&self, key: &MrKey) -> Result<DraftState> {
+        let (owner, name) = owner_and_name(&key.project)?;
+        let data: DraftStateData = self.graphql(DRAFT_STATE, json!({"owner": owner, "name": name, "number": key.number})).await?;
+        data.repository.and_then(|r| r.pull_request).with_context(|| format!("{}#{} not found", key.project, key.number))
+    }
+}
+
+/// `PullRequestMergeMethod` of GitHub's GraphQL.
+fn merge_method(method: forge::MergeMethod) -> &'static str {
+    match method {
+        forge::MergeMethod::Merge => "MERGE",
+        forge::MergeMethod::Squash => "SQUASH",
+        forge::MergeMethod::Rebase => "REBASE",
     }
 }
 
@@ -418,6 +459,12 @@ mod tests {
     }
 
     #[test]
+    fn a_blocked_pr_already_approved_with_checks_running_waits_on_its_pipeline() {
+        let approved = json!({"mergeStateStatus": "BLOCKED", "reviewDecision": "APPROVED", "commits": checks("PENDING")});
+        assert_eq!(verdict(&approved), forge::MergeVerdict::PipelineRunning);
+    }
+
+    #[test]
     fn a_blocked_pr_already_approved_names_no_reason_though_its_checks_fail() {
         let approved = json!({"mergeStateStatus": "BLOCKED", "reviewDecision": "APPROVED", "commits": checks("FAILURE")});
         assert_eq!(verdict(&approved), forge::MergeVerdict::Blocked);
@@ -483,6 +530,58 @@ mod tests {
             .mount(&server)
             .await;
         client(&server).set_readiness(&key(), forge::Readiness::Draft).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_pr_with_an_auto_merge_request_reads_as_auto_merge() {
+        let set = my_pr(json!({"autoMergeRequest": {"enabledAt": "2026-09-22T10:00:00Z"}}), "WRITE").await;
+        assert!(set.auto_merge);
+        assert!(!my_pr(json!({"autoMergeRequest": null}), "WRITE").await.auto_merge);
+    }
+
+    /// A server holding PR `PR_42` that answers `mutation` once, when sent with `variables`.
+    async fn server_expecting(mutation: &str, variables: Value) -> MockServer {
+        let server = MockServer::start().await;
+        draft_state_mock(false).mount(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains(mutation))
+            .and(body_partial_json(json!({"variables": variables})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": {mutation: {"clientMutationId": null}}})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        server
+    }
+
+    #[tokio::test]
+    async fn auto_merge_enables_with_the_method_and_the_head() {
+        let server = server_expecting("enablePullRequestAutoMerge", json!({"id": "PR_42", "method": "SQUASH", "head": "bbbb"})).await;
+        let plan = forge::MergePlan { method: forge::MergeMethod::Squash, remove_branch: false };
+        client(&server).auto_merge(&key(), &forge::AutoMerge::Set { head: "bbbb".into(), plan }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn auto_merge_disables_by_node_id() {
+        let server = server_expecting("disablePullRequestAutoMerge", json!({"id": "PR_42"})).await;
+        client(&server).auto_merge(&key(), &forge::AutoMerge::Cancel).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn auto_merge_a_repository_does_not_allow_fails_with_the_words_of_github() {
+        let server = MockServer::start().await;
+        draft_state_mock(false).mount(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("enablePullRequestAutoMerge"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({"data": {"enablePullRequestAutoMerge": null}, "errors": [{"message": "Auto merge is not allowed for this repository"}]}),
+            ))
+            .mount(&server)
+            .await;
+        let plan = forge::MergePlan::default();
+        let err = client(&server).auto_merge(&key(), &forge::AutoMerge::Set { head: "bbbb".into(), plan }).await.unwrap_err().to_string();
+        assert!(err.contains("Auto merge is not allowed"), "{err}");
     }
 
     #[tokio::test]

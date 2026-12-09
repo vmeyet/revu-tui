@@ -128,6 +128,10 @@ impl App {
                 let follow = self.merged(&key);
                 self.composed.extend(follow);
             }
+            Incoming::AutoMergeChanged { key, change } => {
+                let follow = self.auto_merge_changed(&key, &change);
+                self.composed.extend(follow);
+            }
             Incoming::ReadinessSet { key, readiness } => {
                 let follow = self.readiness_set(&key, readiness);
                 self.composed.extend(follow);

@@ -18,6 +18,9 @@ Each entry says what changed, then where, then how to use it.
 - **The mouse wheel scrolls any overlay.**
   In help, the description, the news page, the palette, publish and share.
   Use the wheel or the trackpad as you would the arrows: a page moves three rows a notch, a list one row.
+- **`M` hands the wait to the forge: your MR merges on its own once its pipeline passes.**
+  In the review of your own open MR while its pipeline runs; the header then shows `auto-merge on`.
+  Press `M`, then `y` to set auto-merge; press `M` again on that MR to cancel it.
 
 ## 0.20.0 - 2026-12-04
 

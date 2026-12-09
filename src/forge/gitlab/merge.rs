@@ -52,12 +52,45 @@ impl Client {
     /// GitLab applies the project's merge method; revu passes the squash and branch choices it
     /// showed, and `sha` so a push made after the reader looked is refused.
     pub(crate) async fn merge(&self, key: &MrKey, head: &str, plan: forge::MergePlan) -> Result<()> {
-        let body = json!({
-            "sha": head,
-            "squash": plan.method == forge::MergeMethod::Squash,
-            "should_remove_source_branch": plan.remove_branch,
-        });
-        self.http.put_json::<serde_json::Value>(&format!("{}/merge", mr_path(key)), &body).await.map(|_| ()).map_err(merge_refused)
+        self.put_merge(key, &merge_body(head, plan)).await
+    }
+
+    /// The merge above, left to GitLab until the pipeline passes: `auto_merge` replaced the older flag in 17.11, so
+    /// both go. Cancelling takes the older path, which every GitLab still answers.
+    pub(crate) async fn auto_merge(&self, key: &MrKey, change: &forge::AutoMerge) -> Result<()> {
+        match change {
+            forge::AutoMerge::Set { head, plan } => {
+                let mut body = merge_body(head.as_str(), *plan);
+                body["auto_merge"] = json!(true);
+                body["merge_when_pipeline_succeeds"] = json!(true);
+                self.put_merge(key, &body).await
+            }
+            forge::AutoMerge::Cancel => {
+                let path = format!("{}/cancel_merge_when_pipeline_succeeds", mr_path(key));
+                self.http.post_json::<serde_json::Value>(&path, &json!({})).await.map(|_| ()).or_else(already_off)
+            }
+        }
+    }
+
+    async fn put_merge(&self, key: &MrKey, body: &serde_json::Value) -> Result<()> {
+        self.http.put_json::<serde_json::Value>(&format!("{}/merge", mr_path(key)), body).await.map(|_| ()).map_err(merge_refused)
+    }
+}
+
+fn merge_body(head: &str, plan: forge::MergePlan) -> serde_json::Value {
+    json!({
+        "sha": head,
+        "squash": plan.method == forge::MergeMethod::Squash,
+        "should_remove_source_branch": plan.remove_branch,
+    })
+}
+
+/// GitLab refuses to cancel an auto-merge that is not set, 406 on the older path and 409 on the newer: cancelled twice is
+/// cancelled once.
+fn already_off(err: anyhow::Error) -> Result<()> {
+    match err.downcast_ref::<HttpError>() {
+        Some(refused) if matches!(refused.status, StatusCode::NOT_ACCEPTABLE | StatusCode::CONFLICT) => Ok(()),
+        _ => Err(err),
     }
 }
 
@@ -187,6 +220,50 @@ mod tests {
         let mr = my_mr(json!({"detailed_merge_status": "mergeable"})).await;
         assert!(mr.approvals.approved_by.is_empty() && mr.pipeline.as_ref().is_some_and(|p| p.status == forge::PipelineStatus::Failed));
         assert_eq!(mr.merge_refusal(), None, "the project asks for neither");
+    }
+
+    #[tokio::test]
+    async fn an_mr_set_to_merge_when_its_pipeline_succeeds_reads_as_auto_merge() {
+        assert!(my_mr(json!({"merge_when_pipeline_succeeds": true})).await.auto_merge);
+        assert!(!my_mr(json!({})).await.auto_merge);
+    }
+
+    #[tokio::test]
+    async fn auto_merge_sends_the_merge_with_the_head_and_both_flags() {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path("/api/v4/projects/acme%2Fwidgets/merge_requests/42/merge"))
+            .and(body_partial_json(json!({"sha": "bbbb", "squash": true, "auto_merge": true, "merge_when_pipeline_succeeds": true})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"iid": 42, "merge_when_pipeline_succeeds": true})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let plan = forge::MergePlan { method: forge::MergeMethod::Squash, remove_branch: true };
+        client(&server).auto_merge(&key(), &forge::AutoMerge::Set { head: "bbbb".into(), plan }).await.unwrap();
+    }
+
+    /// A server whose cancel path answers `status`, once.
+    async fn cancel_answering(status: u16) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v4/projects/acme%2Fwidgets/merge_requests/42/cancel_merge_when_pipeline_succeeds"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(json!({"message": "Method Not Allowed"})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        server
+    }
+
+    #[tokio::test]
+    async fn cancelling_auto_merge_posts_to_its_own_path() {
+        let server = cancel_answering(201).await;
+        client(&server).auto_merge(&key(), &forge::AutoMerge::Cancel).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancelling_an_auto_merge_already_off_changes_nothing_and_raises_nothing() {
+        let server = cancel_answering(406).await;
+        client(&server).auto_merge(&key(), &forge::AutoMerge::Cancel).await.unwrap();
     }
 
     #[tokio::test]

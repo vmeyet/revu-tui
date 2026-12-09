@@ -95,6 +95,12 @@ pub(super) fn header_lines<'a>(open: &Open, theme: Theme, today: DateTime<Utc>, 
         second.push(dot());
         second.push(Span::styled("conflicts", Style::default().fg(theme.danger)));
     }
+    if mr.auto_merge {
+        if second.len() > 1 {
+            second.push(dot());
+        }
+        second.push(Span::styled("auto-merge on", Style::default().fg(theme.success)));
+    }
     let progress = viewed_spans(open, theme);
     if !progress.is_empty() {
         if second.len() > 1 {

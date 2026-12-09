@@ -16,8 +16,8 @@ When a boundary or a flow changes, change this page in the same MR.
 | `forge/model/` | The neutral model, one file per concern: `ids.rs` (`MrKey`, `ProjectPath`, `Sha`, `ThreadId`), `mr.rs` (`Mr`, pipeline, approvals, merge and its `MergeVerdict`), `commit.rs` (`Commit`, `CommitMessage`), `diff.rs` (`DiffFile`, `Position`), `discussion.rs` (`Discussion`, `Note` and its `NoteKind`, `Draft`), `mention.rs` (`Mention`), `reaction.rs` |
 | `forge/gitlab/`, `forge/github/` | One backend each: the client in `mod.rs`, calls and wire shapes in `rest.rs` and GraphQL (`graphql.rs` on GitLab, `graphql/` on GitHub), shared shapes and conversion in `wire.rs` |
 | `forge/local/` | The local backend, `revu local`: a worktree's branch read with `git`, in `git.rs`, cut into files by `split.rs`, with no host and no token |
-| `forge/github/graphql/` | GitHub's GraphQL calls, one file per concern: `queue.rs`, `pr.rs` (one PR, readiness, reactions), `threads.rs` (read page after page), `drafts.rs` (the pending review and replies) |
-| `forge/gitlab/award.rs`, `upload.rs`, `todo.rs`, `merge.rs`, `forge/github/attachment.rs` | GitLab reactions (award emoji), pictures GitLab notes hold as uploads, mentions read from and marked done in the to-do list, the merge and GitLab's verdict on it, pictures in GitHub comments |
+| `forge/github/graphql/` | GitHub's GraphQL calls, one file per concern: `queue.rs`, `pr.rs` (one PR, readiness, reactions, auto-merge), `threads.rs` (read page after page), `drafts.rs` (the pending review and replies) |
+| `forge/gitlab/award.rs`, `upload.rs`, `todo.rs`, `merge.rs`, `forge/github/attachment.rs` | GitLab reactions (award emoji), pictures GitLab notes hold as uploads, mentions read from and marked done in the to-do list, the merge, its auto-merge and GitLab's verdict on it, pictures in GitHub comments |
 | `forge/gitlab/commits.rs`, `forge/github/commits.rs` | `Forge::commits`: the commits of an MR, every page of them, turned oldest first whatever order the forge lists them in; `Forge::commit_diff`: what one commit changed against its first parent, every page of its files, read as the MR's own diff is |
 | `forge/http.rs`, `http.rs` | The shared transport: the token goes to one host (and GitHub's web host for attachments), no redirects, TLS on rustls and ring |
 | `sanitize.rs` | Forge text made safe to show: every string of a forge's JSON answer and error body, cleaned with mrk's `sanitize` as the transport decodes it; code shown for review keeps its hidden characters as markers (`code`, `markers`, `unmarked`), and a suggestion revu sends gets them back (`outgoing`) |
@@ -105,12 +105,17 @@ Merging an MR:
 
 1. Reading one MR, each backend turns the forge's own answer into `Mr::merge_verdict`: GitLab's `detailed_merge_status` and `user.can_merge` in `forge/gitlab/merge.rs`, GitHub's `mergeStateStatus` and `viewerPermission` in `forge/github/graphql/pr.rs`.
    GitHub's `BLOCKED` names no reason, so its backend takes one from the review decision, then from the checks.
+   Once approved, running checks still read as `PipelineRunning`, the wait auto-merge can take over; failing ones name no reason.
    A value the backend does not know, or none, is `Unknown`.
 2. `Mr::merge_refusal` decides for `M` (`tui/app/merge.rs`) and `revu merge` alike, in this order: an MR that is not mine is refused, which is revu's own rule; then one that is no longer open; then the verdict decides.
 3. `Mergeable` merges whatever revu's other fields show, and every other verdict refuses in its own words.
 4. `Unknown` always refuses with "the forge did not say": revu never guesses a reason from the fields it holds.
 5. Neither waits nor polls: under `Checking` or `Unknown`, `M` reads my MR again once, alone, with `Action::PollMr`, so the next `M` decides on a fresh verdict.
-6. The rows of the queue hold no verdict: only reading one MR asks for it.
+6. Under `PipelineRunning`, `M` on my open MR hands the wait to the forge instead (`Mr::waits_on_its_pipeline`): after a `y`, `Action::AutoMerge` sends `forge::AutoMerge::Set` with the plan and the head, so a moved branch is refused.
+   GitLab gets the merge with `auto_merge` and its older `merge_when_pipeline_succeeds`; GitHub gets `enablePullRequestAutoMerge` with `expectedHeadOid`, and a repository that does not allow it answers an error the toast shows; a refusal reads the MR again, as its verdict may be stale.
+7. Each backend reads it back into `Mr::auto_merge` (`merge_when_pipeline_succeeds`, `autoMergeRequest`), which the header shows as `auto-merge on`; `M` on such an MR offers `AutoMerge::Cancel` before anything else, and cancelling one already off changes nothing.
+   Set or cancelled, `Incoming::AutoMergeChanged` toasts and reads the MR and the queue again, as a merge does.
+8. The rows of the queue hold no verdict: only reading one MR asks for it.
 
 Listing the commits of an MR:
 
@@ -248,6 +253,7 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | thread | One discussion, resolvable or not |
 | note | One comment inside a thread |
 | draft | A note not yet published, written locally or held by the forge |
+| auto-merge | The forge merging my MR on its own once its pipeline passes; set and cancelled with `M`, read back as `Mr::auto_merge`; `forge::AutoMerge` |
 | merge verdict | What the forge answers to "would you merge this MR now, for me", its project's rules applied; `forge::MergeVerdict` |
 | review | The set of drafts, published together with `P` |
 | viewed | A file the reviewer marked as read; it folds |

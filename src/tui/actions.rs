@@ -187,6 +187,13 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                 let outcome = backend.homes.forge_of(&key).merge(&key, &head, plan).await;
                 send(outcome.map_or_else(|e| failed(Failure::Merge, &e), |()| Incoming::Merged { key }));
             }
+            Action::AutoMerge { key, change } => {
+                let outcome = backend.homes.forge_of(&key).auto_merge(&key, &change).await;
+                send(match outcome {
+                    Ok(()) => Incoming::AutoMergeChanged { key, change },
+                    Err(e) => failed(Failure::AutoMerge { key }, &e),
+                });
+            }
             Action::SetReadiness { key, readiness } => {
                 let outcome = backend.homes.forge_of(&key).set_readiness(&key, readiness).await;
                 send(outcome.map_or_else(|e| failed(Failure::SetReadiness, &e), |()| Incoming::ReadinessSet { key, readiness }));

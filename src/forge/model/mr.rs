@@ -39,6 +39,9 @@ pub(crate) struct Mr {
     /// Whether the forge would merge it now; an MR cached before revu read it holds `Unknown`.
     #[serde(default)]
     pub(crate) merge_verdict: MergeVerdict,
+    /// The forge merges it on its own once its pipeline passes.
+    #[serde(default)]
+    pub(crate) auto_merge: bool,
     /// I wrote it, as the host that holds it knows me: a queue can mix hosts, and names differ on each.
     #[serde(default)]
     pub(crate) mine: bool,
@@ -86,6 +89,11 @@ impl Mr {
             }
         };
         Some(reason)
+    }
+
+    /// My open MR that only waits on its pipeline: the forge can merge it once the pipeline passes.
+    pub(crate) fn waits_on_its_pipeline(&self) -> bool {
+        self.change_refusal().is_none() && self.merge_verdict == MergeVerdict::PipelineRunning
     }
 
     /// Why I may not change this MR from revu, its readiness or its title, or `None` when I may.
@@ -188,6 +196,17 @@ pub(crate) enum MergeVerdict {
 pub(crate) struct MergePlan {
     pub(crate) method: MergeMethod,
     pub(crate) remove_branch: bool,
+}
+
+/// What `M` asks of the forge for an MR whose pipeline still runs: merge it once the pipeline passes, or no longer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum AutoMerge {
+    /// Merge as `plan` says, only while its head is still `head`.
+    Set {
+        head: Sha,
+        plan: MergePlan,
+    },
+    Cancel,
 }
 
 /// The diff a review reads: its base, where the branch started (GitLab tells it apart from the
@@ -426,6 +445,7 @@ mod tests {
             approvals: Approvals { approved: true, approved_by: vec![lea], ..Approvals::default() },
             merge: MergePlan::default(),
             merge_verdict: MergeVerdict::Mergeable,
+            auto_merge: false,
             mine: true,
             uncommitted: 0,
             no_diff: None,
@@ -467,6 +487,14 @@ mod tests {
     fn an_mr_that_is_not_mine_is_refused_even_when_the_forge_calls_it_mergeable() {
         let theirs = Mr { mine: false, ..told(MergeVerdict::Mergeable) };
         assert_eq!(theirs.merge_refusal().as_deref(), Some("only your own MRs merge from revu"));
+    }
+
+    #[test]
+    fn only_my_open_mr_with_a_running_pipeline_waits_on_it() {
+        assert!(told(MergeVerdict::PipelineRunning).waits_on_its_pipeline());
+        assert!(!Mr { mine: false, ..told(MergeVerdict::PipelineRunning) }.waits_on_its_pipeline());
+        assert!(!Mr { state: MrState::Closed, ..told(MergeVerdict::PipelineRunning) }.waits_on_its_pipeline());
+        assert!(!told(MergeVerdict::Checking).waits_on_its_pipeline());
     }
 
     #[test]
