@@ -320,7 +320,7 @@ fn draw_filter(f: &mut Frame<'_>, app: &App, area: Rect) {
     let theme = app.theme;
     let line = Line::from(vec![
         Span::styled(" / ", Style::default().fg(theme.accent)),
-        Span::raw(app.filter.as_str().to_owned()),
+        Span::raw(app.filter.as_str()),
         Span::styled("▏", Style::default().fg(theme.accent)),
         Span::styled("  enter keep · esc clear", Style::default().fg(theme.faded)),
     ]);

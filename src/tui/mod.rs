@@ -48,6 +48,10 @@ use vtui::screen::Screen;
 /// A screen that stood still for a tick is looked at once a second: ages, toasts, pulses and polls need no more.
 const IDLE_TICK: Duration = Duration::from_secs(1);
 
+/// Events already waiting are handled before the next frame, up to this many: input faster than
+/// revu handles it still shows a frame now and then, and lets answers and ticks in.
+const UNDRAWN_EVENTS: usize = 32;
+
 /// Runs the review TUI until the user quits, restoring the terminal on the way out; on `start` in zen when given.
 /// `launch` opens the other space again when `:local` or `:forge` asks.
 pub(crate) async fn run(ctx: Ctx, start: Option<MrKey>, launch: Launch) -> Result<()> {
@@ -218,6 +222,7 @@ async fn event_loop(terminal: &mut ratatui::DefaultTerminal, screen: &Screen, se
     let mut shown = Shown::default();
     let mut ticked = Instant::now();
     let mut flushed = Instant::now();
+    let mut undrawn = 0;
     while !app.session_over() {
         if flushed.elapsed() >= USAGE_FLUSH {
             flushed = Instant::now();
@@ -225,9 +230,12 @@ async fn event_loop(terminal: &mut ratatui::DefaultTerminal, screen: &Screen, se
                 tokio::spawn(save_usage(counts));
             }
         }
-        let actions = if let Some(event) = keys.waiting().await {
+        let waiting = if undrawn < UNDRAWN_EVENTS { keys.next_ready().await } else { None };
+        let actions = if let Some(event) = waiting {
+            undrawn += 1;
             handle_event(app, event?)
         } else {
+            undrawn = 0;
             let changed = draw_frame(terminal, app, &mut shown)?;
             let next_tick = ticked + if changed { app.layout.motion().tick() } else { IDLE_TICK };
             tokio::select! {
@@ -416,7 +424,7 @@ impl Keys {
     }
 
     /// An event the terminal already sent, without waiting for the next one.
-    async fn waiting(&mut self) -> Option<std::io::Result<Event>> {
+    async fn next_ready(&mut self) -> Option<std::io::Result<Event>> {
         ready_now(self.next()).await.flatten()
     }
 

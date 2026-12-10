@@ -23,8 +23,7 @@ impl Filter {
     }
 
     pub(super) fn set(&mut self, text: String) {
-        self.query = Query::lenient(&text);
-        self.text = text;
+        self.edit(|typed| *typed = text);
     }
 
     pub(super) fn push(&mut self, c: char) {
@@ -42,7 +41,7 @@ impl Filter {
     }
 
     pub(super) fn clear(&mut self) {
-        self.set(String::new());
+        self.edit(String::clear);
     }
 
     fn edit(&mut self, change: impl FnOnce(&mut String)) {

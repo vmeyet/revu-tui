@@ -49,10 +49,11 @@ struct Turn {
 }
 
 impl LoadingAhead {
-    /// Waits for a free slot, or `None` at once when `key` is already loading ahead. The slots never close.
+    /// Waits for a free slot, then `None` when `key` is loading ahead already. The lane is taken last,
+    /// so a plan waiting for its slot never makes a newer plan skip the MR. The slots never close.
     async fn take_turn(&self, key: &MrKey) -> Option<Turn> {
-        let lane = self.lanes.try_enter(key)?;
         let slot = Arc::clone(&self.slots).acquire_owned().await.ok()?;
+        let lane = self.lanes.try_enter(key)?;
         Some(Turn { _slot: slot, _lane: lane })
     }
 }
@@ -511,11 +512,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn turns_to_load_ahead_are_few_at_once_and_one_per_mr() {
+    async fn an_mr_already_loading_ahead_is_skipped() {
+        let loading = LoadingAhead::default();
+        let _first = loading.take_turn(&key()).await.expect("a free slot");
+        assert!(loading.take_turn(&key()).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_third_mr_waits_for_a_slot_given_back() {
         let loading = LoadingAhead::default();
         let [a, b, c] = [42, 43, 44].map(|n| MrKey::new("acme/widgets", n));
         let first = loading.take_turn(&a).await.expect("a free slot");
-        assert!(loading.take_turn(&a).await.is_none(), "an MR already loading ahead is skipped");
         let _second = loading.take_turn(&b).await.expect("a free slot");
         let mut third = std::pin::pin!(loading.take_turn(&c));
         assert!(futures_util::poll!(&mut third).is_pending(), "a third MR waits for a slot");
