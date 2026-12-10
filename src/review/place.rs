@@ -55,11 +55,11 @@ pub(crate) enum Place {
 }
 
 /// Where one conversation hangs: on the MR, on a line of the diff, or on a line the diff no longer has.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Spot<'a> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Spot {
     Mr,
-    Line(&'a Anchor),
-    Outdated(&'a Anchor),
+    Line(Anchor),
+    Outdated(Anchor),
 }
 
 /// One entry of the pane: a thread with my replies to it, or a draft that starts a new thread.
@@ -113,9 +113,9 @@ impl Review {
             let Some(anchor) = &thread.anchor else { continue };
             markers.add(anchor, self.marker_of_thread(thread));
         }
-        for draft in self.drafts.iter().filter(|d| d.reply_to.is_none()) {
-            let Some(anchor) = &draft.anchor else { continue };
-            markers.add(anchor, Marker { mark: Mark::Draft, count: 1, unsaved: draft.id.is_none() });
+        for draft in self.drafts.iter() {
+            let Some(anchor) = draft.anchor() else { continue };
+            markers.add(&anchor, Marker { mark: Mark::Draft, count: 1, unsaved: draft.id.is_none() });
         }
         markers
     }
@@ -183,8 +183,8 @@ impl Review {
         let mut sorted = group;
         sorted.sort_by_cached_key(|conversation| match self.spot(conversation) {
             Spot::Mr => (0, false, 0),
-            Spot::Line(anchor) => (rank(anchor), false, anchor.line),
-            Spot::Outdated(anchor) => (rank(anchor), true, anchor.line),
+            Spot::Line(anchor) => (rank(&anchor), false, anchor.line),
+            Spot::Outdated(anchor) => (rank(&anchor), true, anchor.line),
         });
         sorted
     }
@@ -196,11 +196,11 @@ impl Review {
     }
 
     /// Where a conversation hangs: its thread's anchor, or its new draft's.
-    pub(crate) fn spot(&self, conversation: &Conversation) -> Spot<'_> {
+    pub(crate) fn spot(&self, conversation: &Conversation) -> Spot {
         let thread = conversation.thread.as_ref().and_then(|id| self.thread(id));
         let anchor = match thread {
-            Some(thread) => thread.anchor.as_ref(),
-            None => conversation.drafts.first().and_then(|&index| self.drafts.get(index)?.anchor.as_ref()),
+            Some(thread) => thread.anchor.clone(),
+            None => conversation.drafts.first().and_then(|&index| self.drafts.get(index)?.anchor()),
         };
         match anchor {
             None => Spot::Mr,
@@ -314,15 +314,15 @@ impl Review {
                 new.into_iter().chain(old).map(|(index, _)| index).collect()
             }
             Place::Mr => {
-                self.drafts.iter().enumerate().filter(|(_, d)| d.anchor.is_none() && d.reply_to.is_none()).map(|(i, _)| i).collect()
+                self.drafts.iter().enumerate().filter(|(_, d)| d.anchor().is_none() && d.reply_to().is_none()).map(|(i, _)| i).collect()
             }
-            Place::All => self.drafts.iter().enumerate().filter(|(_, d)| d.reply_to.is_none()).map(|(i, _)| i).collect(),
+            Place::All => self.drafts.iter().enumerate().filter(|(_, d)| d.reply_to().is_none()).map(|(i, _)| i).collect(),
             Place::Outdated { .. } => vec![],
         }
     }
 
     fn replies_to<'a>(&'a self, thread: &'a ThreadId) -> impl Iterator<Item = (usize, &'a Draft)> + 'a {
-        self.drafts.iter().enumerate().filter(move |(_, d)| d.reply_to.as_ref() == Some(thread))
+        self.drafts.iter().enumerate().filter(move |(_, d)| d.reply_to() == Some(thread))
     }
 }
 
@@ -331,7 +331,7 @@ mod tests {
     use super::super::tests::{path_taken_again, renamed, review, with_threads_outdated};
     use super::*;
     use crate::forge::{DiffFile, LineRef};
-    use crate::review::Anchor;
+    use crate::review::{Anchor, Destination};
 
     fn old_13() -> Anchor {
         Anchor { path: "src/pay/charge.rs".into(), side: Side::Old, line: 13 }
@@ -348,7 +348,7 @@ mod tests {
         let markers = review.markers();
         assert_eq!(review.marker_of(&markers, &removed_line()), Some(Marker { mark: Mark::Unresolved, count: 1, unsaved: false }));
         assert_eq!(review.marker_of(&markers, &Row::Line { file: 0, hunk: 0, index: 0 }), None);
-        let with_draft = review.with_drafts(vec![Draft::new(Some(old_13()), "nit")]);
+        let with_draft = review.with_drafts(vec![Draft::at(old_13(), "nit")]);
         let markers = with_draft.markers();
         let marker = with_draft.marker_of(&markers, &removed_line()).unwrap();
         assert_eq!((marker.mark, marker.count, marker.unsaved), (Mark::Unresolved, 2, true), "the unsaved draft shows");
@@ -380,7 +380,7 @@ mod tests {
         assert_eq!(review.mr_mark(), Some(Mark::Unresolved), "a plain comment is never resolved");
         let resolved = review.clone().with_resolved(&"6a9c1750b2d6e4f0".into(), true);
         assert_eq!(resolved.mr_mark(), Some(Mark::Resolved));
-        assert_eq!(resolved.with_drafts(vec![Draft::new(None, "one more thing")]).mr_mark(), Some(Mark::Draft));
+        assert_eq!(resolved.with_drafts(vec![Draft::new(Destination::Mr, "one more thing")]).mr_mark(), Some(Mark::Draft));
         let anchored = review.threads.iter().filter(|t| t.anchor.is_some()).cloned().collect();
         assert_eq!(Review { threads: anchored, ..review }.mr_mark(), None, "nothing on the MR");
     }
@@ -388,7 +388,7 @@ mod tests {
     #[test]
     fn the_pane_lists_unresolved_then_new_drafts_then_resolved() {
         let base = review().with_resolved(&"c0ffee00c0ffee00".into(), false);
-        let new_draft = Draft::new(Some(old_13()), "why drop the default client?");
+        let new_draft = Draft::at(old_13(), "why drop the default client?");
         let review = base.with_drafts(vec![Draft::reply("c0ffee00c0ffee00".into(), "agreed"), new_draft]);
         let place = review.place_of(&removed_line()).unwrap();
         assert_eq!(place, Place::Line { file: 0, new: None, old: Some(13) });
@@ -403,7 +403,7 @@ mod tests {
 
     #[test]
     fn in_the_diff_a_folded_thread_is_one_stop_and_an_unfolded_one_stops_on_each_note_then_my_replies() {
-        let drafts = vec![Draft::reply("c0ffee00c0ffee00".into(), "agreed"), Draft::new(Some(old_13()), "nit")];
+        let drafts = vec![Draft::reply("c0ffee00c0ffee00".into(), "agreed"), Draft::at(old_13(), "nit")];
         let review = review().with_drafts(drafts);
         let listed = review.conversations(&review.place_of(&removed_line()).unwrap());
         let stop = |conversation, kind| Entry { conversation, kind };
@@ -417,10 +417,10 @@ mod tests {
     fn every_conversation_lists_unresolved_then_new_drafts_then_resolved_each_in_diff_order() {
         let lock = Anchor { path: "Cargo.lock".into(), side: Side::New, line: 1 };
         let drafts = vec![
-            Draft::new(Some(lock), "why a lock bump?"),
+            Draft::at(lock, "why a lock bump?"),
             Draft::reply("c0ffee00c0ffee00".into(), "agreed"),
-            Draft::new(Some(old_13()), "why drop the default client?"),
-            Draft::new(None, "one more thing"),
+            Draft::at(old_13(), "why drop the default client?"),
+            Draft::new(Destination::Mr, "one more thing"),
         ];
         let review = review().with_resolved(&"c0ffee00c0ffee00".into(), false).with_drafts(drafts);
         let listed = review.conversations(&Place::All);
@@ -441,7 +441,8 @@ mod tests {
 
     #[test]
     fn i_take_part_in_a_thread_i_wrote_in_or_answered_and_in_my_new_draft() {
-        let review = review().with_drafts(vec![Draft::reply("9f2c0aa1d4e5b6c7".into(), "agreed"), Draft::new(None, "one more thing")]);
+        let review =
+            review().with_drafts(vec![Draft::reply("9f2c0aa1d4e5b6c7".into(), "agreed"), Draft::new(Destination::Mr, "one more thing")]);
         let mine: Vec<Conversation> =
             review.conversations(&Place::All).into_iter().filter(|c| review.takes_part(c, &"nina".into())).collect();
         let thread = |id: &str, drafts: Vec<usize>| Conversation { thread: Some(id.into()), drafts };
@@ -454,12 +455,12 @@ mod tests {
 
     #[test]
     fn a_conversation_hangs_on_the_mr_a_line_or_an_outdated_line() {
-        let review = review().with_drafts(vec![Draft::new(Some(old_13()), "nit")]);
+        let review = review().with_drafts(vec![Draft::at(old_13(), "nit")]);
         let on = |id: &str| review.spot(&Conversation { thread: Some(id.into()), drafts: vec![] });
         assert_eq!(on("6a9c1750b2d6e4f0"), Spot::Mr);
-        assert_eq!(on("c0ffee00c0ffee00"), Spot::Line(&old_13()));
+        assert_eq!(on("c0ffee00c0ffee00"), Spot::Line(old_13()));
         assert!(matches!(on("9f2c0aa1d4e5b6c7"), Spot::Outdated(anchor) if anchor.line == 57));
-        assert_eq!(review.spot(&Conversation { thread: None, drafts: vec![0] }), Spot::Line(&old_13()), "a new draft hangs on its line");
+        assert_eq!(review.spot(&Conversation { thread: None, drafts: vec![0] }), Spot::Line(old_13()), "a new draft hangs on its line");
         assert_eq!(review.line_text(&old_13()), Some("    let client = Client::new();"));
         assert!(review.row_holds(&removed_line(), &old_13()));
         assert!(!review.row_holds(&Row::Line { file: 0, hunk: 0, index: 0 }, &old_13()));

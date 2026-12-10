@@ -2,7 +2,7 @@
 pub(super) use super::*;
 pub(super) use crate::forge::gitlab::fixture;
 pub(super) use crate::forge::{Approval, DiffFile, Discussion, Emoji, Kind, Mr, PipelineStatus};
-pub(super) use crate::review::{LocalDraftId, Place, Row};
+pub(super) use crate::review::{Destination, LocalDraftId, Place, Row};
 pub(super) use crate::tui::theme::Theme;
 pub(super) use crate::tui::ui;
 pub(super) use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};

@@ -1,7 +1,7 @@
 //! The publish modal: every draft on one screen, the approval tick, one key to send them all.
 use super::app::{App, Publish};
 use super::ui::centred;
-use crate::review::{Draft, Side};
+use crate::review::{Destination, Draft, Side};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -18,7 +18,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &App, publish: &Publish, area: Rect) 
     let theme = app.theme;
     let Some(open) = &app.open else { return };
     let drafts = &open.review.drafts;
-    let files = drafts.iter().filter_map(|d| d.anchor.as_ref().map(|a| a.path.as_str())).collect::<std::collections::BTreeSet<_>>().len();
+    let files = drafts.iter().filter_map(|d| d.anchor().map(|a| a.path)).collect::<std::collections::BTreeSet<_>>().len();
     let width = WIDTH.min(area.width);
     let height = (drafts.len() as u16 + CHROME_ROWS).min(area.height);
     let popup = centred(area, width, height);
@@ -60,14 +60,14 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &App, publish: &Publish, area: Rect) 
 
 /// One draft: where it hangs and its first line; `✗` when its line left the diff.
 fn draft_line<'a>(draft: &Draft, selected: bool, stranded: bool, room: usize, theme: super::theme::Theme) -> Line<'a> {
-    let place = match (&draft.anchor, &draft.reply_to) {
-        (Some(anchor), _) => {
+    let place = match (&draft.destination, draft.anchor()) {
+        (Destination::Reply { .. }, _) => "reply".to_owned(),
+        (_, Some(anchor)) => {
             let name = anchor.path.rsplit('/').next().unwrap_or(&anchor.path);
             let sign = if anchor.side == Side::Old { "-" } else { "" };
             format!("{name}:{sign}{}", anchor.line)
         }
-        (None, Some(_)) => "reply".to_owned(),
-        (None, None) => "MR".to_owned(),
+        (_, None) => "MR".to_owned(),
     };
     let place = format!("{place:<21}");
     let body = truncate(draft.body.lines().next().unwrap_or_default(), room.saturating_sub(place.width() + 2));

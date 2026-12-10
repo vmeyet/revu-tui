@@ -1,7 +1,7 @@
 //! The one-row input under the panes: what it is for, and what happens to the text on `enter`.
 use super::{Action, App, Input, MrKey, Open, Post};
 use crate::forge::{Position, ThreadId};
-use crate::review::{Draft, DraftId, Place, Review};
+use crate::review::{Destination, Draft, DraftId, Place, Review};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use vtui::editor::Edited;
 use vtui::field::adds_a_line;
@@ -53,13 +53,11 @@ impl App {
             Input::Reply { .. } if open.pane.is_some() => None,
             Input::EditDraft { .. } | Input::EditNote { .. } if open.lists_every_thread() => None,
             Input::Reply { thread } | Input::EditNote { thread, .. } => Some(place_of_thread(review, thread)),
-            Input::EditDraft { draft } => {
-                review.drafts.iter().find(|d| d.is(*draft)).map(|draft| match (&draft.position, &draft.reply_to) {
-                    (Some(position), _) => place_of_position(review, position).unwrap_or(Place::Mr),
-                    (None, Some(thread)) => place_of_thread(review, thread),
-                    (None, None) => Place::Mr,
-                })
-            }
+            Input::EditDraft { draft } => review.drafts.iter().find(|d| d.is(*draft)).map(|draft| match &draft.destination {
+                Destination::Line(position) => place_of_position(review, position).unwrap_or(Place::Mr),
+                Destination::Reply { thread, .. } => place_of_thread(review, thread),
+                Destination::Mr => Place::Mr,
+            }),
         };
         match place {
             Some(place) if !open.pane_takes(&place) => {}
@@ -334,7 +332,7 @@ mod tests {
         let [Action::SaveDraft { key, draft }] = actions.as_slice() else { panic!("{actions:?}") };
         assert_eq!(*key, mr_key());
         assert_eq!(draft.body, "nit: rename");
-        assert_eq!(draft.position.as_ref().and_then(|p| p.line.new), Some(12));
+        assert_eq!(draft.position().and_then(|p| p.line.new), Some(12));
         assert_eq!(draft.id, None);
         assert!(app.input.is_none());
         let marker = marker_here(&app).expect("the line is marked");

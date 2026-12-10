@@ -39,7 +39,7 @@ pub(super) fn focused_range(review: &Review, pane: Option<&ConversationList>) ->
     let focused = pane.focused?;
     let position = match (&pane.conversations.get(focused.conversation)?.thread, focused.kind) {
         (Some(id), _) => review.thread(id)?.first().position.clone()?,
-        (None, EntryKind::Draft(index)) => review.drafts.get(index)?.position.clone()?,
+        (None, EntryKind::Draft(index)) => review.drafts.get(index)?.position()?.clone(),
         (None, EntryKind::Note(_)) => return None,
     };
     let side = position.line.side();

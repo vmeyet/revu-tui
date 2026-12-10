@@ -276,6 +276,7 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | thread | One discussion, resolvable or not |
 | note | One comment inside a thread |
 | draft | A note not yet published, written locally or held by the forge |
+| destination | Where a draft goes once published: the MR, a line, or the end of a thread; `review::Destination` |
 | auto-merge | The forge merging my MR on its own once its pipeline passes; set and cancelled with `M`, read back as `Mr::auto_merge`; `forge::AutoMerge` |
 | merge verdict | What the forge answers to "would you merge this MR now, for me", its project's rules applied; `forge::MergeVerdict` |
 | review | The set of drafts, published together with `P` |

@@ -138,7 +138,7 @@ fn file_spans<'a>(review: &Review, index: usize, open: bool, gutter: Gutter, wid
         review.threads.iter().filter(|t| !t.outdated && t.anchor.as_ref().is_some_and(in_file)).collect();
     let resolved = on_lines.iter().filter(|t| t.resolved).count();
     let unresolved = on_lines.len() - resolved;
-    let drafts = review.drafts.iter().filter(|d| d.reply_to.is_none() && d.anchor.as_ref().is_some_and(in_file)).count();
+    let drafts = review.drafts.iter().filter(|d| d.anchor().is_some_and(|a| in_file(&a))).count();
     let outdated = review.outdated(index).len();
     let (warn, faded) = (Style::default().fg(theme.warn), Style::default().fg(theme.faded));
     let anchors: Vec<(String, Style)> = [

@@ -1,6 +1,7 @@
 use super::filter::Filter;
 use super::{Action, Brief, ConversationList, Focus, Input, MrKey, Open, Publish, Toast};
 use crate::forge::{Identities, ProjectPath, Sections};
+use crate::review::LocalDraftId;
 use crate::tui::theme::Theme;
 use chrono::{DateTime, Utc};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -250,7 +251,7 @@ pub(crate) struct App {
     /// What the config switched on at start, so `:ai on` can bring it back after `:ai off`.
     pub(crate) triage_configured: bool,
     /// The local id of the last draft written.
-    pub(crate) next_draft: u64,
+    pub(crate) next_draft: LocalDraftId,
     /// The number of the last state save sent: one that finishes after a newer one is dropped.
     pub(crate) next_save: u64,
     /// What Jev said about each queue MR.
@@ -381,7 +382,7 @@ impl App {
             ground: settings.ground,
             triage_configured: settings.triage,
             triage: settings.triage,
-            next_draft: 0,
+            next_draft: LocalDraftId::default(),
             next_save: 0,
             verdicts: HashMap::new(),
             triage_asked: HashSet::new(),

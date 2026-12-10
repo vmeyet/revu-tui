@@ -165,7 +165,7 @@ pub(super) fn conversation_lines(
         if conversation.thread.is_none() {
             parts.push(Drawn::from(vec![(entry, Piece::Text(Line::from(Span::styled("◇ draft", Style::default().fg(theme.accent)))))]));
         }
-        let position = draft.position.as_ref().or_else(|| {
+        let position = draft.position().or_else(|| {
             let thread = conversation.thread.as_ref().and_then(|id| review.thread(id))?;
             thread.first().position.as_ref()
         });
@@ -180,8 +180,8 @@ pub(super) fn conversation_lines(
 pub(super) fn heading(review: &Review, conversation: &Conversation, look: Look<'_>) -> Vec<Line<'static>> {
     let (place, code) = match review.spot(conversation) {
         Spot::Mr => ("on the MR".to_owned(), None),
-        Spot::Outdated(anchor) => (format!("{} · outdated", line_name(anchor)), None),
-        Spot::Line(anchor) => (line_name(anchor), review.line_text(anchor)),
+        Spot::Outdated(anchor) => (format!("{} · outdated", line_name(&anchor)), None),
+        Spot::Line(anchor) => (line_name(&anchor), review.line_text(&anchor)),
     };
     let place = Line::from(Span::styled(place, Style::default().fg(look.theme.muted)));
     let code =

@@ -25,7 +25,7 @@ pub(crate) fn drafts_message(review: &Review) -> String {
 
 fn section(review: &Review, draft: &Draft) -> String {
     let body = crate::sanitize::text(&draft.body);
-    let Some(position) = &draft.position else { return format!("## The whole branch\n\n{body}") };
+    let Some(position) = draft.position() else { return format!("## The whole branch\n\n{body}") };
     match quoted_lines(review, position) {
         Some(lines) => format!("## {}\n\n{}\n\n{body}", place(position), fenced(&lines)),
         None => format!("## {} (no longer in the diff)\n\n{body}", place(position)),

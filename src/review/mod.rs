@@ -10,7 +10,7 @@ pub(crate) mod suggestion;
 pub(crate) mod thread;
 pub(crate) mod tree;
 
-pub(crate) use draft::{Draft, DraftId, LocalDraftId};
+pub(crate) use draft::{Destination, Draft, DraftId, LocalDraftId};
 pub(crate) use file::File;
 pub(crate) use place::{Conversation, Entry, EntryKind, Mark, Marker, Markers, Place, Spot};
 pub(crate) use rows::{LineAt, Row};
@@ -304,7 +304,7 @@ impl Review {
         self.drafts
             .iter()
             .enumerate()
-            .filter(|(_, d)| d.anchor.as_ref().is_some_and(|a| !self.files.iter().any(|f| f.line_at(a).is_some())))
+            .filter(|(_, d)| d.anchor().is_some_and(|a| !self.files.iter().any(|f| f.line_at(&a).is_some())))
             .map(|(i, _)| i)
             .collect()
     }

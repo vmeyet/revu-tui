@@ -21,7 +21,7 @@ impl App {
         let Some(open) = &self.open else { return vec![] };
         let anchor = self.stop_here().and_then(|stop| match (stop.thread, stop.kind) {
             (Some(id), _) => open.review.thread(&id)?.anchor.clone(),
-            (None, super::EntryKind::Draft(index)) => open.review.drafts[index].anchor.clone(),
+            (None, super::EntryKind::Draft(index)) => open.review.drafts[index].anchor(),
             (None, super::EntryKind::Note(_)) => None,
         });
         let Some(anchor) = anchor else {
