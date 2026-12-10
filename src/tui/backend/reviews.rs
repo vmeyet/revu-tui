@@ -469,7 +469,7 @@ mod tests {
         let Ok(Incoming::Review { review, .. }) = reviews.fetch_review(key).await else { panic!("no review") };
         assert_eq!(
             review.drafts.iter().map(|draft| (draft.id, draft.body.as_str())).collect::<Vec<_>>(),
-            [(Some(crate::forge::ForgeDraftId(1)), "rename this")]
+            [(Some(crate::forge::HeldDraftId(1)), "rename this")]
         );
     }
 

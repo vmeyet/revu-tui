@@ -1,5 +1,5 @@
 //! Threads and their notes, suggestions, and my drafts not yet published.
-use super::{ForgeDraftId, NoteId, Position, Reaction, Sha, SuggestionId, ThreadId, User};
+use super::{HeldDraftId, NoteId, Position, Reaction, Sha, SuggestionId, ThreadId, User};
 use crate::forge::Me;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -59,7 +59,7 @@ impl Note {
     pub(crate) fn fixture(id: u64, kind: Option<NoteKind>) -> Self {
         let at = DateTime::UNIX_EPOCH;
         Self {
-            id,
+            id: NoteId(id),
             body: "Looks good.".into(),
             author: User { id: 5, username: "nina".into(), name: "Nina".into() },
             created_at: at,
@@ -124,7 +124,7 @@ pub(crate) struct Applicable {
 /// A note of mine the forge holds but has not published yet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Draft {
-    pub(crate) id: ForgeDraftId,
+    pub(crate) id: HeldDraftId,
     pub(crate) body: String,
     /// On a line; `None` on the MR itself or in a reply.
     pub(crate) position: Option<Position>,

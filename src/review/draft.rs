@@ -1,11 +1,11 @@
 //! A note that is written but not published: one the forge holds as a draft, or one the reviewer just typed.
 use super::thread::{Anchor, Side, anchor_of};
-use crate::forge::{self, ForgeDraftId, Position, ThreadId};
+use crate::forge::{self, HeldDraftId, Position, ThreadId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Draft {
     /// Set once the forge holds it as a draft.
-    pub(crate) id: Option<ForgeDraftId>,
+    pub(crate) id: Option<HeldDraftId>,
     /// Set on a draft written in this session, so the forge's late answer finds it wherever the list moved.
     pub(crate) local_id: Option<LocalDraftId>,
     pub(crate) anchor: Option<Anchor>,
@@ -22,7 +22,7 @@ pub(crate) struct Draft {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DraftId {
     Local(LocalDraftId),
-    Forge(ForgeDraftId),
+    Held(HeldDraftId),
 }
 
 /// The id this session gives a draft it writes, before the forge holds it: never sent to the forge.
@@ -80,7 +80,7 @@ impl Draft {
     }
 
     /// Held by the forge under `id`, with the text the forge holds.
-    pub(crate) fn held_as(self, id: ForgeDraftId, body: impl Into<String>) -> Self {
+    pub(crate) fn held_as(self, id: HeldDraftId, body: impl Into<String>) -> Self {
         Self { id: Some(id), body: body.into(), ..self }
     }
 
@@ -90,7 +90,7 @@ impl Draft {
     }
 
     #[cfg(test)]
-    pub(crate) fn with_id(self, id: ForgeDraftId) -> Self {
+    pub(crate) fn with_id(self, id: HeldDraftId) -> Self {
         Self { id: Some(id), ..self }
     }
 
@@ -99,13 +99,13 @@ impl Draft {
     }
 
     pub(crate) fn draft_id(&self) -> Option<DraftId> {
-        self.local_id.map(DraftId::Local).or(self.id.map(DraftId::Forge))
+        self.local_id.map(DraftId::Local).or(self.id.map(DraftId::Held))
     }
 
     pub(crate) fn is(&self, id: DraftId) -> bool {
         match id {
             DraftId::Local(local) => self.local_id == Some(local),
-            DraftId::Forge(forge) => self.id == Some(forge),
+            DraftId::Held(held) => self.id == Some(held),
         }
     }
 
@@ -137,7 +137,7 @@ mod tests {
 
     fn held(id: u64, body: &str, position: Option<Position>, reply_to: Option<&str>, resolve: bool) -> Draft {
         Draft::from_held(&forge::Draft {
-            id: ForgeDraftId(id),
+            id: HeldDraftId(id),
             body: body.into(),
             position,
             reply_to: reply_to.map(ThreadId::from),
@@ -148,7 +148,7 @@ mod tests {
     #[test]
     fn a_held_draft_keeps_its_id_and_anchor() {
         let draft = held(9, "nit", Some(position()), None, false);
-        assert_eq!(draft.id, Some(ForgeDraftId(9)));
+        assert_eq!(draft.id, Some(HeldDraftId(9)));
         assert_eq!(draft.anchor, Some(Anchor { path: "src/pay/charge.rs".into(), side: Side::New, line: 57 }));
         assert!(draft.is_at("src/pay/charge.rs", Side::New, 57));
         assert!(!draft.is_at("src/pay/charge.rs", Side::Old, 57));
@@ -170,7 +170,7 @@ mod tests {
         assert!(on.is_at("src/pay/charge.rs", Side::New, 57));
         assert!(on.same_as(&held(4, "nit", Some(position()), None, false)));
         assert!(!on.same_as(&on.clone().with_body("other")));
-        assert_eq!(draft.with_id(ForgeDraftId(3)).id, Some(ForgeDraftId(3)));
+        assert_eq!(draft.with_id(HeldDraftId(3)).id, Some(HeldDraftId(3)));
         assert_eq!(Draft::reply("t1".into(), "yes").reply_to, Some("t1".into()));
     }
 
@@ -190,7 +190,7 @@ mod tests {
         let carried = carry(&fresh, &[web.clone(), saved.clone().with_local_id(LocalDraftId(4)), landed.clone(), offline.clone()]);
         assert_eq!(
             carried,
-            vec![web, saved.with_local_id(LocalDraftId(4)), landed.with_id(ForgeDraftId(7)), offline],
+            vec![web, saved.with_local_id(LocalDraftId(4)), landed.with_id(HeldDraftId(7)), offline],
             "one copy of the landed draft, and every draft still findable by its local id"
         );
     }

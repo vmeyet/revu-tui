@@ -1,10 +1,6 @@
 //! Where someone mentioned me on an MR and I have not answered yet: GitLab's to-do items of that kind.
 use super::MrState;
-use crate::forge::{NoteId, QueueMr};
-
-/// The forge's id for one pending mention, which marking it done names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct MentionId(pub(crate) u64);
+use crate::forge::{MentionId, NoteId, QueueMr};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Mention {

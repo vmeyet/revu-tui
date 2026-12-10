@@ -104,7 +104,7 @@ pub(crate) use write::Publish;
 use crate::diff::fold::FoldState;
 pub(crate) use crate::forge::MrKey;
 use crate::forge::{
-    ApprovalChange, Discussion, ForgeDraftId, Identities, NoteId, Position, ProjectPath, QueueMr, ReactionChange, Readiness, ReviewKind,
+    ApprovalChange, Discussion, HeldDraftId, Identities, NoteId, Position, ProjectPath, QueueMr, ReactionChange, Readiness, ReviewKind,
     Sections, Sha, ThreadId, Title,
 };
 use crate::review::{Draft, Review};
@@ -203,13 +203,13 @@ pub(crate) enum Action {
     /// `held` is the draft as the forge holds it now: it goes back on screen if the forge refuses.
     UpdateDraft {
         key: MrKey,
-        id: ForgeDraftId,
+        id: HeldDraftId,
         draft: Box<Draft>,
         held: Box<Draft>,
     },
     DeleteDraft {
         key: MrKey,
-        id: ForgeDraftId,
+        id: HeldDraftId,
         held: Box<Draft>,
     },
     /// Take my published `note` of `thread` off the forge; asked only after the reader said yes.
@@ -590,7 +590,7 @@ pub(crate) enum Incoming {
     DraftSaved {
         key: MrKey,
         draft: Box<Draft>,
-        id: ForgeDraftId,
+        id: HeldDraftId,
         body: String,
     },
     /// The forge took a draft edit or delete.
@@ -705,7 +705,7 @@ pub(crate) enum Incoming {
     /// The agent session of the worktree `key` has the drafts `drafts`, and shows as `outcome` says.
     DraftsSent {
         key: MrKey,
-        drafts: Vec<ForgeDraftId>,
+        drafts: Vec<HeldDraftId>,
         outcome: crate::agent::Outcome,
     },
     /// The quick review of `key` wrote this many drafts.

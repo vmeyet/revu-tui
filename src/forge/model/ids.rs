@@ -164,12 +164,16 @@ forge_number!(
     NoteId
 );
 forge_number!(
-    /// The forge's id for a draft it holds.
-    ForgeDraftId
+    /// The id of a draft held unpublished: by the forge, or by the cache for a worktree.
+    HeldDraftId
 );
 forge_number!(
     /// The forge's id for a suggestion it applies itself.
     SuggestionId
+);
+forge_number!(
+    /// The forge's id for one pending mention, which marking it done names.
+    MentionId
 );
 
 #[cfg(test)]
@@ -211,7 +215,7 @@ mod tests {
     #[test]
     fn a_forge_number_is_stored_and_shown_as_the_plain_number() {
         assert_eq!(serde_json::to_string(&NoteId(503)).unwrap(), "503");
-        assert_eq!(serde_json::from_str::<ForgeDraftId>("209").unwrap(), ForgeDraftId(209));
+        assert_eq!(serde_json::from_str::<HeldDraftId>("209").unwrap(), HeldDraftId(209));
         assert_eq!(ProjectId(7).to_string(), "7");
     }
 }

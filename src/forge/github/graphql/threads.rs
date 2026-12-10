@@ -2,7 +2,7 @@
 use crate::forge::github::wire::{Actor, Anchor, user_of};
 use crate::forge::github::{Client, owner_and_name};
 use crate::forge::http::Missing;
-use crate::forge::{self, Discussion, Draft, ForgeDraftId, MrKey, Note, NoteId, NoteKind, Refs, Sha, ThreadId};
+use crate::forge::{self, Discussion, Draft, HeldDraftId, MrKey, Note, NoteId, NoteKind, Refs, Sha, ThreadId};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -170,8 +170,8 @@ impl Comment {
     }
 
     /// GitHub names a pending comment, and a pending review's text, by the same number it keeps once published.
-    pub(super) fn draft_id(&self) -> ForgeDraftId {
-        ForgeDraftId(self.number())
+    pub(super) fn draft_id(&self) -> HeldDraftId {
+        HeldDraftId(self.number())
     }
 
     /// A note in a review thread, `position` on its first one.
@@ -289,7 +289,7 @@ impl PrThreads {
     }
 
     /// The node id of my pending comment `id`, or of the pending review when `id` is its own.
-    pub(super) fn node_of(&self, id: ForgeDraftId) -> Option<Target> {
+    pub(super) fn node_of(&self, id: HeldDraftId) -> Option<Target> {
         if let Some(review) = self.pending_review().filter(|r| r.draft_id() == id) {
             return Some(Target::Summary(review.id.clone()));
         }
@@ -434,9 +434,9 @@ mod tests {
     #[test]
     fn draft_ids_name_their_node() {
         let prs = threads();
-        assert!(matches!(prs.node_of(ForgeDraftId(105)), Some(Target::Comment(id)) if id == "PRRC_5"));
-        assert!(matches!(prs.node_of(ForgeDraftId(209)), Some(Target::Summary(id)) if id == "PRR_9"));
-        assert!(prs.node_of(ForgeDraftId(101)).is_none(), "a published comment is no draft");
+        assert!(matches!(prs.node_of(HeldDraftId(105)), Some(Target::Comment(id)) if id == "PRRC_5"));
+        assert!(matches!(prs.node_of(HeldDraftId(209)), Some(Target::Summary(id)) if id == "PRR_9"));
+        assert!(prs.node_of(HeldDraftId(101)).is_none(), "a published comment is no draft");
     }
 
     fn page_info(next: Option<&str>) -> Value {

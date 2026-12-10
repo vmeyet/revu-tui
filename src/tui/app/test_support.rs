@@ -194,18 +194,18 @@ pub(super) fn with_saved_draft() -> App {
     on_line(&mut app);
     press(&mut app, "c");
     let save = type_text(&mut app, "nit");
-    app.apply(saved(&save, ForgeDraftId(9)));
+    app.apply(saved(&save, HeldDraftId(9)));
     app
 }
 
 /// The forge's answer to the one draft save in `actions`.
-pub(super) fn saved(actions: &[Action], id: ForgeDraftId) -> Incoming {
+pub(super) fn saved(actions: &[Action], id: HeldDraftId) -> Incoming {
     let [Action::SaveDraft { key, draft }] = actions else { panic!("{actions:?}") };
     Incoming::DraftSaved { key: key.clone(), draft: draft.clone(), id, body: draft.body.clone() }
 }
 
 /// The forge ids of the drafts `actions` delete on the open MR; any other action fails the test.
-pub(super) fn deletes(actions: &[Action]) -> Vec<ForgeDraftId> {
+pub(super) fn deletes(actions: &[Action]) -> Vec<HeldDraftId> {
     let delete = |action: &Action| match action {
         Action::DeleteDraft { key, id, .. } if *key == mr_key() => *id,
         other => panic!("not a draft delete on the MR: {other:?}"),

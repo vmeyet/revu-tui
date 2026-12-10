@@ -176,7 +176,7 @@ fn snapshot_thread_with_a_draft_reply() {
     app.handle_key(code(KeyCode::Enter));
     press(&mut app, "r");
     let save = type_text(&mut app, "agreed, keys are per card");
-    app.apply(saved(&save, ForgeDraftId(9)));
+    app.apply(saved(&save, HeldDraftId(9)));
     insta::assert_snapshot!("thread_draft_reply", render(&mut app, 120, 24));
 }
 

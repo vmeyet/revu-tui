@@ -16,7 +16,7 @@ pub(crate) use budget::RateLimit;
 pub(crate) use identity::{Identities, Me, Renamed};
 pub(crate) use model::{
     Applicable, Approval, ApprovalChange, Approvals, AutoMerge, Commit, CommitMessage, Deployment, DiffFile, Discussion, Draft, Emoji,
-    FileKind, ForgeDraftId, LineRef, Mention, MentionId, MergeMethod, MergePlan, MergeVerdict, MergeableNow, Mr, MrKey, MrState, NewDraft,
+    FileKind, HeldDraftId, LineRef, Mention, MentionId, MergeMethod, MergePlan, MergeVerdict, MergeableNow, Mr, MrKey, MrState, NewDraft,
     Note, NoteId, NoteKind, NoteLines, Pipeline, PipelineStatus, Position, ProjectId, ProjectPath, Reaction, ReactionChange, Readiness,
     Refs, ReviewKind, Sha, Side, Standing, Suggestion, SuggestionId, SuggestionSpan, ThreadId, Title, User, tally, toggled,
 };
@@ -425,7 +425,7 @@ impl Forge {
     }
 
     /// Replaces the whole draft, position included.
-    pub(crate) async fn update_draft(&self, key: &MrKey, id: ForgeDraftId, draft: &NewDraft) -> Result<Draft> {
+    pub(crate) async fn update_draft(&self, key: &MrKey, id: HeldDraftId, draft: &NewDraft) -> Result<Draft> {
         match self {
             Forge::GitLab(client) => client.update_draft(key, id, draft).await,
             Forge::GitHub(client) => client.update_draft(key, id, draft).await,
@@ -433,7 +433,7 @@ impl Forge {
         }
     }
 
-    pub(crate) async fn delete_draft(&self, key: &MrKey, id: ForgeDraftId) -> Result<()> {
+    pub(crate) async fn delete_draft(&self, key: &MrKey, id: HeldDraftId) -> Result<()> {
         match self {
             Forge::GitLab(client) => client.delete_draft(key, id).await,
             Forge::GitHub(client) => client.delete_draft(key, id).await,

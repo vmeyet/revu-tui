@@ -444,8 +444,8 @@ mod tests {
         let asked = enter(&mut app);
         app.apply(commit_diff_of(&asked));
         let retried: Vec<Action> = press(&mut app, "r").into_iter().filter(|action| matches!(action, Action::SaveDraft { .. })).collect();
-        app.apply(saved(&retried, ForgeDraftId(9)));
-        assert_eq!(app.open.as_ref().unwrap().mr_layer().review.drafts[0].id, Some(ForgeDraftId(9)));
+        app.apply(saved(&retried, HeldDraftId(9)));
+        assert_eq!(app.open.as_ref().unwrap().mr_layer().review.drafts[0].id, Some(HeldDraftId(9)));
     }
 
     #[test]
@@ -460,7 +460,7 @@ mod tests {
         app.apply(Incoming::Failed { what, message: "offline".into() });
         assert!(!app.reads_a_commit());
         let sent = enter(&mut app);
-        assert!(matches!(sent.as_slice(), [Action::UpdateDraft { id: ForgeDraftId(9), .. }]), "{sent:?}");
+        assert!(matches!(sent.as_slice(), [Action::UpdateDraft { id: HeldDraftId(9), .. }]), "{sent:?}");
         assert_eq!(app.open.as_ref().unwrap().review.drafts[0].body, "better");
     }
 
@@ -499,8 +499,8 @@ mod tests {
         app.apply(commit_diff_of(&asked));
         assert!(!app.reads_a_commit());
         let save = type_text(&mut app, "nit");
-        app.apply(saved(&save, ForgeDraftId(9)));
-        assert_eq!(deletes(&app.take_actions()), [] as [ForgeDraftId; 0]);
+        app.apply(saved(&save, HeldDraftId(9)));
+        assert_eq!(deletes(&app.take_actions()), [] as [HeldDraftId; 0]);
         assert_eq!(app.draft_count(), 1);
     }
 
@@ -517,8 +517,8 @@ mod tests {
         app.apply(Incoming::Failed { what: Failure::Post { key: mr_key(), to }, message: "HTTP 403".into() });
         assert!(!app.reads_a_commit());
         let save = type_text(&mut app, "nit");
-        app.apply(saved(&save, ForgeDraftId(9)));
-        assert_eq!(deletes(&app.take_actions()), [] as [ForgeDraftId; 0]);
+        app.apply(saved(&save, HeldDraftId(9)));
+        assert_eq!(deletes(&app.take_actions()), [] as [HeldDraftId; 0]);
         assert_eq!(app.draft_count(), 1);
     }
 

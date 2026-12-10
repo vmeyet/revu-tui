@@ -1,5 +1,5 @@
 //! GitLab's JSON as it comes and goes, and its conversion to and from the neutral model.
-use crate::forge::{self, ForgeDraftId, LineRef, NoteId, Refs, Sha, SuggestionId, ThreadId};
+use crate::forge::{self, HeldDraftId, LineRef, NoteId, Refs, Sha, SuggestionId, ThreadId};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -358,7 +358,7 @@ pub(super) fn line_code(path: &str, old: Option<u32>, new: Option<u32>) -> Strin
 /// One of my unpublished review comments, as `GET …/draft_notes` returns it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub(super) struct DraftNote {
-    pub(crate) id: ForgeDraftId,
+    pub(crate) id: HeldDraftId,
     pub(crate) note: String,
     #[serde(default)]
     pub(crate) discussion_id: Option<ThreadId>,

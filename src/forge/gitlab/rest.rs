@@ -230,12 +230,12 @@ impl Client {
     }
 
     /// The whole draft goes again: GitLab drops the position of a draft updated with its text alone.
-    pub(crate) async fn update_draft(&self, key: &MrKey, id: forge::ForgeDraftId, draft: &forge::NewDraft) -> Result<forge::Draft> {
+    pub(crate) async fn update_draft(&self, key: &MrKey, id: forge::HeldDraftId, draft: &forge::NewDraft) -> Result<forge::Draft> {
         let body = serde_json::to_value(NewDraft::from(draft))?;
         self.http.put_json::<DraftNote>(&format!("{}/draft_notes/{id}", mr_path(key)), &body).await.map(forge::Draft::from)
     }
 
-    pub(crate) async fn delete_draft(&self, key: &MrKey, id: forge::ForgeDraftId) -> Result<()> {
+    pub(crate) async fn delete_draft(&self, key: &MrKey, id: forge::HeldDraftId) -> Result<()> {
         self.http.delete(&format!("{}/draft_notes/{id}", mr_path(key))).await
     }
 
@@ -507,11 +507,11 @@ mod tests {
         Mock::given(method("POST")).and(path(format!("{base}/bulk_publish"))).respond_with(ResponseTemplate::new(204)).mount(&server).await;
         let client = client(&server);
         let draft = forge::NewDraft { body: "nit".into(), position: Some(at_line(13)), ..forge::NewDraft::default() };
-        assert_eq!(client.drafts(&key()).await.unwrap()[0].id, forge::ForgeDraftId(1));
-        assert_eq!(client.create_draft(&key(), &draft).await.unwrap().id, forge::ForgeDraftId(2));
+        assert_eq!(client.drafts(&key()).await.unwrap()[0].id, forge::HeldDraftId(1));
+        assert_eq!(client.create_draft(&key(), &draft).await.unwrap().id, forge::HeldDraftId(2));
         let renamed = forge::NewDraft { body: "nit: renamed".into(), ..draft.clone() };
-        assert_eq!(client.update_draft(&key(), forge::ForgeDraftId(2), &renamed).await.unwrap().id, forge::ForgeDraftId(2));
-        client.delete_draft(&key(), forge::ForgeDraftId(2)).await.unwrap();
+        assert_eq!(client.update_draft(&key(), forge::HeldDraftId(2), &renamed).await.unwrap().id, forge::HeldDraftId(2));
+        client.delete_draft(&key(), forge::HeldDraftId(2)).await.unwrap();
         client.publish(&key(), forge::ReviewKind::Comment).await.unwrap();
         assert_eq!(server.received_requests().await.unwrap().len(), 5);
     }
