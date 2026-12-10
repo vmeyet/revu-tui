@@ -5,7 +5,7 @@ use super::subject::shortened;
 use super::{Agent, Call, Harness, Mr, claude, worktree};
 use crate::diff::Hunk;
 use crate::forge::{Kind, Side};
-use crate::review::{Anchor, Draft, File, Review, position};
+use crate::review::{Anchor, Destination, Draft, File, Review, position};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::path::Path;
@@ -166,7 +166,7 @@ fn drafts(findings: Findings, review: &Review, worktree: &Path) -> Vec<Draft> {
             None => off_diff.push(finding),
         }
     }
-    let overview = overview(&findings.summary, &off_diff, left_out).map(|body| Draft::new(None, body));
+    let overview = overview(&findings.summary, &off_diff, left_out).map(|body| Draft::new(Destination::Mr, body));
     overview.into_iter().chain(on_lines).collect()
 }
 
@@ -271,7 +271,7 @@ mod tests {
             {"path": format!("{REVIEWED}/src/pay/charge.rs"), "line": 12, "body": "Totals in cents?"},
         ]}));
         let placed: Vec<(Option<LineRef>, &str)> =
-            drafts.iter().map(|draft| (draft.position.as_ref().map(|position| position.line), draft.body.as_str())).collect();
+            drafts.iter().map(|draft| (draft.position().map(|position| position.line), draft.body.as_str())).collect();
         assert_eq!(
             placed,
             [
@@ -290,7 +290,7 @@ mod tests {
             {"path": "src/pay/refund.rs", "line": 40, "body": "Refunds charge twice."},
         ]}));
         assert_eq!(drafts.len(), 1);
-        assert_eq!(drafts[0].position, None);
+        assert_eq!(drafts[0].destination, Destination::Mr);
         assert_eq!(drafts[0].body, "Looks fine.\n\n- `src/pay/refund.rs:40`: Refunds charge twice.");
     }
 

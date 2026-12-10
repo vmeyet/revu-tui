@@ -415,12 +415,12 @@ fn next_marked(open: &Open, toward: Toward) -> Option<Row> {
 
 /// The row showing where a conversation hangs, among the rows the review shows with every fold open:
 /// the header for the MR, the file row for an outdated line.
-fn row_of(review: &Review, spot: Spot<'_>) -> Option<Row> {
+fn row_of(review: &Review, spot: Spot) -> Option<Row> {
     match spot {
         Spot::Mr => Some(Row::Header),
-        Spot::Outdated(anchor) => review.file_of(anchor).map(|index| Row::File { index, open: true }),
+        Spot::Outdated(anchor) => review.file_of(&anchor).map(|index| Row::File { index, open: true }),
         Spot::Line(anchor) => {
-            review.clone().with_fold(crate::diff::fold::FoldState::default()).rows().into_iter().find(|row| review.row_holds(row, anchor))
+            review.clone().with_fold(crate::diff::fold::FoldState::default()).rows().into_iter().find(|row| review.row_holds(row, &anchor))
         }
     }
 }
@@ -707,7 +707,7 @@ mod tests {
         let mut actions = press(&mut app, "r");
         actions.extend(type_text(&mut app, "agreed"));
         let [Action::SaveDraft { draft, .. }] = actions.as_slice() else { panic!("{actions:?}") };
-        assert_eq!(draft.reply_to, Some("c0ffee00c0ffee00".into()), "resolving moved the outdated thread down");
+        assert_eq!(draft.destination, Destination::Reply("c0ffee00c0ffee00".into()), "resolving moved the outdated thread down");
         assert_eq!(listed_place(&app), Some(Place::All));
     }
 
@@ -794,7 +794,7 @@ mod tests {
         let mut actions = press(&mut app, "r");
         actions.extend(type_text(&mut app, "agreed"));
         let [Action::SaveDraft { draft, .. }] = actions.as_slice() else { panic!("{actions:?}") };
-        assert_eq!(draft.reply_to, Some("c0ffee00c0ffee00".into()));
+        assert_eq!(draft.destination, Destination::Reply("c0ffee00c0ffee00".into()));
         press(&mut app, "m");
         assert_eq!(focused_thread(&app).as_deref(), Some("6a9c1750b2d6e4f0"), "m again lists every thread");
         press(&mut app, "mTT");

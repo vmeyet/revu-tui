@@ -286,7 +286,7 @@ mod tests {
     #[test]
     fn where_threads_read_in_the_diff_a_marked_line_is_followed_by_a_row_per_cursor_stop() {
         let anchor = Anchor { path: "src/pay/charge.rs".into(), side: Side::Old, line: 13 };
-        let drafts = vec![Draft::reply("c0ffee00c0ffee00".into(), "agreed"), Draft::new(Some(anchor), "nit")];
+        let drafts = vec![Draft::reply("c0ffee00c0ffee00".into(), "agreed"), Draft::at(anchor, "nit")];
         let review = review().with_drafts(drafts).with_threads_in_diff(true);
         let rows = review.rows();
         let line = rows.iter().position(|row| *row == Row::Line { file: 0, hunk: 0, index: 1 }).unwrap();
@@ -407,7 +407,7 @@ mod tests {
 
     #[test]
     fn a_draft_on_a_line_without_a_twin_marks_that_row_alone() {
-        let draft = Draft::new(Some(Anchor { path: "a.rs".into(), side: Side::Old, line: 2 }), "nit");
+        let draft = Draft::at(Anchor { path: "a.rs".into(), side: Side::Old, line: 2 }, "nit");
         let review = review_of_one(SKIPPED_LINE).with_drafts(vec![draft]);
         let markers = review.markers();
         let marked: Vec<Row> = review.rows().into_iter().filter(|row| review.marker_of(&markers, row).is_some()).collect();

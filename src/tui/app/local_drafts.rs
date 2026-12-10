@@ -69,7 +69,7 @@ mod tests {
         press(&mut app, "c");
         let actions = type_text(&mut app, "rename this");
         let draft = draft_saved_by(&actions);
-        assert_eq!((draft.body.as_str(), draft.position.as_ref().and_then(|p| p.line.new)), ("rename this", Some(12)));
+        assert_eq!((draft.body.as_str(), draft.position().and_then(|p| p.line.new)), ("rename this", Some(12)));
     }
 
     #[test]
@@ -78,7 +78,7 @@ mod tests {
         on_line(&mut app);
         press(&mut app, "Vjjc");
         let actions = type_text(&mut app, "split these");
-        let position = draft_saved_by(&actions).position.clone().unwrap();
+        let position = draft_saved_by(&actions).position().cloned().unwrap();
         assert_eq!((position.start.and_then(|start| start.new), position.line.new), (Some(12), Some(13)));
     }
 

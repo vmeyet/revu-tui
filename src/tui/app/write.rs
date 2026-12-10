@@ -237,7 +237,7 @@ impl App {
     /// A draft whose line is gone becomes a note on the MR: the forge draft is replaced by a fresh one.
     fn move_to_the_mr(&mut self, index: usize) -> Vec<Action> {
         let Some(open) = &self.open else { return vec![] };
-        let Some(draft) = open.review.drafts.get(index).filter(|d| d.anchor.is_some()).cloned() else { return vec![] };
+        let Some(draft) = open.review.drafts.get(index).filter(|d| d.anchor().is_some()).cloned() else { return vec![] };
         let key = open.key.clone();
         let delete = draft.id.map(|id| Action::DeleteDraft { key: key.clone(), id, held: Box::new(draft.clone()) });
         let moved = draft.on_the_mr().with_local_id(self.new_local_id());
@@ -257,8 +257,7 @@ impl App {
             return vec![];
         }
         if let Some(&index) = open.review.stranded().first() {
-            let place =
-                open.review.drafts[index].anchor.as_ref().map(|a| format!("{}:{}", a.path.rsplit('/').next().unwrap_or(&a.path), a.line));
+            let place = open.review.drafts[index].anchor().map(|a| format!("{}:{}", a.path.rsplit('/').next().unwrap_or(&a.path), a.line));
             self.publish = Some(Publish { selected: index, ..publish.clone() });
             self.warn(format!("the line of the draft on {} left the diff · m moves it to the MR", place.unwrap_or_default()));
             return vec![];
@@ -317,8 +316,8 @@ impl App {
     }
 
     pub(super) fn new_local_id(&mut self) -> LocalDraftId {
-        self.next_draft += 1;
-        LocalDraftId(self.next_draft)
+        self.next_draft = self.next_draft.next();
+        self.next_draft
     }
 
     /// The save's answer finds its draft by local id. A draft gone meanwhile, or held already under another id,
@@ -470,8 +469,8 @@ mod tests {
     fn a_draft_the_forge_folds_into_one_it_already_holds_leaves_one_draft() {
         let mut app = with_review();
         let open = app.open.clone().unwrap();
-        let sent = Draft::new(None, "Also: docs").with_local_id(LocalDraftId(2));
-        let drafts = vec![Draft::new(None, "Two nits.").with_id(HeldDraftId(209)).with_local_id(LocalDraftId(1)), sent.clone()];
+        let sent = Draft::new(Destination::Mr, "Also: docs").with_local_id(LocalDraftId(2));
+        let drafts = vec![Draft::new(Destination::Mr, "Two nits.").with_id(HeldDraftId(209)).with_local_id(LocalDraftId(1)), sent.clone()];
         app.open = Some(open.relaid(|review| review.with_drafts(drafts)));
         let follow = app.apply_draft_saved(&mr_key(), &sent, HeldDraftId(209), "Two nits.\n\nAlso: docs");
         let held: Vec<(Option<HeldDraftId>, &str)> =
@@ -484,9 +483,9 @@ mod tests {
     fn a_folded_draft_edited_while_its_save_ran_updates_only_its_own_text() {
         let mut app = with_review();
         let open = app.open.clone().unwrap();
-        let sent = Draft::new(None, "Also: docs").with_local_id(LocalDraftId(2));
+        let sent = Draft::new(Destination::Mr, "Also: docs").with_local_id(LocalDraftId(2));
         let drafts = vec![
-            Draft::new(None, "Two nits.").with_id(HeldDraftId(209)).with_local_id(LocalDraftId(1)),
+            Draft::new(Destination::Mr, "Two nits.").with_id(HeldDraftId(209)).with_local_id(LocalDraftId(1)),
             sent.clone().with_body("Also: docs, please"),
         ];
         app.open = Some(open.relaid(|review| review.with_drafts(drafts)));
@@ -512,7 +511,7 @@ mod tests {
         press(&mut app, "c");
         let actions = type_text(&mut app, "fold these");
         let [Action::SaveDraft { draft, .. }] = actions.as_slice() else { panic!("{actions:?}") };
-        let position = draft.position.as_ref().unwrap();
+        let position = draft.position().unwrap();
         assert_eq!(position.line.new, Some(13));
         let start = position.start.expect("a range");
         assert_eq!((start.old, position.line.new), (Some(12), Some(13)));
@@ -532,7 +531,7 @@ mod tests {
         assert_eq!(app.input_label(), "reply to nina");
         let actions = type_text(&mut app, "agreed");
         let [Action::SaveDraft { draft, .. }] = actions.as_slice() else { panic!("{actions:?}") };
-        assert_eq!(draft.reply_to, Some("c0ffee00c0ffee00".into()));
+        assert_eq!(draft.destination, Destination::Reply("c0ffee00c0ffee00".into()));
         assert_eq!(app.focus, Focus::Side);
         assert!(render(&mut app, 140, 24).contains("you · unsaved ◇"));
     }
@@ -582,7 +581,7 @@ mod tests {
         let actions = type_text(&mut app, " (typo)");
         let [Action::UpdateDraft { key, id: HeldDraftId(9), draft, .. }] = actions.as_slice() else { panic!("{actions:?}") };
         assert_eq!(*key, mr_key());
-        assert_eq!((draft.body.as_str(), draft.position.is_some()), ("nit (typo)", true), "the position travels with the edit");
+        assert_eq!((draft.body.as_str(), draft.position().is_some()), ("nit (typo)", true), "the position travels with the edit");
         assert_eq!(app.open.as_ref().unwrap().review.drafts[0].body, "nit (typo)");
         assert_eq!(deletes(&press(&mut app, "d")), [HeldDraftId(9)]);
         assert_eq!(app.draft_count(), 0);
@@ -745,7 +744,7 @@ mod tests {
         let held = |id: u64, body: &str, position| {
             Draft::from_held(&crate::forge::Draft { id: HeldDraftId(id), body: body.into(), position, reply_to: None, resolve: false })
         };
-        let refreshed = review().with_drafts(vec![held(3, "from the web", None), held(9, "nit", nit.position)]);
+        let refreshed = review().with_drafts(vec![held(3, "from the web", None), held(9, "nit", nit.position().cloned())]);
         app.apply(Incoming::Review { key: mr_key(), review: Box::new(refreshed), cached: None });
         let actions = type_text(&mut app, "!");
         let drafts = &app.open.as_ref().unwrap().review.drafts;
@@ -879,12 +878,10 @@ mod tests {
     fn a_draft_whose_line_left_the_diff_is_named_before_publishing_and_m_moves_it_to_the_mr() {
         let mut app = with_saved_draft();
         let open = app.open.clone().unwrap();
-        let path = open.review.drafts[0].anchor.as_ref().unwrap().path.clone();
-        let gone = Draft {
-            id: Some(HeldDraftId(5)),
-            anchor: Some(crate::review::Anchor { path, side: crate::review::Side::New, line: 9_999 }),
-            ..open.review.drafts[0].clone()
-        };
+        let path = open.review.drafts[0].anchor().unwrap().path;
+        let gone = Draft::at(crate::review::Anchor { path, side: crate::review::Side::New, line: 9_999 }, "nit")
+            .with_id(HeldDraftId(5))
+            .with_local_id(LocalDraftId(99));
         let drafts = vec![open.review.drafts[0].clone(), gone];
         app.open = Some(open.relaid(|review| review.with_drafts(drafts)));
         press(&mut app, "P");
@@ -895,7 +892,7 @@ mod tests {
         let [Action::DeleteDraft { id: HeldDraftId(5), .. }, Action::SaveDraft { draft, .. }] = actions.as_slice() else {
             panic!("{actions:?}")
         };
-        assert_eq!((draft.anchor.clone(), draft.position.clone()), (None, None), "the note now sits on the MR");
+        assert_eq!(draft.destination, Destination::Mr, "the note now sits on the MR");
         let first = app.open.as_ref().unwrap().review.drafts[0].local_id;
         assert!(draft.local_id.is_some() && draft.local_id != first, "the save's answer finds the moved draft, not its neighbour");
         assert_eq!(app.open.as_ref().unwrap().review.stranded(), [] as [usize; 0]);

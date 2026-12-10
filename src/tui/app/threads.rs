@@ -60,8 +60,8 @@ impl Open {
     fn draft_row(&self, index: usize) -> Option<usize> {
         let review = self.review.reads_threads_in_diff().then_some(&self.review)?;
         let draft = review.drafts.get(index)?;
-        let anchor = draft.anchor.as_ref().or_else(|| review.thread(draft.reply_to.as_ref()?)?.anchor.as_ref())?;
-        let (line, _, entries) = self.hung_at(anchor)?;
+        let anchor = draft.anchor().or_else(|| review.thread(draft.reply_to()?)?.anchor.clone())?;
+        let (line, _, entries) = self.hung_at(&anchor)?;
         let stop = entries.iter().position(|entry| entry.kind == EntryKind::Draft(index))?;
         Some(line + 1 + stop)
     }
@@ -104,7 +104,7 @@ impl Open {
     pub(crate) fn thread_written_in(&self, input: &Input) -> Option<ThreadId> {
         match input {
             Input::Reply { thread } | Input::EditNote { thread, .. } => Some(thread.clone()),
-            Input::EditDraft { draft } => self.review.drafts.iter().find(|d| d.is(*draft)).and_then(|d| d.reply_to.clone()),
+            Input::EditDraft { draft } => self.review.drafts.iter().find(|d| d.is(*draft)).and_then(|d| d.reply_to().cloned()),
             Input::Comment { .. } => None,
         }
     }
@@ -276,7 +276,7 @@ mod tests {
         let mut app = zen_with_threads(vec![thread_on_line_13("aaa", 1)]);
         let open = app.open.clone().unwrap();
         let line_13 = crate::review::Anchor { path: "src/pay/charge.rs".into(), side: crate::review::Side::New, line: 13 };
-        let drafts = vec![Draft::reply("aaa".into(), "agreed"), Draft::new(Some(line_13), "nit")];
+        let drafts = vec![Draft::reply("aaa".into(), "agreed"), Draft::at(line_13, "nit")];
         app.open = Some(open.relaid(|review| review.with_drafts(drafts)));
         let screen = render(&mut app, 138, 40);
         let rows = under(&screen, "+    let client = Client::with_key", 4);
@@ -351,7 +351,7 @@ mod tests {
         assert_eq!((app.input_label().as_str(), listed_place(&app), app.focus), ("reply to lea", None, Focus::Review));
         let actions = type_text(&mut app, "agreed");
         let [Action::SaveDraft { draft, .. }] = actions.as_slice() else { panic!("{actions:?}") };
-        assert_eq!(draft.reply_to, Some("aaa".into()));
+        assert_eq!(draft.destination, Destination::Reply("aaa".into()));
         assert_eq!((stop_of(&app), app.draft_here()), (Some(3), Some(0)), "the cursor rests on my reply, the thread's last row");
         press(&mut app, "e");
         assert_eq!((app.input_label().as_str(), app.buffer.text()), ("edit draft", "agreed"));

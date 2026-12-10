@@ -106,6 +106,7 @@ mod tests {
     use crate::forge::gitlab::fixture::key;
     use crate::forge::local::tests::Repo;
     use crate::forge::{Forge, LineRef, Position, Refs};
+    use crate::review::Destination;
     use crate::tui::backend::test_support::{homes_on, homes_on_nothing};
     use std::time::Duration;
 
@@ -163,8 +164,8 @@ mod tests {
         let drafts = drafts(Homes { forge, ..homes_on_nothing() });
         let pr = MrKey::new("acme/widgets", 42);
         let (one, two) = tokio::join!(
-            drafts.save(pr.clone(), Box::new(Draft::new(None, "Also: docs"))),
-            drafts.save(pr.clone(), Box::new(Draft::new(None, "And tests")))
+            drafts.save(pr.clone(), Box::new(Draft::new(Destination::Mr, "Also: docs"))),
+            drafts.save(pr.clone(), Box::new(Draft::new(Destination::Mr, "And tests")))
         );
         assert!(one.is_ok() && two.is_ok(), "{one:?} {two:?}");
         let text = text.lock().unwrap().clone();
