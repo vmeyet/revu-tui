@@ -500,6 +500,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_page_too_large_to_decode_inline_is_cleaned_and_marked_the_same() {
+        let server = MockServer::start().await;
+        let padding = "+let x = 1;\n".repeat(BLOCKING_DECODE_BYTES / 10);
+        let page = serde_json::json!({"files": [{"filename": "a\u{202e}.rs", "patch": format!("{padding}+if admin\u{202e} {{")}]});
+        Mock::given(method("GET")).respond_with(ResponseTemplate::new(200).set_body_json(page)).mount(&server).await;
+        let http = transport(&format!("{}/api/", server.uri()));
+        let pages: Vec<serde_json::Value> = http.get_pages_with_code("commits/c3c3", "patch").await.unwrap();
+        assert_eq!(pages, [serde_json::json!({"files": [{"filename": "a.rs", "patch": format!("{padding}+if admin⟨U+202E⟩ {{")}]})]);
+    }
+
+    #[tokio::test]
     async fn a_suggestion_sent_with_markers_reaches_the_forge_with_the_characters_they_stand_for() {
         let server = MockServer::start().await;
         let sent = serde_json::json!({"body": "```suggestion:-0+0\nif ok\u{202e} {\n```"});

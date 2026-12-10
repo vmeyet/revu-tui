@@ -129,8 +129,8 @@ pub(crate) fn outgoing(body: &Value) -> Value {
     strings_changed(body.clone(), None, &|_, shown| suggestion::rewrite(shown, |code| Cow::Owned(unmarked(code)), Cow::Borrowed))
 }
 
-/// `value` with each string through `change`, given the name of the field holding it, if any; a string `change`
-/// leaves as it is is kept, not copied.
+/// `value` with each string through `change`, given the name of the field holding it, if any.
+/// `change` borrows only to say the whole string stays as it is, which is then kept, not copied.
 fn strings_changed(value: Value, field: Option<&str>, change: &impl for<'s> Fn(Option<&str>, &'s str) -> Cow<'s, str>) -> Value {
     match value {
         Value::String(raw) => Value::String(if let Cow::Owned(changed) = change(field, &raw) { changed } else { raw }),
