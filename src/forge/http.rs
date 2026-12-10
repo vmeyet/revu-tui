@@ -303,7 +303,8 @@ impl Transport {
     }
 }
 
-/// `text` percent-encoded to sit in one path segment or one query value: a `/` is `%2F`, a space `%20`, never `+`.
+/// `text` percent-encoded to sit in one path segment or one query value: a `/` is `%2F`, a space `%20`.
+/// Form encoding writes a space as `+`, which a URL path keeps as a plus; a `+` in the text is already `%2B`, so every `+` left is a space.
 pub(super) fn encode_segment(text: &str) -> String {
     url::form_urlencoded::byte_serialize(text.as_bytes()).collect::<String>().replace('+', "%20")
 }

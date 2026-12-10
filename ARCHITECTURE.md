@@ -262,6 +262,7 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | section | One group of the queue: `PINNED`, `TO REVIEW`, `MINE`, ...; `forge::Sections` lists them |
 | project header | With every project shown, the row over one project's MRs inside a section, folded on its own; `QueueRow::Project` |
 | MR | One merge request (a pull request on GitHub), `group/project!42` or `owner/repo#42`; in code an `MrKey` |
+| reference | How a forge names an MR by its number: `!42`, or `#42` on GitHub; `forge::Kind::reference` |
 | forge | The host's code platform: GitLab or GitHub |
 | file | One changed file in the MR diff |
 | hunk | One `@@` block inside a file |

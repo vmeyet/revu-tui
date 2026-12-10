@@ -325,8 +325,9 @@ fn lay_out(
         return vec![(Line::from(Span::styled("… loading image", Style::default().fg(theme.faded))), vec![])];
     }
     let text = vtui::text::truncate(&fallback(&image), width);
-    let marks = web(&image.url).map(|url| Mark::Link { column: 0, text: text.clone(), url }).into_iter().collect();
-    vec![(Line::from(Span::styled(text, Style::default().fg(theme.link))), marks)]
+    let Some(url) = web(&image.url) else { return vec![(Line::from(Span::styled(text, Style::default().fg(theme.faded))), vec![])] };
+    let mark = Mark::Link { column: 0, text: text.clone(), url };
+    vec![(Line::from(Span::styled(text, Style::default().fg(theme.link))), vec![mark])]
 }
 
 /// A body line wrapped to `width`, each row with the bytes of `raw` under its cells and the part

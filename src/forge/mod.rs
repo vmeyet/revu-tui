@@ -94,12 +94,12 @@ impl Kind {
         }
     }
 
-    /// The web page of `note` on the MR at `web_url`: the MR's page, scrolled to the note.
-    pub(crate) fn note_url(self, web_url: &str, note: &Note) -> String {
+    /// The web page of `note` on the MR at `mr_url`: the MR's page, scrolled to the note.
+    pub(crate) fn note_url(self, mr_url: &str, note: &Note) -> String {
         match self {
-            Kind::GitLab => gitlab::note_url(web_url, note),
-            Kind::GitHub => github::note_url(web_url, note),
-            Kind::Local => web_url.to_owned(),
+            Kind::GitLab => gitlab::note_url(mr_url, note),
+            Kind::GitHub => github::note_url(mr_url, note),
+            Kind::Local => mr_url.to_owned(),
         }
     }
 
@@ -124,8 +124,9 @@ impl Kind {
         base.inspect_err(|error| tracing::warn!("relative links of {mr_url} stay text: {error}")).ok()
     }
 
-    /// The web page `target`, a link in a note on the MR at `mr_url`, opens, resolved as [`Kind::link_base`] resolves it;
-    /// none when it leads to no `http` or `https` page.
+    /// The web page `target`, a link in a note on the MR at `mr_url`, opens, by the rules of [`Kind::link_base`]:
+    /// GitLab's uploads under `project_url`, anything else as a browser on the MR's page reads it.
+    /// None when it leads to no `http` or `https` page.
     pub(crate) fn link_url(self, mr_url: &str, project_url: &str, target: &str) -> Option<String> {
         let upload = match self {
             Kind::GitLab => gitlab::upload_url(project_url, target),
@@ -133,7 +134,7 @@ impl Kind {
         };
         let resolved = match upload {
             Some(url) => Url::parse(&url),
-            None => Url::parse(mr_url).and_then(|page| page.join(target)),
+            None => Url::parse(target).or_else(|_| Url::parse(mr_url).and_then(|page| page.join(target))),
         };
         resolved.ok().filter(|url| matches!(url.scheme(), "http" | "https")).map(String::from)
     }
@@ -557,6 +558,10 @@ mod tests {
     use super::*;
     use crate::config::Host;
 
+    const GITLAB_MR: &str = "https://gitlab.com/acme/widgets/-/merge_requests/42";
+    const GITLAB_PROJECT: &str = "https://gitlab.com/acme/widgets";
+    const ATTACHMENT: &str = "https://github.com/user-attachments/assets/1f";
+
     #[test]
     fn each_forge_names_the_ref_it_keeps_an_mrs_head_under() {
         assert_eq!(Kind::GitLab.head_ref(42).as_deref(), Some("refs/merge-requests/42/head"));
@@ -631,13 +636,14 @@ mod tests {
     }
 
     #[test]
+    fn an_absolute_link_opens_even_when_the_mr_has_no_page() {
+        assert_eq!(Kind::Local.link_url("", "", ATTACHMENT).as_deref(), Some(ATTACHMENT));
+    }
+
+    #[test]
     fn a_link_to_no_web_page_opens_nothing() {
         assert_eq!(Kind::GitLab.link_url(GITLAB_MR, GITLAB_PROJECT, "javascript:alert(1)"), None);
     }
-
-    const GITLAB_MR: &str = "https://gitlab.com/acme/widgets/-/merge_requests/42";
-    const GITLAB_PROJECT: &str = "https://gitlab.com/acme/widgets";
-    const ATTACHMENT: &str = "https://github.com/user-attachments/assets/1f";
 
     #[test]
     fn hosts_say_which_forge_an_mr_lives_on_and_name_its_host() {

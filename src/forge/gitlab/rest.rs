@@ -319,7 +319,6 @@ fn cannot_approve(err: anyhow::Error) -> anyhow::Error {
     }
 }
 
-/// Form encoding writes a space as `+`, which a URL path keeps as a plus; a `+` in the text is
 #[cfg(test)]
 mod tests {
     use super::*;

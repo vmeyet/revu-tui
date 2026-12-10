@@ -73,6 +73,11 @@ impl ProjectPath {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The project's page on `host`, where both forges serve it.
+    pub(crate) fn web_url(&self, host: &str) -> String {
+        format!("https://{host}/{}", self.0)
+    }
 }
 
 parsed_text!(ProjectPath, "a project path");

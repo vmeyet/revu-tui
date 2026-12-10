@@ -367,24 +367,21 @@ impl App {
         let open = self.open.as_ref()?;
         let thread = open.review.thread(&self.stop_here()?.thread?)?;
         let picture = || {
-            let image = thread.notes.iter().find_map(|n| crate::review::image::images_in(&n.body).into_iter().next())?;
-            self.link_url(open, &image.url)
+            let mut images = thread.notes.iter().flat_map(|n| crate::review::image::images_in(&n.body));
+            images.find_map(|image| self.link_url(open, &image.url))
         };
         thread.notes.iter().find_map(|n| first_link(&n.body)).or_else(picture)
     }
 
     /// The page a browser opens for `url` as a note of the open MR wrote it; none when it leads to no web page.
     pub(crate) fn link_url(&self, open: &Open, url: &str) -> Option<String> {
-        self.hosts.kind_of(&open.key).link_url(&open.review.mr.web_url, &self.project_url(&open.key), url)
+        let project_url = open.key.project.web_url(self.host_of(&open.key));
+        self.hosts.kind_of(&open.key).link_url(&open.review.mr.web_url, &project_url, url)
     }
 
     /// Where the relative links in the notes of the MR at `key` lead: built once, when it opens.
     pub(super) fn link_base(&self, key: &MrKey, mr: &Mr) -> Option<LinkBase> {
-        self.hosts.kind_of(key).link_base(&mr.web_url, &self.project_url(key))
-    }
-
-    fn project_url(&self, key: &MrKey) -> String {
-        format!("https://{}/{}", self.host_of(key), key.project)
+        self.hosts.kind_of(key).link_base(&mr.web_url, &key.project.web_url(self.host_of(key)))
     }
 
     /// The focused thread's page on the forge.
