@@ -13,7 +13,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `commands/` | One module per subcommand, each with a `run`; plain output through `render.rs`, JSON through `ctx::emit`; `prompt.rs` asks on the terminal |
 | `ctx.rs` | `Ctx`: forge, credentials, config, cache and the checkout's project, opened once per command |
 | `forge/mod.rs` | `Forge`, one enum over the backends (GitLab, GitHub, local); every method takes and returns the neutral model |
-| `forge/model/` | The neutral model, one file per concern: `ids.rs` (`MrKey`, `Host`, `ProjectPath`, `Sha`, `ThreadId`, and the forge's numbers: `ProjectId`, `NoteId`, `HeldDraftId`, `SuggestionId`, `MentionId`), `mr.rs` (`Mr`, pipeline, approvals, merge and its `MergeVerdict`), `commit.rs` (`Commit`, `CommitMessage`), `diff.rs` (`DiffFile`, `Position`), `discussion.rs` (`Discussion`, `Note` and its `NoteKind`, `Draft`), `mention.rs` (`Mention`), `reaction.rs` |
+| `forge/model/` | The neutral model, one file per concern: `ids.rs` (`MrKey` and its `Where`, `Host`, `ProjectPath`, `Sha`, `ThreadId`, and the forge's numbers: `ProjectId`, `NoteId`, `HeldDraftId`, `SuggestionId`, `MentionId`), `mr.rs` (`Mr`, pipeline, approvals, merge and its `MergeVerdict`), `commit.rs` (`Commit`, `CommitMessage`), `diff.rs` (`DiffFile`, `Position`), `discussion.rs` (`Discussion`, `Note` and its `NoteKind`, `Draft`), `mention.rs` (`Mention`), `reaction.rs` |
 | `forge/gitlab/`, `forge/github/` | One backend each: the client in `mod.rs`, calls and wire shapes in `rest.rs` and GraphQL (`graphql.rs` on GitLab, `graphql/` on GitHub), shared shapes and conversion in `wire.rs` |
 | `forge/local/` | The local backend, `revu local`: a worktree's branch read with `git`, in `git.rs`, cut into files by `split.rs`, with no host and no token |
 | `forge/github/graphql/` | GitHub's GraphQL calls, one file per concern: `queue.rs`, `pr.rs` (one PR, readiness, reactions, auto-merge), `threads.rs` (read page after page), `drafts.rs` (the pending review and replies) |
@@ -31,7 +31,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `tui/mod.rs` | The event loop: terminal events, answers and ticks in, frames out; one session after another as `:local` and `:forge` switch space |
 | `tui/app/` | `App`, the pure state machine: keys in, `Action`s out, `Incoming` answers applied |
 | `tui/actions.rs` | The action runner: one task per `Action`, answers sent back as `Incoming` |
-| `tui/backend/mod.rs` | `Backend`: the parts behind the runner, one per concern, and `Homes`, each host's forge and cache |
+| `tui/backend/mod.rs` | `Backend`: the parts behind the runner, one per concern, and `Homes`, each host's forge and cache: `forge_of` and `cache_of` find them by `MrKey::host` (`forge::Where`: the main host, another one logged in, or a worktree) through `ctx::home_of`, and a host with no login fails there, never falling back to the main one |
 | `tui/backend/saves.rs`, `queue.rs`, `reviews.rs` | What the reader keeps (`state.json`, pins, queue view); the queue of every host; opening an MR and loading ahead, and `Reviews::commit_diff`, one commit's diff built into a `Review`, from the cache when it holds it |
 | `tui/backend/drafts.rs`, `local_drafts.rs`, `tui/lanes.rs` | Draft writes and publishing; a worktree's drafts, which the cache holds since no forge does; one lane per MR so they run one at a time |
 | `tui/backend/ai.rs`, `files.rs`, `prune.rs` | Jev's marks; files at a commit and pictures; the daily cache prune |

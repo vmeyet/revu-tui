@@ -43,17 +43,26 @@ pub(super) struct Homes {
 
 impl Homes {
     /// The forge an MR lives on: its own host's when the queue merged several.
-    pub(super) fn forge_of(&self, key: &MrKey) -> &Forge {
-        self.home_of(key).map_or(&self.forge, |home| &home.forge)
+    pub(super) fn forge_of(&self, key: &MrKey) -> Result<&Forge> {
+        Ok(self.home_of(key)?.map_or(&self.forge, |home| &home.forge))
     }
 
-    fn cache_of(&self, key: &MrKey) -> &Cache {
-        self.home_of(key).map_or(&self.cache, |home| &home.cache)
+    /// `call` on the forge `key` lives on.
+    pub(super) async fn with_forge<T>(&self, key: &MrKey, call: impl AsyncFnOnce(&Forge) -> Result<T>) -> Result<T> {
+        call(self.forge_of(key)?).await
     }
 
-    fn home_of(&self, key: &MrKey) -> Option<&crate::ctx::Home> {
-        let host = key.host.as_deref()?;
-        self.others.iter().find(|home| home.host.as_str() == host)
+    fn cache_of(&self, key: &MrKey) -> Result<&Cache> {
+        Ok(self.home_of(key)?.map_or(&self.cache, |home| &home.cache))
+    }
+
+    /// The cache of `key`'s host, to read from: a host revu cannot reach has nothing cached here.
+    fn cache_to_read(&self, key: &MrKey) -> Option<&Cache> {
+        self.cache_of(key).ok()
+    }
+
+    fn home_of(&self, key: &MrKey) -> Result<Option<&crate::ctx::Home>> {
+        crate::ctx::home_of(&self.forge, &self.others, key)
     }
 }
 
@@ -132,7 +141,7 @@ impl Backend {
     /// Why `key` did not open, in the words a command says it. An MR of another host is on the host its row
     /// names, so it gets no hint to ask another.
     pub(super) fn with_host_hint(&self, key: &MrKey, err: anyhow::Error) -> anyhow::Error {
-        let origin = if self.homes.home_of(key).is_some() { HostOrigin::Named } else { self.host_origin };
+        let origin = if key.host.other().is_some() { HostOrigin::Named } else { self.host_origin };
         crate::ctx::with_host_hint(origin, err)
     }
 
@@ -140,7 +149,7 @@ impl Backend {
     pub(super) async fn session(&self, subject: crate::agent::Subject, choice: crate::agent::Choice) -> Result<Incoming> {
         use crate::agent::Outcome;
         let agent = self.agent.clone().context("agent sessions are off")?;
-        let cache = self.homes.cache_of(subject.key()).clone();
+        let cache = self.homes.cache_of(subject.key())?.clone();
         let _lane = self.session_lanes.enter(subject.key()).await;
         blocking::run(move || {
             Ok(match agent.open(&subject, &cache, choice)? {
@@ -156,7 +165,7 @@ impl Backend {
     /// the reader's, or a run before this one's, and a second run must not double them.
     pub(super) async fn quick_review(&self, mr: crate::agent::Mr) -> Result<Incoming> {
         let agent = self.agent.clone().context("the agent is off")?;
-        let (key, forge) = (mr.key.clone(), self.homes.forge_of(&mr.key));
+        let (key, forge) = (mr.key.clone(), self.homes.forge_of(&mr.key)?);
         if !forge.drafts(&key).await?.is_empty() {
             bail!("{} already has drafts: publish or delete them before a quick review", mr.fields.reference);
         }
@@ -177,7 +186,7 @@ impl Backend {
     pub(super) async fn send_drafts(&self, branch: crate::agent::Branch, message: String, drafts: Vec<Draft>) -> Result<Incoming> {
         let agent = self.agent.clone().context("agent sessions are off")?;
         let key = branch.key.clone();
-        let cache = self.homes.cache_of(&key).clone();
+        let cache = self.homes.cache_of(&key)?.clone();
         let _lane = self.session_lanes.enter(&key).await;
         let deliver = blocking::run(move || agent.send(&branch, &cache, &message));
         let outcome = self.drafts.hand_over(&key, &drafts, deliver).await?;
@@ -191,7 +200,7 @@ impl Backend {
     ) -> Result<std::collections::HashMap<MrKey, crate::agent::SessionState>> {
         let agent = self.agent.clone().context("agent sessions are off")?;
         let homes = Arc::clone(&self.homes);
-        blocking::run(move || agent.states(&subjects, |key| homes.cache_of(key))).await
+        blocking::run(move || agent.states(&subjects, |key| homes.cache_to_read(key))).await
     }
 }
 
@@ -278,12 +287,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn opening_an_mr_of_a_host_with_no_login_says_so_and_never_asks_the_main_host() {
+        let (server, dir) = (wiremock::MockServer::start().await, tempfile::tempdir().unwrap());
+        let backend = backend(homes_on(&server, dir.path()), HostOrigin::Checkout);
+        let key = MrKey { host: crate::forge::Where::Other("gone.acme.test".into()), ..MrKey::new("acme/widgets", 42) };
+        assert_eq!(open_failure(&backend, key).await, "not logged in to gone.acme.test: run `revu login gone.acme.test`");
+        assert_eq!(server.received_requests().await.unwrap_or_default().len(), 0);
+    }
+
+    #[tokio::test]
     async fn opening_an_mr_another_host_does_not_have_does_not_suggest_host() {
         let (server, dir) = (wiremock::MockServer::start().await, tempfile::tempdir().unwrap());
         let Homes { forge, cache, .. } = homes_on(&server, &dir.path().join("other"));
         let other = crate::ctx::Home { host: "gl.acme.test".into(), forge, cache };
         let backend = backend(Homes { others: vec![other], ..homes_in(&dir.path().join("main")) }, HostOrigin::Checkout);
-        let key = MrKey { host: Some("gl.acme.test".into()), ..MrKey::new("acme/widgets", 42) };
+        let key = MrKey { host: crate::forge::Where::Other("gl.acme.test".into()), ..MrKey::new("acme/widgets", 42) };
         assert_eq!(open_failure(&backend, key).await, "acme/widgets!42 was not found on 127.0.0.1, or this token cannot see it");
     }
 

@@ -144,9 +144,9 @@ mod tests {
 
     /// The same note on an MR of github.com, where I am `nina-gh`, written by `author`.
     fn on_a_note_on_github_by(author: &str) -> App {
-        let key = MrKey { host: Some("github.com".into()), ..mr_key() };
+        let key = MrKey { host: crate::forge::Where::Other("github.com".into()), ..mr_key() };
         let mut app = App::new(settings());
-        app.me = Identities::from("nina").with_host("github.com", "nina-gh".into());
+        app.me = Identities::from("nina").with_host("github.com".into(), "nina-gh".into());
         app.start_on(key.clone());
         app.apply(Incoming::Review { key: key.clone(), review: Box::new(review()), cached: None });
         let thread = thread_on_line_13("aaa", 1);

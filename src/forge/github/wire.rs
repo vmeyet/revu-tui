@@ -1,6 +1,6 @@
 //! GitHub's shapes, as REST and GraphQL send them, and their turn into the neutral model.
 use crate::forge::http::Missing;
-use crate::forge::{self, LineRef, PipelineStatus, Position, ProjectPath, QueueMr, Refs, ReviewState, ReviewerState, Side};
+use crate::forge::{self, LineRef, PipelineStatus, Position, ProjectPath, QueueMr, Refs, ReviewState, ReviewerState, Side, Where};
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -256,7 +256,7 @@ impl From<QueuePr> for QueueMr {
             .filter_map(|r| r.author.as_ref().map(|a| a.login.clone()))
             .collect();
         Self {
-            host: None,
+            host: Where::Main,
             number: pr.number,
             project: pr.repository.name_with_owner,
             title: pr.title,

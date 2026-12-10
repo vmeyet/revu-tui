@@ -7,5 +7,10 @@
     "host": "github.com",
     "project": "acme/gadgets",
     "number": 7
+  },
+  {
+    "host": "local",
+    "project": "local/widgets",
+    "number": 3
   }
 ]

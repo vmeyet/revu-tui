@@ -18,7 +18,8 @@ pub(crate) use model::{
     Applicable, Approval, ApprovalChange, Approvals, AutoMerge, Commit, CommitMessage, Deployment, DiffFile, Discussion, Draft, Emoji,
     FileKind, HeldDraftId, Host, LineRef, Mention, MentionId, MergeMethod, MergePlan, MergeVerdict, MergeableNow, Mr, MrKey, MrState,
     NewDraft, Note, NoteId, NoteKind, NoteLines, Pipeline, PipelineStatus, Position, ProjectId, ProjectPath, Reaction, ReactionChange,
-    Readiness, Refs, ReviewKind, Sha, Side, Standing, Suggestion, SuggestionId, SuggestionSpan, ThreadId, Title, User, tally, toggled,
+    Readiness, Refs, ReviewKind, Sha, Side, Standing, Suggestion, SuggestionId, SuggestionSpan, ThreadId, Title, User, Where, tally,
+    toggled,
 };
 pub(crate) use queue::{Fetched, Queue, QueueMr, ReviewState, ReviewerState, Sections, Size, WorktreeRow};
 
@@ -178,13 +179,17 @@ impl Hosts {
     }
 
     pub(crate) fn kind_of(&self, key: &MrKey) -> Kind {
-        key.host.as_deref().and_then(|h| self.others.iter().find(|(host, _)| host == h)).map_or(self.main.1, |(_, kind)| *kind)
+        match &key.host {
+            Where::Main => self.main.1,
+            Where::Other(host) => self.others.iter().find(|(name, _)| name == host.as_str()).map_or(self.main.1, |(_, kind)| *kind),
+            Where::Local => Kind::Local,
+        }
     }
 
     /// `gitlab`, `github`: the first name of the host `key` lives on. Callers show it only when
     /// the rows on screen come from several hosts (`Sections::mixes_hosts`).
     pub(crate) fn tag(&self, key: &MrKey) -> Option<String> {
-        let host = key.host.as_deref().unwrap_or(&self.main.0);
+        let host = key.host.name().unwrap_or(&self.main.0);
         host.split('.').next().map(str::to_owned)
     }
 }
@@ -651,7 +656,7 @@ mod tests {
         let key = MrKey::new("acme/widgets", 42);
         assert_eq!((alone.kind_of(&key), alone.tag(&key).as_deref()), (Kind::GitLab, Some("gitlab")));
         let both = Hosts { others: vec![("github.com".into(), Kind::GitHub)], ..alone };
-        let there = MrKey { host: Some("github.com".into()), ..key.clone() };
+        let there = MrKey { host: Where::Other("github.com".into()), ..key.clone() };
         assert_eq!((both.kind_of(&there), both.tag(&there).as_deref()), (Kind::GitHub, Some("github")));
         assert_eq!((both.kind_of(&key), both.tag(&key).as_deref()), (Kind::GitLab, Some("gitlab")));
     }

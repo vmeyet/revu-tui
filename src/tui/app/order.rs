@@ -57,7 +57,7 @@ impl ViewChange {
 /// How the fold of `mr`'s project is kept: per section, so folding it in one leaves it open in the others, and per
 /// host, so two hosts' projects of one path never fold together.
 pub(crate) fn project_fold(section: &str, mr: &QueueMr) -> String {
-    match &mr.host {
+    match mr.host.name() {
         Some(host) => format!("{section} {host}/{}", mr.project),
         None => format!("{section} {}", mr.project),
     }

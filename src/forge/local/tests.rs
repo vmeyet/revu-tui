@@ -311,7 +311,7 @@ async fn the_key_finds_a_linked_worktree_on_a_detached_head() {
     std::fs::write(linked.join("only-there.txt"), "x\n").unwrap();
     let client = Client::open(&linked, None).await.unwrap();
     let key = client.here_key().await.unwrap();
-    assert_eq!((key.host.as_deref(), key.project.as_str()), (Some("local"), "local/linked-tree"));
+    assert_eq!((&key.host, key.project.as_str()), (&Where::Local, "local/linked-tree"));
     let mr = client.mr(&key).await.unwrap();
     assert_eq!(mr.source_branch, repo.git(&["rev-parse", "main"])[..7]);
     assert!(mr.title.ends_with(&format!(" ~ {}", mr.source_branch)), "{}", mr.title);

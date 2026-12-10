@@ -181,7 +181,7 @@ mod tests {
 
     fn mr() -> QueueMr {
         QueueMr {
-            host: None,
+            host: crate::forge::Where::Main,
             number: 42,
             project: "acme/widgets".into(),
             title: "feat: charge cards at checkout".into(),

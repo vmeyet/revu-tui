@@ -620,7 +620,7 @@ pub(super) fn with_mr(change: impl FnOnce(Mr) -> Mr) -> App {
 }
 
 pub(super) fn local_key() -> MrKey {
-    MrKey { host: Some(crate::forge::local::HOST.to_owned()), ..MrKey::new("local/widgets", 7) }
+    MrKey { host: crate::forge::Where::Local, ..MrKey::new("local/widgets", 7) }
 }
 
 /// A worktree's MR, as the local backend answers it: `hidden` files left out, at commit `head`.

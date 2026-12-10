@@ -33,7 +33,7 @@ impl Drafts {
         if key.is_local() {
             return self.in_cache(key, move |cache, key| local_drafts::create(cache, key, &draft)).await;
         }
-        self.homes.forge_of(key).create_draft(key, &draft).await
+        self.homes.forge_of(key)?.create_draft(key, &draft).await
     }
 
     pub(in crate::tui) async fn update(&self, key: &MrKey, id: HeldDraftId, draft: &Draft) -> Result<()> {
@@ -42,7 +42,7 @@ impl Drafts {
         if key.is_local() {
             return self.in_cache(key, move |cache, key| local_drafts::replace(cache, key, id, &draft)).await;
         }
-        self.homes.forge_of(key).update_draft(key, id, &draft).await.map(|_| ())
+        self.homes.forge_of(key)?.update_draft(key, id, &draft).await.map(|_| ())
     }
 
     pub(in crate::tui) async fn delete(&self, key: &MrKey, id: HeldDraftId) -> Result<()> {
@@ -50,7 +50,7 @@ impl Drafts {
         if key.is_local() {
             return self.in_cache(key, move |cache, key| local_drafts::delete(cache, key, &[id])).await;
         }
-        self.homes.forge_of(key).delete_draft(key, id).await
+        self.homes.forge_of(key)?.delete_draft(key, id).await
     }
 
     /// Hands the worktree's `drafts` over with `deliver`, then forgets them; the lane is held throughout, so no edit
@@ -76,15 +76,15 @@ impl Drafts {
         change: impl FnOnce(&Cache, &MrKey) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let key = key.clone();
-        run_blocking(&self.homes, move |homes| change(homes.cache_of(&key), &key)).await?
+        run_blocking(&self.homes, move |homes| change(homes.cache_of(&key)?, &key)).await?
     }
 
     pub(in crate::tui) async fn publish(&self, key: MrKey, kind: ReviewKind, count: usize) -> Result<Incoming> {
         let _lane = self.lanes.enter(&key).await;
-        let approval = self.homes.forge_of(&key).publish(&key, kind).await?;
+        let approval = self.homes.forge_of(&key)?.publish(&key, kind).await?;
         let wanted = key.clone();
         write_cache("caching the drafts", &self.homes, move |homes| {
-            homes.cache_of(&wanted).write(&keys::drafts(&wanted), &Vec::<HeldDraft>::new())
+            homes.cache_of(&wanted)?.write(&keys::drafts(&wanted), &Vec::<HeldDraft>::new())
         })
         .await;
         Ok(Incoming::Published { key, approval, count })
@@ -94,16 +94,17 @@ impl Drafts {
 /// My drafts on `key`: the forge's for an MR, the cache's for a worktree.
 pub(super) async fn held(homes: &Arc<Homes>, key: &MrKey) -> Result<Vec<HeldDraft>> {
     if !key.is_local() {
-        return homes.forge_of(key).drafts(key).await;
+        return homes.forge_of(key)?.drafts(key).await;
     }
     let wanted = key.clone();
-    run_blocking(homes, move |homes| local_drafts::held(homes.cache_of(&wanted), &wanted)).await
+    run_blocking(homes, move |homes| homes.cache_of(&wanted).map(|cache| local_drafts::held(cache, &wanted))).await?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::forge::gitlab::fixture::key;
+    use crate::forge::local::tests::Repo;
     use crate::forge::{Forge, LineRef, Position, Refs};
     use crate::tui::backend::test_support::{homes_on, homes_on_nothing};
     use std::time::Duration;
@@ -195,9 +196,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_draft_on_a_worktree_is_kept_in_the_cache_once_however_often_it_is_saved() {
-        let dir = tempfile::tempdir().unwrap();
-        let drafts = drafts(crate::tui::backend::test_support::homes_in(dir.path()));
-        let worktree = MrKey { host: Some(crate::forge::local::HOST.to_owned()), ..MrKey::new("local/widgets", 7) };
+        let (repo, dir) = (Repo::new(), tempfile::tempdir().unwrap());
+        let (drafts, worktree) = on_worktree(&repo, dir.path()).await;
         let draft = Box::new(draft_at(12, "rename this"));
         let first = drafts.save(worktree.clone(), draft.clone()).await.unwrap();
         assert_eq!(drafts.save(worktree.clone(), draft).await.unwrap(), first);
@@ -205,26 +205,31 @@ mod tests {
         assert_eq!(kept.iter().map(|note| (note.id, note.body.as_str())).collect::<Vec<_>>(), [(HeldDraftId(1), "rename this")]);
     }
 
-    /// Drafts on a worktree whose cache is in `dir`, holding one draft, `nit`, under id 1.
-    async fn worktree_with_a_draft(dir: &std::path::Path) -> (Drafts, MrKey) {
-        let drafts = drafts(crate::tui::backend::test_support::homes_in(dir));
-        let worktree = MrKey { host: Some(crate::forge::local::HOST.to_owned()), ..MrKey::new("local/widgets", 7) };
+    /// Drafts on the worktree of `repo`, whose cache is in `dir`.
+    async fn on_worktree(repo: &Repo, dir: &std::path::Path) -> (Drafts, MrKey) {
+        let (client, worktree) = repo.open().await;
+        (drafts(Homes { forge: Forge::Local(client), cache: Cache::in_dir(dir), others: vec![] }), worktree)
+    }
+
+    /// Drafts on the worktree of `repo`, whose cache is in `dir`, holding one draft, `nit`, under id 1.
+    async fn worktree_with_a_draft(repo: &Repo, dir: &std::path::Path) -> (Drafts, MrKey) {
+        let (drafts, worktree) = on_worktree(repo, dir).await;
         drafts.save(worktree.clone(), Box::new(draft_at(12, "nit"))).await.unwrap();
         (drafts, worktree)
     }
 
     #[tokio::test]
     async fn a_worktree_draft_is_changed_in_the_cache() {
-        let dir = tempfile::tempdir().unwrap();
-        let (drafts, worktree) = worktree_with_a_draft(dir.path()).await;
+        let (repo, dir) = (Repo::new(), tempfile::tempdir().unwrap());
+        let (drafts, worktree) = worktree_with_a_draft(&repo, dir.path()).await;
         drafts.update(&worktree, HeldDraftId(1), &draft_at(12, "nit: rename")).await.unwrap();
         assert_eq!(held(&drafts.homes, &worktree).await.unwrap()[0].body, "nit: rename");
     }
 
     #[tokio::test]
     async fn a_worktree_draft_is_deleted_from_the_cache() {
-        let dir = tempfile::tempdir().unwrap();
-        let (drafts, worktree) = worktree_with_a_draft(dir.path()).await;
+        let (repo, dir) = (Repo::new(), tempfile::tempdir().unwrap());
+        let (drafts, worktree) = worktree_with_a_draft(&repo, dir.path()).await;
         drafts.delete(&worktree, HeldDraftId(1)).await.unwrap();
         assert_eq!(held(&drafts.homes, &worktree).await.unwrap(), vec![]);
     }
@@ -236,8 +241,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_draft_edited_since_it_was_handed_over_is_not_sent() {
-        let dir = tempfile::tempdir().unwrap();
-        let (drafts, worktree) = worktree_with_a_draft(dir.path()).await;
+        let (repo, dir) = (Repo::new(), tempfile::tempdir().unwrap());
+        let (drafts, worktree) = worktree_with_a_draft(&repo, dir.path()).await;
         drafts.update(&worktree, HeldDraftId(1), &draft_at(12, "nit: rename")).await.unwrap();
         assert!(drafts.hand_over(&worktree, &[kept_draft()], async { Ok(()) }).await.is_err());
         assert_eq!(held(&drafts.homes, &worktree).await.unwrap()[0].body, "nit: rename");
@@ -245,16 +250,16 @@ mod tests {
 
     #[tokio::test]
     async fn handed_over_drafts_leave_the_cache_once_delivered() {
-        let dir = tempfile::tempdir().unwrap();
-        let (drafts, worktree) = worktree_with_a_draft(dir.path()).await;
+        let (repo, dir) = (Repo::new(), tempfile::tempdir().unwrap());
+        let (drafts, worktree) = worktree_with_a_draft(&repo, dir.path()).await;
         assert_eq!(drafts.hand_over(&worktree, &[kept_draft()], async { Ok("delivered") }).await.unwrap(), "delivered");
         assert_eq!(held(&drafts.homes, &worktree).await.unwrap(), vec![]);
     }
 
     #[tokio::test]
     async fn drafts_whose_delivery_fails_stay_in_the_cache() {
-        let dir = tempfile::tempdir().unwrap();
-        let (drafts, worktree) = worktree_with_a_draft(dir.path()).await;
+        let (repo, dir) = (Repo::new(), tempfile::tempdir().unwrap());
+        let (drafts, worktree) = worktree_with_a_draft(&repo, dir.path()).await;
         assert!(
             drafts.hand_over(&worktree, &[kept_draft()], async { anyhow::bail!("claude is not logged in") as Result<()> }).await.is_err()
         );
@@ -263,8 +268,8 @@ mod tests {
 
     #[tokio::test]
     async fn drafts_handed_over_twice_are_delivered_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let (drafts, worktree) = worktree_with_a_draft(dir.path()).await;
+        let (repo, dir) = (Repo::new(), tempfile::tempdir().unwrap());
+        let (drafts, worktree) = worktree_with_a_draft(&repo, dir.path()).await;
         let delivered = std::sync::atomic::AtomicUsize::new(0);
         let deliver = || async {
             delivered.fetch_add(1, std::sync::atomic::Ordering::SeqCst);

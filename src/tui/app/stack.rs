@@ -81,7 +81,7 @@ fn stack<'a>(mrs: &[&'a QueueMr], parents: &[Option<usize>], roots: &[usize], ro
 }
 
 fn id_of(mr: &QueueMr) -> String {
-    match &mr.host {
+    match mr.host.name() {
         Some(host) => format!("{host}/{}!{}", mr.project, mr.number),
         None => format!("{}!{}", mr.project, mr.number),
     }
@@ -96,7 +96,7 @@ mod tests {
     fn mr(number: u64, author: &str, source: &str, target: &str) -> QueueMr {
         let base = Utc.with_ymd_and_hms(2026, 9, 1, 0, 0, 0).unwrap();
         QueueMr {
-            host: None,
+            host: crate::forge::Where::Main,
             number,
             project: "acme/widgets".into(),
             title: format!("mr {number}"),

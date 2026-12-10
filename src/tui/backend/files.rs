@@ -32,11 +32,11 @@ impl Files {
     /// else a private read-only copy of what the forge serves.
     pub(in crate::tui) async fn view(&self, key: MrKey, path: &str, sha: &Sha, line: u32, note: Option<String>) -> Result<Incoming> {
         crate::open::safe_path(path)?;
-        let real_file = match self.homes.forge_of(&key) {
+        let real_file = match self.homes.forge_of(&key)? {
             Forge::Local(client) => client.real_file(&key, path, sha).await?,
             _ => None,
         };
-        let checkout = match self.checkout.as_ref().filter(|_| key.host.is_none()) {
+        let checkout = match self.checkout.as_ref().filter(|_| key.host.is_main()) {
             Some(checkout) => checkout.head().await.map(|head| (checkout, head)),
             None => None,
         };
@@ -75,7 +75,7 @@ impl Files {
     /// A file at a commit never changes, so the cache serves it forever.
     async fn file_text(&self, key: &MrKey, path: &str, sha: &Sha) -> Result<String> {
         if key.is_local() {
-            let text = self.homes.forge_of(key).file(key, path, sha).await?;
+            let text = self.homes.forge_of(key)?.file(key, path, sha).await?;
             anyhow::ensure!(
                 text.len() <= crate::open::MAX_BYTES,
                 "too large to open here ({} MB) · it is in your worktree",
@@ -85,18 +85,18 @@ impl Files {
         }
         let cache_key = keys::file(key, sha, path);
         let (wanted, reading) = (key.clone(), cache_key.clone());
-        if let Some(text) = read_cache(&self.homes, move |homes| homes.cache_of(&wanted).read::<String>(&reading)).await {
+        if let Some(text) = read_cache(&self.homes, move |homes| homes.cache_to_read(&wanted)?.read::<String>(&reading)).await {
             return Ok(text);
         }
         let short = sha.short();
-        let text = self.homes.forge_of(key).file(key, path, sha).await.with_context(|| format!("{path} at {short} · v tries again"))?;
+        let text = self.homes.forge_of(key)?.file(key, path, sha).await.with_context(|| format!("{path} at {short} · v tries again"))?;
         anyhow::ensure!(
             text.len() <= crate::open::MAX_BYTES,
             "too large to open here ({} MB) · o opens it in the browser",
             megabytes(&text)
         );
         let (wanted, saved) = (key.clone(), text.clone());
-        write_cache("caching the file", &self.homes, move |homes| homes.cache_of(&wanted).write(&cache_key, &saved)).await;
+        write_cache("caching the file", &self.homes, move |homes| homes.cache_of(&wanted)?.write(&cache_key, &saved)).await;
         Ok(text)
     }
 
@@ -106,18 +106,18 @@ impl Files {
         // The semaphore is never closed, so waiting for a turn cannot fail.
         let Ok(_turn) = self.pictures.acquire().await else { return None };
         let (owner, name) = (key.clone(), keys::image(url));
-        let cached = read_cache(&self.homes, move |homes| homes.cache_of(&owner).read_bytes(&name)).await;
+        let cached = read_cache(&self.homes, move |homes| homes.cache_to_read(&owner)?.read_bytes(&name)).await;
         let fresh = cached.is_none();
         let bytes = match cached {
             Some(bytes) => bytes,
             // Not logged: the error carries the URL, whose query may hold a signed link's secret; the request line is logged already.
-            None => self.homes.forge_of(key).image(key, url).await.ok()?,
+            None => self.homes.forge_of(key).ok()?.image(key, url).await.ok()?,
         };
         let (owner, name) = (key.clone(), keys::image(url));
         run_blocking(&self.homes, move |homes| {
             let picture = images::decode(&bytes, bounds)?;
             if fresh {
-                homes.cache_of(&owner).write_bytes(&name, &bytes).or_warn("caching a picture");
+                homes.cache_of(&owner).and_then(|cache| cache.write_bytes(&name, &bytes)).or_warn("caching a picture");
             }
             Some(picture)
         })

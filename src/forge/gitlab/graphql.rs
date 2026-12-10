@@ -6,7 +6,7 @@
 //! GitLab can take a minute to count an MR's changed lines, or give up on it, so the sizes come
 //! from their own queries over the same lists: the queue waits on them a few seconds at most.
 use super::Client;
-use crate::forge::{Fetched, MrKey, PipelineStatus, ProjectPath, Queue, QueueMr, Readiness, ReviewState, ReviewerState, Size};
+use crate::forge::{Fetched, MrKey, PipelineStatus, ProjectPath, Queue, QueueMr, Readiness, ReviewState, ReviewerState, Size, Where};
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
@@ -161,7 +161,7 @@ fn queue_from(asking: Lists<WireMr>, authored: Lists<WireMr>) -> Result<Queue> {
     let user = asking.current_user.context("GraphQL answered without currentUser")?;
     let mine = authored.current_user.context("GraphQL answered without currentUser")?;
     Ok(Queue {
-        host: None,
+        host: Where::Main,
         me: user.username.into(),
         project: None,
         review_requested: convert(user.review_requested)?,
@@ -213,7 +213,7 @@ impl TryFrom<WireMr> for QueueMr {
 
     fn try_from(w: WireMr) -> Result<Self> {
         Ok(Self {
-            host: None,
+            host: Where::Main,
             number: w.iid.parse().with_context(|| format!("iid {:?}", w.iid))?,
             project: w.project.full_path,
             title: w.title,

@@ -924,7 +924,7 @@ mod tests {
         remembering(&cache, &Subject::Branch(branch()).cache_key(), "y", WORKTREE, "ma1n0000");
         remembering(&cache, &crate::cache::keys::session(&gone.key), "z", WORKTREE, "90900000");
         let subjects = [Subject::Mr(mr()), Subject::Branch(branch()), Subject::Mr(forgotten), Subject::Mr(gone)];
-        let states = agent.states(&subjects, |_| &cache).unwrap();
+        let states = agent.states(&subjects, |_| Some(&cache)).unwrap();
         let expected = HashMap::from([(mr().key, SessionState::Waiting), (branch().key, SessionState::Working)]);
         assert_eq!(states, expected);
         assert_eq!(script.lines(), [LIST]);
@@ -935,7 +935,7 @@ mod tests {
         let jobs = tempfile::tempdir().unwrap();
         let (agent, script) = claude(Script::default(), jobs.path(), false);
         let (_dir, cache) = cache();
-        assert!(agent.states(&[Subject::Mr(mr())], |_| &cache).unwrap().is_empty());
+        assert!(agent.states(&[Subject::Mr(mr())], |_| Some(&cache)).unwrap().is_empty());
         assert_eq!(script.lines(), [] as [String; 0]);
     }
 

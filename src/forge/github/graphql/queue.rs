@@ -1,7 +1,7 @@
 //! The queue: every PR waiting on me in four searches, and which PRs are done.
 use crate::forge::github::wire::{Actor, Nodes, QueuePr};
 use crate::forge::github::{Client, owner_and_name};
-use crate::forge::{Fetched, ProjectPath, Queue, QueueMr};
+use crate::forge::{Fetched, ProjectPath, Queue, QueueMr, Where};
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -89,7 +89,7 @@ fn queue_from(data: QueueData, project: Option<&ProjectPath>, open: Vec<QueueMr>
         }
     }
     Ok(Queue {
-        host: None,
+        host: Where::Main,
         me: data.viewer.login.into(),
         project: project.cloned(),
         review_requested,

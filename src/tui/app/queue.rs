@@ -359,6 +359,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::forge::Where;
     use crate::tui::app::test_support::*;
 
     #[test]
@@ -568,9 +569,9 @@ mod tests {
 
     #[test]
     fn a_token_from_the_environment_names_me_for_the_session_and_saves_only_the_other_hosts() {
-        let me = Identities::from("nina").with_host("github.com", "nina-then".into());
+        let me = Identities::from("nina").with_host("github.com".into(), "nina-then".into());
         let mut app = App::new(Settings { me, token: crate::auth::Source::Env, hosts: two_hosts(), ..settings() });
-        let answered = Identities::from("build-bot").with_host("github.com", "nina-gh".into());
+        let answered = Identities::from("build-bot").with_host("github.com".into(), "nina-gh".into());
         app.apply(Incoming::Queue { scope: None, me: answered, sections: sections(), opened: HashMap::new(), cached: false });
         assert!(app.approved(&QueueMr { approved_by: vec!["build-bot".into()], ..queued(42) }), "the forge's name decides what is mine");
         assert_eq!(remembered(&mut app), [Action::RememberMe { host: "github.com".into(), username: "nina-gh".into() }]);
@@ -579,10 +580,10 @@ mod tests {
     #[test]
     fn a_row_of_another_host_is_approved_by_me_under_my_name_there() {
         let mut app = App::new(Settings { hosts: two_hosts(), ..settings() });
-        app.me = Identities::from("nina").with_host("github.com", "nina-gh".into());
-        let there = QueueMr { host: Some("github.com".into()), approved_by: vec!["nina-gh".into()], ..queued(42) };
+        app.me = Identities::from("nina").with_host("github.com".into(), "nina-gh".into());
+        let there = QueueMr { host: Where::Other("github.com".into()), approved_by: vec!["nina-gh".into()], ..queued(42) };
         assert!(app.approved(&there));
-        assert!(!app.approved(&QueueMr { host: None, ..there }), "that name is nobody on the main host");
+        assert!(!app.approved(&QueueMr { host: Where::Main, ..there }), "that name is nobody on the main host");
     }
 
     #[test]
@@ -602,11 +603,11 @@ mod tests {
         app.layout.queue_layout = crate::config::QueueLayout::Compact;
         let screen = render(&mut app, 120, 20);
         assert!(screen.contains("github") && screen.contains("gitlab"), "{screen}");
-        let github_row = app.queue_rows().iter().position(|r| matches!(r, QueueRow::Mr(mr) if mr.host.is_some())).unwrap();
+        let github_row = app.queue_rows().iter().position(|r| matches!(r, QueueRow::Mr(mr) if !mr.host.is_main())).unwrap();
         app.queue_selected = github_row;
         let actions = app.handle_key(code(KeyCode::Enter));
         let [Action::Open(key)] = actions.as_slice() else { panic!("{actions:?}") };
-        assert_eq!(key.host.as_deref(), Some("github.com"));
+        assert_eq!(key.host, Where::Other("github.com".into()));
     }
 
     fn two_hosts() -> crate::forge::Hosts {
@@ -630,7 +631,7 @@ mod tests {
         app.today = today();
         let mut merged = sections();
         let mut there = merged.to_review[0].clone();
-        there.host = Some("github.com".into());
+        there.host = Where::Other("github.com".into());
         there.number = 7;
         merged.mine.push(there.clone());
         app.apply(queue_answer(None, merged, false));

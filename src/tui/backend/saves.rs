@@ -50,7 +50,7 @@ impl Saves {
     }
 
     pub(super) fn state(&self, key: &MrKey) -> MrState {
-        self.homes.cache_of(key).read(&keys::state(key)).unwrap_or_default()
+        self.homes.cache_to_read(key).and_then(|cache| cache.read(&keys::state(key))).unwrap_or_default()
     }
 
     pub(in crate::tui) fn pins(&self, scope: Option<&ProjectPath>) -> BTreeSet<MrKey> {
@@ -69,7 +69,7 @@ impl Saves {
         }
         let before = self.state(key);
         let state = MrState { spot: chosen.spot.or(before.spot), opened_at: before.opened_at, ..chosen };
-        self.homes.cache_of(key).write(&keys::state(key), &state)?;
+        self.homes.cache_of(key)?.write(&keys::state(key), &state)?;
         saved.insert(key.clone(), order);
         drop(saved);
         Ok(())
@@ -79,7 +79,7 @@ impl Saves {
     pub(super) fn mark_opened(&self, key: &MrKey) {
         let _saving = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
         let state = MrState { opened_at: Some(Utc::now()), ..self.state(key) };
-        self.homes.cache_of(key).write(&keys::state(key), &state).or_warn("marking the MR opened");
+        self.homes.cache_of(key).and_then(|cache| cache.write(&keys::state(key), &state)).or_warn("marking the MR opened");
     }
 
     pub(in crate::tui) fn change_pin(&self, scope: Option<&ProjectPath>, key: &MrKey, change: PinChange, order: u64) -> Result<()> {
@@ -113,7 +113,7 @@ impl Saves {
             .all()
             .filter_map(|mr| {
                 let key = mr.key();
-                let state: MrState = self.homes.cache_of(&key).read(&keys::state(&key))?;
+                let state: MrState = self.homes.cache_to_read(&key)?.read(&keys::state(&key))?;
                 Some((key, state.opened_at?))
             })
             .collect()
@@ -126,7 +126,7 @@ impl Saves {
             .filter_map(|mr| {
                 let files = mr.size?.files as usize;
                 let key = mr.key();
-                let state: MrState = self.homes.cache_of(&key).read(&keys::state(&key))?;
+                let state: MrState = self.homes.cache_to_read(&key)?.read(&keys::state(&key))?;
                 let viewed: BTreeSet<String> = state.viewed_files.into_keys().collect();
                 (!viewed.is_empty()).then(|| (key, Progress::new(files, &viewed, &state.auto_folded)))
             })

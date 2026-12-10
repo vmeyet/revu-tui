@@ -62,7 +62,7 @@ mod tests {
     #[test]
     fn a_host_that_misses_a_poll_keeps_its_rows_with_a_note_and_its_return_announces_nothing() {
         let mut app = app();
-        let elsewhere = |mr: QueueMr| QueueMr { host: Some("git.acme.test".into()), ..mr };
+        let elsewhere = |mr: QueueMr| QueueMr { host: crate::forge::Where::Other("git.acme.test".into()), ..mr };
         let full = sections();
         let both =
             Sections { to_review: full.to_review.iter().cloned().chain(full.to_review.iter().cloned().map(elsewhere)).collect(), ..full };

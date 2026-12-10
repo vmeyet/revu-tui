@@ -154,7 +154,7 @@ mod tests {
     fn mr(number: u64, author: &str, title: &str) -> QueueMr {
         let at = chrono::DateTime::parse_from_rfc3339("2026-09-20T10:00:00Z").unwrap().to_utc();
         QueueMr {
-            host: None,
+            host: crate::forge::Where::Main,
             number,
             project: "acme/widgets".into(),
             title: title.into(),

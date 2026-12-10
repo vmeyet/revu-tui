@@ -158,7 +158,7 @@ mod tests {
     fn two_hosts_projects_of_one_path_get_a_header_each() {
         let mut sections = sections();
         let widgets = sections.to_review[0].clone();
-        sections.to_review = vec![widgets.clone(), QueueMr { host: Some("github.com".into()), number: 7, ..widgets }];
+        sections.to_review = vec![widgets.clone(), QueueMr { host: crate::forge::Where::Other("github.com".into()), number: 7, ..widgets }];
         let mut app = app();
         app.apply(Incoming::Queue { scope: None, me: "nina".into(), sections, opened: HashMap::new(), cached: false });
         assert_eq!(headers(&app)[..3], ["TO REVIEW", "acme/widgets · 1", "acme/widgets · 1"].map(str::to_owned));
