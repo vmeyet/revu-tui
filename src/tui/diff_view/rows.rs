@@ -6,7 +6,7 @@ use super::{ANCHOR_W, Gutter, Overflow, UNCUT};
 use crate::diff::label::ChangeLabel;
 use crate::diff::words::same_but_whitespace;
 use crate::diff::{Line as DiffLine, LineKind};
-use crate::review::{File, FileKind, Place, Review, Row};
+use crate::review::{File, FileKind, Mark, Place, Review, Row};
 use crate::syntax;
 use crate::tui::table::{self, TableLine};
 use crate::tui::theme::Theme;
@@ -140,7 +140,10 @@ fn file_spans<'a>(review: &Review, index: usize, open: bool, gutter: Gutter, wid
     let unresolved = on_lines.len() - resolved;
     let drafts = review.drafts.iter().filter(|d| d.anchor().is_some_and(|a| in_file(&a))).count();
     let outdated = review.outdated(index).len();
+    let whole_file = Place::File { file: index };
+    let on_file = review.conversations(&whole_file).len();
     let (warn, faded) = (Style::default().fg(theme.warn), Style::default().fg(theme.faded));
+    let on_file_style = if review.mark_at(&whole_file) == Some(Mark::Unresolved) { warn } else { faded };
     let anchors: Vec<(String, Style)> = [
         (unresolved > 0).then(|| (format!("◆{unresolved}"), warn)),
         (resolved > 0).then(|| (format!("✓{resolved}"), faded)),
@@ -150,6 +153,7 @@ fn file_spans<'a>(review: &Review, index: usize, open: bool, gutter: Gutter, wid
     .flatten()
     .enumerate()
     .map(|(i, (text, style))| (format!("{}{text}", if i == 0 { "  " } else { " " }), style))
+    .chain((on_file > 0).then(|| (format!(" · {on_file} on the file"), on_file_style)))
     .chain((outdated > 0).then(|| (format!(" · {outdated} outdated"), warn)))
     .collect();
     let anchors_w: usize = anchors.iter().map(|(text, _)| text.width()).sum();
@@ -268,6 +272,14 @@ mod tests {
         assert!(mixed.contains("◆1 ✓2"), "{mixed}");
         let none = spans_text(&file_row(&with_line_threads(&[])));
         assert!(!none.contains('◆') && !none.contains('✓'), "{none}");
+    }
+
+    #[test]
+    fn snapshot_file_row_with_a_thread_on_the_whole_file() {
+        let review = crate::review::tests::review_with_file_thread("src/pay/charge.rs");
+        let row = file_row(&review);
+        assert!(spans_text(&row).contains(" · 1 on the file · 1 outdated"), "{}", spans_text(&row));
+        insta::assert_snapshot!("file_row_on_the_file", painted(&row));
     }
 
     fn pricing(path: &str) -> File {

@@ -1,4 +1,5 @@
 //! A discussion as the review sees it: where it hangs in the diff, and whether it still can.
+use super::Spot;
 pub(crate) use crate::forge::Side;
 use crate::forge::{Discussion, Note, Position, ThreadId};
 
@@ -17,6 +18,9 @@ pub(crate) struct Thread {
     pub(crate) anchor: Option<Anchor>,
     /// Anchored, but its line is not in the current diff.
     pub(crate) outdated: bool,
+    /// On a whole file of the diff rather than a line: that file's index in `Review::files`. A file the diff does not
+    /// have leaves it `None`, so the thread reads on the MR.
+    pub(crate) file: Option<usize>,
     pub(crate) notes: Vec<Note>,
 }
 
@@ -26,7 +30,7 @@ impl Thread {
         let notes: Vec<Note> = discussion.notes.into_iter().filter(|n| !n.system).collect();
         let first = notes.first()?;
         let anchor = first.position.as_ref().and_then(anchor_of);
-        Some(Self { id: discussion.id, resolvable: first.resolvable, resolved: first.resolved, anchor, outdated: false, notes })
+        Some(Self { id: discussion.id, resolvable: first.resolvable, resolved: first.resolved, anchor, outdated: false, file: None, notes })
     }
 
     /// Still waits on someone: resolvable and not resolved yet.
@@ -34,12 +38,18 @@ impl Thread {
         self.resolvable && !self.resolved
     }
 
-    pub(super) fn with_outdated(self, outdated: bool) -> Self {
-        Self { outdated, ..self }
-    }
-
     pub(crate) fn first(&self) -> &Note {
         &self.notes[0]
+    }
+
+    /// Where it hangs: its whole file, its line, the line the diff no longer has, else the MR.
+    pub(crate) fn spot(&self) -> Spot {
+        match (self.file, &self.anchor) {
+            (Some(file), _) => Spot::File(file),
+            (None, Some(anchor)) if self.outdated => Spot::Outdated(anchor.clone()),
+            (None, Some(anchor)) => Spot::Line(anchor.clone()),
+            (None, None) => Spot::Mr,
+        }
     }
 }
 

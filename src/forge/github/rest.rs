@@ -93,6 +93,7 @@ impl PostedComment {
             resolved: false,
             lines: position.as_ref().map(|_| forge::NoteLines::Current),
             position,
+            file_path: None,
             suggestions: vec![],
             reactions: vec![],
             node: None,

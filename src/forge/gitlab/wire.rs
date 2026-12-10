@@ -244,6 +244,7 @@ pub(crate) struct SuggestionWire {
 
 impl From<Note> for forge::Note {
     fn from(n: Note) -> Self {
+        let file_path = n.position.as_ref().and_then(Position::file_path);
         Self {
             id: n.id,
             body: n.body,
@@ -254,6 +255,7 @@ impl From<Note> for forge::Note {
             resolvable: n.resolvable,
             resolved: n.resolved.unwrap_or(false),
             position: n.position.and_then(Position::into_model),
+            file_path,
             suggestions: n
                 .suggestions
                 .into_iter()
@@ -304,8 +306,8 @@ pub(crate) struct LineCode {
 }
 
 impl Position {
-    /// Only a note on text lines hangs in the diff; one on an image, or with a sha that is not one,
-    /// is a note on the MR here, so one odd note does not lose every thread.
+    /// Only a note on text lines hangs on a line; one on an image, or with a sha that is not one,
+    /// is a note on the MR here, so one odd note does not lose every thread. A note on a whole file says its `file_path`.
     fn into_model(self) -> Option<forge::Position> {
         if self.position_type != "text" {
             return None;
@@ -320,6 +322,14 @@ impl Position {
             line,
             start: self.line_range.map(|range| LineRef { old: range.start.old_line, new: range.start.new_line }),
         })
+    }
+
+    /// The path a note on a whole file is on: its new one, the old one for a deleted file.
+    fn file_path(&self) -> Option<String> {
+        if self.position_type != "file" {
+            return None;
+        }
+        self.new_path.clone().or_else(|| self.old_path.clone())
     }
 
     /// GitLab's shape for a neutral position: the three SHAs, both paths, and for a range the
@@ -622,6 +632,21 @@ mod tests {
         let mut note: Note = parse::<Discussion>(include_str!("fixtures/diff_note.json")).notes.remove(0);
         note.position = note.position.map(|p| Position { position_type: "image".into(), ..p });
         assert_eq!(forge::Note::from(note).position, None);
+    }
+
+    #[test]
+    fn a_file_position_is_on_its_new_path_and_on_no_line() {
+        let mut note: Note = parse::<Discussion>(include_str!("fixtures/diff_note.json")).notes.remove(0);
+        let on_file = |p: Position| Position { position_type: "file".into(), old_path: Some("src/pay/old.rs".into()), new_line: None, ..p };
+        note.position = note.position.map(on_file);
+        let note = forge::Note::from(note);
+        assert_eq!((note.position, note.file_path.as_deref()), (None, Some("src/pay/charge.rs")));
+    }
+
+    #[test]
+    fn a_line_position_is_on_no_whole_file() {
+        let note: Note = parse::<Discussion>(include_str!("fixtures/diff_note.json")).notes.remove(0);
+        assert_eq!(forge::Note::from(note).file_path, None);
     }
 
     #[test]

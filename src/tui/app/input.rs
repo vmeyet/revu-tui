@@ -290,9 +290,12 @@ fn place_of_position(review: &Review, position: &Position) -> Option<Place> {
     Some(Place::Line { file, new: position.line.new, old: position.line.old })
 }
 
-/// Where a thread lives in the pane: its line, the file's outdated threads, or the MR.
+/// Where a thread lives in the pane: its line, its whole file, the file's outdated threads, or the MR.
 fn place_of_thread(review: &Review, id: &ThreadId) -> Place {
     let Some(thread) = review.thread(id) else { return Place::Mr };
+    if let Some(file) = thread.file {
+        return Place::File { file };
+    }
     let Some(anchor) = &thread.anchor else { return Place::Mr };
     let Some(file) = review.file_of(anchor) else { return Place::Mr };
     match (thread.outdated, anchor.side) {

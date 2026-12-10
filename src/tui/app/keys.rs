@@ -175,7 +175,7 @@ impl App {
 
     /// From the queue, right opens the selected MR, as `enter` does, so the diff always matches the row. One commit
     /// of that MR being read stays: right only moves the keys back to it, where `enter` asks for the MR's own diff.
-    /// In the diff, a marked line (or a file's outdated threads) opens the pane on it, unless the pane
+    /// In the diff, a marked line or file (or a file's outdated threads) opens the pane on it, unless the pane
     /// lists every thread: the reader goes back to the list, which `enter` on the line would replace.
     fn focus_right(&mut self) -> Vec<Action> {
         let keeps_list = self.open.as_ref().is_some_and(super::Open::lists_every_thread);

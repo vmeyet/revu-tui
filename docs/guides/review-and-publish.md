@@ -115,7 +115,7 @@ Each thread is one row: its state, who started it, the first words and the numbe
 `enter` on the line unfolds them, `enter` on a thread unfolds or folds that one, and `j` `k` walk its notes.
 `r`, `R`, `e`, `d`, `S` and `+` act on the thread or note under the cursor.
 [Zen](zen.md#threads-in-the-diff) reads threads the same way, at any width.
-The MR's own threads, a file's outdated ones and the list of every thread, `T`, still open in the pane.
+The MR's own threads, a file's own and outdated ones and the list of every thread, `T`, still open in the pane.
 There the pane takes the diff's place until `h`.
 Its title then starts with the MR's number, `!42` or `#42`, as no diff shows to say it.
 Side by side, `D`, keeps every thread in the pane.

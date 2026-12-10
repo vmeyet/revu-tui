@@ -85,13 +85,12 @@ pub(crate) struct Context {
 impl Review {
     pub(crate) fn new(mr: Mr, diffs: &[DiffFile], discussions: Vec<Discussion>, fold_globs: &[FoldGlob]) -> Self {
         let files: Vec<File> = diffs.iter().map(File::from_diff).collect();
-        let threads = threads_of(discussions, &files);
         let metas: Vec<FileMeta> = files.iter().map(File::meta).collect();
         let fold = FoldState::initial(&metas, fold_globs);
-        Self {
+        let review = Self {
             mr: Arc::new(mr),
             files: files.into(),
-            threads: threads.into(),
+            threads: Arc::from([]),
             auto_folded: Arc::new(fold.files.keys().cloned().collect()),
             drafts: Arc::from([]),
             viewed: BTreeSet::new(),
@@ -103,7 +102,8 @@ impl Review {
             context: Context::default(),
             threads_in_diff: false,
             unfolded: BTreeSet::new(),
-        }
+        };
+        review.with_discussions(discussions)
     }
 
     pub(crate) fn with_mr(self, mr: Mr) -> Self {
@@ -209,7 +209,7 @@ impl Review {
     /// The same diff with fresh threads, for the cheap discussions poll; threads equal to the current ones stay the same
     /// shared slice, so nothing built on them is built again.
     pub(crate) fn with_discussions(self, discussions: Vec<Discussion>) -> Self {
-        let threads = threads_of(discussions, &self.files);
+        let threads = self.threads_of(discussions);
         if *self.threads == *threads {
             return self;
         }
@@ -313,18 +313,18 @@ impl Review {
     pub(crate) fn outdated(&self, file: usize) -> Vec<&Thread> {
         self.threads.iter().filter(|t| t.outdated && t.anchor.as_ref().is_some_and(|a| self.hangs_in(a, file))).collect()
     }
-}
-fn threads_of(discussions: Vec<Discussion>, files: &[File]) -> Vec<Thread> {
-    let mut threads: Vec<Thread> = discussions
-        .into_iter()
-        .filter_map(Thread::from_discussion)
-        .map(|t| {
-            let outdated = t.anchor.as_ref().is_some_and(|a| !files.iter().any(|f| f.line_at(a).is_some()));
-            t.with_outdated(outdated)
-        })
-        .collect();
-    threads.sort_by_key(|t| t.first().created_at);
-    threads
+
+    /// The threads of `discussions` hung in this diff, oldest first.
+    fn threads_of(&self, discussions: Vec<Discussion>) -> Vec<Thread> {
+        let hung = |thread: Thread| {
+            let outdated = thread.anchor.as_ref().is_some_and(|a| !self.files.iter().any(|f| f.line_at(a).is_some()));
+            let file = thread.first().file_path.as_deref().and_then(|path| self.file_named(Side::New, path));
+            Thread { outdated, file, ..thread }
+        };
+        let mut threads: Vec<Thread> = discussions.into_iter().filter_map(Thread::from_discussion).map(hung).collect();
+        threads.sort_by_key(|t| t.first().created_at);
+        threads
+    }
 }
 
 #[cfg(test)]
@@ -477,6 +477,19 @@ pub(crate) mod tests {
 
     pub(crate) fn review() -> Review {
         Review::new(mr(), &[charge(), lock()], discussions(), &["*.lock".into()])
+    }
+
+    /// Lea's open thread on the whole file at `path`.
+    pub(crate) fn on_file(path: &str) -> Discussion {
+        let mut thread = fixture::discussion(include_str!("../forge/gitlab/fixtures/file_note.json"));
+        thread.notes[0].file_path = Some(path.to_owned());
+        thread
+    }
+
+    /// The fixture review with lea's thread on the whole of `path`.
+    pub(crate) fn review_with_file_thread(path: &str) -> Review {
+        let discussions = discussions().into_iter().chain([on_file(path)]).collect();
+        Review::new(mr(), &[charge(), lock()], discussions, &["*.lock".into()])
     }
 
     #[test]

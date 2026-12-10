@@ -15,7 +15,7 @@ query Threads($owner: String!, $name: String!, $number: Int!, $threads: String, 
       id baseRefOid headRefOid
       reviewThreads(first: 100, after: $threads) {
         nodes {
-          id isResolved isOutdated path line originalLine startLine originalStartLine diffSide startDiffSide
+          id isResolved isOutdated path line originalLine startLine originalStartLine diffSide startDiffSide subjectType
           comments(first: 100) { nodes { ...comment state } pageInfo { ...page } }
         }
         pageInfo { ...page }
@@ -195,6 +195,7 @@ impl Comment {
             resolvable: false,
             resolved: false,
             position: None,
+            file_path: None,
             suggestions: vec![],
             reactions: self
                 .reaction_groups
@@ -251,7 +252,10 @@ impl PrThreads {
             let notes: Vec<Note> = published
                 .iter()
                 .enumerate()
-                .map(|(i, c)| c.thread_note(thread.is_resolved, if i == 0 { position.clone() } else { None }))
+                .map(|(i, c)| match i {
+                    0 => Note { file_path: thread.anchor.file_path(), ..c.thread_note(thread.is_resolved, position.clone()) },
+                    _ => c.thread_note(thread.is_resolved, None),
+                })
                 .map(|note| Note { lines: note.position.as_ref().map(|_| thread.anchor.lines()), ..note })
                 .collect();
             (!notes.is_empty()).then(|| Discussion { id: thread.id.clone(), notes })
@@ -408,6 +412,17 @@ mod tests {
         prs.review_threads.nodes[1].anchor.line = None;
         let lines: Vec<_> = prs.discussions().iter().map(|d| d.notes[0].lines).collect();
         assert_eq!(lines, [None, Some(forge::NoteLines::Outdated), None, Some(forge::NoteLines::Outdated)]);
+    }
+
+    #[test]
+    fn a_thread_on_a_whole_file_carries_its_path_on_its_first_note_and_hangs_on_no_line() {
+        let mut prs = threads();
+        let anchor = &mut prs.review_threads.nodes[0].anchor;
+        (anchor.subject_type, anchor.line, anchor.original_line) = (wire::SubjectType::File, None, None);
+        let discussions = prs.discussions();
+        let notes = &discussions.iter().find(|d| d.id.as_str() == "PRRT_1").unwrap().notes;
+        assert_eq!((notes[0].file_path.as_deref(), &notes[0].position, notes[0].lines), (Some("src/pay/charge.rs"), &None, None));
+        assert_eq!(notes[1].file_path, None, "a reply carries no place");
     }
 
     #[test]

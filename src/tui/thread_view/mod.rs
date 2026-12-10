@@ -466,7 +466,7 @@ fn with_reference(reference: Option<String>, title: &str) -> String {
     }
 }
 
-/// `charge.rs:57 · 2 threads`, `charge.rs:-13` for the old side, `on the MR`, `charge.rs · outdated`,
+/// `charge.rs:57 · 2 threads`, `charge.rs:-13` for the old side, `on the MR`, `charge.rs` for the whole file, `charge.rs · outdated`,
 /// `the whole MR · mine · 3 of 12 threads`; `↑ line 57` when the cursor moved to a line without conversations.
 fn title(review: &Review, pane: &Pane, count: usize, here: bool) -> String {
     let name = |file: usize| {
@@ -486,6 +486,7 @@ fn title(review: &Review, pane: &Pane, count: usize, here: bool) -> String {
         Place::Line { file, old: Some(o), .. } => (format!("{}:-{o}", name(*file)), Some(format!("-{o}"))),
         Place::Line { file, .. } => (name(*file), None),
         Place::Mr => ("on the MR".to_owned(), None),
+        Place::File { file } => (name(*file), None),
         Place::Outdated { file } => (format!("{} · outdated", name(*file)), None),
         Place::All => ("the whole MR".to_owned(), None),
     };

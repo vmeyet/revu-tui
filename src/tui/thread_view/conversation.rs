@@ -180,6 +180,7 @@ pub(super) fn conversation_lines(
 pub(super) fn heading(review: &Review, conversation: &Conversation, look: Look<'_>) -> Vec<Line<'static>> {
     let (place, code) = match review.spot(conversation) {
         Spot::Mr => ("on the MR".to_owned(), None),
+        Spot::File(file) => (review.files[file].new_path.clone(), None),
         Spot::Outdated(anchor) => (format!("{} · outdated", line_name(&anchor)), None),
         Spot::Line(anchor) => (line_name(&anchor), review.line_text(&anchor)),
     };

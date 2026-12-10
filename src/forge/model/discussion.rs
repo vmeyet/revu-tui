@@ -23,6 +23,9 @@ pub(crate) struct Note {
     pub(crate) resolvable: bool,
     pub(crate) resolved: bool,
     pub(crate) position: Option<Position>,
+    /// The path of the file a note on a whole file is on; such a note has no `position`.
+    #[serde(default)]
+    pub(crate) file_path: Option<String>,
     /// The suggestions the forge can apply for us, by id; GitHub has none, its suggestions live in the text only.
     #[serde(default)]
     pub(crate) suggestions: Vec<Applicable>,
@@ -68,6 +71,7 @@ impl Note {
             resolvable: kind == Some(NoteKind::Inline),
             resolved: false,
             position: None,
+            file_path: None,
             suggestions: vec![],
             reactions: vec![],
             node: None,
