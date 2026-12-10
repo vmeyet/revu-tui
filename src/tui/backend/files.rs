@@ -111,7 +111,7 @@ impl Files {
         let bytes = match cached {
             Some(bytes) => bytes,
             // Not logged: the error carries the URL, whose query may hold a signed link's secret; the request line is logged already.
-            None => self.homes.forge_of(key).ok()?.image(key, url).await.ok()?,
+            None => self.homes.forge_of(key).inspect_err(|e| tracing::warn!("a picture: {e:#}")).ok()?.image(key, url).await.ok()?,
         };
         let (owner, name) = (key.clone(), keys::image(url));
         run_blocking(&self.homes, move |homes| {

@@ -40,7 +40,7 @@ Each entry says what changed, then where, then how to use it.
 ### Fixed
 
 - **An MR of a host you are no longer logged in to says so, instead of opening the main host's MR of the same name.**
-  In the queue, the pins and the ready command's rows of another host: opening one tells you to run `revu login <host>`.
+  In the queue and the ready command's rows of another host: opening one tells you to run `revu login <host>`.
 - **A thread's link on GitHub opens the page at that comment, not at the top of the pull request.**
   In the thread pane and on a thread row of the diff, with `o` and `y`.
 - **A held key no longer keeps moving the cursor after you let it go.**

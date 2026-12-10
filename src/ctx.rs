@@ -165,7 +165,8 @@ impl Home {
     }
 }
 
-/// The home of the other host `key` lives on, `None` for the one revu started with, whose forge is `main`.
+/// The home of the other host `key` lives on, `None` for the one revu started with, whose forge is `main`, and for a
+/// worktree when that forge is `revu local`'s.
 /// A host revu cannot reach fails, as a pin or a cached row of a host whose login is gone: never another host,
 /// whose forge and cache hold other MRs under the same names.
 pub(crate) fn home_of<'a>(main: &Forge, others: &'a [Home], key: &MrKey) -> Result<Option<&'a Home>> {
@@ -273,6 +274,7 @@ mod tests {
     #[test]
     fn a_worktree_finds_no_home_on_a_forge() {
         let key = MrKey { host: Where::Local, ..MrKey::new("local/widgets", 7) };
-        assert!(home_of(&main_forge(), &[], &key).is_err());
+        let error = home_of(&main_forge(), &[], &key).err().map(|e| e.to_string());
+        assert_eq!(error.as_deref(), Some("a worktree opens on `revu local` only"));
     }
 }

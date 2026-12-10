@@ -244,9 +244,8 @@ impl Reviews {
 
     /// Writes what changes at a head the cache already holds the diffs of.
     fn keep_threads(&self, key: &MrKey, mr: &Mr, discussions: &[Discussion], drafts: &[HeldDraft]) {
-        let cache = match self.homes.cache_of(key) {
-            Ok(cache) => cache,
-            Err(e) => return tracing::warn!("caching the threads failed: {e:#}"),
+        let Some(cache) = self.homes.cache_of(key).inspect_err(|e| tracing::warn!("caching the threads failed: {e:#}")).ok() else {
+            return;
         };
         cache.write_entry(&keys::mr(key), mr).or_warn("caching the MR");
         cache.write(&keys::discussions(key), discussions).or_warn("caching the threads");
@@ -398,6 +397,16 @@ mod tests {
         let gone = MrKey { host: crate::forge::Where::Other("gone.acme.test".into()), ..key() };
         assert!(reviews.open_cached(&key()).is_some());
         assert_eq!(reviews.open_cached(&gone), None);
+    }
+
+    #[test]
+    fn an_mr_of_a_host_with_no_login_is_marked_opened_in_no_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let reviews = reviews(homes_in(dir.path()));
+        let gone = MrKey { host: crate::forge::Where::Other("gone.acme.test".into()), ..key() };
+        reviews.saves.mark_opened(&gone);
+        assert_eq!(std::fs::read_dir(dir.path()).map_or(0, Iterator::count), 0);
+        assert_eq!(reviews.saves.state(&gone).opened_at, None);
     }
 
     #[tokio::test]
