@@ -6,11 +6,7 @@ use crate::cache::Cache;
 use crate::forge::{Forge, MrKey};
 use crate::log::OrWarn as _;
 use anyhow::{Context as _, Result};
-use futures_util::StreamExt;
 use tokio::sync::mpsc;
-
-/// How many MRs load ahead at once: enough to fill the cache soon, few enough to leave the network to the reader.
-const AHEAD: usize = 2;
 
 /// Every action runs in its own task and answers through `Incoming`; the loop never awaits the network.
 pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender<Incoming>) {
@@ -89,7 +85,9 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                     backend.reviews.resume(&key, &send).await;
                 }
             }
-            Action::Prefetch(plan) => in_turn(plan, AHEAD, |ahead| async { backend.reviews.load_ahead(ahead).await }).await,
+            Action::Prefetch(plan) => {
+                futures_util::future::join_all(plan.into_iter().map(|ahead| backend.reviews.load_ahead(ahead))).await;
+            }
             Action::RefreshMr(key) => {
                 send(backend.reviews.fetch_review(key.clone()).await.unwrap_or_else(|e| failed(Failure::Poll { key }, &e)));
             }
@@ -327,15 +325,6 @@ fn painted_head(cached: &Incoming) -> Option<crate::forge::Sha> {
     }
 }
 
-/// Runs `load` over `plan`, at most `cap` at a time.
-async fn in_turn<T, F, Fut>(plan: Vec<T>, cap: usize, load: F)
-where
-    F: Fn(T) -> Fut,
-    Fut: Future<Output = ()>,
-{
-    futures_util::stream::iter(plan).for_each_concurrent(cap, load).await;
-}
-
 async fn post(forge: &Forge, key: &MrKey, to: &Post, body: &str) -> Result<()> {
     match to {
         Post::Thread(position) => forge.comment(key, body, Some(position)).await.map(|_| ()),
@@ -362,26 +351,11 @@ async fn notify(notifier: &crate::notify::Notifier, title: &str, body: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     /// Never polled, so nothing runs: the types alone prove the helpers wait without blocking a runtime thread.
     #[test]
     fn the_notifier_is_a_future_so_it_never_blocks_the_runtime() {
         fn future<F: Future<Output = Result<()>>>(_: F) {}
         future(notify(&crate::notify::Notifier::default(), "title", "body"));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn in_turn_runs_at_most_the_cap_at_once() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
-        in_turn((0..6).collect(), 2, |_: u32| async {
-            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
-            most.fetch_max(now, Ordering::SeqCst);
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            running.fetch_sub(1, Ordering::SeqCst);
-        })
-        .await;
-        assert_eq!(most.load(Ordering::SeqCst), 2);
     }
 }

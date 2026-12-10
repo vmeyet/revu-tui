@@ -9,6 +9,7 @@ mod cutoff;
 mod feedback;
 mod file_lines;
 mod file_reference;
+mod filter;
 mod inbox;
 mod incoming;
 mod input;

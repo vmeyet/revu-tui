@@ -89,7 +89,7 @@ mod tests {
         press(&mut app, "/");
         app.handle_paste("runner\n");
         assert!(app.filtering);
-        assert_eq!(app.filter, "runner");
+        assert_eq!(app.filter.as_str(), "runner");
         assert_eq!(app.selected_mr().map(|m| m.number), Some(35));
     }
 
@@ -114,6 +114,6 @@ mod tests {
         press(&mut app, "/");
         app.help = Some(Help::default());
         app.handle_paste("runner");
-        assert_eq!(app.filter, "");
+        assert!(app.filter.is_empty());
     }
 }

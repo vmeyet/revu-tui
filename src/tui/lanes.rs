@@ -13,6 +13,11 @@ impl Lanes {
         self.lane_of(key).lock_owned().await
     }
 
+    /// Takes the lane of `key` only if it is free, so a caller can skip what already runs.
+    pub(super) fn try_enter(&self, key: &MrKey) -> Option<OwnedMutexGuard<()>> {
+        self.lane_of(key).try_lock_owned().ok()
+    }
+
     fn lane_of(&self, key: &MrKey) -> Arc<AsyncMutex<()>> {
         let mut lanes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         Arc::clone(lanes.entry(key.clone()).or_default())
@@ -46,5 +51,15 @@ mod tests {
         let one = MrKey::new("acme/widgets", 42);
         assert_eq!(most_at_once([one.clone(), one.clone(), one]).await, 1);
         assert_eq!(most_at_once([42, 43, 44].map(|n| MrKey::new("acme/widgets", n))).await, 3);
+    }
+
+    #[test]
+    fn trying_a_taken_lane_fails_until_it_is_let_go() {
+        let (lanes, one) = (Lanes::default(), MrKey::new("acme/widgets", 42));
+        let taken = lanes.try_enter(&one).expect("a free lane");
+        assert!(lanes.try_enter(&one).is_none());
+        assert!(lanes.try_enter(&MrKey::new("acme/widgets", 43)).is_some(), "another MR has its own lane");
+        drop(taken);
+        assert!(lanes.try_enter(&one).is_some());
     }
 }

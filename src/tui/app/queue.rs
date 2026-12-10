@@ -173,7 +173,7 @@ impl App {
 
     /// What the queue title says after the scope: the filter (or the view that set it) and the cutoff.
     pub(crate) fn queue_view_label(&self) -> Option<String> {
-        let filter = if self.filter.is_empty() { None } else { Some(self.view.clone().unwrap_or_else(|| self.filter.clone())) };
+        let filter = if self.filter.is_empty() { None } else { Some(self.view.clone().unwrap_or_else(|| self.filter.as_str().to_owned())) };
         let cutoff = self.cutoff.label().filter(|_| !self.is_local());
         let hidden = Some(self.hidden_count()).filter(|&n| n > 0).map(|n| format!("{n} hidden"));
         let words: Vec<String> = filter.into_iter().chain(cutoff).chain(hidden).collect();
@@ -185,7 +185,7 @@ impl App {
     }
 
     pub(super) fn matches_filter(&self, mr: &QueueMr) -> bool {
-        self.filter.is_empty() || crate::query::Query::lenient(&self.filter).matches(mr, self.me.on_row(mr))
+        self.filter.matches(mr, self.me.on_row(mr))
     }
 
     /// `'` then a letter, or a digit: the saved view of that first letter, or that rank, filters
@@ -199,7 +199,7 @@ impl App {
             self.toast(format!("no view on `{pick}` · [queue.views] in the config"));
             return;
         };
-        self.filter = query;
+        self.filter.set(query);
         self.view = Some(name);
         self.queue_settle();
     }
@@ -445,9 +445,9 @@ mod tests {
         assert!(app.filtering);
         assert_eq!(app.selected_mr().map(|m| m.number), Some(35));
         app.handle_key(code(KeyCode::Enter));
-        assert!(!app.filtering && app.filter == "runner");
+        assert!(!app.filtering && app.filter.as_str() == "runner");
         app.handle_key(code(KeyCode::Esc));
-        assert_eq!(app.filter, "");
+        assert!(app.filter.is_empty());
         press(&mut app, "/omar");
         let iids: Vec<u64> = app.queue_rows().iter().filter_map(|r| if let QueueRow::Mr(m) = r { Some(m.number) } else { None }).collect();
         assert_eq!(iids, [42, 35], "author matches too");
