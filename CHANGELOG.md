@@ -7,6 +7,8 @@ Each entry says what changed, then where, then how to use it.
 
 ## Unreleased
 
+## 0.21.0 - 2026-12-10
+
 ### New
 
 - **Your name stands out where a comment mentions you.**
