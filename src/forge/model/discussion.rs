@@ -24,7 +24,7 @@ pub(crate) struct Note {
     pub(crate) resolved: bool,
     pub(crate) position: Option<Position>,
     /// The path of the file a note on a whole file is on; such a note has no `position`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub(crate) file_path: Option<String>,
     /// The suggestions the forge can apply for us, by id; GitHub has none, its suggestions live in the text only.
     #[serde(default)]

@@ -58,7 +58,7 @@ Side by side, `D`, keeps the threads of a line in the pane.
 ## The thread pane
 
 `enter` or `→` on the row of the MR's own threads opens them in the pane.
-On a file row, `enter` or `→` opens the threads on the whole file, and `→` on one with none its outdated threads.
+On a file row, `enter` or `→` opens the threads on the whole file; then `→` opens its outdated threads, `enter` folds it.
 `T` opens every thread.
 `q`, `x` or `esc` close it.
 It opens under the diff, which keeps your line in view.

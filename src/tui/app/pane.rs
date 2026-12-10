@@ -100,6 +100,12 @@ impl Open {
         self.pane.as_ref().is_some_and(|pane| pane.place == Place::All)
     }
 
+    /// `place` is a whole file whose threads, or outdated ones, the pane already shows.
+    fn pane_on_file(&self, place: &Place) -> bool {
+        let Place::File { file } = place else { return false };
+        self.pane.as_ref().is_some_and(|pane| matches!(pane.place, Place::File { file: f } | Place::Outdated { file: f } if f == *file))
+    }
+
     pub(super) fn with_pane(self, pane: Option<Pane>) -> Self {
         Self { pane, ..self }
     }
@@ -135,11 +141,12 @@ impl App {
     }
 
     /// `enter` or `l` on a marked line, the header with conversations on the MR, or a file's row with threads on the
-    /// whole file.
+    /// whole file; once the pane shows that file, the row's own keys act again: `enter` folds, `l` the outdated threads.
     pub(super) fn open_pane_here(&mut self) -> bool {
         let Some(open) = &self.open else { return false };
         let Some(row) = open.row().filter(|row| open.is_marked(row)).cloned() else { return false };
-        let Some(place) = open.review.place_of(&row).filter(|place| open.pane_takes(place)) else { return false };
+        let opens = |place: &Place| open.pane_takes(place) && !open.pane_on_file(place);
+        let Some(place) = open.review.place_of(&row).filter(opens) else { return false };
         self.open_pane(place);
         true
     }
@@ -207,7 +214,8 @@ impl App {
         let Some(pane) = &open.pane else { return };
         let markers = self.kept.markers(open);
         let Some(row) = open.row().filter(|row| open.mark_in(markers, row).is_some()) else { return };
-        let Some(place) = open.review.place_of(row).filter(|place| *place != pane.place && open.pane_takes(place)) else { return };
+        let moves = |place: &Place| *place != pane.place && open.pane_takes(place) && !open.pane_on_file(place);
+        let Some(place) = open.review.place_of(row).filter(moves) else { return };
         self.update_open(|open| open.with_pane(Some(Pane::at(place))));
     }
 
@@ -525,6 +533,19 @@ mod tests {
         assert_eq!(focused_thread(&app).as_deref(), Some("5e1f0c4ab7d2e9f3"));
         let screen = render(&mut app, 160, 24);
         assert!(screen.contains("╭ charge.rs · 1 thread ─") && screen.contains("Split this file in two?"), "{screen}");
+    }
+
+    #[test]
+    fn once_the_pane_shows_the_whole_file_l_opens_its_outdated_threads_and_enter_folds_it() {
+        let mut app = with_file_thread("src/pay/charge.rs");
+        press(&mut app, "l");
+        press(&mut app, "h");
+        press(&mut app, "l");
+        assert_eq!(listed_place(&app), Some(Place::Outdated { file: 0 }));
+        press(&mut app, "h");
+        app.handle_key(code(KeyCode::Enter));
+        assert_eq!(listed_place(&app), Some(Place::Outdated { file: 0 }), "the pane keeps the outdated threads");
+        assert!(matches!(app.open.as_ref().unwrap().row(), Some(Row::File { index: 0, open: false })), "enter folded the file");
     }
 
     #[test]
