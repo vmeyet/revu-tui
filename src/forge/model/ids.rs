@@ -57,7 +57,8 @@ impl MrKey {
 }
 
 /// A forge's host, `name` or `name:port`. It names a cache folder and a keychain account, so nothing that reaches
-/// outside a folder passes: no `..`, no `/`, no path. Stored as a plain JSON string.
+/// outside a folder passes: no `..`, no `/`, no path. Kept as typed: two names differing in case are two hosts, as
+/// their cache folders and keychain entries are.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct Host(Arc<str>);
 
@@ -264,5 +265,10 @@ mod tests {
         {
             assert_eq!(Host::parse(host), None, "{host:?}");
         }
+    }
+
+    #[test]
+    fn the_local_cache_folder_is_a_plain_host_name_too() {
+        assert_eq!(Host::parse(crate::forge::local::HOST), Some(Host::local()));
     }
 }

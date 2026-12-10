@@ -203,7 +203,7 @@ pub(crate) fn others(store: &dyn SecretStore, config: &Config, current: &Host) -
     hosts
         .into_iter()
         .filter_map(|name| {
-            let host = Host::named(name).inspect_err(|e| tracing::warn!("leaving out {e:#}")).ok()?;
+            let host = Host::named(name).inspect_err(|e| tracing::warn!("leaving out a configured host: {e:#}")).ok()?;
             // A configured host without a token is one not logged in to yet: nothing went wrong.
             let credentials = auth::resolve_extra(store, &host).ok()?;
             Home::connect(&host, config, &credentials).inspect_err(|e| tracing::warn!("leaving out {host}: {e:#}")).ok()
