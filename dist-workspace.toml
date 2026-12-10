@@ -13,7 +13,7 @@ install-updater = false
 pr-run-mode = "skip"
 
 [dist.github-custom-runners]
-aarch64-apple-darwin = "macos-15"
+aarch64-apple-darwin = "macos-latest"
 
 [dist.github-action-commits]
 "actions/checkout" = "d23441a48e516b6c34aea4fa41551a30e30af803"
