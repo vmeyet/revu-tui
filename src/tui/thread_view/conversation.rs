@@ -87,7 +87,8 @@ fn inline_stops(review: &Review, place: &Place, look: Look<'_>) -> Drawn<Vec<Sto
     let conversations = review.conversations(place);
     let entries = review.stops(&conversations);
     let thumbs = Thumbs::disabled();
-    let rows_of = |piece: Piece| lay_out(piece, &thumbs, look.width, look.theme, &str::to_owned).into_iter().map(|(line, _)| line);
+    let rows_of =
+        |piece: Piece| lay_out(piece, &thumbs, look.width, look.theme, &|url: &str| Some(url.to_owned())).into_iter().map(|(line, _)| line);
     let mut stops = vec![vec![]; entries.len()];
     let mut late = Late::default();
     for (index, conversation) in conversations.iter().enumerate() {

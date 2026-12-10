@@ -5,7 +5,6 @@ use anyhow::{Context, Result, bail};
 use reqwest::Response;
 use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use std::time::Duration;
-use url::Url;
 
 /// A bigger file is not a comment's picture worth a thumbnail.
 pub(crate) const MAX_BYTES: usize = 5 * 1024 * 1024;
@@ -52,26 +51,6 @@ pub(crate) async fn read(mut response: Response) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Where GitHub sends an attachment link: its user-content hosts and the S3 bucket behind them.
-pub(super) fn signed_host(url: &Url) -> bool {
-    let Some(host) = url.host_str() else { return false };
-    url.scheme() == "https"
-        && (host.ends_with(".githubusercontent.com")
-            || (host.starts_with("github-production-user-asset-") && host.ends_with(".s3.amazonaws.com")))
-}
-
-/// The link a reader's browser opens for `url` as written in a note of `project` on `host`:
-/// GitLab writes uploads relative to the project, other relative links to the host.
-pub(crate) fn web_url(host: &str, project: &super::ProjectPath, url: &str) -> String {
-    if url.starts_with("http://") || url.starts_with("https://") {
-        return url.to_owned();
-    }
-    if url.starts_with("/uploads/") {
-        return format!("https://{host}/{project}{url}");
-    }
-    format!("https://{host}/{}", url.trim_start_matches('/'))
-}
-
 fn header(response: &Response, name: reqwest::header::HeaderName) -> Option<String> {
     response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned)
 }
@@ -113,31 +92,5 @@ mod tests {
         let big = vec![0_u8; MAX_BYTES + 1];
         let template = ResponseTemplate::new(200).insert_header("content-type", "image/png").set_body_bytes(big);
         assert!(served(template).await.unwrap_err().to_string().contains("larger than 5 MB"));
-    }
-
-    #[test]
-    fn only_github_user_content_and_its_bucket_are_followed_without_the_token() {
-        let ok = |u: &str| signed_host(&Url::parse(u).unwrap());
-        assert!(ok("https://private-user-images.githubusercontent.com/1/2.png?jwt=x"));
-        assert!(ok("https://github-production-user-asset-6210df.s3.amazonaws.com/1/2.png?X-Amz-Signature=x"));
-        assert!(!ok("http://private-user-images.githubusercontent.com/1.png"), "https only");
-        assert!(!ok("https://evil.example/githubusercontent.com"));
-        assert!(!ok("https://attacker.s3.amazonaws.com/x.png"));
-    }
-
-    #[test]
-    fn relative_links_open_on_the_forge() {
-        assert_eq!(
-            web_url("gitlab.com", &"acme/widgets".into(), "/uploads/ab12/chart.png"),
-            "https://gitlab.com/acme/widgets/uploads/ab12/chart.png"
-        );
-        assert_eq!(
-            web_url("gitlab.com", &"acme/widgets".into(), "/-/project/7/uploads/ab12/c.png"),
-            "https://gitlab.com/-/project/7/uploads/ab12/c.png"
-        );
-        assert_eq!(
-            web_url("github.com", &"acme/widgets".into(), "https://github.com/user-attachments/assets/1f"),
-            "https://github.com/user-attachments/assets/1f"
-        );
     }
 }

@@ -37,7 +37,7 @@ pub(super) fn title_link(review: &Review, kind: Kind, area: Rect) -> Link {
 
 /// `group/project!42` on GitLab, `owner/repo#42` on GitHub.
 pub(super) fn mr_ref(review: &Review, kind: Kind) -> String {
-    format!("{}{}{}", review.mr.project, kind.sigil(), review.mr.number)
+    format!("{}{}", review.mr.project, kind.reference(review.mr.number))
 }
 
 pub(super) fn header_lines<'a>(open: &Open, people: People, theme: Theme, today: DateTime<Utc>, width: usize) -> Vec<Line<'a>> {
@@ -269,7 +269,7 @@ pub(super) fn deployment_link(open: &Open, header: &[Line<'_>], area: Rect) -> O
 }
 
 /// Zen's one line on top: which MR, whose, its size, its pipeline and its unresolved threads, all quiet.
-pub(super) fn zen_header<'a>(open: &Open, sigil: char, people: People, theme: Theme, width: usize) -> Line<'a> {
+pub(super) fn zen_header<'a>(open: &Open, reference: &str, people: People, theme: Theme, width: usize) -> Line<'a> {
     let mr = &open.review.mr;
     let (adds, dels) = line_totals(open);
     let pipeline = mr.pipeline.as_ref().map(|p| format!(" {}", pipeline_glyph(p.status, theme).0)).unwrap_or_default();
@@ -277,7 +277,7 @@ pub(super) fn zen_header<'a>(open: &Open, sigil: char, people: People, theme: Th
     let threads = if unresolved > 0 { format!(" · ◆{unresolved}") } else { String::new() };
     let author = people.name_of(Person::from(&mr.author), []);
     let tail = format!(" · {author} · +{adds} −{dels}{pipeline}{threads}");
-    let head = format!("{sigil}{} ", mr.number);
+    let head = format!("{reference} ");
     let badge = peek_badge(open.review.peek, theme);
     let room = width.saturating_sub(badge.iter().map(Span::width).sum::<usize>() + head.width() + tail.width());
     let title = truncate(&mr.title, room);

@@ -84,7 +84,7 @@ pub(crate) struct Poll {
 /// What the last frame drew and where, so the loop and the mouse can answer it; each frame starts it over.
 #[derive(Debug, Default)]
 pub(crate) struct Drawn {
-    /// Where the `!iid`s were drawn, so the loop can make them clickable.
+    /// Where the `!42`s were drawn, so the loop can make them clickable.
     pub(crate) links: Vec<crate::tui::ui::Link>,
     /// The rows of text a drag can select.
     pub(crate) text_rows: Vec<crate::tui::drag::TextRow>,

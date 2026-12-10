@@ -11,11 +11,12 @@ mod upload;
 mod wire;
 
 pub(crate) use title::bare_title;
+pub(crate) use upload::{UPLOADS, upload_url};
 #[cfg(test)]
 pub(crate) use wire::fixture;
 
 use super::http::{Flavor, Transport};
-use super::{LineRef, User};
+use super::{LineRef, Note, User};
 use crate::auth::Credentials;
 use anyhow::{Context, Result};
 use reqwest::header::{HeaderMap, HeaderValue};
@@ -80,6 +81,11 @@ pub(crate) fn line_url(web_url: &str, path: &str, line: LineRef) -> String {
     format!("{web_url}/diffs#{}", wire::line_code(path, line.old, line.new))
 }
 
+/// GitLab's page for one note: the MR's page, scrolled to `note_<id>`.
+pub(crate) fn note_url(web_url: &str, note: &Note) -> String {
+    format!("{web_url}#note_{}", note.id)
+}
+
 /// The ref GitLab keeps MR `iid`'s head under in its project, whichever project the branch was pushed to.
 pub(crate) fn head_ref(iid: u64) -> String {
     format!("refs/merge-requests/{iid}/head")
@@ -141,6 +147,12 @@ mod tests {
         let err = client.me().await.unwrap_err();
         assert_eq!(crate::forge::http::status(&err), Some(reqwest::StatusCode::UNAUTHORIZED));
         assert!(err.to_string().ends_with("HTTP 401 401 Unauthorized"), "{err}");
+    }
+
+    #[test]
+    fn a_note_links_to_its_anchor_on_the_mr_page() {
+        let url = "https://gitlab.com/acme/widgets/-/merge_requests/42";
+        assert_eq!(note_url(url, &Note::fixture(7000, Some(crate::forge::NoteKind::General))), format!("{url}#note_7000"));
     }
 
     #[test]

@@ -140,7 +140,6 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, gutter: Gutter)
         return draw_empty(f, theme, inner, lines);
     }
     let today = app.today;
-    let sigil = app.open.as_ref().map_or('!', |o| app.hosts.kind_of(&o.key).sigil());
     let wrap = app.layout.wraps();
     let short = app.layout.is_short();
     let sought = app.search.as_ref().map(|s| s.query.clone()).filter(|q| !q.is_empty());
@@ -156,7 +155,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, gutter: Gutter)
             commit_header(open, one, theme, today, inner.width as usize, usize::from(inner.height / COMMIT_SHARE))
         }
         _ if zen && local => vec![local_zen_header(open, theme, inner.width as usize), Line::default()],
-        _ if zen => vec![zen_header(open, sigil, people, theme, inner.width as usize), Line::default()],
+        _ if zen => vec![zen_header(open, &app.hosts.reference(&open.key), people, theme, inner.width as usize), Line::default()],
         _ if short => vec![],
         _ if local => local_header(open, theme, today, inner.width as usize),
         _ => header_lines(open, people, theme, today, inner.width as usize),

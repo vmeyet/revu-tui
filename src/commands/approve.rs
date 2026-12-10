@@ -12,6 +12,6 @@ pub async fn run(ctx: &Ctx, args: ApproveArgs) -> Result<()> {
     if ctx.json {
         return crate::ctx::emit(&serde_json::json!({"project": key.project, "number": key.number, "approved": !args.undo}));
     }
-    println!("{verb} {}{}", ctx.forge.kind().sigil(), key.number);
+    println!("{verb} {}", ctx.forge.kind().reference(key.number));
     Ok(())
 }

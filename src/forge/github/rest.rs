@@ -131,13 +131,8 @@ pub(super) fn repo_path(project: &ProjectPath) -> String {
 
 /// A file of `project` for the contents API, each segment encoded so a `#`, `?` or space stays in its name.
 fn contents_path(project: &ProjectPath, path: &str) -> String {
-    let segments: Vec<String> = path.split('/').map(encode).collect();
+    let segments: Vec<String> = path.split('/').map(http::encode_segment).collect();
     format!("{}/contents/{}", repo_path(project), segments.join("/"))
-}
-
-/// Percent-encoding fit for a path segment as well as a query value: a space is `%20`, never `+`.
-fn encode(text: &str) -> String {
-    url::form_urlencoded::byte_serialize(text.as_bytes()).collect::<String>().replace('+', "%20")
 }
 
 #[derive(Deserialize)]
@@ -288,7 +283,8 @@ impl Client {
     /// success with an address; GitHub keeps the address on the status, not the deployment.
     pub(crate) async fn deployments(&self, key: &MrKey, branch: &str, head: &str) -> Result<Vec<forge::Deployment>> {
         let repo = repo_path(&key.project);
-        let listed: Vec<DeploymentWire> = self.http.get(&format!("{repo}/deployments?ref={}&per_page=30", encode(branch))).await?;
+        let listed: Vec<DeploymentWire> =
+            self.http.get(&format!("{repo}/deployments?ref={}&per_page=30", http::encode_segment(branch))).await?;
         let mut newest: Vec<DeploymentWire> = vec![];
         for deployment in listed {
             if newest.iter().all(|n| n.environment != deployment.environment) {
@@ -321,14 +317,14 @@ impl Client {
     /// The open PR whose head is `branch` in the repository itself, if any.
     pub(crate) async fn mr_for_branch(&self, project: &ProjectPath, branch: &str) -> Result<Option<u64>> {
         let (owner, _) = super::owner_and_name(project)?;
-        let head = encode(&format!("{owner}:{branch}"));
+        let head = http::encode_segment(&format!("{owner}:{branch}"));
         let found: Vec<PrNumber> = self.http.get(&format!("{}/pulls?state=open&head={head}", repo_path(project))).await?;
         Ok(found.first().map(|p| p.number))
     }
 
     /// The whole file at `sha`, raw, to show the lines around a hunk.
     pub(crate) async fn file(&self, project: &ProjectPath, path: &str, sha: &str) -> Result<String> {
-        self.get_raw(&format!("{}?ref={}", contents_path(project, path), encode(sha))).await
+        self.get_raw(&format!("{}?ref={}", contents_path(project, path), http::encode_segment(sha))).await
     }
 
     pub(crate) async fn diffs(&self, key: &MrKey) -> Result<Vec<DiffFile>> {

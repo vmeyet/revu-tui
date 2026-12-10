@@ -8,7 +8,7 @@ mod rest;
 mod wire;
 
 use super::http::{Flavor, Transport, scrub};
-use super::{LineRef, ProjectPath, Side};
+use super::{LineRef, Note, NoteKind, ProjectPath, Side};
 use crate::auth::Credentials;
 use anyhow::{Context, Result};
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue};
@@ -95,6 +95,17 @@ pub(crate) fn line_url(web_url: &str, path: &str, line: LineRef) -> String {
         (Side::New, Some(n)) => format!("{web_url}/files#diff-{anchor}R{n}"),
         (Side::Old, Some(n)) => format!("{web_url}/files#diff-{anchor}L{n}"),
         (_, None) => format!("{web_url}/files#diff-{anchor}"),
+    }
+}
+
+/// GitHub's page for one comment: the PR's conversation, scrolled to it; a review's line comment, a PR comment
+/// and a review's summary each have their own anchor.
+pub(crate) fn note_url(web_url: &str, note: &Note) -> String {
+    match note.kind {
+        Some(NoteKind::Inline) => format!("{web_url}#discussion_r{}", note.id),
+        Some(NoteKind::General) => format!("{web_url}#issuecomment-{}", note.id),
+        Some(NoteKind::Summary) => format!("{web_url}#pullrequestreview-{}", note.id),
+        None => web_url.to_owned(),
     }
 }
 
@@ -206,6 +217,30 @@ mod tests {
         assert_eq!(line_url(url, "src/a.rs", LineRef { old: None, new: Some(14) }), format!("{url}/files#diff-{real}R14"));
         assert_eq!(line_url(url, "src/a.rs", LineRef { old: Some(13), new: None }), format!("{url}/files#diff-{real}L13"));
         assert_eq!(line_url(url, "src/a.rs", LineRef { old: Some(12), new: Some(12) }), format!("{url}/files#diff-{real}R12"));
+    }
+
+    #[test]
+    fn a_line_comment_links_to_its_review_discussion() {
+        let url = "https://github.com/acme/widgets/pull/42";
+        assert_eq!(note_url(url, &Note::fixture(7, Some(NoteKind::Inline))), format!("{url}#discussion_r7"));
+    }
+
+    #[test]
+    fn a_pr_comment_links_to_its_issue_comment() {
+        let url = "https://github.com/acme/widgets/pull/42";
+        assert_eq!(note_url(url, &Note::fixture(7, Some(NoteKind::General))), format!("{url}#issuecomment-7"));
+    }
+
+    #[test]
+    fn a_review_summary_links_to_its_review() {
+        let url = "https://github.com/acme/widgets/pull/42";
+        assert_eq!(note_url(url, &Note::fixture(7, Some(NoteKind::Summary))), format!("{url}#pullrequestreview-7"));
+    }
+
+    #[test]
+    fn a_comment_of_unknown_kind_links_to_the_pr() {
+        let url = "https://github.com/acme/widgets/pull/42";
+        assert_eq!(note_url(url, &Note::fixture(7, None)), url);
     }
 
     #[test]

@@ -53,6 +53,28 @@ impl Note {
     pub(crate) fn written_by(&self, me: &Me) -> bool {
         me.is(&self.author.username)
     }
+
+    /// Note `id` of `kind`, written by nina, for tests.
+    #[cfg(test)]
+    pub(crate) fn fixture(id: u64, kind: Option<NoteKind>) -> Self {
+        let at = DateTime::UNIX_EPOCH;
+        Self {
+            id,
+            body: "Looks good.".into(),
+            author: User { id: 5, username: "nina".into(), name: "Nina".into() },
+            created_at: at,
+            updated_at: at,
+            system: false,
+            resolvable: kind == Some(NoteKind::Inline),
+            resolved: false,
+            position: None,
+            suggestions: vec![],
+            reactions: vec![],
+            node: None,
+            kind,
+            lines: None,
+        }
+    }
 }
 
 /// What a published note is on its forge, which decides how its author changes it.

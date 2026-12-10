@@ -17,7 +17,7 @@ pub async fn run(ctx: &Ctx, args: CommentArgs) -> Result<()> {
     if ctx.json {
         return crate::ctx::emit(&discussion);
     }
-    println!("posted discussion {} on {}{}", discussion.id, ctx.forge.kind().sigil(), key.number);
+    println!("posted discussion {} on {}", discussion.id, ctx.forge.kind().reference(key.number));
     Ok(())
 }
 
@@ -25,7 +25,7 @@ pub async fn run(ctx: &Ctx, args: CommentArgs) -> Result<()> {
 async fn anchor(forge: &Forge, key: &MrKey, at: &str) -> Result<Position> {
     let (path, line) = parse_at(at)?;
     let (mr, diffs) = tokio::try_join!(forge.mr(key), forge.diffs(key))?;
-    let name = format!("{}{}", forge.kind().sigil(), key.number);
+    let name = forge.kind().reference(key.number);
     let file = diffs.iter().find(|f| f.new_path == path).with_context(|| format!("{path} is not in the diff of {name}"))?;
     let old = line_at(file, line).with_context(|| format!("line {line} of {path} is not in the diff of {name}"))?.old;
     Ok(Position {

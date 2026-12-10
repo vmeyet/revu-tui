@@ -7,7 +7,7 @@ impl App {
     /// `M`: the question when the MR may merge, else why not.
     pub(super) fn merge_here(&mut self) -> Vec<Action> {
         let Some(open) = &self.open else { return vec![] };
-        let name = format!("{}{}", self.hosts.kind_of(&open.key).sigil(), open.review.mr.number);
+        let name = self.hosts.reference(&open.key);
         match merge_question(open, name) {
             Ok(question) => {
                 self.confirm = Some(question);
@@ -23,7 +23,7 @@ impl App {
 
     /// The forge took the auto-merge, or dropped it: say so, and read the MR and the queue again so the header agrees.
     pub(super) fn auto_merge_changed(&mut self, key: &MrKey, change: &AutoMerge) -> Vec<Action> {
-        let name = format!("{}{}", self.hosts.kind_of(key).sigil(), key.number);
+        let name = self.hosts.reference(key);
         self.toast(match change {
             AutoMerge::Set { .. } => format!("auto-merge set: {name} merges once the forge allows it"),
             AutoMerge::Cancel => format!("auto-merge of {name} cancelled"),
@@ -33,7 +33,7 @@ impl App {
 
     /// The forge merged it: say so, and read the MR and the queue again so it leaves Mine.
     pub(super) fn merged(&mut self, key: &MrKey) -> Vec<Action> {
-        self.toast(format!("merged {}{}", self.hosts.kind_of(key).sigil(), key.number));
+        self.toast(format!("merged {}", self.hosts.reference(key)));
         self.reread(key)
     }
 

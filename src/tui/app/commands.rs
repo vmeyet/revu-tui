@@ -180,7 +180,7 @@ impl App {
     pub(crate) fn completions_for(&self, line: &str) -> Vec<String> {
         match palette::slot(line) {
             Slot::Verb => crate::act::verbs_on(self.open_diff()).map(|verb| verb.word.to_owned()).collect(),
-            Slot::Mr => self.queue_mrs().iter().map(|mr| format!("{}{}", self.hosts.kind_of(&mr.key()).sigil(), mr.number)).collect(),
+            Slot::Mr => self.queue_mrs().iter().map(|mr| self.hosts.reference(&mr.key())).collect(),
             Slot::Setting => vec!["theme=".to_owned()],
             Slot::Theme => Theme::NAMES.iter().map(|name| format!("theme={name}")).collect(),
             Slot::File => {

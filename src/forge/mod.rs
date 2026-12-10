@@ -27,6 +27,7 @@ use crate::config::Config;
 use anyhow::{Context, Result};
 use mrk::link::LinkBase;
 use serde::{Deserialize, Serialize};
+use url::Url;
 
 /// Which forge a host runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,8 +48,13 @@ impl Kind {
         named.unwrap_or(if host == "github.com" { Kind::GitHub } else { Kind::GitLab })
     }
 
+    /// How MR `number` is named on this forge: `!42`, or `#42` on GitHub.
+    pub(crate) fn reference(self, number: u64) -> String {
+        format!("{}{number}", self.sigil())
+    }
+
     /// What goes between a project and a number: `group/project!42`, `owner/repo#42`.
-    pub(crate) fn sigil(self) -> char {
+    fn sigil(self) -> char {
         match self {
             Kind::GitLab | Kind::Local => '!',
             Kind::GitHub => '#',
@@ -88,6 +94,15 @@ impl Kind {
         }
     }
 
+    /// The web page of `note` on the MR at `web_url`: the MR's page, scrolled to the note.
+    pub(crate) fn note_url(self, web_url: &str, note: &Note) -> String {
+        match self {
+            Kind::GitLab => gitlab::note_url(web_url, note),
+            Kind::GitHub => github::note_url(web_url, note),
+            Kind::Local => web_url.to_owned(),
+        }
+    }
+
     /// The ref origin keeps MR `number`'s head under, a fork's branch included; a local diff has none.
     pub(crate) fn head_ref(self, number: u64) -> Option<String> {
         match self {
@@ -102,11 +117,25 @@ impl Kind {
     pub(crate) fn link_base(self, mr_url: &str, project_url: &str) -> Option<LinkBase> {
         let page = LinkBase::new(mr_url);
         let base = match self {
-            Kind::GitLab => page.and_then(|base| base.rooted_at("/uploads/", project_url)),
+            Kind::GitLab => page.and_then(|base| base.rooted_at(gitlab::UPLOADS, project_url)),
             Kind::GitHub => page,
             Kind::Local => return None,
         };
         base.inspect_err(|error| tracing::warn!("relative links of {mr_url} stay text: {error}")).ok()
+    }
+
+    /// The web page `target`, a link in a note on the MR at `mr_url`, opens, resolved as [`Kind::link_base`] resolves it;
+    /// none when it leads to no `http` or `https` page.
+    pub(crate) fn link_url(self, mr_url: &str, project_url: &str, target: &str) -> Option<String> {
+        let upload = match self {
+            Kind::GitLab => gitlab::upload_url(project_url, target),
+            Kind::GitHub | Kind::Local => None,
+        };
+        let resolved = match upload {
+            Some(url) => Url::parse(&url),
+            None => Url::parse(mr_url).and_then(|page| page.join(target)),
+        };
+        resolved.ok().filter(|url| matches!(url.scheme(), "http" | "https")).map(String::from)
     }
 }
 
@@ -139,7 +168,7 @@ pub(crate) struct Hosts {
 impl Hosts {
     /// How a toast or a pane's title names `key`: `!42`, or `#42` on GitHub.
     pub(crate) fn reference(&self, key: &MrKey) -> String {
-        format!("{}{}", self.kind_of(key).sigil(), key.number)
+        self.kind_of(key).reference(key.number)
     }
 
     #[cfg(test)]
@@ -196,7 +225,7 @@ impl Forge {
 
     /// `answer` to a call about the MR `key`, where the forge saying it is not there becomes a `NotFound` naming it.
     fn found_mr<T>(&self, key: &MrKey, answer: Result<T>) -> Result<T> {
-        self.found(|| format!("{}{}{}", key.project, self.kind().sigil(), key.number), answer)
+        self.found(|| format!("{}{}", key.project, self.kind().reference(key.number)), answer)
     }
 
     /// `answer`, where the forge saying `what` is not there becomes a `NotFound` naming it and the host.
@@ -573,9 +602,42 @@ mod tests {
     }
 
     #[test]
-    fn sigils_follow_the_forge() {
-        assert_eq!((Kind::GitLab.sigil(), Kind::GitHub.sigil()), ('!', '#'));
+    fn references_take_the_sigil_of_the_forge() {
+        assert_eq!((Kind::GitLab.reference(42), Kind::GitHub.reference(42)), ("!42".to_owned(), "#42".to_owned()));
     }
+
+    #[test]
+    fn a_gitlab_upload_opens_under_the_project() {
+        let link = Kind::GitLab.link_url(GITLAB_MR, GITLAB_PROJECT, "/uploads/ab12/chart.png");
+        assert_eq!(link.as_deref(), Some("https://gitlab.com/acme/widgets/uploads/ab12/chart.png"));
+    }
+
+    #[test]
+    fn a_root_relative_link_opens_on_the_host() {
+        let link = Kind::GitLab.link_url(GITLAB_MR, GITLAB_PROJECT, "/-/project/7/uploads/ab12/c.png");
+        assert_eq!(link.as_deref(), Some("https://gitlab.com/-/project/7/uploads/ab12/c.png"));
+    }
+
+    #[test]
+    fn a_github_link_under_uploads_stays_on_the_host() {
+        let link = Kind::GitHub.link_url("https://github.com/acme/widgets/pull/42", "https://github.com/acme/widgets", "/uploads/c.png");
+        assert_eq!(link.as_deref(), Some("https://github.com/uploads/c.png"));
+    }
+
+    #[test]
+    fn an_absolute_link_opens_as_written() {
+        let link = Kind::GitHub.link_url("https://github.com/acme/widgets/pull/42", "https://github.com/acme/widgets", ATTACHMENT);
+        assert_eq!(link.as_deref(), Some(ATTACHMENT));
+    }
+
+    #[test]
+    fn a_link_to_no_web_page_opens_nothing() {
+        assert_eq!(Kind::GitLab.link_url(GITLAB_MR, GITLAB_PROJECT, "javascript:alert(1)"), None);
+    }
+
+    const GITLAB_MR: &str = "https://gitlab.com/acme/widgets/-/merge_requests/42";
+    const GITLAB_PROJECT: &str = "https://gitlab.com/acme/widgets";
+    const ATTACHMENT: &str = "https://github.com/user-attachments/assets/1f";
 
     #[test]
     fn hosts_say_which_forge_an_mr_lives_on_and_name_its_host() {

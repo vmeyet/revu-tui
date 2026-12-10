@@ -26,15 +26,11 @@ impl App {
             [] => None,
             [mr] => Some(Action::Notify {
                 title: "revu · to review".into(),
-                body: format!("{}{} {} · {}", self.hosts.kind_of(&mr.key()).sigil(), mr.number, mr.title, mr.author),
+                body: format!("{} {} · {}", self.hosts.reference(&mr.key()), mr.title, mr.author),
             }),
             many => Some(Action::Notify {
                 title: format!("revu · {} MRs to review", many.len()),
-                body: many
-                    .iter()
-                    .map(|mr| format!("{}{} {}", self.hosts.kind_of(&mr.key()).sigil(), mr.number, mr.title))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
+                body: many.iter().map(|mr| format!("{} {}", self.hosts.reference(&mr.key()), mr.title)).collect::<Vec<_>>().join("\n"),
             }),
         }
     }

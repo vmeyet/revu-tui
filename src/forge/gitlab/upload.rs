@@ -5,6 +5,14 @@ use crate::forge::{ProjectPath, image};
 use anyhow::{Result, bail};
 use reqwest::Method;
 
+/// Where the links GitLab writes relative to the project start, any other `/path` being relative to the host.
+pub(crate) const UPLOADS: &str = "/uploads/";
+
+/// The web page of `target` when it is an upload link of the project at `project_url`.
+pub(crate) fn upload_url(project_url: &str, target: &str) -> Option<String> {
+    target.starts_with(UPLOADS).then(|| format!("{project_url}{target}"))
+}
+
 /// Whose upload a link names: the MR's own project unless the link says otherwise.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Owner {

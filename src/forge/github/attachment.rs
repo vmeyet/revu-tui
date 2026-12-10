@@ -24,7 +24,7 @@ impl Downloads {
     }
 
     pub(super) fn new() -> Result<Self> {
-        Ok(Self { client: image::bare_client()?, follow: image::signed_host })
+        Ok(Self { client: image::bare_client()?, follow: signed_host })
     }
 }
 
@@ -118,6 +118,14 @@ fn file(owner: &str, repo: &str, rest: &[&str]) -> Option<Link> {
     Some(Link::File { repo: format!("{owner}/{repo}"), rest: rest.iter().map(|s| (*s).to_owned()).collect() })
 }
 
+/// Where GitHub sends an attachment link: its user-content hosts and the S3 bucket behind them.
+fn signed_host(url: &Url) -> bool {
+    let Some(host) = url.host_str() else { return false };
+    url.scheme() == "https"
+        && (host.ends_with(".githubusercontent.com")
+            || (host.starts_with("github-production-user-asset-") && host.ends_with(".s3.amazonaws.com")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,6 +171,16 @@ mod tests {
         assert_eq!(parse("https://raw.githubusercontent.com/acme/widgets/main/../x.png"), None);
     }
 
+    #[test]
+    fn only_github_user_content_and_its_bucket_are_followed_without_the_token() {
+        let ok = |u: &str| signed_host(&Url::parse(u).unwrap());
+        assert!(ok("https://private-user-images.githubusercontent.com/1/2.png?jwt=x"));
+        assert!(ok("https://github-production-user-asset-6210df.s3.amazonaws.com/1/2.png?X-Amz-Signature=x"));
+        assert!(!ok("http://private-user-images.githubusercontent.com/1.png"), "https only");
+        assert!(!ok("https://evil.example/githubusercontent.com"));
+        assert!(!ok("https://attacker.s3.amazonaws.com/x.png"));
+    }
+
     #[tokio::test]
     async fn an_attachment_takes_the_token_to_the_web_host_and_follows_the_redirect_without_it() {
         let server = MockServer::start().await;
@@ -194,7 +212,7 @@ mod tests {
             .mount(&server)
             .await;
         let client = Client::with_base(&Credentials { host: "github.com".into(), token: "ghp_xxxx".into() }, &server.uri()).unwrap();
-        let downloads = Downloads { follow: image::signed_host, ..(*client.downloads).clone() };
+        let downloads = Downloads { follow: signed_host, ..(*client.downloads).clone() };
         let client = Client { downloads: std::sync::Arc::new(downloads), ..client };
         let err = client.image("https://github.com/user-attachments/assets/1f2e").await.unwrap_err().to_string();
         assert!(err.contains("evil.example"), "{err}");

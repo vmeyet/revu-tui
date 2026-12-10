@@ -303,6 +303,11 @@ impl Transport {
     }
 }
 
+/// `text` percent-encoded to sit in one path segment or one query value: a `/` is `%2F`, a space `%20`, never `+`.
+pub(super) fn encode_segment(text: &str) -> String {
+    url::form_urlencoded::byte_serialize(text.as_bytes()).collect::<String>().replace('+', "%20")
+}
+
 fn join_within(origin: &Url, path: &str) -> Result<Url> {
     same_origin(origin, origin.join(path.trim_start_matches('/'))?)
 }
@@ -585,6 +590,11 @@ mod tests {
         let answer = tokio::time::timeout(Duration::from_secs(5), transport.get_text("user")).await.expect("the request ended");
         let err = answer.unwrap_err().to_string();
         assert!(err.contains("timed out"), "{err}");
+    }
+
+    #[test]
+    fn a_segment_keeps_its_slash_space_and_plus_as_escapes() {
+        assert_eq!(encode_segment("docs/read me+notes.md"), "docs%2Fread%20me%2Bnotes.md");
     }
 
     #[test]

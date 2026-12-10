@@ -22,7 +22,7 @@ impl App {
             self.pins.insert(key.clone());
             (PinChange::Pin, "pinned")
         };
-        self.toast(format!("{done} {}{}", self.hosts.kind_of(&key).sigil(), key.number));
+        self.toast(format!("{done} {}", self.hosts.reference(&key)));
         self.select_in_queue(&key);
         self.queue_settle();
         vec![self.save_pin(&key, change)]
