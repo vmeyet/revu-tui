@@ -225,32 +225,25 @@ async fn event_loop(terminal: &mut ratatui::DefaultTerminal, screen: &Screen, se
                 tokio::spawn(save_usage(counts));
             }
         }
-        let frame = terminal.draw(|f| ui::draw(f, app))?;
-        let changed = shown.changed(frame.buffer);
-        if changed {
-            print_links(&hyperlinks(frame.buffer, &app.drawn.links));
-        }
-        let next_tick = ticked + if changed { app.layout.motion().tick() } else { IDLE_TICK };
-        let actions = tokio::select! {
-            Some(event) = keys.next() => match event? {
-                Event::Key(key) if key.kind != KeyEventKind::Release => { wake(app); app.handle_key(key) }
-                Event::Mouse(mouse) => { wake(app); app.handle_mouse(mouse) }
-                Event::FocusGained => { wake(app); app.focus_gained() }
-                Event::FocusLost => { wake(app); app.terminal_focus(false); vec![] }
-                Event::Paste(text) => { wake(app); app.handle_paste(&text) }
-                _ => vec![],
-            },
-            Some(incoming) = rx.recv() => {
-                wake(app);
-                // A failure backs off by the wait its request was just told.
-                app.rate = backend.homes.forge.rate();
-                app.apply_all(std::iter::once(incoming).chain(std::iter::from_fn(|| rx.try_recv().ok())))
-            }
-            () = tokio::time::sleep_until(next_tick.into()) => {
-                ticked = Instant::now();
-                wake(app);
-                app.rate = backend.homes.forge.rate();
-                app.tick()
+        let actions = if let Some(event) = keys.waiting().await {
+            handle_event(app, event?)
+        } else {
+            let changed = draw_frame(terminal, app, &mut shown)?;
+            let next_tick = ticked + if changed { app.layout.motion().tick() } else { IDLE_TICK };
+            tokio::select! {
+                Some(event) = keys.next() => handle_event(app, event?),
+                Some(incoming) = rx.recv() => {
+                    wake(app);
+                    // A failure backs off by the wait its request was just told.
+                    app.rate = backend.homes.forge.rate();
+                    app.apply_all(std::iter::once(incoming).chain(std::iter::from_fn(|| rx.try_recv().ok())))
+                }
+                () = tokio::time::sleep_until(next_tick.into()) => {
+                    ticked = Instant::now();
+                    wake(app);
+                    app.rate = backend.homes.forge.rate();
+                    app.tick()
+                }
             }
         };
         for action in actions {
@@ -285,6 +278,44 @@ async fn event_loop(terminal: &mut ratatui::DefaultTerminal, screen: &Screen, se
         save_usage(counts).await;
     }
     Ok(app.take_switch())
+}
+
+/// Draws a frame and says whether the terminal showed something else before it.
+fn draw_frame(terminal: &mut ratatui::DefaultTerminal, app: &mut App, shown: &mut Shown) -> Result<bool> {
+    let frame = terminal.draw(|f| ui::draw(f, app))?;
+    let changed = shown.changed(frame.buffer);
+    if changed {
+        print_links(&hyperlinks(frame.buffer, &app.drawn.links));
+    }
+    Ok(changed)
+}
+
+/// Hands one terminal event to the app; a key let go means nothing.
+fn handle_event(app: &mut App, event: Event) -> Vec<Action> {
+    match event {
+        Event::Key(key) if key.kind != KeyEventKind::Release => {
+            wake(app);
+            app.handle_key(key)
+        }
+        Event::Mouse(mouse) => {
+            wake(app);
+            app.handle_mouse(mouse)
+        }
+        Event::FocusGained => {
+            wake(app);
+            app.focus_gained()
+        }
+        Event::FocusLost => {
+            wake(app);
+            app.terminal_focus(false);
+            vec![]
+        }
+        Event::Paste(text) => {
+            wake(app);
+            app.handle_paste(&text)
+        }
+        _ => vec![],
+    }
 }
 
 /// What is new since the last start. This start is remembered at once, so the next one has nothing to say again.
@@ -384,12 +415,27 @@ impl Keys {
         }
     }
 
+    /// An event the terminal already sent, without waiting for the next one.
+    async fn waiting(&mut self) -> Option<std::io::Result<Event>> {
+        ready_now(self.next()).await.flatten()
+    }
+
     fn pause(&mut self) {
         self.0 = None;
     }
 
     fn resume(&mut self) {
         self.0 = Some(EventStream::new());
+    }
+}
+
+/// What `future` gives on its first poll, or `None` when it would wait.
+/// It polls with the task's own waker, unlike `now_or_never`: `EventStream` keeps the first waker it is
+/// given until an event comes, so a no-op one would leave the loop asleep on the next key.
+async fn ready_now<F: Future>(future: F) -> Option<F::Output> {
+    match futures_util::poll!(std::pin::pin!(future)) {
+        std::task::Poll::Ready(output) => Some(output),
+        std::task::Poll::Pending => None,
     }
 }
 
@@ -494,6 +540,14 @@ fn agent(config: &crate::config::Agent, compact_width: u16, checkout: Option<&cr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn ready_now_takes_what_already_waits_and_never_waits_for_more() {
+        let mut held = futures_util::stream::iter(['j', 'j']).chain(futures_util::stream::pending());
+        assert_eq!(ready_now(held.next()).await, Some(Some('j')));
+        assert_eq!(ready_now(held.next()).await, Some(Some('j')));
+        assert_eq!(ready_now(held.next()).await, None, "nothing waits: the loop draws");
+    }
 
     #[test]
     fn what_is_new_is_announced_on_the_first_start_after_an_update_only() {

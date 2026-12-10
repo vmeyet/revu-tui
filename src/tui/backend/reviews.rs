@@ -7,10 +7,15 @@ use crate::forge::{DiffFile, Discussion, Draft as HeldDraft, Forge, Mr, MrKey, S
 use crate::log::OrWarn as _;
 use crate::review::{Draft, Review};
 use crate::tui::app::{self, Ahead, Incoming};
+use crate::tui::lanes::Lanes;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use tokio::sync::{OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
+
+/// How many MRs load ahead at once: enough to fill the cache soon, few enough to leave the network to the reader.
+const AHEAD: usize = 2;
 
 #[derive(Clone)]
 pub(in crate::tui) struct Reviews {
@@ -19,6 +24,37 @@ pub(in crate::tui) struct Reviews {
     pub(super) fold_globs: Vec<FoldGlob>,
     /// MRs being opened right now, counted by every task: loading ahead waits while there are any.
     pub(super) opening: Arc<AtomicUsize>,
+    pub(super) ahead: LoadingAhead,
+}
+
+/// Loading ahead across every plan the loop sends, as one queue.
+#[derive(Clone)]
+pub(super) struct LoadingAhead {
+    /// Shared by every task, so plans that overlap still load `AHEAD` MRs at once in all.
+    slots: Arc<Semaphore>,
+    /// An MR loading ahead holds its lane, so a plan naming it again skips it instead of fetching it twice.
+    lanes: Lanes,
+}
+
+impl Default for LoadingAhead {
+    fn default() -> Self {
+        Self { slots: Arc::new(Semaphore::new(AHEAD)), lanes: Lanes::default() }
+    }
+}
+
+/// The right to load one MR ahead, given back when the load ends, fails or is dropped.
+struct Turn {
+    _slot: OwnedSemaphorePermit,
+    _lane: OwnedMutexGuard<()>,
+}
+
+impl LoadingAhead {
+    /// Waits for a free slot, or `None` at once when `key` is already loading ahead. The slots never close.
+    async fn take_turn(&self, key: &MrKey) -> Option<Turn> {
+        let lane = self.lanes.try_enter(key)?;
+        let slot = Arc::clone(&self.slots).acquire_owned().await.ok()?;
+        Some(Turn { _slot: slot, _lane: lane })
+    }
 }
 
 /// What opening an MR fetches.
@@ -210,9 +246,11 @@ impl Reviews {
         cache.write(&keys::drafts(key), drafts).or_warn("caching the drafts");
     }
 
-    /// Loads one MR into the cache ahead of time, quietly. It never marks the MR opened, so its
-    /// activity dot stays; it steps aside while an MR is being opened or requests run low.
+    /// Loads one MR into the cache ahead of time, quietly, once its turn comes. It never marks the MR
+    /// opened, so its activity dot stays; it skips an MR already loading ahead, and steps aside while
+    /// an MR is being opened or requests run low.
     pub(in crate::tui) async fn load_ahead(&self, ahead: Ahead) {
+        let Some(_turn) = self.ahead.take_turn(&ahead.key).await else { return };
         let busy = self.opening.load(Ordering::SeqCst) > 0;
         let low = self.homes.forge_of(&ahead.key).rate().remaining.is_some_and(|left| left < app::prefetch::SPARE);
         let (wanted, seen) = (ahead.key.clone(), ahead.updated_at);
@@ -220,7 +258,7 @@ impl Reviews {
         {
             return;
         }
-        if let Ok(fetched) = self.fetch(&ahead.key).await {
+        if let Ok(fetched) = Box::pin(self.fetch(&ahead.key)).await {
             let key = ahead.key;
             run_blocking(self, move |reviews| reviews.keep(&key, &fetched)).await.or_warn("loading ahead");
         }
@@ -268,7 +306,13 @@ mod tests {
 
     fn reviews(homes: Homes) -> Reviews {
         let homes = Arc::new(homes);
-        Reviews { saves: Saves::new(Arc::clone(&homes)), homes, fold_globs: vec![], opening: Arc::default() }
+        Reviews {
+            saves: Saves::new(Arc::clone(&homes)),
+            homes,
+            fold_globs: vec![],
+            opening: Arc::default(),
+            ahead: LoadingAhead::default(),
+        }
     }
 
     fn ahead(updated: &str) -> Ahead {
@@ -464,6 +508,28 @@ mod tests {
         assert!(reviews.change_local(key.clone(), local::Change::Target("nope".into())).await.is_err());
         let Ok(Incoming::Review { review, .. }) = reviews.fetch_review(key).await else { panic!("no review") };
         assert_eq!(review.mr.target_branch, "main");
+    }
+
+    #[tokio::test]
+    async fn turns_to_load_ahead_are_few_at_once_and_one_per_mr() {
+        let loading = LoadingAhead::default();
+        let [a, b, c] = [42, 43, 44].map(|n| MrKey::new("acme/widgets", n));
+        let first = loading.take_turn(&a).await.expect("a free slot");
+        assert!(loading.take_turn(&a).await.is_none(), "an MR already loading ahead is skipped");
+        let _second = loading.take_turn(&b).await.expect("a free slot");
+        let mut third = std::pin::pin!(loading.take_turn(&c));
+        assert!(futures_util::poll!(&mut third).is_pending(), "a third MR waits for a slot");
+        drop(first);
+        assert!(third.await.is_some(), "a slot given back goes to the MR waiting");
+    }
+
+    #[tokio::test]
+    async fn two_plans_naming_the_same_mr_at_once_fetch_it_once() {
+        let server = wiremock::MockServer::start().await;
+        mount_mr(&server, "2026-09-22T09:00:00Z", [1; 5]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let reviews = reviews(homes_on(&server, dir.path()));
+        tokio::join!(reviews.load_ahead(ahead("2026-09-22T09:00:00Z")), reviews.load_ahead(ahead("2026-09-22T09:00:00Z")));
     }
 
     #[tokio::test]

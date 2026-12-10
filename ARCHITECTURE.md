@@ -69,6 +69,7 @@ Reading an MR:
 3. `Reviews::build` makes a `Review` and adds what the cache remembers for this MR: folds, viewed files, side by side.
 4. The runner sends `Incoming::Review`; `App::apply` puts it in the state, and the last cursor spot follows as `Incoming::Resume`.
 5. `ui::draw` renders the state on each frame; heavy derived values are rebuilt only when their inputs change (`tui/app/kept.rs`).
+   The terminal events already waiting are handled before the next frame, so a held key never queues one frame per repeat.
    mrk lays out the diagrams of comments, a description or a Markdown file shown as prose on the loop: each text gets `prose::DIAGRAM_TIME`, and a layout (the thread pane, the threads under the diff's lines in one frame, a description, both sides of a prose file) starts no text's diagrams past its `prose::Deadline`.
    A diagram not started shows as source under a `mermaid: out of time` note, which `prose::Late` counts.
    Those rows are shown, then laid out again on the next frame instead of kept, as long as each try draws more (`prose::Drawn::is_cut_short`).
@@ -208,6 +209,7 @@ State shared between tasks, and why:
 | What | Why |
 |---|---|
 | `Reviews::opening: Arc<AtomicUsize>` | Loading ahead waits while the reader opens an MR |
+| `Reviews::ahead: LoadingAhead` (`Arc<Semaphore>` and `Lanes`) | Plans to load ahead overlap, after each queue answer and each review: together they load 2 MRs at once, and an MR already loading is skipped, not fetched twice |
 | `forge::local::Client::choice: Arc<RwLock<Choice>>` | `B` and `I` answer for every clone of the client, since `Forge` methods take only a key; `Action::ChangeLocal` is its one writer |
 | `Saves::saved: Arc<Mutex<HashMap<MrKey, u64>>>` | The one lock every `state.json` write takes, the reader's saves and the opened stamp alike; saves finish out of order, and one older than the last is dropped |
 | `Saves::changed: Arc<Mutex<HashMap<String, u64>>>` | The same for pins and the queue view |

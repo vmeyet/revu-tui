@@ -1,3 +1,4 @@
+use super::filter::Filter;
 use super::{Action, Brief, ConversationList, Focus, Input, MrKey, Open, Publish, Toast};
 use crate::forge::{Identities, ProjectPath, Sections};
 use crate::tui::theme::Theme;
@@ -112,7 +113,7 @@ pub(crate) struct App {
     pub(crate) opened: HashMap<MrKey, DateTime<Utc>>,
     pub(crate) queue_selected: usize,
     pub(crate) queue_scroll: usize,
-    pub(crate) filter: String,
+    pub(crate) filter: Filter,
     /// The saved view the filter came from, named in the queue title until the filter changes.
     pub(crate) view: Option<String>,
     /// Where `Y` can post an MR.
@@ -302,7 +303,7 @@ impl App {
             opened: HashMap::new(),
             queue_selected: 0,
             queue_scroll: 0,
-            filter: String::new(),
+            filter: Filter::default(),
             view: None,
             share_targets: settings.share,
             last_share: settings.last_share,
