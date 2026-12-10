@@ -2,8 +2,7 @@
 //! and with it the reader's pins, viewed files and drafts.
 use super::MrState;
 use crate::cache::Entry;
-use crate::forge::{DiffFile, Discussion, Draft as HeldDraft, MergeVerdict, Mr, MrKey, Queue, ThreadId};
-use crate::review::{Destination, Draft};
+use crate::forge::{DiffFile, Discussion, Draft as HeldDraft, MergeVerdict, Mr, MrKey, Queue};
 use crate::tui::app::QueueView;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -50,15 +49,6 @@ fn threads_cached_before_a_note_said_its_kind_and_lines_still_read() {
 #[test]
 fn cached_drafts_read_back_unchanged() {
     reads_back::<Vec<HeldDraft>>(include_str!("fixtures/drafts.json"));
-}
-
-#[test]
-fn cached_drafts_load_on_their_line_their_thread_or_the_mr() {
-    let cached: Vec<HeldDraft> = serde_json::from_str(include_str!("fixtures/drafts.json")).unwrap();
-    let destinations: Vec<Destination> = cached.iter().map(|held| Draft::from_held(held).destination).collect();
-    let line = cached[0].position.clone().unwrap();
-    let thread = ThreadId::from("6a9c1750b37d513a43987b574953fceb50b03ce7");
-    assert_eq!(destinations, [Destination::Line(line), Destination::Reply(thread.clone()), Destination::Mr, Destination::Reply(thread)]);
 }
 
 #[test]

@@ -60,14 +60,14 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &App, publish: &Publish, area: Rect) 
 
 /// One draft: where it hangs and its first line; `✗` when its line left the diff.
 fn draft_line<'a>(draft: &Draft, selected: bool, stranded: bool, room: usize, theme: super::theme::Theme) -> Line<'a> {
-    let place = match (draft.anchor(), &draft.destination) {
-        (Some(anchor), _) => {
+    let place = match (&draft.destination, draft.anchor()) {
+        (Destination::Reply { .. }, _) => "reply".to_owned(),
+        (_, Some(anchor)) => {
             let name = anchor.path.rsplit('/').next().unwrap_or(&anchor.path);
             let sign = if anchor.side == Side::Old { "-" } else { "" };
             format!("{name}:{sign}{}", anchor.line)
         }
-        (None, Destination::Reply(_)) => "reply".to_owned(),
-        (None, Destination::Mr | Destination::Line(_)) => "MR".to_owned(),
+        (_, None) => "MR".to_owned(),
     };
     let place = format!("{place:<21}");
     let body = truncate(draft.body.lines().next().unwrap_or_default(), room.saturating_sub(place.width() + 2));

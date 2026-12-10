@@ -21,14 +21,18 @@ pub(crate) enum Destination {
     /// A new thread on the line, or range, the position names.
     Line(Position),
     /// The end of a thread; a reply has no row of its own.
-    Reply(ThreadId),
+    Reply {
+        thread: ThreadId,
+        /// The thread's line, when the forge gives it with the reply: sent back whole on an update, since
+        /// GitLab drops the position of a draft updated without it.
+        held_position: Option<Position>,
+    },
 }
 
 impl Destination {
-    /// A forge draft names its thread, its line or neither; a reply keeps no line even when the forge gives one.
-    fn of_held(draft: &forge::Draft) -> Self {
+    fn from_held(draft: &forge::Draft) -> Self {
         match (&draft.reply_to, &draft.position) {
-            (Some(thread), _) => Self::Reply(thread.clone()),
+            (Some(thread), held_position) => Self::Reply { thread: thread.clone(), held_position: held_position.clone() },
             (None, Some(position)) => Self::Line(position.clone()),
             (None, None) => Self::Mr,
         }
@@ -63,7 +67,7 @@ impl Draft {
     }
 
     pub(crate) fn reply(thread: ThreadId, body: impl Into<String>) -> Self {
-        Self::new(Destination::Reply(thread), body)
+        Self::new(Destination::Reply { thread, held_position: None }, body)
     }
 
     /// A fresh note on `anchor`, against made-up refs, for tests that only look at where it sits.
@@ -81,24 +85,27 @@ impl Draft {
 
     /// One the forge already holds.
     pub(crate) fn from_held(draft: &forge::Draft) -> Self {
-        Self { id: Some(draft.id), resolve: draft.resolve, ..Self::new(Destination::of_held(draft), draft.body.clone()) }
+        Self { id: Some(draft.id), resolve: draft.resolve, ..Self::new(Destination::from_held(draft), draft.body.clone()) }
     }
 
     /// What the forge needs to hold this draft, or to replace it whole.
     pub(crate) fn payload(&self) -> forge::NewDraft {
         forge::NewDraft {
             body: self.body.clone(),
-            position: self.position().cloned(),
+            position: match &self.destination {
+                Destination::Line(position) | Destination::Reply { held_position: Some(position), .. } => Some(position.clone()),
+                Destination::Mr | Destination::Reply { held_position: None, .. } => None,
+            },
             reply_to: self.reply_to().cloned(),
             resolve: self.resolve,
         }
     }
 
-    /// The line it hangs on, for the forge; None on the MR itself or in a reply.
+    /// The line it starts a thread on; None on the MR itself or in a reply.
     pub(crate) fn position(&self) -> Option<&Position> {
         match &self.destination {
             Destination::Line(position) => Some(position),
-            Destination::Mr | Destination::Reply(_) => None,
+            Destination::Mr | Destination::Reply { .. } => None,
         }
     }
 
@@ -109,7 +116,7 @@ impl Draft {
 
     pub(crate) fn reply_to(&self) -> Option<&ThreadId> {
         match &self.destination {
-            Destination::Reply(thread) => Some(thread),
+            Destination::Reply { thread, .. } => Some(thread),
             Destination::Mr | Destination::Line(_) => None,
         }
     }
@@ -201,10 +208,15 @@ mod tests {
     #[test]
     fn a_reply_never_sits_on_a_line_even_when_the_forge_gives_it_a_position() {
         let draft = held(9, "agreed", Some(position()), Some("6a9c"), true);
-        assert_eq!(draft.destination, Destination::Reply("6a9c".into()));
-        assert_eq!(draft.payload().position, None, "an update leaves the forge's position as it is");
+        assert_eq!((draft.reply_to(), draft.anchor()), (Some(&"6a9c".into()), None));
+        assert_eq!(draft.payload().position, Some(position()), "an update sends the forge's position back, so GitLab keeps it");
         assert!(draft.resolve);
         assert!(!draft.is_at("src/pay/charge.rs", Side::New, 57));
+    }
+
+    #[test]
+    fn a_held_draft_on_no_line_and_no_thread_goes_on_the_mr() {
+        assert_eq!(held(9, "looks good", None, None, false).destination, Destination::Mr);
     }
 
     #[test]

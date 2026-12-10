@@ -351,7 +351,7 @@ mod tests {
         assert_eq!((app.input_label().as_str(), listed_place(&app), app.focus), ("reply to lea", None, Focus::Review));
         let actions = type_text(&mut app, "agreed");
         let [Action::SaveDraft { draft, .. }] = actions.as_slice() else { panic!("{actions:?}") };
-        assert_eq!(draft.destination, Destination::Reply("aaa".into()));
+        assert_eq!(draft.reply_to(), Some(&"aaa".into()));
         assert_eq!((stop_of(&app), app.draft_here()), (Some(3), Some(0)), "the cursor rests on my reply, the thread's last row");
         press(&mut app, "e");
         assert_eq!((app.input_label().as_str(), app.buffer.text()), ("edit draft", "agreed"));

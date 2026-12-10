@@ -531,7 +531,7 @@ mod tests {
         assert_eq!(app.input_label(), "reply to nina");
         let actions = type_text(&mut app, "agreed");
         let [Action::SaveDraft { draft, .. }] = actions.as_slice() else { panic!("{actions:?}") };
-        assert_eq!(draft.destination, Destination::Reply("c0ffee00c0ffee00".into()));
+        assert_eq!(draft.reply_to(), Some(&"c0ffee00c0ffee00".into()));
         assert_eq!(app.focus, Focus::Side);
         assert!(render(&mut app, 140, 24).contains("you · unsaved ◇"));
     }

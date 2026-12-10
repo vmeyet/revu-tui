@@ -55,7 +55,7 @@ impl App {
             Input::Reply { thread } | Input::EditNote { thread, .. } => Some(place_of_thread(review, thread)),
             Input::EditDraft { draft } => review.drafts.iter().find(|d| d.is(*draft)).map(|draft| match &draft.destination {
                 Destination::Line(position) => place_of_position(review, position).unwrap_or(Place::Mr),
-                Destination::Reply(thread) => place_of_thread(review, thread),
+                Destination::Reply { thread, .. } => place_of_thread(review, thread),
                 Destination::Mr => Place::Mr,
             }),
         };
