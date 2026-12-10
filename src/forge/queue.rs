@@ -322,7 +322,7 @@ impl QueueMr {
 
     /// `!42 title` on a forge of `kind`; a worktree has no number to read.
     pub(crate) fn label(&self, kind: Kind) -> String {
-        if self.key().is_local() { self.title.clone() } else { format!("{}{} {}", kind.sigil(), self.number, self.title) }
+        if self.key().is_local() { self.title.clone() } else { format!("{} {}", kind.reference(self.number), self.title) }
     }
 }
 

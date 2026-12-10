@@ -114,7 +114,7 @@ fn row(hosts: &Hosts, mr: &QueueMr, mixed: bool, now: DateTime<Utc>) -> Vec<Cell
     let project = tag.map_or_else(|| mr.project.to_string(), |tag| format!("{tag}:{}", mr.project));
     let title = if mr.draft { format!("Draft: {}", mr.title) } else { mr.title.clone() };
     vec![
-        cell(format!("  {}{}", hosts.kind_of(&key).sigil(), mr.number), Style::Accent),
+        cell(format!("  {}", hosts.reference(&key)), Style::Accent),
         cell(render::truncate(&title, TITLE_W), Style::Plain),
         cell(&mr.author, Style::Plain),
         right(render::age(mr.updated_at, now), Style::Dim),

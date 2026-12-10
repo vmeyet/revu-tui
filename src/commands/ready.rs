@@ -8,7 +8,7 @@ use anyhow::{Result, bail};
 pub async fn run(ctx: &Ctx, args: ReadyArgs) -> Result<()> {
     let key = target::resolve(&ctx.forge, args.mr.as_deref()).await?;
     let mr = ctx.forge.mr(&key).await?;
-    let name = format!("{}{}", ctx.forge.kind().sigil(), key.number);
+    let name = ctx.forge.kind().reference(key.number);
     if let Some(reason) = mr.change_refusal() {
         bail!("cannot change {name}: {reason}");
     }

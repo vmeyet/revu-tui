@@ -74,7 +74,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     app.drawn.list_rows.extend(list_rows);
 }
 
-/// Where an MR row's `!iid` sits: which of its lines, and how many cells in.
+/// Where an MR row's `!42` sits: which of its lines, and how many cells in.
 struct RowLink {
     line: usize,
     x: u16,
@@ -268,31 +268,31 @@ fn meta(app: &App, mr: &QueueMr, room: usize) -> (Vec<Span<'static>>, usize) {
 }
 
 fn number_of(app: &App, mr: &QueueMr) -> String {
-    format!("{}{}", app.hosts.kind_of(&mr.key()).sigil(), mr.number)
+    app.hosts.reference(&mr.key())
 }
 
-/// One line per MR: `!iid title`, the host when mixed, Jev's mark, the approval mark and the badge.
+/// One line per MR: `!42 title`, the host when mixed, Jev's mark, the approval mark and the badge.
 fn compact(app: &App, mr: &QueueMr, selected: bool, indent: usize, width: usize) -> (Vec<Line<'static>>, Option<RowLink>) {
     let theme = app.theme;
     let tail = right_marks(app, &Marks::for_row(app, mr));
-    let iid = format!("{} ", number_of(app, mr));
+    let number = format!("{} ", number_of(app, mr));
     let words: Vec<String> = app.finished(mr).map(|state| state.word().to_owned()).into_iter().chain(app.host_tag(mr)).collect();
     let tag = (!words.is_empty()).then(|| format!("{} ", words.join(" ")));
     let tag_w = tag.as_ref().map_or(0, |t| t.width());
-    let room = width.saturating_sub(BAR_W + indent + iid.width() + tag_w + tail_w(&tail) + 1);
+    let room = width.saturating_sub(BAR_W + indent + number.width() + tag_w + tail_w(&tail) + 1);
     let title = truncate(&mr.title, room);
     let pad = room.saturating_sub(title.width()) + 1;
     let title_style = if selected { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
     let mut spans = vec![bar(theme, selected)];
     spans.extend(indent_span(theme, indent));
     spans.extend([
-        Span::styled(iid.clone(), Style::default().fg(theme.muted)),
+        Span::styled(number.clone(), Style::default().fg(theme.muted)),
         Span::styled(title, title_style),
         Span::raw(" ".repeat(pad)),
     ]);
     spans.extend(tag.map(|t| Span::styled(t, Style::default().fg(theme.faded))));
     spans.extend(tail);
-    let link = RowLink { line: 0, x: (BAR_W + indent) as u16, text: iid.trim_end().to_owned(), url: mr.web_url.clone() };
+    let link = RowLink { line: 0, x: (BAR_W + indent) as u16, text: number.trim_end().to_owned(), url: mr.web_url.clone() };
     (vec![Line::from(spans)], Some(link))
 }
 

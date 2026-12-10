@@ -58,7 +58,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
         (true, None) => " j k move · p pipeline · o browser · y copy · esc close ".to_owned(),
         (false, _) => " enter open the MR · j k scroll · o browser · y copy · esc close ".to_owned(),
     };
-    let block = pane::framed(&theme, &format!("{}{} {}", brief.sigil, brief.number, brief.title), true)
+    let block = pane::framed(&theme, &format!("{} {}", brief.reference, brief.title), true)
         .padding(Padding::new(PAD_X, PAD_X, PAD_Y, PAD_Y))
         .title_bottom(Line::from(Span::styled(hint, Style::default().fg(theme.faded))));
     let inner = block.inner(popup);

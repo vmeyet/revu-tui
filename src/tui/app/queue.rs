@@ -467,9 +467,9 @@ mod tests {
         assert_eq!(app.badge(&queued(42)), None);
     }
 
-    fn queued(iid: u64) -> QueueMr {
+    fn queued(number: u64) -> QueueMr {
         let sections = sections();
-        [sections.to_review, sections.mine, sections.watching, sections.done].into_iter().flatten().find(|m| m.number == iid).unwrap()
+        [sections.to_review, sections.mine, sections.watching, sections.done].into_iter().flatten().find(|m| m.number == number).unwrap()
     }
 
     #[test]

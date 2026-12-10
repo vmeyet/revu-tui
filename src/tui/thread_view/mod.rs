@@ -246,7 +246,7 @@ fn lay_out_pane(app: &App, width: usize) -> Option<Laid> {
     let open = app.open.as_ref()?;
     let ConversationList { conversations, entries, .. } = open.pane_view()?;
     let pane = open.pane.as_ref()?;
-    let web = |url: &str| app.web_url(open, url);
+    let web = |url: &str| app.link_url(open, url);
     let here = at_cursor(open, pane);
     let mut lines: Vec<(Option<Entry>, Piece)> = vec![];
     let mut late = Late::default();
@@ -302,7 +302,13 @@ fn at_cursor(open: &Open, pane: &Pane) -> bool {
 
 /// A piece as rows: text wrapped to `width`; a ready picture as blank rows its thumbnail covers;
 /// any other picture as one line, still loading or `[image: alt]`, which clicks through to it.
-fn lay_out(piece: Piece, thumbs: &Thumbs, width: usize, theme: Theme, web: &impl Fn(&str) -> String) -> Vec<(Line<'static>, Vec<Mark>)> {
+fn lay_out(
+    piece: Piece,
+    thumbs: &Thumbs,
+    width: usize,
+    theme: Theme,
+    web: &impl Fn(&str) -> Option<String>,
+) -> Vec<(Line<'static>, Vec<Mark>)> {
     let image = match piece {
         Piece::Text(line) => return wrap(line, width).into_iter().map(|l| (l, vec![])).collect(),
         Piece::Written { line, raw, links } => return written_rows(line, &raw, &links, width),
@@ -319,7 +325,8 @@ fn lay_out(piece: Piece, thumbs: &Thumbs, width: usize, theme: Theme, web: &impl
         return vec![(Line::from(Span::styled("… loading image", Style::default().fg(theme.faded))), vec![])];
     }
     let text = vtui::text::truncate(&fallback(&image), width);
-    let mark = Mark::Link { column: 0, text: text.clone(), url: web(&image.url) };
+    let Some(url) = web(&image.url) else { return vec![(Line::from(Span::styled(text, Style::default().fg(theme.faded))), vec![])] };
+    let mark = Mark::Link { column: 0, text: text.clone(), url };
     vec![(Line::from(Span::styled(text, Style::default().fg(theme.link))), vec![mark])]
 }
 
@@ -555,7 +562,13 @@ mod tests {
     #[test]
     fn a_picture_that_cannot_be_drawn_reads_as_its_alt_and_links_to_the_forge() {
         let thumbs = Thumbs::disabled();
-        let web = |url: &str| crate::forge::image::web_url("gitlab.com", &"acme/widgets".into(), url);
+        let web = |url: &str| {
+            crate::forge::Kind::GitLab.link_url(
+                "https://gitlab.com/acme/widgets/-/merge_requests/42",
+                "https://gitlab.com/acme/widgets",
+                url,
+            )
+        };
         let image = Image { alt: "the chart".into(), url: "/uploads/ab12/chart.png".into() };
         let rows = lay_out(Piece::Picture(image), &thumbs, 40, Theme::default(), &web);
         assert_eq!(text(&[rows[0].0.clone()]), ["[image: the chart]"]);
@@ -574,14 +587,14 @@ mod tests {
         let mut thumbs = super::super::images::tests::test_thumbs();
         thumbs.arrived("https://x/a.png", Some(::image::DynamicImage::new_rgb8(200, 100)));
         let image = Image { alt: String::new(), url: "https://x/a.png".into() };
-        let rows = lay_out(Piece::Picture(image.clone()), &thumbs, 40, Theme::default(), &|u: &str| u.to_owned());
+        let rows = lay_out(Piece::Picture(image.clone()), &thumbs, 40, Theme::default(), &|u: &str| Some(u.to_owned()));
         assert_eq!(rows.len(), 5, "200x100 pixels at a 10x20 font is 20x5 cells");
         assert!(matches!(rows[0].1.as_slice(), [Mark::Picture { size, .. }] if size.width == 20 && size.height == 5));
         assert!(rows[1..].iter().all(|(_, marks)| marks.is_empty()));
         thumbs.request_new(["https://x/b.png".to_owned()]);
         let loading =
             lay_out(Piece::Picture(Image { url: "https://x/b.png".into(), ..image }), &thumbs, 40, Theme::default(), &|u: &str| {
-                u.to_owned()
+                Some(u.to_owned())
             });
         assert_eq!(text(&[loading[0].0.clone()]), ["… loading image"]);
     }

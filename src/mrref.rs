@@ -14,7 +14,7 @@ pub(crate) enum ProjectRef {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MrRef {
     pub(crate) project: ProjectRef,
-    pub(crate) iid: u64,
+    pub(crate) number: u64,
 }
 
 /// What the argument points at once parsed: an MR, or the open MR of a branch.
@@ -42,11 +42,11 @@ pub(crate) fn parse(text: &str, local_project: impl FnOnce() -> Option<ProjectPa
     if let Some(url) = text.strip_prefix("https://").or_else(|| text.strip_prefix("http://")) {
         return parse_url(url).with_context(|| format!("not a merge request URL: {text}"));
     }
-    let (project, iid) = text
+    let (project, number) = text
         .rsplit_once(['!', '#'])
         .or_else(|| text.parse::<u64>().is_ok().then_some(("", text)))
         .with_context(|| format!("not an MR reference: {text} (try group/project!42 or owner/repo#42)"))?;
-    let iid: u64 = iid.parse().with_context(|| format!("not an MR number: {iid}"))?;
+    let number: u64 = number.parse().with_context(|| format!("not an MR number: {number}"))?;
     let project = match project {
         "" => ProjectRef::Path(
             local_project().context("`42`, `!42` and `#42` need a checkout with an origin remote: name the MR as group/project!42")?,
@@ -54,7 +54,7 @@ pub(crate) fn parse(text: &str, local_project: impl FnOnce() -> Option<ProjectPa
         digits if digits.bytes().all(|b| b.is_ascii_digit()) => ProjectRef::Id(digits.parse()?),
         path => ProjectRef::Path(ProjectPath::parse(path).with_context(|| format!("not a project path: {path}"))?),
     };
-    Ok(MrRef { project, iid })
+    Ok(MrRef { project, number })
 }
 
 /// `host/group/sub/project/-/merge_requests/42[/diffs][#note_1]` or `host/owner/repo/pull/42[/files]`.
@@ -62,8 +62,8 @@ fn parse_url(without_scheme: &str) -> Option<MrRef> {
     let path = without_scheme.split(['?', '#']).next()?;
     let (_, rest) = path.split_once('/')?;
     let (project, tail) = rest.split_once("/-/merge_requests/").or_else(|| rest.split_once("/pull/"))?;
-    let iid = tail.split('/').next()?.parse().ok()?;
-    Some(MrRef { project: ProjectRef::Path(ProjectPath::parse(project.trim_matches('/'))?), iid })
+    let number = tail.split('/').next()?.parse().ok()?;
+    Some(MrRef { project: ProjectRef::Path(ProjectPath::parse(project.trim_matches('/'))?), number })
 }
 
 /// `git@host:group/project.git` or `https://host/group/project(.git)` → `group/project`.
@@ -138,26 +138,26 @@ mod tests {
             ("https://github.com/acme/widgets/pull/42", ProjectRef::Path("acme/widgets".into()), 42),
             ("https://github.com/acme/widgets/pull/42/files#diff-abc", ProjectRef::Path("acme/widgets".into()), 42),
         ];
-        for (text, project, iid) in cases {
-            assert_eq!(parse(text, no_local).unwrap(), MrRef { project, iid }, "{text}");
+        for (text, project, number) in cases {
+            assert_eq!(parse(text, no_local).unwrap(), MrRef { project, number }, "{text}");
         }
     }
 
     #[test]
-    fn bare_iid_uses_the_local_project() {
+    fn a_bare_number_uses_the_local_project() {
         assert_eq!(
             parse("!42", || Some("acme/widgets".into())).unwrap(),
-            MrRef { project: ProjectRef::Path("acme/widgets".into()), iid: 42 }
+            MrRef { project: ProjectRef::Path("acme/widgets".into()), number: 42 }
         );
         assert!(parse("!42", no_local).unwrap_err().to_string().contains("origin remote"));
         assert!(parse("42", no_local).unwrap_err().to_string().contains("group/project!42"));
         assert_eq!(
             parse("42", || Some("acme/widgets".into())).unwrap(),
-            MrRef { project: ProjectRef::Path("acme/widgets".into()), iid: 42 }
+            MrRef { project: ProjectRef::Path("acme/widgets".into()), number: 42 }
         );
         assert_eq!(
             parse("#42", || Some("acme/widgets".into())).unwrap(),
-            MrRef { project: ProjectRef::Path("acme/widgets".into()), iid: 42 }
+            MrRef { project: ProjectRef::Path("acme/widgets".into()), number: 42 }
         );
     }
 

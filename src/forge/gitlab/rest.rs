@@ -27,7 +27,7 @@ struct MrIid {
 
 /// GitLab takes the URL-encoded path wherever it takes a numeric project id.
 pub(super) fn project_path(project: &ProjectPath) -> String {
-    format!("projects/{}", url_encode(project.as_str()))
+    format!("projects/{}", http::encode_segment(project.as_str()))
 }
 
 pub(super) fn mr_path(key: &MrKey) -> String {
@@ -143,7 +143,7 @@ impl Client {
 
     /// The open MR whose source is `branch`, if any.
     pub(crate) async fn mr_for_branch(&self, project: &ProjectPath, branch: &str) -> Result<Option<u64>> {
-        let path = format!("{}/merge_requests?state=opened&source_branch={}", project_path(project), url_encode(branch));
+        let path = format!("{}/merge_requests?state=opened&source_branch={}", project_path(project), http::encode_segment(branch));
         let found: Vec<MrIid> = self.http.get(&path).await?;
         Ok(found.first().map(|m| m.iid))
     }
@@ -162,7 +162,7 @@ impl Client {
 
     /// The whole file at `sha`, to show the lines around a hunk.
     pub(crate) async fn file(&self, project: &ProjectPath, path: &str, sha: &str) -> Result<String> {
-        self.http.get_text(&format!("{}/repository/files/{}/raw?ref={sha}", project_path(project), url_encode(path))).await
+        self.http.get_text(&format!("{}/repository/files/{}/raw?ref={sha}", project_path(project), http::encode_segment(path))).await
     }
 
     /// GitLab commits the suggestion itself, on the MR's branch, from its id.
@@ -184,7 +184,7 @@ impl Client {
     /// deployment came from it; the deployments list itself cannot be filtered by branch.
     pub(crate) async fn deployments(&self, key: &MrKey, branch: &str, head: &str) -> Result<Vec<forge::Deployment>> {
         let project = project_path(&key.project);
-        let search = format!("{project}/environments?states=available&search={}&per_page=20", url_encode(&ref_slug(branch)));
+        let search = format!("{project}/environments?states=available&search={}&per_page=20", http::encode_segment(&ref_slug(branch)));
         let pipelines = format!("{}/pipelines?per_page=1", mr_path(key));
         let (found, pipelines) =
             tokio::try_join!(self.http.get::<Vec<EnvironmentRef>>(&search), self.http.get::<Vec<PipelineRef>>(&pipelines))?;
@@ -319,12 +319,6 @@ fn cannot_approve(err: anyhow::Error) -> anyhow::Error {
     }
 }
 
-/// Form encoding writes a space as `+`, which a URL path keeps as a plus; a `+` in the text is
-/// already `%2B`, so every `+` left is a space.
-fn url_encode(text: &str) -> String {
-    url::form_urlencoded::byte_serialize(text.as_bytes()).collect::<String>().replace('+', "%20")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -378,11 +372,6 @@ mod tests {
         let client = client(&server);
         assert_eq!(client.project_path(7).await.unwrap().as_str(), "acme/widgets");
         assert_eq!(client.mr_for_branch(&"acme/widgets".into(), "feat/checkout").await.unwrap(), Some(42));
-    }
-
-    #[test]
-    fn a_space_in_a_path_is_encoded_for_a_url_path() {
-        assert_eq!(url_encode("docs/read me+notes.md"), "docs%2Fread%20me%2Bnotes.md");
     }
 
     #[test]

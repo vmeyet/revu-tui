@@ -39,6 +39,8 @@ Each entry says what changed, then where, then how to use it.
 
 ### Fixed
 
+- **A thread's link on GitHub opens the page at that comment, not at the top of the pull request.**
+  In the thread pane and on a thread row of the diff, with `o` and `y`.
 - **A ready or share command that leaves a program running in the background no longer makes revu wait for it.**
   In the queue's ready source and in share, `Y`.
 - **An agent's git or `claude` call that leaves a program running no longer holds back the next session on that MR.**

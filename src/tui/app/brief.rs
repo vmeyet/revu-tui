@@ -16,9 +16,8 @@ const FIRST_WORDS: usize = 40;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Brief {
     pub(crate) key: MrKey,
-    /// `!` or `#`, as the MR's forge names it.
-    pub(crate) sigil: char,
-    pub(crate) number: u64,
+    /// `!42`, or `#42` on GitHub, as the MR's forge names it.
+    pub(crate) reference: String,
     pub(crate) title: String,
     pub(crate) author: User,
     pub(crate) source_branch: String,
@@ -74,12 +73,11 @@ pub(crate) struct ThreadRow {
 }
 
 impl Brief {
-    fn of_queue(mr: &QueueMr, sigil: char, me: &Me) -> Self {
+    fn of_queue(mr: &QueueMr, reference: String, me: &Me) -> Self {
         let reviewers = mr.reviewers.iter().map(|r| (unnamed(&r.username), Some(r.state))).collect();
         Self {
             key: mr.key(),
-            sigil,
-            number: mr.number,
+            reference,
             title: mr.title.clone(),
             author: User { id: 0, username: mr.author.clone(), name: mr.author_name.clone() },
             source_branch: mr.source_branch.clone(),
@@ -106,7 +104,7 @@ impl Brief {
     }
 
     /// `checks` are the jobs when the pipeline pane already fetched them.
-    fn of_review(key: MrKey, review: &Review, sigil: char, me: &Me, checks: Option<&crate::forge::checks::Checks>) -> Self {
+    fn of_review(key: MrKey, review: &Review, reference: String, me: &Me, checks: Option<&crate::forge::checks::Checks>) -> Self {
         let mr = &review.mr;
         let failed = checks.map_or_else(Vec::new, |c| {
             c.jobs().filter(|j| j.state == JobState::Failed && !j.allowed_to_fail).map(|j| j.name.clone()).collect()
@@ -114,8 +112,7 @@ impl Brief {
         let threads = open_threads(review);
         Self {
             key,
-            sigil,
-            number: mr.number,
+            reference,
             title: mr.title.clone(),
             author: mr.author.clone(),
             source_branch: mr.source_branch.clone(),
@@ -203,7 +200,7 @@ fn open_threads(review: &Review) -> Vec<ThreadRow> {
 impl App {
     /// `i` in the queue: the cover from what the queue row knows.
     pub(super) fn open_brief_from_queue(&mut self) {
-        self.brief = self.selected_mr().map(|mr| Brief::of_queue(mr, self.hosts.kind_of(&mr.key()).sigil(), self.me.on_row(mr)));
+        self.brief = self.selected_mr().map(|mr| Brief::of_queue(mr, self.hosts.reference(&mr.key()), self.me.on_row(mr)));
     }
 
     /// `i` in the review: the cover with its threads and, once fetched, failed jobs.
@@ -213,8 +210,8 @@ impl App {
             super::pipeline::Run::Ready(checks) => Some(checks),
             _ => None,
         });
-        let sigil = self.hosts.kind_of(&open.key).sigil();
-        let brief = Brief::of_review(open.key.clone(), &open.review, sigil, self.me.on(&open.key), checks);
+        let reference = self.hosts.reference(&open.key);
+        let brief = Brief::of_review(open.key.clone(), &open.review, reference, self.me.on(&open.key), checks);
         let to_try = open.deployments.as_deref().and_then(crate::forge::Deployment::to_try).cloned();
         self.brief = Some(Brief { deployments: to_try.into_iter().collect(), ..brief });
     }
@@ -316,7 +313,7 @@ mod tests {
         press(&mut app, "zo");
         press(&mut app, "i");
         let brief = app.brief.clone().unwrap();
-        assert_eq!((brief.number, brief.description.as_str()), (50, "Adds the refund flow."));
+        assert_eq!((brief.key.number, brief.description.as_str()), (50, "Adds the refund flow."));
         assert_eq!(press(&mut app, "o"), vec![Action::OpenUrl(brief.web_url.clone())]);
         assert!(app.brief.is_some(), "the cover stays for the next key");
         assert_eq!(press(&mut app, "y"), vec![Action::Copy { done: format!("copied {}", brief.web_url), text: brief.web_url }]);
@@ -324,7 +321,7 @@ mod tests {
         assert_eq!(app.brief, None);
         let mut app = with_review();
         press(&mut app, "i");
-        assert_eq!(app.brief.as_ref().map(|b| b.number), Some(42));
+        assert_eq!(app.brief.as_ref().map(|b| b.key.number), Some(42));
         press(&mut app, "q");
         assert!(app.brief.is_none() && !app.should_quit, "q closes the modal, it does not quit");
     }

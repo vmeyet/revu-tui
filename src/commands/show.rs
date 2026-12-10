@@ -65,7 +65,7 @@ pub(crate) fn text(kind: Kind, mr: &Mr, diffs: &[DiffFile], discussions: &[Discu
     let threads: Vec<Vec<Cell>> = open.iter().filter_map(|d| thread_row(d, now)).collect();
     let header = format!(
         "{} {}\n{}\n{}\n",
-        theme.paint(&format!("{}{}", kind.sigil(), mr.number), Style::Accent),
+        theme.paint(&kind.reference(mr.number), Style::Accent),
         theme.paint(&mr.title, Style::Bold),
         theme.paint(&meta(mr, discussions.len(), open.len(), now), Style::Plain),
         theme.paint(&mr.web_url, Style::Dim)

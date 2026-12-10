@@ -131,13 +131,8 @@ pub(super) fn repo_path(project: &ProjectPath) -> String {
 
 /// A file of `project` for the contents API, each segment encoded so a `#`, `?` or space stays in its name.
 fn contents_path(project: &ProjectPath, path: &str) -> String {
-    let segments: Vec<String> = path.split('/').map(encode).collect();
+    let segments: Vec<String> = path.split('/').map(http::encode_segment).collect();
     format!("{}/contents/{}", repo_path(project), segments.join("/"))
-}
-
-/// Percent-encoding fit for a path segment as well as a query value: a space is `%20`, never `+`.
-fn encode(text: &str) -> String {
-    url::form_urlencoded::byte_serialize(text.as_bytes()).collect::<String>().replace('+', "%20")
 }
 
 #[derive(Deserialize)]
@@ -288,7 +283,8 @@ impl Client {
     /// success with an address; GitHub keeps the address on the status, not the deployment.
     pub(crate) async fn deployments(&self, key: &MrKey, branch: &str, head: &str) -> Result<Vec<forge::Deployment>> {
         let repo = repo_path(&key.project);
-        let listed: Vec<DeploymentWire> = self.http.get(&format!("{repo}/deployments?ref={}&per_page=30", encode(branch))).await?;
+        let listed: Vec<DeploymentWire> =
+            self.http.get(&format!("{repo}/deployments?ref={}&per_page=30", http::encode_segment(branch))).await?;
         let mut newest: Vec<DeploymentWire> = vec![];
         for deployment in listed {
             if newest.iter().all(|n| n.environment != deployment.environment) {
@@ -321,14 +317,14 @@ impl Client {
     /// The open PR whose head is `branch` in the repository itself, if any.
     pub(crate) async fn mr_for_branch(&self, project: &ProjectPath, branch: &str) -> Result<Option<u64>> {
         let (owner, _) = super::owner_and_name(project)?;
-        let head = encode(&format!("{owner}:{branch}"));
+        let head = http::encode_segment(&format!("{owner}:{branch}"));
         let found: Vec<PrNumber> = self.http.get(&format!("{}/pulls?state=open&head={head}", repo_path(project))).await?;
         Ok(found.first().map(|p| p.number))
     }
 
     /// The whole file at `sha`, raw, to show the lines around a hunk.
     pub(crate) async fn file(&self, project: &ProjectPath, path: &str, sha: &str) -> Result<String> {
-        self.get_raw(&format!("{}?ref={}", contents_path(project, path), encode(sha))).await
+        self.get_raw(&format!("{}?ref={}", contents_path(project, path), http::encode_segment(sha))).await
     }
 
     pub(crate) async fn diffs(&self, key: &MrKey) -> Result<Vec<DiffFile>> {
@@ -448,11 +444,6 @@ mod tests {
         json!({"id": id, "node_id": format!("N_{id}"), "body": "hi", "user": {"id": 2, "login": "nina"}, "created_at": "2026-09-22T10:00:00Z", "updated_at": "2026-09-22T10:00:00Z"})
     }
 
-    fn note(id: u64, kind: forge::NoteKind) -> Note {
-        let posted: PostedComment = serde_json::from_value(posted(id)).unwrap();
-        Note { kind: Some(kind), ..posted.into_discussion(None).notes.remove(0) }
-    }
-
     #[tokio::test]
     async fn a_line_comment_and_a_pr_comment_are_each_deleted_where_github_holds_them() {
         let server = MockServer::start().await;
@@ -460,8 +451,8 @@ mod tests {
             Mock::given(method("DELETE")).and(path(held)).respond_with(ResponseTemplate::new(204)).expect(1).mount(&server).await;
         }
         let client = client(&server);
-        client.delete_note(&key(), &note(7, forge::NoteKind::Inline)).await.unwrap();
-        client.delete_note(&key(), &note(8, forge::NoteKind::General)).await.unwrap();
+        client.delete_note(&key(), &Note::fixture(7, Some(forge::NoteKind::Inline))).await.unwrap();
+        client.delete_note(&key(), &Note::fixture(8, Some(forge::NoteKind::General))).await.unwrap();
     }
 
     #[tokio::test]
@@ -483,14 +474,14 @@ mod tests {
         }
         let client = client(&server);
         for (_, _, kind) in held {
-            assert_eq!(client.edit_note(&key(), &note(7, kind), "hi").await.unwrap(), "hi");
+            assert_eq!(client.edit_note(&key(), &Note::fixture(7, Some(kind)), "hi").await.unwrap(), "hi");
         }
     }
 
     #[tokio::test]
     async fn the_summary_of_a_review_is_refused_before_any_request() {
         let server = MockServer::start().await;
-        let refused = client(&server).delete_note(&key(), &note(9, forge::NoteKind::Summary)).await.unwrap_err().to_string();
+        let refused = client(&server).delete_note(&key(), &Note::fixture(9, Some(forge::NoteKind::Summary))).await.unwrap_err().to_string();
         assert_eq!(refused, "GitHub keeps the summary of a review: it cannot be deleted");
         assert_eq!(server.received_requests().await.unwrap().len(), 0);
     }

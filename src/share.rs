@@ -30,7 +30,7 @@ pub(crate) struct Fields {
 impl Fields {
     pub(crate) fn from_queue(mr: &QueueMr, kind: Kind) -> Self {
         Self {
-            reference: format!("{}{}", kind.sigil(), mr.number),
+            reference: kind.reference(mr.number),
             number: mr.number,
             title: mr.title.clone(),
             url: mr.web_url.clone(),
@@ -42,7 +42,7 @@ impl Fields {
 
     pub(crate) fn from_mr(mr: &Mr, kind: Kind) -> Self {
         Self {
-            reference: format!("{}{}", kind.sigil(), mr.number),
+            reference: kind.reference(mr.number),
             number: mr.number,
             title: mr.title.clone(),
             url: mr.web_url.clone(),
