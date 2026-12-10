@@ -2,7 +2,7 @@
 use super::Client;
 use super::wire::User;
 use crate::forge::http;
-use crate::forge::{Mention, MentionId, ProjectPath, QueueMr};
+use crate::forge::{Mention, MentionId, NoteId, ProjectPath, QueueMr};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use reqwest::{Method, StatusCode};
@@ -96,8 +96,8 @@ impl Todo {
 }
 
 /// `…/merge_requests/42#note_123` is note 123.
-fn note_of(url: &str) -> Option<u64> {
-    url.rsplit_once("#note_")?.1.parse().ok()
+fn note_of(url: &str) -> Option<NoteId> {
+    url.rsplit_once("#note_")?.1.parse().ok().map(NoteId)
 }
 
 impl Client {
@@ -157,7 +157,8 @@ mod tests {
         answer(&server, "mentioned", serde_json::json!([todo(11, "acme/widgets", 42, "opened", "#note_900")])).await;
         answer(&server, "directly_addressed", serde_json::json!([todo(12, "acme/widgets", 43, "merged", "")])).await;
         let mentions = client(&server).mentions().await.unwrap();
-        let read: Vec<(u64, u64, MrState, Option<u64>)> = mentions.iter().map(|m| (m.id.0, m.mr.number, m.state, m.note)).collect();
+        let read: Vec<(u64, u64, MrState, Option<u64>)> =
+            mentions.iter().map(|m| (m.id.0, m.mr.number, m.state, m.note.map(|note| note.0))).collect();
         assert_eq!(read, [(12, 43, MrState::Merged, None), (11, 42, MrState::Open, Some(900))], "newest first");
         assert_eq!((mentions[1].mr.author.as_str(), mentions[1].mr.labels.as_slice()), ("omar", ["backend".to_owned()].as_slice()));
     }
@@ -192,7 +193,7 @@ mod tests {
 
     #[test]
     fn a_link_without_a_note_points_at_the_mr() {
-        assert_eq!(note_of("https://gitlab.com/acme/widgets/-/merge_requests/42#note_77"), Some(77));
+        assert_eq!(note_of("https://gitlab.com/acme/widgets/-/merge_requests/42#note_77"), Some(NoteId(77)));
         assert_eq!(note_of("https://gitlab.com/acme/widgets/-/merge_requests/42"), None);
         assert_eq!(note_of("https://gitlab.com/acme/widgets/-/merge_requests/42#note_x"), None);
     }

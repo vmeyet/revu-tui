@@ -10,7 +10,7 @@ pub(crate) mod suggestion;
 pub(crate) mod thread;
 pub(crate) mod tree;
 
-pub(crate) use draft::{Draft, DraftId};
+pub(crate) use draft::{Draft, DraftId, LocalDraftId};
 pub(crate) use file::File;
 pub(crate) use place::{Conversation, Entry, EntryKind, Mark, Marker, Markers, Place, Spot};
 pub(crate) use rows::{LineAt, Row};
@@ -19,7 +19,7 @@ pub(crate) use thread::{Anchor, Side, Thread, anchor_of};
 use crate::diff::Hunk;
 use crate::diff::fold::{FileMeta, FoldGlob, FoldState};
 pub(crate) use crate::forge::FileKind;
-use crate::forge::{DiffFile, Discussion, Mr, ThreadId};
+use crate::forge::{DiffFile, Discussion, Mr, NoteId, ThreadId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -222,12 +222,12 @@ impl Review {
     }
 
     /// Note `note` of thread `id` gone, as the forge just said, and the thread with its last note.
-    pub(crate) fn without_note(self, id: &ThreadId, note: u64) -> Self {
+    pub(crate) fn without_note(self, id: &ThreadId, note: NoteId) -> Self {
         self.with_notes_of(id, |n| (n.id != note).then(|| n.clone()))
     }
 
     /// Note `note` of thread `id` reading `body`, the text the forge just said it holds.
-    pub(crate) fn with_note_body(self, id: &ThreadId, note: u64, body: &str) -> Self {
+    pub(crate) fn with_note_body(self, id: &ThreadId, note: NoteId, body: &str) -> Self {
         self.with_notes_of(id, |n| Some(if n.id == note { crate::forge::Note { body: body.to_owned(), ..n.clone() } } else { n.clone() }))
     }
 

@@ -340,8 +340,8 @@ mod tests {
         let marker = marker_here(&app).expect("the line is marked");
         assert_eq!((marker.mark, marker.unsaved), (crate::review::Mark::Draft, true), "an unsaved draft of mine, no row inserted");
         assert_eq!(app.unsaved_drafts(), 1);
-        app.apply(saved(&actions, 9));
-        assert_eq!(app.open.as_ref().unwrap().review.drafts[0].id, Some(9));
+        app.apply(saved(&actions, ForgeDraftId(9)));
+        assert_eq!(app.open.as_ref().unwrap().review.drafts[0].id, Some(ForgeDraftId(9)));
         assert_eq!(app.unsaved_drafts(), 0);
     }
 

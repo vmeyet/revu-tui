@@ -1,13 +1,13 @@
 //! Mentions: where someone wrote to me on an MR. Its row carries `@`, MENTIONS lists the MRs no other
 //! section does, `enter` lands on the note, and `x`, a reply or a resolve marks them done.
 use super::{Action, App};
-use crate::forge::{Mention, MentionId, MrKey, MrState, QueueMr, ThreadId};
+use crate::forge::{Mention, MentionId, MrKey, MrState, NoteId, QueueMr, ThreadId};
 
 /// The note of a mention `enter` opened an MR on, for the cursor once the MR is painted.
 #[derive(Debug)]
 pub(crate) struct MentionAim {
     key: MrKey,
-    note: u64,
+    note: NoteId,
 }
 
 impl App {
@@ -52,7 +52,7 @@ impl App {
     pub(super) fn answer_mentions(&mut self, key: &MrKey, thread: &ThreadId) {
         let Some(open) = self.open.as_ref().filter(|open| &open.key == key) else { return };
         let Some(found) = open.review.thread(thread) else { return };
-        let notes: Vec<u64> = found.notes.iter().map(|note| note.id).collect();
+        let notes: Vec<NoteId> = found.notes.iter().map(|note| note.id).collect();
         let ids = self.take_mentions(key, |mention| mention.note.is_some_and(|note| notes.contains(&note)));
         if !ids.is_empty() {
             self.composed.push(Action::MarkMentionsDone { key: key.clone(), ids });
@@ -88,7 +88,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use crate::forge::{Mention, MentionId, MrState};
+    use crate::forge::{Mention, MentionId, MrState, NoteId};
     use crate::tui::app::test_support::*;
 
     const THREAD: &str = "9f2c0aa1d4e5b6c7";
@@ -103,7 +103,7 @@ mod tests {
             size: None,
             ..sections().mine[0].clone()
         });
-        Mention { id: MentionId(id), mr, state, note }
+        Mention { id: MentionId(id), mr, state, note: note.map(NoteId) }
     }
 
     fn with_mentions(mentions: Vec<Mention>) -> App {

@@ -2,7 +2,7 @@
 pub(super) use super::*;
 pub(super) use crate::forge::gitlab::fixture;
 pub(super) use crate::forge::{Approval, DiffFile, Discussion, Emoji, Kind, Mr, PipelineStatus};
-pub(super) use crate::review::{Place, Row};
+pub(super) use crate::review::{LocalDraftId, Place, Row};
 pub(super) use crate::tui::theme::Theme;
 pub(super) use crate::tui::ui;
 pub(super) use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -194,18 +194,18 @@ pub(super) fn with_saved_draft() -> App {
     on_line(&mut app);
     press(&mut app, "c");
     let save = type_text(&mut app, "nit");
-    app.apply(saved(&save, 9));
+    app.apply(saved(&save, ForgeDraftId(9)));
     app
 }
 
 /// The forge's answer to the one draft save in `actions`.
-pub(super) fn saved(actions: &[Action], id: u64) -> Incoming {
+pub(super) fn saved(actions: &[Action], id: ForgeDraftId) -> Incoming {
     let [Action::SaveDraft { key, draft }] = actions else { panic!("{actions:?}") };
     Incoming::DraftSaved { key: key.clone(), draft: draft.clone(), id, body: draft.body.clone() }
 }
 
 /// The forge ids of the drafts `actions` delete on the open MR; any other action fails the test.
-pub(super) fn deletes(actions: &[Action]) -> Vec<u64> {
+pub(super) fn deletes(actions: &[Action]) -> Vec<ForgeDraftId> {
     let delete = |action: &Action| match action {
         Action::DeleteDraft { key, id, .. } if *key == mr_key() => *id,
         other => panic!("not a draft delete on the MR: {other:?}"),

@@ -467,7 +467,10 @@ mod tests {
         let note = crate::forge::NewDraft { body: "rename this".into(), ..crate::forge::NewDraft::default() };
         super::super::local_drafts::create(&reviews.homes.cache, &key, &note).unwrap();
         let Ok(Incoming::Review { review, .. }) = reviews.fetch_review(key).await else { panic!("no review") };
-        assert_eq!(review.drafts.iter().map(|draft| (draft.id, draft.body.as_str())).collect::<Vec<_>>(), [(Some(1), "rename this")]);
+        assert_eq!(
+            review.drafts.iter().map(|draft| (draft.id, draft.body.as_str())).collect::<Vec<_>>(),
+            [(Some(crate::forge::ForgeDraftId(1)), "rename this")]
+        );
     }
 
     #[tokio::test]

@@ -1,5 +1,5 @@
 //! Threads and their notes, suggestions, and my drafts not yet published.
-use super::{Position, Reaction, Sha, ThreadId, User};
+use super::{ForgeDraftId, NoteId, Position, Reaction, Sha, SuggestionId, ThreadId, User};
 use crate::forge::Me;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ pub(crate) struct Discussion {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Note {
-    pub(crate) id: u64,
+    pub(crate) id: NoteId,
     pub(crate) body: String,
     pub(crate) author: User,
     pub(crate) created_at: DateTime<Utc>,
@@ -93,7 +93,7 @@ pub(crate) enum NoteKind {
 /// `line` of `path` are replaced by `text` (`above` lines before it, `below` after).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Suggestion {
-    pub(crate) id: Option<u64>,
+    pub(crate) id: Option<SuggestionId>,
     pub(crate) path: String,
     /// The head `line` counts on: the one its thread was read at, which may not be the diff's.
     pub(crate) head: Sha,
@@ -115,7 +115,7 @@ pub(crate) enum SuggestionSpan {
 /// A suggestion the forge applies itself when asked by its id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Applicable {
-    pub(crate) id: u64,
+    pub(crate) id: SuggestionId,
     pub(crate) applied: bool,
     /// False once the lines moved under it or the MR closed.
     pub(crate) appliable: bool,
@@ -124,7 +124,7 @@ pub(crate) struct Applicable {
 /// A note of mine the forge holds but has not published yet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Draft {
-    pub(crate) id: u64,
+    pub(crate) id: ForgeDraftId,
     pub(crate) body: String,
     /// On a line; `None` on the MR itself or in a reply.
     pub(crate) position: Option<Position>,

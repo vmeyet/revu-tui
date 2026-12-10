@@ -381,7 +381,7 @@ mod tests {
         else {
             panic!("a queue")
         };
-        let kept: Vec<(u64, Option<u64>)> = sections.mentions.iter().map(|m| (m.id.0, m.note)).collect();
+        let kept: Vec<(u64, Option<u64>)> = sections.mentions.iter().map(|m| (m.id.0, m.note.map(|note| note.0))).collect();
         assert_eq!(kept, [(11, Some(502))], "acme/billing is out of scope");
     }
 

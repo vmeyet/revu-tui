@@ -1,5 +1,5 @@
 //! GitLab's JSON as it comes and goes, and its conversion to and from the neutral model.
-use crate::forge::{self, LineRef, Refs, Sha, ThreadId};
+use crate::forge::{self, ForgeDraftId, LineRef, NoteId, Refs, Sha, SuggestionId, ThreadId};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -213,7 +213,7 @@ impl From<Discussion> for forge::Discussion {
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub(crate) struct Note {
-    pub(crate) id: u64,
+    pub(crate) id: NoteId,
     /// `DiffNote` on a line of the diff.
     #[serde(default, rename = "type")]
     pub(crate) kind: Option<String>,
@@ -235,7 +235,7 @@ pub(crate) struct Note {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SuggestionWire {
-    pub(crate) id: u64,
+    pub(crate) id: SuggestionId,
     #[serde(default)]
     pub(crate) applied: bool,
     #[serde(default)]
@@ -358,7 +358,7 @@ pub(super) fn line_code(path: &str, old: Option<u32>, new: Option<u32>) -> Strin
 /// One of my unpublished review comments, as `GET …/draft_notes` returns it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub(super) struct DraftNote {
-    pub(crate) id: u64,
+    pub(crate) id: ForgeDraftId,
     pub(crate) note: String,
     #[serde(default)]
     pub(crate) discussion_id: Option<ThreadId>,

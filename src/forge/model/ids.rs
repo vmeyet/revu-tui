@@ -138,6 +138,40 @@ impl std::fmt::Display for ThreadId {
     }
 }
 
+/// A number the forge gave one of its things, its own type per thing so one is never sent for another.
+/// Stored as a plain JSON number.
+macro_rules! forge_number {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub(crate) struct $name(pub(crate) u64);
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+    };
+}
+
+forge_number!(
+    /// A project's numeric id on its forge, which a user may type in place of its path (`123!42`).
+    ProjectId
+);
+forge_number!(
+    /// A published note's id on its forge.
+    NoteId
+);
+forge_number!(
+    /// The forge's id for a draft it holds.
+    ForgeDraftId
+);
+forge_number!(
+    /// The forge's id for a suggestion it applies itself.
+    SuggestionId
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,5 +206,12 @@ mod tests {
             assert_eq!(ProjectPath::parse(bad), None, "{bad:?}");
         }
         assert!(serde_json::from_str::<MrKey>(r#"{"project": "../../etc", "number": 1}"#).is_err());
+    }
+
+    #[test]
+    fn a_forge_number_is_stored_and_shown_as_the_plain_number() {
+        assert_eq!(serde_json::to_string(&NoteId(503)).unwrap(), "503");
+        assert_eq!(serde_json::from_str::<ForgeDraftId>("209").unwrap(), ForgeDraftId(209));
+        assert_eq!(ProjectId(7).to_string(), "7");
     }
 }

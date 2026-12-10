@@ -2,7 +2,7 @@
 //! and changed by the note's GraphQL id, so removing mine needs no award id.
 use super::Client;
 use crate::forge::http::Missing;
-use crate::forge::{Emoji, MrKey, Reaction, ReactionChange, tally};
+use crate::forge::{Emoji, MrKey, NoteId, Reaction, ReactionChange, tally};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::json;
@@ -23,7 +23,7 @@ const NOTES: &str = "query Awards($project: ID!, $iid: String!, $after: String) 
 const MAX_PAGES: usize = 20;
 
 /// A note's GraphQL id and its reactions, by the note's REST id.
-pub(super) type Awards = HashMap<u64, (String, Vec<Reaction>)>;
+pub(super) type Awards = HashMap<NoteId, (String, Vec<Reaction>)>;
 
 #[derive(Deserialize)]
 struct Answer<T> {
@@ -99,8 +99,8 @@ struct Username {
 
 impl NoteAwards {
     /// `gid://gitlab/DiffNote/123` is REST note 123.
-    fn rest_id(&self) -> Option<u64> {
-        self.id.rsplit('/').next()?.parse().ok()
+    fn rest_id(&self) -> Option<NoteId> {
+        self.id.rsplit('/').next()?.parse().ok().map(NoteId)
     }
 
     fn reactions(&self, me: &str) -> Vec<Reaction> {
@@ -208,8 +208,8 @@ mod tests {
         let awards = client(&server).awards(&MrKey::new("acme/widgets", 42)).await.unwrap();
         let hundred = Emoji::from_gitlab("100").unwrap();
         let expected = vec![Reaction { emoji: Emoji::ThumbsUp, count: 2, mine: true }, Reaction { emoji: hundred, count: 1, mine: false }];
-        assert_eq!(awards[&11], ("gid://gitlab/DiffNote/11".into(), expected), "any emoji but a custom one");
-        assert_eq!(awards[&12].1, vec![Reaction { emoji: Emoji::Hooray, count: 1, mine: false }]);
+        assert_eq!(awards[&NoteId(11)], ("gid://gitlab/DiffNote/11".into(), expected), "any emoji but a custom one");
+        assert_eq!(awards[&NoteId(12)].1, vec![Reaction { emoji: Emoji::Hooray, count: 1, mine: false }]);
     }
 
     #[tokio::test]

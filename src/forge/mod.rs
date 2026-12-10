@@ -16,9 +16,9 @@ pub(crate) use budget::RateLimit;
 pub(crate) use identity::{Identities, Me, Renamed};
 pub(crate) use model::{
     Applicable, Approval, ApprovalChange, Approvals, AutoMerge, Commit, CommitMessage, Deployment, DiffFile, Discussion, Draft, Emoji,
-    FileKind, LineRef, Mention, MentionId, MergeMethod, MergePlan, MergeVerdict, MergeableNow, Mr, MrKey, MrState, NewDraft, Note,
-    NoteKind, NoteLines, Pipeline, PipelineStatus, Position, ProjectPath, Reaction, ReactionChange, Readiness, Refs, ReviewKind, Sha, Side,
-    Standing, Suggestion, SuggestionSpan, ThreadId, Title, User, tally, toggled,
+    FileKind, ForgeDraftId, LineRef, Mention, MentionId, MergeMethod, MergePlan, MergeVerdict, MergeableNow, Mr, MrKey, MrState, NewDraft,
+    Note, NoteId, NoteKind, NoteLines, Pipeline, PipelineStatus, Position, ProjectId, ProjectPath, Reaction, ReactionChange, Readiness,
+    Refs, ReviewKind, Sha, Side, Standing, Suggestion, SuggestionId, SuggestionSpan, ThreadId, Title, User, tally, toggled,
 };
 pub(crate) use queue::{Fetched, Queue, QueueMr, ReviewState, ReviewerState, Sections, Size, WorktreeRow};
 
@@ -269,7 +269,7 @@ impl Forge {
     }
 
     /// The path of a project the user named by its numeric id (`123!42`).
-    pub(crate) async fn project_path(&self, id: u64) -> Result<ProjectPath> {
+    pub(crate) async fn project_path(&self, id: ProjectId) -> Result<ProjectPath> {
         let path = match self {
             Forge::GitLab(client) => client.project_path(id).await,
             Forge::GitHub(client) => client.project_path(id).await,
@@ -425,7 +425,7 @@ impl Forge {
     }
 
     /// Replaces the whole draft, position included.
-    pub(crate) async fn update_draft(&self, key: &MrKey, id: u64, draft: &NewDraft) -> Result<Draft> {
+    pub(crate) async fn update_draft(&self, key: &MrKey, id: ForgeDraftId, draft: &NewDraft) -> Result<Draft> {
         match self {
             Forge::GitLab(client) => client.update_draft(key, id, draft).await,
             Forge::GitHub(client) => client.update_draft(key, id, draft).await,
@@ -433,7 +433,7 @@ impl Forge {
         }
     }
 
-    pub(crate) async fn delete_draft(&self, key: &MrKey, id: u64) -> Result<()> {
+    pub(crate) async fn delete_draft(&self, key: &MrKey, id: ForgeDraftId) -> Result<()> {
         match self {
             Forge::GitLab(client) => client.delete_draft(key, id).await,
             Forge::GitHub(client) => client.delete_draft(key, id).await,
