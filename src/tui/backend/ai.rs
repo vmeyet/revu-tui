@@ -20,14 +20,15 @@ impl Ai {
     pub(in crate::tui) async fn triage(&self, mr: &crate::forge::QueueMr) -> Result<Incoming, Unavailable> {
         let key = mr.key();
         let wanted = key.clone();
-        let cached: Option<Verdict> = read_cache(&self.homes, move |homes| homes.cache_of(&wanted).read(&keys::verdict(&wanted))).await;
+        let cached: Option<Verdict> =
+            read_cache(&self.homes, move |homes| homes.cache_to_read(&wanted)?.read(&keys::verdict(&wanted))).await;
         let verdict = if let Some(verdict) = cached.filter(|v| v.fresh_for(mr)) {
             verdict
         } else {
             let jev = self.jev.as_ref().ok_or_else(|| Unavailable("switched off".into()))?;
             let verdict = triage::judge_mr(jev, mr, Utc::now()).await?;
             let (wanted, saved) = (key.clone(), verdict.clone());
-            write_cache("caching the verdict", &self.homes, move |homes| homes.cache_of(&wanted).write(&keys::verdict(&wanted), &saved))
+            write_cache("caching the verdict", &self.homes, move |homes| homes.cache_of(&wanted)?.write(&keys::verdict(&wanted), &saved))
                 .await;
             verdict
         };
@@ -43,7 +44,7 @@ impl Ai {
         files: Vec<(String, serde_json::Value)>,
     ) -> Result<Incoming, Unavailable> {
         let (wanted, at) = (key.clone(), head.clone());
-        let cached = read_cache(&self.homes, move |homes| homes.cache_of(&wanted).read(&keys::reading(&wanted, &at))).await;
+        let cached = read_cache(&self.homes, move |homes| homes.cache_to_read(&wanted)?.read(&keys::reading(&wanted, &at))).await;
         let reading = if let Some(reading) = cached {
             reading
         } else {
@@ -51,7 +52,7 @@ impl Ai {
             let reading = triage::judge_open(jev, waits, files).await?;
             let (wanted, at, saved) = (key.clone(), head.clone(), reading.clone());
             write_cache("caching the reading", &self.homes, move |homes| {
-                homes.cache_of(&wanted).write(&keys::reading(&wanted, &at), &saved)
+                homes.cache_of(&wanted)?.write(&keys::reading(&wanted, &at), &saved)
             })
             .await;
             reading

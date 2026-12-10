@@ -44,7 +44,7 @@ mod tests {
     use super::*;
 
     fn key() -> MrKey {
-        MrKey { host: Some(crate::forge::local::HOST.to_owned()), ..MrKey::new("local/widgets", 7) }
+        MrKey { host: crate::forge::Where::Local, ..MrKey::new("local/widgets", 7) }
     }
 
     fn note(body: &str) -> NewDraft {

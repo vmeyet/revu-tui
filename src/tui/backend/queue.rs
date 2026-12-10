@@ -2,7 +2,7 @@
 use super::saves::Saves;
 use super::{Homes, read_cache, run_blocking, write_cache};
 use crate::cache::keys;
-use crate::forge::{Fetched, Forge, Host, Identities, Mention, MrKey, ProjectPath, Queue, QueueMr, Sections};
+use crate::forge::{Fetched, Forge, Host, Identities, Mention, MrKey, ProjectPath, Queue, QueueMr, Sections, Where};
 use crate::ready::Source as ReadySource;
 use crate::tui::app::{self, Incoming};
 use anyhow::Result;
@@ -104,7 +104,8 @@ impl Queues {
     /// My pending mentions in `scope`, from every host the queue asks; a host that cannot say is logged and gives none.
     async fn mentions(&self, scope: Option<&ProjectPath>) -> Vec<Mention> {
         let others = if scope.is_none() { self.homes.others.as_slice() } else { &[] };
-        let hosts = std::iter::once((None, &self.homes.forge)).chain(others.iter().map(|home| (Some(home.host.to_string()), &home.forge)));
+        let hosts = std::iter::once((Where::Main, &self.homes.forge))
+            .chain(others.iter().map(|home| (Where::Other(home.host.clone()), &home.forge)));
         let answers = futures_util::future::join_all(hosts.map(|(host, forge)| mentions_of(host, forge))).await;
         answers.into_iter().flatten().filter(|m| scope.is_none_or(|project| &m.mr.project == project)).collect()
     }
@@ -173,7 +174,7 @@ impl Queues {
 }
 
 /// The mentions `forge` holds, each row tagged with `host`; none, logged, when it cannot say.
-async fn mentions_of(host: Option<String>, forge: &Forge) -> Vec<Mention> {
+async fn mentions_of(host: Where, forge: &Forge) -> Vec<Mention> {
     match forge.mentions().await {
         Ok(found) => found.into_iter().map(|m| Mention { mr: QueueMr { host: host.clone(), ..m.mr }, ..m }).collect(),
         Err(e) => {
@@ -228,14 +229,14 @@ mod tests {
         other.cache.write_entry(&keys::queue(None), &queue.clone().on_host(&"github.com".into())).unwrap();
         let queues = queues(Homes { others: vec![other], ..homes_in(&dir.path().join("gl")) });
         queues.homes.cache.write_entry(&keys::queue(None), &queue).unwrap();
-        let there = MrKey { host: Some("github.com".into()), ..key() };
+        let there = MrKey { host: Where::Other("github.com".into()), ..key() };
         assert_eq!(
-            (queues.homes.forge_of(&there).kind(), queues.homes.forge_of(&key()).kind()),
+            (queues.homes.forge_of(&there).unwrap().kind(), queues.homes.forge_of(&key()).unwrap().kind()),
             (crate::forge::Kind::GitHub, crate::forge::Kind::GitLab)
         );
         let Some(Incoming::Queue { sections, .. }) = queues.cached(None) else { panic!("both caches answer") };
         assert_eq!(
-            sections.to_review.iter().filter(|mr| mr.host.as_deref() == Some("github.com")).count(),
+            sections.to_review.iter().filter(|mr| mr.host == Where::Other("github.com".into())).count(),
             queue.sections(&[]).to_review.len()
         );
         assert!(queues.cached(Some("acme/widgets".into())).is_none(), "a scoped queue keeps to its own host");
@@ -322,7 +323,7 @@ mod tests {
         other.cache.write_entry(&keys::queue(None), &queue().on_host(&"git.acme.test".into())).unwrap();
         let queues = queues(Homes { others: vec![other], ..homes_on(&main, &dir.path().join("main")) });
         let (Incoming::Queue { sections, .. }, follow) = queues.load(None).await.unwrap() else { panic!("a queue") };
-        let there = sections.all().filter(|mr| mr.host.as_deref() == Some("git.acme.test")).count();
+        let there = sections.all().filter(|mr| mr.host == Where::Other("git.acme.test".into())).count();
         assert_eq!(there, sections.all().count() / 2, "the silent host keeps the rows it last had");
         let [Incoming::Failed { what: app::Failure::Host, message }] = follow.as_slice() else { panic!("{follow:?}") };
         assert_eq!(message, "git.acme.test did not answer · showing its last rows");
@@ -342,7 +343,7 @@ mod tests {
         let other = crate::ctx::Home { host: "github.com".into(), forge, cache: Cache::in_dir(dir.path().join("other")) };
         let queues = queues(Homes { others: vec![other], ..homes_on(&main, &dir.path().join("main")) });
         let (Incoming::Queue { me, .. }, _) = queues.load(None).await.unwrap() else { panic!("a queue") };
-        assert_eq!(me, Identities::from("nina").with_host("github.com", "nina-gh".into()));
+        assert_eq!(me, Identities::from("nina").with_host("github.com".into(), "nina-gh".into()));
     }
 
     /// A server answering the queue fixture to GraphQL, `todos` to the mentions, and none to what is written to me.

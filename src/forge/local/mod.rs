@@ -6,7 +6,7 @@ mod split;
 pub(crate) mod tests;
 
 use super::{
-    Approvals, DiffFile, Fetched, MergePlan, MergeVerdict, Mr, MrKey, MrState, Queue, QueueMr, Refs, Sha, Size, User, WorktreeRow,
+    Approvals, DiffFile, Fetched, MergePlan, MergeVerdict, Mr, MrKey, MrState, Queue, QueueMr, Refs, Sha, Size, User, Where, WorktreeRow,
 };
 use crate::open::safe_path;
 use anyhow::{Context, Result, bail};
@@ -14,7 +14,7 @@ use git::Worktree;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 
-/// What `MrKey.host` holds for a worktree, and the name of the cache folder.
+/// How a key stores `Where::Local`, and the name of the cache folder of `revu local`.
 pub(crate) const HOST: &str = "local";
 /// What a diff compares against when nothing names a target.
 const DEFAULT_TARGETS: [&str; 3] = ["origin/HEAD", "main", "master"];
@@ -128,8 +128,15 @@ impl Client {
         let here_number = worktrees.iter().find(|worktree| worktree.path == self.here).map(Worktree::number);
         let (here, others): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| Some(row.number) == here_number);
         let (ahead, rest): (Vec<_>, Vec<_>) = others.into_iter().partition(|row| row.worktree.as_ref().is_some_and(|w| w.commits > 0));
-        let queue =
-            Queue { host: None, me: repo.into(), project: None, review_requested: ahead, authored: here, assigned: vec![], open: rest };
+        let queue = Queue {
+            host: Where::Main,
+            me: repo.into(),
+            project: None,
+            review_requested: ahead,
+            authored: here,
+            assigned: vec![],
+            open: rest,
+        };
         Ok(Fetched { queue, missing: None })
     }
 
@@ -181,7 +188,7 @@ impl Client {
 pub(crate) async fn worktrees(dir: &Path) -> Result<Queue> {
     let git::Listing { repo, worktrees } = listing(&git::toplevel(dir).await?).await?;
     let open = worktrees.iter().map(|worktree| queue_row(&bare_mr(&repo, worktree, &"")?)).collect::<Result<_>>()?;
-    Ok(Queue { host: None, me: repo.into(), project: None, review_requested: vec![], authored: vec![], assigned: vec![], open })
+    Ok(Queue { host: Where::Main, me: repo.into(), project: None, review_requested: vec![], authored: vec![], assigned: vec![], open })
 }
 
 /// What `git worktree list` says, without the git folder a submodule's list names, the folder `here` always among it.
@@ -201,7 +208,7 @@ pub(crate) fn forge_only<T>() -> Result<T> {
 }
 
 fn key_of(worktree: &Worktree) -> Result<MrKey> {
-    Ok(MrKey { host: Some(HOST.to_owned()), ..MrKey::new(worktree.project()?, worktree.number()) })
+    Ok(MrKey { host: Where::Local, ..MrKey::new(worktree.project()?, worktree.number()) })
 }
 
 fn find<'a>(worktrees: &'a [Worktree], key: &MrKey) -> Result<&'a Worktree> {
@@ -294,7 +301,7 @@ async fn row(repo: &str, worktree: &Worktree, committed: &Choice) -> Result<Queu
 
 /// A worktree's row, titled by its branch: the queue's sections already name the repository.
 fn queue_row(mr: &Mr) -> Result<QueueMr> {
-    let row = QueueMr::from_mr(mr, Some(HOST.to_owned())).context("a worktree is always open")?;
+    let row = QueueMr::from_mr(mr, Where::Local).context("a worktree is always open")?;
     Ok(QueueMr { title: mr.source_branch.clone(), ..row })
 }
 

@@ -3,7 +3,7 @@
 //! tracker, a label search, a script.
 use crate::ctx::Home;
 use crate::forge::rules::Rules;
-use crate::forge::{Forge, Mr, MrKey, ProjectPath, Queue, QueueMr, Sections};
+use crate::forge::{Forge, Mr, MrKey, ProjectPath, Queue, QueueMr, Sections, Where};
 use anyhow::Result;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -100,11 +100,11 @@ fn named(output: &str, main_host: &str, others: &[Home], scope: Option<&ProjectP
         .into_iter()
         .filter_map(|link| {
             let host = if link.host == main_host {
-                None
+                Where::Main
             } else {
-                Some(others.iter().find(|home| home.host.as_str() == link.host)?.host.to_string())
+                Where::Other(others.iter().find(|home| home.host.as_str() == link.host)?.host.clone())
             };
-            let in_scope = scope.is_none_or(|project| host.is_none() && &link.project == project);
+            let in_scope = scope.is_none_or(|project| host.is_main() && &link.project == project);
             in_scope.then(|| MrKey { host, ..MrKey::new(link.project, link.number) })
         })
         .collect()

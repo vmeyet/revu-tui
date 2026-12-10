@@ -38,21 +38,21 @@ macro_rules! parsed_text {
 /// and its number there.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct MrKey {
-    /// The host it lives on, when that is not the one `revu` started with: a queue can hold several.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) host: Option<String>,
+    /// The host it lives on: a queue can hold several.
+    #[serde(default, skip_serializing_if = "Where::is_main")]
+    pub(crate) host: Where,
     pub(crate) project: ProjectPath,
     pub(crate) number: u64,
 }
 
 impl MrKey {
     pub(crate) fn new(project: impl Into<ProjectPath>, number: u64) -> Self {
-        Self { host: None, project: project.into(), number }
+        Self { host: Where::Main, project: project.into(), number }
     }
 
     /// A worktree on this machine, not an MR on a forge: its diff changes under one head, so nothing of it is cached.
     pub(crate) fn is_local(&self) -> bool {
-        self.host.as_deref() == Some(crate::forge::local::HOST)
+        self.host == Where::Local
     }
 }
 
@@ -91,6 +91,58 @@ parsed_text!(Host, "a host name");
 fn authority(url: &url::Url) -> Option<String> {
     let name = url.host_str()?;
     Some(url.port().map_or_else(|| name.to_owned(), |port| format!("{name}:{port}")))
+}
+
+/// Which host an MR lives on. `MrKey` stores it as its `host`: none for the main one, the name of another,
+/// `local` for a worktree.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum Where {
+    /// The host `revu` started with.
+    #[default]
+    Main,
+    /// Another host I am logged in to, whose queue the main one merges.
+    Other(Host),
+    /// A worktree on this machine, on `revu local`.
+    Local,
+}
+
+impl Where {
+    pub(crate) fn is_main(&self) -> bool {
+        *self == Where::Main
+    }
+
+    /// The other host it names, if any.
+    pub(crate) fn other(&self) -> Option<&Host> {
+        match self {
+            Where::Other(host) => Some(host),
+            Where::Main | Where::Local => None,
+        }
+    }
+
+    /// The name a key stores, `None` for the main host: what tells two hosts' MRs of one path apart.
+    pub(crate) fn name(&self) -> Option<&str> {
+        match self {
+            Where::Main => None,
+            Where::Other(host) => Some(host.as_str()),
+            Where::Local => Some(crate::forge::local::HOST),
+        }
+    }
+}
+
+impl Serialize for Where {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.name().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Where {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match Option::<String>::deserialize(deserializer)?.as_deref() {
+            None => Where::Main,
+            Some(crate::forge::local::HOST) => Where::Local,
+            Some(text) => Where::Other(Host::named(text).map_err(serde::de::Error::custom)?),
+        })
+    }
 }
 
 /// A project's path on its forge: `group/sub/project` on GitLab, `owner/repo` on GitHub.
@@ -270,5 +322,24 @@ mod tests {
     #[test]
     fn the_local_cache_folder_is_a_plain_host_name_too() {
         assert_eq!(Host::parse(crate::forge::local::HOST), Some(Host::local()));
+    }
+
+    #[test]
+    fn a_key_names_its_host_as_it_always_did() {
+        let keys = [
+            (r#"{"project":"acme/widgets","number":42}"#, Where::Main),
+            (r#"{"host":"github.com","project":"acme/widgets","number":42}"#, Where::Other("github.com".into())),
+            (r#"{"host":"local","project":"acme/widgets","number":42}"#, Where::Local),
+        ];
+        for (json, host) in keys {
+            let key: MrKey = serde_json::from_str(json).unwrap();
+            assert_eq!(key.host, host);
+            assert_eq!(serde_json::to_string(&key).unwrap(), json);
+        }
+    }
+
+    #[test]
+    fn a_key_whose_host_is_a_path_is_refused() {
+        assert!(serde_json::from_str::<MrKey>(r#"{"host": "../x", "project": "acme/widgets", "number": 1}"#).is_err());
     }
 }

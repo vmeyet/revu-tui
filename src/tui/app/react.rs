@@ -83,7 +83,7 @@ impl App {
     }
 
     pub(super) fn host_of<'a>(&'a self, key: &'a MrKey) -> &'a str {
-        key.host.as_deref().unwrap_or(&self.host)
+        key.host.name().unwrap_or(&self.host)
     }
 
     /// The reactions I gave on the open MR's host that its forge takes, the most used first.

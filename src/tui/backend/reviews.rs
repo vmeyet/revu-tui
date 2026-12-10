@@ -87,7 +87,7 @@ impl Reviews {
         if key.is_local() {
             return None;
         }
-        let cache = self.homes.cache_of(key);
+        let cache = self.homes.cache_to_read(key)?;
         let mr: Entry<Mr> = cache.read_entry(&keys::mr(key))?;
         let diffs: Vec<DiffFile> = cache.read(&keys::diffs(key, &mr.value.refs.head))?;
         let discussions: Vec<Discussion> = cache.read(&keys::discussions(key)).unwrap_or_default();
@@ -100,7 +100,7 @@ impl Reviews {
     /// Opening with nothing painted: a worktree that cannot be read opens empty and says why, so the pane agrees with the cursor.
     pub(in crate::tui) async fn open_fresh(&self, key: MrKey) -> Result<Incoming> {
         let answer = self.fetch_review(key.clone()).await;
-        let (Err(failed), Forge::Local(client)) = (&answer, self.homes.forge_of(&key)) else { return answer };
+        let (Err(failed), Ok(Forge::Local(client))) = (&answer, self.homes.forge_of(&key)) else { return answer };
         let mr = client.mr_saying(&key, failed.to_string()).await?;
         self.reviewed(key, Fetched { mr, diffs: vec![], discussions: vec![], drafts: vec![] }).await
     }
@@ -113,7 +113,7 @@ impl Reviews {
     /// The MR alone while its head is still `head`: no diffs, threads or drafts fetched, nothing highlighted again.
     /// Once the head moved, the review is built again, with the new head's diffs from the cache when loading ahead put them there.
     pub(in crate::tui) async fn poll_review(&self, key: MrKey, head: &Sha) -> Result<Incoming> {
-        let forge = self.homes.forge_of(&key);
+        let forge = self.homes.forge_of(&key)?;
         let mr = forge.mr(&key).await?;
         if &mr.refs.head == head {
             // Looked at every 2s, and read nowhere: no state.json write for a look that found nothing.
@@ -122,7 +122,7 @@ impl Reviews {
             }
             let (wanted, kept) = (key.clone(), mr.clone());
             run_blocking(self, move |reviews| {
-                reviews.homes.cache_of(&wanted).write_entry(&keys::mr(&wanted), &kept).or_warn("caching the MR");
+                reviews.homes.cache_of(&wanted).and_then(|cache| cache.write_entry(&keys::mr(&wanted), &kept)).or_warn("caching the MR");
                 reviews.saves.mark_opened(&wanted);
             })
             .await?;
@@ -136,7 +136,7 @@ impl Reviews {
     /// Opening over a painted cache: the MR, its threads and drafts read at once. While the head is still the painted
     /// `head`, no diff is read and the painted one stays; once it moved, the review is built again.
     pub(in crate::tui) async fn reopen(&self, key: MrKey, head: &Sha) -> Result<Incoming> {
-        let forge = self.homes.forge_of(&key);
+        let forge = self.homes.forge_of(&key)?;
         let (mr, discussions, drafts) = tokio::try_join!(forge.mr(&key), forge.discussions(&key), drafts::held(&self.homes, &key))?;
         if &mr.refs.head != head {
             let diffs = self.diffs_at(&key, &mr.refs.head).await?;
@@ -153,15 +153,15 @@ impl Reviews {
 
     /// `B` or `I`: the backend answers the new way, then the diff is read whole, since one head holds many diffs.
     pub(in crate::tui) async fn change_local(&self, key: MrKey, change: local::Change) -> Result<Incoming> {
-        let Forge::Local(client) = self.homes.forge_of(&key) else { return local::forge_only() };
+        let Forge::Local(client) = self.homes.forge_of(&key)? else { return local::forge_only() };
         client.change(change).await?;
         self.fetch_review(key).await
     }
 
     pub(in crate::tui) async fn fetch_discussions(&self, key: MrKey) -> Result<Incoming> {
-        let discussions = self.homes.forge_of(&key).discussions(&key).await?;
+        let discussions = self.homes.forge_of(&key)?.discussions(&key).await?;
         let (wanted, saved) = (key.clone(), discussions.clone());
-        write_cache("caching the threads", &self.homes, move |homes| homes.cache_of(&wanted).write(&keys::discussions(&wanted), &saved))
+        write_cache("caching the threads", &self.homes, move |homes| homes.cache_of(&wanted)?.write(&keys::discussions(&wanted), &saved))
             .await;
         Ok(Incoming::Discussions { key, discussions })
     }
@@ -177,13 +177,13 @@ impl Reviews {
     /// The diffs of `head`, which never change once pushed: from the cache when it holds them.
     async fn diffs_at(&self, key: &MrKey, head: &Sha) -> Result<Vec<DiffFile>> {
         if key.is_local() {
-            return self.homes.forge_of(key).diffs(key).await;
+            return self.homes.forge_of(key)?.diffs(key).await;
         }
         let (wanted, at) = (key.clone(), head.clone());
-        let cached = read_cache(&self.homes, move |homes| homes.cache_of(&wanted).read(&keys::diffs(&wanted, &at))).await;
+        let cached = read_cache(&self.homes, move |homes| homes.cache_to_read(&wanted)?.read(&keys::diffs(&wanted, &at))).await;
         match cached {
             Some(diffs) => Ok(diffs),
-            None => self.homes.forge_of(key).diffs(key).await,
+            None => self.homes.forge_of(key)?.diffs(key).await,
         }
     }
 
@@ -192,16 +192,16 @@ impl Reviews {
     pub(in crate::tui) async fn commit_diff(&self, key: &MrKey, sha: &Sha, at: Mr) -> Result<Review> {
         let cache_key = keys::commit_diff(key, sha);
         let (wanted, reading) = (key.clone(), cache_key.clone());
-        let cached: Option<Vec<DiffFile>> = read_cache(&self.homes, move |homes| homes.cache_of(&wanted).read(&reading)).await;
+        let cached: Option<Vec<DiffFile>> = read_cache(&self.homes, move |homes| homes.cache_to_read(&wanted)?.read(&reading)).await;
         let fresh = cached.is_none();
         let files = match cached {
             Some(files) => files,
-            None => self.homes.forge_of(key).commit_diff(key, sha).await?,
+            None => self.homes.forge_of(key)?.commit_diff(key, sha).await?,
         };
         let wanted = key.clone();
         run_blocking(self, move |reviews| {
             if fresh {
-                reviews.homes.cache_of(&wanted).write(&cache_key, &files).or_warn("caching the commit's diff");
+                reviews.homes.cache_of(&wanted).and_then(|cache| cache.write(&cache_key, &files)).or_warn("caching the commit's diff");
             }
             let review = Review::new(at, &files, vec![], &reviews.fold_globs);
             review.colour_first_screen();
@@ -224,7 +224,7 @@ impl Reviews {
 
     /// Everything opening an MR needs, from the forge.
     async fn fetch(&self, key: &MrKey) -> Result<Fetched> {
-        let forge = self.homes.forge_of(key);
+        let forge = self.homes.forge_of(key)?;
         let (mr, diffs, discussions, drafts) =
             tokio::try_join!(forge.mr(key), forge.diffs(key), forge.discussions(key), drafts::held(&self.homes, key))?;
         Ok(Fetched { mr, diffs, discussions, drafts })
@@ -235,13 +235,18 @@ impl Reviews {
         if key.is_local() {
             return;
         }
-        self.homes.cache_of(key).write(&keys::diffs(key, &fetched.mr.refs.head), &fetched.diffs).or_warn("caching the diffs");
+        self.homes
+            .cache_of(key)
+            .and_then(|cache| cache.write(&keys::diffs(key, &fetched.mr.refs.head), &fetched.diffs))
+            .or_warn("caching the diffs");
         self.keep_threads(key, &fetched.mr, &fetched.discussions, &fetched.drafts);
     }
 
     /// Writes what changes at a head the cache already holds the diffs of.
     fn keep_threads(&self, key: &MrKey, mr: &Mr, discussions: &[Discussion], drafts: &[HeldDraft]) {
-        let cache = self.homes.cache_of(key);
+        let Some(cache) = self.homes.cache_of(key).inspect_err(|e| tracing::warn!("caching the threads failed: {e:#}")).ok() else {
+            return;
+        };
         cache.write_entry(&keys::mr(key), mr).or_warn("caching the MR");
         cache.write(&keys::discussions(key), discussions).or_warn("caching the threads");
         cache.write(&keys::drafts(key), drafts).or_warn("caching the drafts");
@@ -253,7 +258,11 @@ impl Reviews {
     pub(in crate::tui) async fn load_ahead(&self, ahead: Ahead) {
         let Some(_turn) = self.ahead.take_turn(&ahead.key).await else { return };
         let busy = self.opening.load(Ordering::SeqCst) > 0;
-        let low = self.homes.forge_of(&ahead.key).rate().remaining.is_some_and(|left| left < app::prefetch::SPARE);
+        let forge = match self.homes.forge_of(&ahead.key) {
+            Ok(forge) => forge,
+            Err(e) => return tracing::warn!("loading ahead failed: {e:#}"),
+        };
+        let low = forge.rate().remaining.is_some_and(|left| left < app::prefetch::SPARE);
         let (wanted, seen) = (ahead.key.clone(), ahead.updated_at);
         if busy || low || run_blocking(self, move |reviews| reviews.is_fresh(&wanted, seen)).await.inspect_err(warn_stopped).unwrap_or(true)
         {
@@ -267,7 +276,7 @@ impl Reviews {
 
     /// The cache already holds this MR as the queue last saw it, diff included.
     fn is_fresh(&self, key: &MrKey, seen: DateTime<Utc>) -> bool {
-        let cache = self.homes.cache_of(key);
+        let Some(cache) = self.homes.cache_to_read(key) else { return false };
         cache
             .read_entry::<Mr>(&keys::mr(key))
             .is_some_and(|mr| mr.value.updated_at >= seen && cache.has(&keys::diffs(key, &mr.value.refs.head)))
@@ -376,6 +385,28 @@ mod tests {
         let Some(Incoming::Review { cached, .. }) = reviews.open_cached(&key()) else { panic!("opening paints from the cache") };
         assert!(cached.is_some());
         assert_eq!(reviews.saves.state(&key()).opened_at, None, "loading ahead never hides the activity dot");
+    }
+
+    #[tokio::test]
+    async fn an_mr_of_a_host_with_no_login_never_paints_the_main_hosts_cached_mr_of_the_same_name() {
+        let server = wiremock::MockServer::start().await;
+        mount_mr(&server, "2026-09-22T09:00:00Z", [1; 5]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let reviews = reviews(homes_on(&server, dir.path()));
+        reviews.load_ahead(ahead("2026-09-22T09:00:00Z")).await;
+        let gone = MrKey { host: crate::forge::Where::Other("gone.acme.test".into()), ..key() };
+        assert!(reviews.open_cached(&key()).is_some());
+        assert_eq!(reviews.open_cached(&gone), None);
+    }
+
+    #[test]
+    fn an_mr_of_a_host_with_no_login_is_marked_opened_in_no_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let reviews = reviews(homes_in(dir.path()));
+        let gone = MrKey { host: crate::forge::Where::Other("gone.acme.test".into()), ..key() };
+        reviews.saves.mark_opened(&gone);
+        assert_eq!(std::fs::read_dir(dir.path()).map_or(0, Iterator::count), 0);
+        assert_eq!(reviews.saves.state(&gone).opened_at, None);
     }
 
     #[tokio::test]

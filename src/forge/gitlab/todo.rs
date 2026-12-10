@@ -2,7 +2,7 @@
 use super::Client;
 use super::wire::User;
 use crate::forge::http;
-use crate::forge::{Mention, MentionId, NoteId, ProjectPath, QueueMr};
+use crate::forge::{Mention, MentionId, NoteId, ProjectPath, QueueMr, Where};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use reqwest::{Method, StatusCode};
@@ -64,7 +64,7 @@ impl Todo {
         } = self.target;
         let state = super::wire::mr_state(&state);
         let mr = QueueMr {
-            host: None,
+            host: Where::Main,
             number: iid,
             project: self.project.path_with_namespace,
             title,

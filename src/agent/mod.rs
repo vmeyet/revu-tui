@@ -424,13 +424,17 @@ impl Agent {
     }
 
     /// What the session revu remembers for each of `subjects` is doing, read in one listing; `cache_of` is the cache of
-    /// a subject's host. A subject with no remembered session, or one the agent no longer lists, gets no state, and
+    /// a subject's host, none for a host revu cannot reach. A subject with no remembered session, or one the agent no longer lists, gets no state, and
     /// neither does any under `[agent] start`: revu cannot ask that agent.
-    pub(crate) fn states<'c>(&self, subjects: &[Subject], cache_of: impl Fn(&MrKey) -> &'c Cache) -> Result<HashMap<MrKey, SessionState>> {
+    pub(crate) fn states<'c>(
+        &self,
+        subjects: &[Subject],
+        cache_of: impl Fn(&MrKey) -> Option<&'c Cache>,
+    ) -> Result<HashMap<MrKey, SessionState>> {
         let Harness::Claude { .. } = self.harness else { return Ok(HashMap::new()) };
         let remembered: Vec<(&MrKey, String)> = subjects
             .iter()
-            .filter_map(|subject| Some((subject.key(), cache_of(subject.key()).read::<Kept>(&subject.cache_key())?.id?)))
+            .filter_map(|subject| Some((subject.key(), cache_of(subject.key())?.read::<Kept>(&subject.cache_key())?.id?)))
             .collect();
         if remembered.is_empty() {
             return Ok(HashMap::new());
@@ -623,7 +627,7 @@ pub(crate) mod tests {
 
     pub(crate) fn branch() -> Branch {
         Branch {
-            key: MrKey { host: Some("local".into()), ..MrKey::new("local/feat-checkout", 7) },
+            key: MrKey { host: crate::forge::Where::Local, ..MrKey::new("local/feat-checkout", 7) },
             name: "feat/checkout".into(),
             dir: WORKTREE.into(),
             target: "main".into(),
@@ -812,7 +816,7 @@ pub(crate) mod tests {
         let (_dir, cache) = cache();
         let kept = Kept { name: "revu: nxt".into(), dir: REPO.into(), id: Some("ab12cd34".into()), pane: None };
         cache.write(&keys::session(&mr().key), &kept).unwrap();
-        assert!(agent.states(&[Subject::Mr(mr())], |_| &cache).unwrap().is_empty());
+        assert!(agent.states(&[Subject::Mr(mr())], |_| Some(&cache)).unwrap().is_empty());
         assert_eq!(script.lines(), [] as [String; 0]);
     }
 

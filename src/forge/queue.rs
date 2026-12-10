@@ -1,15 +1,15 @@
 //! The MRs waiting on me, as every forge answers them, and how they sort into the sidebar.
 use super::rules::{self, Reason, Rules};
-use super::{Host, Identities, Kind, Me, Mention, MrKey, MrState, PipelineStatus, ProjectPath, Readiness, Standing};
+use super::{Host, Identities, Kind, Me, Mention, MrKey, MrState, PipelineStatus, ProjectPath, Readiness, Standing, Where};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Queue {
-    /// The host that answered it, when it is not the one `revu` started with.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) host: Option<String>,
+    /// The host that answered it.
+    #[serde(default, skip_serializing_if = "Where::is_main")]
+    pub(crate) host: Where,
     pub(crate) me: Me,
     /// The project the queue is scoped to; `None` for every project.
     #[serde(default)]
@@ -25,9 +25,9 @@ pub(crate) struct Queue {
 /// One queue row: enough to draw it, badge it and open it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct QueueMr {
-    /// The host it came from, when the queue merges several; `None` for the one `revu` started with.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) host: Option<String>,
+    /// The host it came from: the queue merges several.
+    #[serde(default, skip_serializing_if = "Where::is_main")]
+    pub(crate) host: Where,
     pub(crate) number: u64,
     pub(crate) project: ProjectPath,
     pub(crate) title: String,
@@ -253,7 +253,7 @@ impl Sections {
     /// Rows from more than one host share the queue: only then does a row need its host's tag.
     /// A queue scoped to a checkout holds one host's rows even when several hosts are logged in.
     pub(crate) fn mixes_hosts(&self) -> bool {
-        let mut hosts = self.all().map(|mr| mr.host.as_deref());
+        let mut hosts = self.all().map(|mr| &mr.host);
         hosts.next().is_some_and(|first| hosts.any(|host| host != first))
     }
 }
@@ -270,7 +270,7 @@ impl QueueMr {
 
     /// A queue row for an MR fetched on its own, as the ready command names MRs outside my lists.
     /// What only a list answers (comments, sizes, threads) is left empty; `None` once it is closed.
-    pub(crate) fn from_mr(mr: &super::Mr, host: Option<String>) -> Option<Self> {
+    pub(crate) fn from_mr(mr: &super::Mr, host: Where) -> Option<Self> {
         if mr.state != MrState::Open {
             return None;
         }
@@ -349,8 +349,8 @@ impl Queue {
 
     /// The queue and every row marked as coming from `host`, so opening one reaches the right forge.
     pub(crate) fn on_host(self, host: &Host) -> Self {
-        let rows = self.map_rows(|mr| QueueMr { host: Some(host.to_string()), ..mr });
-        Self { host: Some(host.to_string()), ..rows }
+        let rows = self.map_rows(|mr| QueueMr { host: Where::Other(host.clone()), ..mr });
+        Self { host: Where::Other(host.clone()), ..rows }
     }
 
     /// Every row of every list through `change`.
@@ -546,7 +546,7 @@ mod tests {
     fn rows_from_another_host_carry_it_into_their_key() {
         let tagged = queue().on_host(&"github.com".into());
         let mr = &tagged.review_requested[0];
-        assert_eq!(mr.key().host.as_deref(), Some("github.com"));
+        assert_eq!(mr.key().host, Where::Other("github.com".into()));
         assert_ne!(mr.key(), queue().review_requested[0].key(), "the same number on two hosts is two MRs");
     }
 
@@ -566,7 +566,7 @@ mod tests {
         let merged = Sections::merge(vec![here.clone(), there]);
         assert_eq!(merged.to_review.len(), here.to_review.len() * 2);
         assert!(merged.mine.windows(2).all(|w| w[0].updated_at >= w[1].updated_at));
-        assert_eq!(merged.to_review.iter().filter(|mr| mr.host.is_some()).count(), here.to_review.len());
+        assert_eq!(merged.to_review.iter().filter(|mr| !mr.host.is_main()).count(), here.to_review.len());
     }
 
     fn mention(id: u64, mr: QueueMr, state: MrState) -> Mention {

@@ -1,5 +1,5 @@
 //! Who I am on each host: the name its forge answered, or the one the config remembers until it does.
-use super::{MrKey, Queue, QueueMr};
+use super::{Host, MrKey, Queue, QueueMr, Where};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -66,14 +66,14 @@ impl std::fmt::Display for Me {
 /// My username on every host the queue draws from: names differ from one host to the next.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Identities {
-    /// Keyed by host as `MrKey::host` names it: `None` for the one `revu` started with.
-    names: BTreeMap<Option<String>, Me>,
+    /// Keyed by host as `MrKey::host` names it.
+    names: BTreeMap<Where, Me>,
 }
 
 /// A host whose forge names me otherwise than the name held for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Renamed {
-    pub(crate) host: Option<String>,
+    pub(crate) host: Where,
     pub(crate) me: Me,
 }
 
@@ -81,38 +81,37 @@ static UNKNOWN: Me = Me(String::new());
 
 impl Identities {
     pub(crate) fn on_main(main: Me) -> Self {
-        Self { names: BTreeMap::from([(None, main)]) }
+        Self { names: BTreeMap::from([(Where::Main, main)]) }
     }
 
-    pub(crate) fn with_host(mut self, host: &str, me: Me) -> Self {
-        self.names.insert(Some(host.to_owned()), me);
+    pub(crate) fn with_host(mut self, host: Host, me: Me) -> Self {
+        self.names.insert(Where::Other(host), me);
         self
     }
 
     /// Who each queue's forge said I am; `others` are the queues of the other hosts.
     pub(crate) fn answered(main: &Queue, others: &[Queue]) -> Self {
-        let named = others.iter().filter_map(|queue| Some((queue.host.as_deref()?, &queue.me)));
-        named.fold(Self::on_main(main.me.clone()), |all, (host, me)| all.with_host(host, me.clone()))
+        let named = others.iter().filter_map(|queue| Some((queue.host.other()?, &queue.me)));
+        named.fold(Self::on_main(main.me.clone()), |all, (host, me)| all.with_host(host.clone(), me.clone()))
     }
 
     pub(crate) fn main(&self) -> &Me {
-        self.on_host(None)
+        self.on_host(&Where::Main)
     }
 
     /// Who I am on the host `key` lives on.
     pub(crate) fn on(&self, key: &MrKey) -> &Me {
-        self.on_host(key.host.as_deref())
+        self.on_host(&key.host)
     }
 
     /// Who I am on the host the queue row came from.
     pub(crate) fn on_row(&self, mr: &QueueMr) -> &Me {
-        self.on_host(mr.host.as_deref())
+        self.on_host(&mr.host)
     }
 
     /// A host the queue does not draw from, as a worktree's, reads as the main one.
-    fn on_host(&self, host: Option<&str>) -> &Me {
-        let held = |wanted: Option<&str>| self.names.iter().find(|(host, _)| host.as_deref() == wanted).map(|(_, me)| me);
-        held(host).or_else(|| held(None)).unwrap_or(&UNKNOWN)
+    fn on_host(&self, host: &Where) -> &Me {
+        self.names.get(host).or_else(|| self.names.get(&Where::Main)).unwrap_or(&UNKNOWN)
     }
 
     /// These names where one is known, the names of `rest` for every other host.
@@ -141,7 +140,7 @@ mod tests {
     use super::*;
 
     fn on_github(key: MrKey) -> MrKey {
-        MrKey { host: Some("github.com".into()), ..key }
+        MrKey { host: Where::Other("github.com".into()), ..key }
     }
 
     #[test]
@@ -187,22 +186,24 @@ mod tests {
 
     #[test]
     fn an_mr_is_judged_by_the_name_of_its_own_host() {
-        let me = Identities::from("nina").with_host("github.com", Me::from("nina-gh"));
+        let me = Identities::from("nina").with_host("github.com".into(), Me::from("nina-gh"));
         let key = MrKey::new("acme/widgets", 42);
         assert_eq!((me.on(&key).as_str(), me.on(&on_github(key)).as_str()), ("nina", "nina-gh"));
     }
 
     #[test]
     fn a_known_name_wins_over_the_other_one_and_an_unknown_one_keeps_it() {
-        let held = Identities::from("old").with_host("github.com", Me::from("nina-gh"));
-        let answered = Identities::from("nina").with_host("github.com", Me::default());
-        assert_eq!(answered.over(&held), Identities::from("nina").with_host("github.com", Me::from("nina-gh")));
+        let held = Identities::from("old").with_host("github.com".into(), Me::from("nina-gh"));
+        let answered = Identities::from("nina").with_host("github.com".into(), Me::default());
+        assert_eq!(answered.over(&held), Identities::from("nina").with_host("github.com".into(), Me::from("nina-gh")));
     }
 
     #[test]
     fn only_a_host_whose_known_name_changes_is_renamed() {
-        let held = Identities::from("old").with_host("github.com", Me::from("nina-gh")).with_host("gitlab.com", Me::default());
-        let answered = Identities::from("nina").with_host("github.com", Me::from("nina-gh")).with_host("gitlab.com", Me::from("nina"));
-        assert_eq!(held.renamed_by(&answered), [Renamed { host: None, me: Me::from("nina") }]);
+        let held =
+            Identities::from("old").with_host("github.com".into(), Me::from("nina-gh")).with_host("gitlab.com".into(), Me::default());
+        let answered =
+            Identities::from("nina").with_host("github.com".into(), Me::from("nina-gh")).with_host("gitlab.com".into(), Me::from("nina"));
+        assert_eq!(held.renamed_by(&answered), [Renamed { host: Where::Main, me: Me::from("nina") }]);
     }
 }

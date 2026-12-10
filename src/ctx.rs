@@ -2,7 +2,7 @@
 use crate::auth::{self, Credentials, Env, HostOrigin, Login, SecretStore, Source};
 use crate::cache::Cache;
 use crate::config::Config;
-use crate::forge::{Forge, Host, Identities, Kind, Me, Mr, MrKey, NotFound, ProjectPath, local};
+use crate::forge::{Forge, Host, Identities, Kind, Me, Mr, MrKey, NotFound, ProjectPath, Where, local};
 use crate::log::OrWarn as _;
 use anyhow::{Context as _, Result};
 use serde::Serialize;
@@ -165,11 +165,26 @@ impl Home {
     }
 }
 
+/// The home of the other host `key` lives on, `None` for the one revu started with, whose forge is `main`, and for a
+/// worktree when that forge is `revu local`'s.
+/// A host revu cannot reach fails, as a pin or a cached row of a host whose login is gone: never another host,
+/// whose forge and cache hold other MRs under the same names.
+pub(crate) fn home_of<'a>(main: &Forge, others: &'a [Home], key: &MrKey) -> Result<Option<&'a Home>> {
+    match &key.host {
+        Where::Main => Ok(None),
+        Where::Local if main.kind() == Kind::Local => Ok(None),
+        Where::Local => anyhow::bail!("a worktree opens on `revu local` only"),
+        Where::Other(host) => {
+            let home = others.iter().find(|home| &home.host == host);
+            home.map(Some).with_context(|| format!("not logged in to {host}: run `revu login {host}`"))
+        }
+    }
+}
+
 /// Each MR read on its own from the host it lives on, all at once, answers in the order of `keys`.
 pub(crate) async fn fetch_each(main: &Forge, others: &[Home], keys: &[MrKey]) -> Vec<Result<Mr>> {
-    let forge_of =
-        |key: &MrKey| key.host.as_deref().and_then(|h| others.iter().find(|home| home.host.as_str() == h)).map_or(main, |home| &home.forge);
-    futures_util::future::join_all(keys.iter().map(|key| forge_of(key).mr(key))).await
+    let fetch = keys.iter().map(|key| async move { home_of(main, others, key)?.map_or(main, |home| &home.forge).mr(key).await });
+    futures_util::future::join_all(fetch).await
 }
 
 impl Ctx {
@@ -184,8 +199,9 @@ impl Ctx {
     /// Who the config says I am on each host: the hint held until a forge answers.
     pub(crate) fn identities(&self, others: &[Home]) -> Identities {
         let hint = |host: &Host| Me::from(self.config.username_for(host.as_str()).unwrap_or_default());
-        let main = Identities::on_main(hint(&self.credentials.host));
-        others.iter().fold(main, |all, home| all.with_host(home.host.as_str(), hint(&home.host)))
+        others
+            .iter()
+            .fold(Identities::on_main(hint(&self.credentials.host)), |all, home| all.with_host(home.host.clone(), hint(&home.host)))
     }
 
     /// The other hosts the config remembers a login for, each with a token found for it.
@@ -242,5 +258,23 @@ mod tests {
             Config { hosts: [("../x".into(), Host::default()), ("gl.acme.dev".into(), Host::default())].into(), ..Config::default() };
         let hosts: Vec<String> = others(&store, &config, &"gitlab.com".into()).into_iter().map(|home| home.host.to_string()).collect();
         assert_eq!(hosts, ["gl.acme.dev"]);
+    }
+
+    fn main_forge() -> Forge {
+        Forge::GitLab(crate::forge::gitlab::Client::new(&Credentials { host: "gitlab.com".into(), token: "glpat-xxxx".into() }).unwrap())
+    }
+
+    #[test]
+    fn an_mr_of_a_host_with_no_login_finds_no_home_rather_than_the_main_one() {
+        let key = MrKey { host: Where::Other("gone.acme.test".into()), ..MrKey::new("acme/widgets", 42) };
+        let error = home_of(&main_forge(), &[], &key).err().map(|e| e.to_string());
+        assert_eq!(error.as_deref(), Some("not logged in to gone.acme.test: run `revu login gone.acme.test`"));
+    }
+
+    #[test]
+    fn a_worktree_finds_no_home_on_a_forge() {
+        let key = MrKey { host: Where::Local, ..MrKey::new("local/widgets", 7) };
+        let error = home_of(&main_forge(), &[], &key).err().map(|e| e.to_string());
+        assert_eq!(error.as_deref(), Some("a worktree opens on `revu local` only"));
     }
 }
