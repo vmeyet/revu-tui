@@ -125,7 +125,7 @@ impl Client {
     }
 
     /// One GraphQL query, about `project` when given; what GitLab answered is kept even when part of it failed.
-    async fn ask<T: DeserializeOwned>(&self, query: String, project: Option<&ProjectPath>) -> Result<T> {
+    async fn ask<T: DeserializeOwned + Send + 'static>(&self, query: String, project: Option<&ProjectPath>) -> Result<T> {
         self.http.post_json::<Answer<T>>(super::GRAPHQL, &request(&query, project)).await?.into_partial_data()
     }
 }

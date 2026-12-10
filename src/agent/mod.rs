@@ -152,7 +152,7 @@ impl Run for Programs {
         let output = ended.with_context(|| format!("`{}` took longer than {}s: revu stopped it", call.named(), call.limit.as_secs()))?;
         let printed = String::from_utf8_lossy(&output.stdout);
         if !output.status.success() {
-            let complained = crate::sanitize::text(&String::from_utf8_lossy(&output.stderr));
+            let complained = crate::sanitize::text(&String::from_utf8_lossy(&output.stderr)).into_owned();
             bail!("`{}` failed: {}", call.named(), reason(&complained, &crate::sanitize::text(&printed)));
         }
         Ok(printed.into_owned())

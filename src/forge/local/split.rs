@@ -59,7 +59,13 @@ pub(super) fn new_file(path: &str, patch: &str) -> DiffFile {
 fn file(old_path: &str, new_path: &str, change: FileKind, body: String) -> DiffFile {
     let too_large = body.lines().count() > MAX_LINES;
     let diff = if too_large { String::new() } else { body };
-    DiffFile { diff: sanitize::code(&diff), old_path: sanitize::text(old_path), new_path: sanitize::text(new_path), change, too_large }
+    DiffFile {
+        diff: sanitize::code(&diff).into_owned(),
+        old_path: sanitize::text(old_path).into_owned(),
+        new_path: sanitize::text(new_path).into_owned(),
+        change,
+        too_large,
+    }
 }
 
 /// The raw records at the head of `output`, and the patch after them.

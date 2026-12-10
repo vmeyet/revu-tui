@@ -4,6 +4,7 @@ use super::{LineAt, Review, position};
 use crate::diff::{Line, LineKind};
 use crate::forge::{Position, SuggestionSpan};
 use anyhow::{Result, bail};
+use std::borrow::Cow;
 
 const OPENER: &str = "```suggestion";
 const CLOSER: &str = "```";
@@ -89,7 +90,7 @@ pub(crate) fn parse(body: &str) -> Option<Proposal> {
 
 /// `body` with each line inside a suggestion block through `code` and every other line, fences included, through
 /// `text`; each line goes with its line end.
-pub(crate) fn rewrite(body: &str, code: impl Fn(&str) -> String, text: impl Fn(&str) -> String) -> String {
+pub(crate) fn rewrite<'a>(body: &'a str, code: impl Fn(&'a str) -> Cow<'a, str>, text: impl Fn(&'a str) -> Cow<'a, str>) -> Cow<'a, str> {
     if !body.contains(OPENER) {
         return text(body);
     }
@@ -101,7 +102,7 @@ pub(crate) fn rewrite(body: &str, code: impl Fn(&str) -> String, text: impl Fn(&
         inside = if inside { is_code } else { opens(content) };
         rewritten.push_str(&if is_code { code(line) } else { text(line) });
     }
-    rewritten
+    Cow::Owned(rewritten)
 }
 
 fn opens(line: &str) -> bool {

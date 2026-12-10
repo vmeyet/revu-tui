@@ -319,7 +319,7 @@ impl Forge {
             Forge::GitHub(client) => client.file(&key.project, path, sha.as_str()).await,
             Forge::Local(client) => Box::pin(client.file(key, path, sha)).await,
         };
-        Ok(crate::sanitize::code(&raw?))
+        Ok(crate::sanitize::code(&raw?).into_owned())
     }
 
     /// The bytes of a picture a note of `key` points at, `url` as the note wrote it. Links off

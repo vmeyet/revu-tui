@@ -288,7 +288,7 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                 let outcome = backend.quick_review(*mr).await.inspect_err(|e| tracing::warn!("the quick review of {named} stopped: {e:#}"));
                 send(outcome.unwrap_or_else(|e| Incoming::Failed {
                     what: Failure::QuickReview { key },
-                    message: crate::sanitize::text(&format!("{e:#}")),
+                    message: crate::sanitize::text(&format!("{e:#}")).into_owned(),
                 }));
             }
             Action::SendDrafts { branch, message, drafts } => {
