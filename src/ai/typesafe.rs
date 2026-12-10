@@ -202,7 +202,7 @@ async fn read_error_message(response: reqwest::Response) -> String {
         Value::Null => fallback,
         other => other.to_string(),
     };
-    crate::sanitize::text(&message)
+    crate::sanitize::text(&message).into_owned()
 }
 
 /// Why the user switched TypeSafe off, when they did.

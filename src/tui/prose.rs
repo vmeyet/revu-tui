@@ -440,7 +440,7 @@ fn beside(old: &[Line<'static>], new: &[Line<'static>], half: usize) -> Vec<Line
 /// One span mrk drew, in revu's colours and cleaned like forge text: comrak decodes `&#x202E;` or `&#27;` into the
 /// character itself, which the forge's cleaning never saw.
 fn cleaned(span: &document::Span, text: Rgb) -> Span<'static> {
-    Span::styled(crate::sanitize::text(&span.text), style(span.style, text))
+    Span::styled(crate::sanitize::text(&span.text).into_owned(), style(span.style, text))
 }
 
 /// mrk's style as ratatui's; mrk's text colour becomes the terminal's own, as everywhere in revu.

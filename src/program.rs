@@ -78,7 +78,7 @@ pub(crate) async fn run(command: &str, input: Option<&str>, what: &str, limit: D
         tokio::time::timeout(limit, run).await.with_context(|| format!("{what} `{program}` took longer than {}s", limit.as_secs()))??;
     let cut_at_cap = out.len() as u64 == OUTPUT_CAP;
     if !status.success() && !cut_at_cap {
-        let err = crate::sanitize::text(&String::from_utf8_lossy(&err));
+        let err = crate::sanitize::text(&String::from_utf8_lossy(&err)).into_owned();
         let why = err.lines().find(|l| !l.trim().is_empty()).map_or("no message", str::trim);
         bail!("{what} `{program}` failed: {why}");
     }

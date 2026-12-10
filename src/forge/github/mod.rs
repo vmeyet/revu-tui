@@ -81,7 +81,7 @@ impl Client {
     }
 
     /// One GraphQL call; an answer carrying `errors` is an error, whatever its status.
-    async fn graphql<T: DeserializeOwned>(&self, query: &str, variables: serde_json::Value) -> Result<T> {
+    async fn graphql<T: DeserializeOwned + Send + 'static>(&self, query: &str, variables: serde_json::Value) -> Result<T> {
         let body = serde_json::json!({"query": query, "variables": variables});
         let answer: wire::Answer<T> = self.http.post_json(self.graphql, &body).await?;
         answer.into_data()

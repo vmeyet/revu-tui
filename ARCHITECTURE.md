@@ -199,7 +199,7 @@ Switching space, `:local`, `:forge` and the palette:
 - One tokio multi-thread runtime (`#[tokio::main]`).
 - The loop is one task with a `tokio::select!` over terminal events, an unbounded `Incoming` channel and a tick; it never awaits the network.
 - Each `Action` runs in its own `tokio::spawn` task.
-- Blocking work goes to `spawn_blocking` through `blocking::run` (or `backend::run_blocking`, which hands the work its own copy of the backend part it needs): cache reads and writes, agent sessions, usage saves.
+- Blocking work goes to `spawn_blocking` through `blocking::run` (or `backend::run_blocking`, which hands the work its own copy of the backend part it needs): cache reads and writes, agent sessions, usage saves, and decoding a forge answer over 64 KiB (`forge::http`).
 - Child programs that answer quickly use `tokio::process`; programs that own the terminal block the loop on purpose.
 - A program revu runs for its output (`program::run`, `agent::timed`) leads its own process group, `program::Group`: past its time limit, or `program::AFTER_EXIT` after it exited with its pipes still held open, the whole group is stopped, so a child it left behind never hangs revu.
   Out of the terminal's group, such a program cannot read the terminal, and Ctrl-C does not reach it.

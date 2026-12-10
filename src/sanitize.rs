@@ -6,6 +6,7 @@
 use crate::review::suggestion;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::ops::Range;
 
 const MARKER_OPEN: &str = "⟨U+";
@@ -15,8 +16,22 @@ const MARKER_START: char = '⟨';
 /// `raw` without the characters mrk removes (`mrk::sanitize`): escape sequences, C0 and C1 controls, DEL, bidi marks,
 /// overrides and isolates, zero-width spaces, tag characters. Joiners stay, emoji and some scripts need them.
 /// Tabs and newlines stay as written: the views lay code and Markdown out with them.
-pub(crate) fn text(raw: &str) -> String {
+pub(crate) fn text(raw: &str) -> Cow<'_, str> {
+    if is_plain(raw) {
+        return Cow::Borrowed(raw);
+    }
+    Cow::Owned(cleaned(raw))
+}
+
+/// `text` by mrk's rules, one piece between tabs at a time since mrk expands a tab into spaces.
+fn cleaned(raw: &str) -> String {
     raw.split('\t').map(mrk::sanitize::lines).collect::<Vec<_>>().join("\t")
+}
+
+/// Whether `raw` holds only printable ASCII, tabs and newlines: nothing `text` removes or `code` marks, so most forge
+/// text skips mrk and is given back without a copy.
+fn is_plain(raw: &str) -> bool {
+    raw.bytes().all(|byte| matches!(byte, b'\t' | b'\n' | b' '..=b'~'))
 }
 
 /// `raw` code with each character `text` would remove written as a marker, `⟨U+202E⟩`: a bidi override or a
@@ -25,10 +40,15 @@ pub(crate) fn text(raw: &str) -> String {
 /// The marker is plain text on the line, so widths, copies and line numbers count it like any other text.
 /// A `⟨` that starts what reads as a marker is written as one too, so every marker on a line is a real one and
 /// `unmarked` gives the code back.
-pub(crate) fn code(raw: &str) -> String {
-    if !raw.contains(['\r', MARKER_START]) && text(raw) == raw {
-        return raw.to_owned();
+pub(crate) fn code(raw: &str) -> Cow<'_, str> {
+    if is_plain(raw) || (!raw.contains(['\r', MARKER_START]) && cleaned(raw) == raw) {
+        return Cow::Borrowed(raw);
     }
+    Cow::Owned(marked(raw))
+}
+
+/// `raw` with each character `code` marks written as a marker: `code` without its shortcut for code with nothing to mark.
+fn marked(raw: &str) -> String {
     let mut shown = String::with_capacity(raw.len());
     for (at, character) in raw.char_indices() {
         let rest = &raw[at..];
@@ -96,23 +116,24 @@ fn marked_character(marker: &str) -> Option<char> {
 /// `code`: the strings of the fields named `code_field`, and the lines of a suggestion block in any string, which the
 /// forge commits as written. Keys are never shown, so they stay.
 pub(crate) fn json<T: DeserializeOwned>(bytes: &[u8], code_field: Option<&str>) -> serde_json::Result<T> {
-    let clean = |field: Option<&str>, raw: &str| match field {
+    let value = serde_json::from_slice(bytes)?;
+    serde_json::from_value(strings_changed(value, None, &|field, raw| match field {
         Some(field) if code_field == Some(field) => code(raw),
         _ => suggestion::rewrite(raw, code, text),
-    };
-    serde_json::from_value(strings_changed(serde_json::from_slice(bytes)?, None, &clean))
+    }))
 }
 
 /// `body` as the forge must get it: in a suggestion block, each marker back to its character, since the forge
 /// commits the block as written.
 pub(crate) fn outgoing(body: &Value) -> Value {
-    strings_changed(body.clone(), None, &|_, shown| suggestion::rewrite(shown, unmarked, str::to_owned))
+    strings_changed(body.clone(), None, &|_, shown| suggestion::rewrite(shown, |code| Cow::Owned(unmarked(code)), Cow::Borrowed))
 }
 
-/// `value` with each string through `change`, given the name of the field holding it, if any.
-fn strings_changed(value: Value, field: Option<&str>, change: &impl Fn(Option<&str>, &str) -> String) -> Value {
+/// `value` with each string through `change`, given the name of the field holding it, if any; a string `change`
+/// leaves as it is is kept, not copied.
+fn strings_changed(value: Value, field: Option<&str>, change: &impl for<'s> Fn(Option<&str>, &'s str) -> Cow<'s, str>) -> Value {
     match value {
-        Value::String(raw) => Value::String(change(field, &raw)),
+        Value::String(raw) => Value::String(if let Cow::Owned(changed) = change(field, &raw) { changed } else { raw }),
         Value::Array(items) => Value::Array(items.into_iter().map(|item| strings_changed(item, None, change)).collect()),
         Value::Object(fields) => Value::Object(
             fields
@@ -245,5 +266,76 @@ mod tests {
         let sent = outgoing(&body);
         assert_eq!(sent["body"], "keep ⟨U+202E⟩\n```suggestion:-0+0\nif ok\u{202e} {\n```\nkeep ⟨U+202E⟩");
         assert_eq!(sent["position"], body["position"]);
+    }
+
+    #[test]
+    fn plain_ascii_text_and_code_are_given_back_without_a_copy() {
+        let raw = "fn main() {\n\tlet x = \"~\";\n}\n";
+        assert!(matches!(text(raw), Cow::Borrowed(_)));
+        assert!(matches!(code(raw), Cow::Borrowed(_)));
+    }
+
+    mod properties {
+        use super::*;
+        use proptest::prelude::*;
+        use proptest::test_runner::RngSeed;
+
+        /// The characters each rule is about, and lookalikes of the markers `code` writes.
+        const TRICKY: &[&str] = &[
+            "\t",
+            "\n",
+            "\r",
+            "\r\n",
+            "\x1b",
+            "\x07",
+            "\x7f",
+            "\u{85}",
+            "\u{9b}",
+            "\u{202e}",
+            "\u{2066}",
+            "\u{200b}",
+            "\u{200d}",
+            "\u{feff}",
+            "\u{e0041}",
+            "\u{2028}",
+            "é",
+            "日",
+            "👩",
+            "⟨",
+            "⟨U+202E⟩",
+            "⟨U+0041⟩",
+        ];
+
+        /// Strings mixing printable ASCII, `TRICKY` and any character, so both the fast and the slow path run.
+        fn forge_text() -> impl Strategy<Value = String> {
+            let piece =
+                prop_oneof!["[ -~]{0,6}", prop::sample::select(TRICKY).prop_map(str::to_owned), any::<char>().prop_map(String::from)];
+            prop::collection::vec(piece, 0..16).prop_map(|pieces| pieces.concat())
+        }
+
+        /// `raw` with each CR that ends a line dropped, as `code` reads it.
+        fn lf_line_endings(raw: &str) -> String {
+            let lf = raw.replace("\r\n", "\n");
+            lf.strip_suffix('\r').unwrap_or(&lf).to_owned()
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig { cases: 1024, rng_seed: RngSeed::Fixed(42), ..ProptestConfig::default() })]
+
+            #[test]
+            fn text_reads_like_mrk_for_any_string(raw in forge_text()) {
+                prop_assert_eq!(text(&raw), cleaned(&raw));
+            }
+
+            #[test]
+            fn code_reads_like_marking_each_character_for_any_string(raw in forge_text()) {
+                prop_assert_eq!(code(&raw), marked(&raw));
+            }
+
+            #[test]
+            fn unmarked_gives_back_the_code_with_lf_line_endings(raw in forge_text()) {
+                prop_assert_eq!(unmarked(&code(&raw)), lf_line_endings(&raw));
+            }
+        }
     }
 }

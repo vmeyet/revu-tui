@@ -17,6 +17,9 @@ const MAX_WAIT: Duration = Duration::from_secs(60);
 const SECONDARY_WAIT: Duration = Duration::from_secs(60);
 /// The most one request may take, its answer read whole: a slow page of diffs still fits.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+/// An answer larger than this is decoded on the blocking pool: cleaning a page of diffs takes long enough to stall the
+/// other tasks sharing the runtime thread.
+const BLOCKING_DECODE_BYTES: usize = 64 * 1024;
 
 /// How one forge speaks HTTP where the two differ.
 #[derive(Debug)]
@@ -138,7 +141,7 @@ impl Transport {
         join_within(&self.base, path)
     }
 
-    pub(crate) async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+    pub(crate) async fn get<T: DeserializeOwned + Send + 'static>(&self, path: &str) -> Result<T> {
         let response = self.send(Method::GET, path, None).await?;
         decoded(response, None).await.with_context(|| format!("GET {path}: unreadable answer"))
     }
@@ -159,16 +162,21 @@ impl Transport {
         self.send_once(Method::GET, join_within(web, path)?, None, Some(accept)).await
     }
 
-    pub(super) async fn post_json<T: DeserializeOwned>(&self, path: &str, body: &serde_json::Value) -> Result<T> {
+    pub(super) async fn post_json<T: DeserializeOwned + Send + 'static>(&self, path: &str, body: &serde_json::Value) -> Result<T> {
         self.send_json(Method::POST, path, body).await
     }
 
-    pub(super) async fn put_json<T: DeserializeOwned>(&self, path: &str, body: &serde_json::Value) -> Result<T> {
+    pub(super) async fn put_json<T: DeserializeOwned + Send + 'static>(&self, path: &str, body: &serde_json::Value) -> Result<T> {
         self.send_json(Method::PUT, path, body).await
     }
 
     /// `body` sent with `method`, and the JSON the forge answers.
-    pub(super) async fn send_json<T: DeserializeOwned>(&self, method: Method, path: &str, body: &serde_json::Value) -> Result<T> {
+    pub(super) async fn send_json<T: DeserializeOwned + Send + 'static>(
+        &self,
+        method: Method,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<T> {
         let response = self.send(method.clone(), path, Some(body)).await?;
         decoded(response, None).await.with_context(|| format!("{method} {path}: unreadable answer"))
     }
@@ -183,21 +191,21 @@ impl Transport {
     }
 
     /// Every page of a list, following `Link: rel="next"` until it stops.
-    pub(super) async fn get_all<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>> {
+    pub(super) async fn get_all<T: DeserializeOwned + Send + 'static>(&self, path: &str) -> Result<Vec<T>> {
         Ok(self.pages::<Vec<T>>(path, None).await?.into_iter().flatten().collect())
     }
 
     /// `get_all`, the strings of the fields named `code_field` kept as code shown for review (`sanitize::code`).
-    pub(super) async fn get_all_with_code<T: DeserializeOwned>(&self, path: &str, code_field: &str) -> Result<Vec<T>> {
+    pub(super) async fn get_all_with_code<T: DeserializeOwned + Send + 'static>(&self, path: &str, code_field: &str) -> Result<Vec<T>> {
         Ok(self.pages::<Vec<T>>(path, Some(code_field)).await?.into_iter().flatten().collect())
     }
 
     /// `get_all_with_code` for an answer that holds its list inside an object: every page as the forge sent it, one `P` each.
-    pub(super) async fn get_pages_with_code<P: DeserializeOwned>(&self, path: &str, code_field: &str) -> Result<Vec<P>> {
+    pub(super) async fn get_pages_with_code<P: DeserializeOwned + Send + 'static>(&self, path: &str, code_field: &str) -> Result<Vec<P>> {
         self.pages(path, Some(code_field)).await
     }
 
-    async fn pages<P: DeserializeOwned>(&self, path: &str, code_field: Option<&str>) -> Result<Vec<P>> {
+    async fn pages<P: DeserializeOwned + Send + 'static>(&self, path: &str, code_field: Option<&str>) -> Result<Vec<P>> {
         let mut url = self.url(path)?;
         url.query_pairs_mut().append_pair("per_page", PAGE_SIZE);
         let mut pages = Vec::new();
@@ -285,7 +293,7 @@ impl Transport {
         HttpError {
             request: format!("{method} {}", url.path()),
             status,
-            message: crate::sanitize::text(&(self.flavor.error_message)(&body)),
+            message: crate::sanitize::text(&(self.flavor.error_message)(&body)).into_owned(),
         }
     }
 
@@ -341,9 +349,13 @@ fn next_link(header: &str) -> Option<&str> {
 }
 
 /// A JSON answer as `T`, its text cleaned for the terminal (`crate::sanitize`), the fields named `code_field` as code.
-async fn decoded<T: DeserializeOwned>(response: Response, code_field: Option<&str>) -> Result<T> {
+async fn decoded<T: DeserializeOwned + Send + 'static>(response: Response, code_field: Option<&str>) -> Result<T> {
     let body = response.bytes().await.map_err(scrub)?;
-    Ok(crate::sanitize::json(&body, code_field)?)
+    if body.len() <= BLOCKING_DECODE_BYTES {
+        return Ok(crate::sanitize::json(&body, code_field)?);
+    }
+    let code_field = code_field.map(str::to_owned);
+    crate::blocking::run(move || Ok(crate::sanitize::json(&body, code_field.as_deref())?)).await
 }
 
 /// reqwest errors carry the URL, never the header, but the chain is cut here anyway so nothing
