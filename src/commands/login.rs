@@ -11,13 +11,13 @@ use std::process::Command;
 pub async fn run(args: LoginArgs, host_flag: Option<&str>, json: bool) -> Result<()> {
     let mut config = Config::load()?;
     let host = auth::pick_host(&Env::from_process(), &config, args.host.as_deref().or(host_flag), |_| true)?.name;
-    let kind = Kind::for_host(&host, &config);
-    let token = read_token(&args, &host, kind)?;
+    let kind = Kind::for_host(host.as_str(), &config);
+    let token = read_token(&args, host.as_str(), kind)?;
     let credentials = Credentials { host: host.clone(), token };
     let forge = Forge::connect(kind, &credentials)?;
     let me = forge.me().await.with_context(|| format!("token rejected: it needs the `{}` scope", scope(kind)))?;
-    auth::keychain().set(&host, &credentials.token)?;
-    remember(&mut config, &host, &me.username);
+    auth::keychain().set(host.as_str(), &credentials.token)?;
+    remember(&mut config, host.as_str(), &me.username);
     config.save()?;
     if json {
         println!("{}", serde_json::json!({"host": host, "username": me.username}));
@@ -42,17 +42,17 @@ fn remember(config: &mut Config, host: &str, username: &str) {
 pub fn logout(host: Option<&str>) -> Result<()> {
     let mut config = Config::load()?;
     let host = auth::pick_host(&Env::default(), &config, host, |_| true)?.name;
-    auth::keychain().delete(&host)?;
-    if let Some(entry) = config.hosts.get_mut(&host) {
+    auth::keychain().delete(host.as_str())?;
+    if let Some(entry) = config.hosts.get_mut(host.as_str()) {
         entry.username = None;
     }
-    if config.host.as_deref() == Some(&host) {
+    if config.host.as_deref() == Some(host.as_str()) {
         config.host = None;
         config.username = None;
     }
     config.save()?;
-    Cache::for_host(&host)?.clear()?;
-    Cache::for_host(crate::forge::local::HOST)?.clear()?;
+    Cache::for_host(&host).clear()?;
+    Cache::for_host(&crate::forge::Host::local()).clear()?;
     println!("logged out of {host}");
     Ok(())
 }

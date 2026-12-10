@@ -31,7 +31,7 @@ struct Upload {
 impl Client {
     /// The bytes of a picture a note in `project` points at; only this host's uploads are fetched.
     pub(crate) async fn image(&self, project: &ProjectPath, url: &str) -> Result<Vec<u8>> {
-        let Some(upload) = Upload::parse(url, &self.host) else { bail!("not an upload on {}", self.host) };
+        let Some(upload) = Upload::parse(url, self.host.as_str()) else { bail!("not an upload on {}", self.host) };
         let owner = match &upload.owner {
             Owner::Mr => super::rest::project_path(project),
             Owner::Path(path) => super::rest::project_path(path),

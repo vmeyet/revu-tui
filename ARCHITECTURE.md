@@ -13,7 +13,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `commands/` | One module per subcommand, each with a `run`; plain output through `render.rs`, JSON through `ctx::emit`; `prompt.rs` asks on the terminal |
 | `ctx.rs` | `Ctx`: forge, credentials, config, cache and the checkout's project, opened once per command |
 | `forge/mod.rs` | `Forge`, one enum over the backends (GitLab, GitHub, local); every method takes and returns the neutral model |
-| `forge/model/` | The neutral model, one file per concern: `ids.rs` (`MrKey`, `ProjectPath`, `Sha`, `ThreadId`, and the forge's numbers: `ProjectId`, `NoteId`, `HeldDraftId`, `SuggestionId`, `MentionId`), `mr.rs` (`Mr`, pipeline, approvals, merge and its `MergeVerdict`), `commit.rs` (`Commit`, `CommitMessage`), `diff.rs` (`DiffFile`, `Position`), `discussion.rs` (`Discussion`, `Note` and its `NoteKind`, `Draft`), `mention.rs` (`Mention`), `reaction.rs` |
+| `forge/model/` | The neutral model, one file per concern: `ids.rs` (`MrKey`, `Host`, `ProjectPath`, `Sha`, `ThreadId`, and the forge's numbers: `ProjectId`, `NoteId`, `HeldDraftId`, `SuggestionId`, `MentionId`), `mr.rs` (`Mr`, pipeline, approvals, merge and its `MergeVerdict`), `commit.rs` (`Commit`, `CommitMessage`), `diff.rs` (`DiffFile`, `Position`), `discussion.rs` (`Discussion`, `Note` and its `NoteKind`, `Draft`), `mention.rs` (`Mention`), `reaction.rs` |
 | `forge/gitlab/`, `forge/github/` | One backend each: the client in `mod.rs`, calls and wire shapes in `rest.rs` and GraphQL (`graphql.rs` on GitLab, `graphql/` on GitHub), shared shapes and conversion in `wire.rs` |
 | `forge/local/` | The local backend, `revu local`: a worktree's branch read with `git`, in `git.rs`, cut into files by `split.rs`, with no host and no token |
 | `forge/github/graphql/` | GitHub's GraphQL calls, one file per concern: `queue.rs`, `pr.rs` (one PR, readiness, reactions, auto-merge), `threads.rs` (read page after page), `drafts.rs` (the pending review and replies) |
@@ -229,7 +229,7 @@ State shared between tasks, and why:
 What the cache holds for users, and where, is in [`docs/concepts.md`](docs/concepts.md).
 The internals:
 
-- One folder per host under the platform cache folder (`dirs::cache_dir()/revu`, or `$REVU_CACHE_DIR`), one JSON file per key.
+- One folder per host under the platform cache folder (`dirs::cache_dir()/revu`, or `$REVU_CACHE_DIR`), one JSON file per key; `Cache::for_host` takes a `forge::Host`, which parses only a plain `name` or `name:port`, so no folder climbs out.
 - Folders are 0700, files 0600, written to a temp name then renamed.
 - A cache failure never stops the reader: `backend::read_cache` turns a stopped task into a logged miss, `backend::write_cache` logs a failed write, and an unreadable file is logged then moved aside to `<file>.unreadable`, which nothing reads back.
 - `Cache::shared()` is the root, for what belongs to no host: the changelog position, reactions, usage, the last share, the prune stamp, the log.

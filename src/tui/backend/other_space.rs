@@ -58,7 +58,7 @@ async fn find_cached_queue(launch: Launch) -> Option<CachedQueue> {
     let found = blocking::run(move || {
         let config = Config::load()?;
         let ForgeQueue { host, kind, project } = launch.forge_queue(&Env::from_process(), &auth::keychain(), &config)?;
-        Ok(CachedQueue { cache: Cache::for_host(&host)?, project, kind })
+        Ok(CachedQueue { cache: Cache::for_host(&host), project, kind })
     });
     found.await.inspect_err(|e| tracing::warn!("finding the forge's queue for the palette: {e:#}")).ok()
 }

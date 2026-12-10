@@ -16,9 +16,9 @@ pub(crate) use budget::RateLimit;
 pub(crate) use identity::{Identities, Me, Renamed};
 pub(crate) use model::{
     Applicable, Approval, ApprovalChange, Approvals, AutoMerge, Commit, CommitMessage, Deployment, DiffFile, Discussion, Draft, Emoji,
-    FileKind, HeldDraftId, LineRef, Mention, MentionId, MergeMethod, MergePlan, MergeVerdict, MergeableNow, Mr, MrKey, MrState, NewDraft,
-    Note, NoteId, NoteKind, NoteLines, Pipeline, PipelineStatus, Position, ProjectId, ProjectPath, Reaction, ReactionChange, Readiness,
-    Refs, ReviewKind, Sha, Side, Standing, Suggestion, SuggestionId, SuggestionSpan, ThreadId, Title, User, tally, toggled,
+    FileKind, HeldDraftId, Host, LineRef, Mention, MentionId, MergeMethod, MergePlan, MergeVerdict, MergeableNow, Mr, MrKey, MrState,
+    NewDraft, Note, NoteId, NoteKind, NoteLines, Pipeline, PipelineStatus, Position, ProjectId, ProjectPath, Reaction, ReactionChange,
+    Readiness, Refs, ReviewKind, Sha, Side, Standing, Suggestion, SuggestionId, SuggestionSpan, ThreadId, Title, User, tally, toggled,
 };
 pub(crate) use queue::{Fetched, Queue, QueueMr, ReviewState, ReviewerState, Sections, Size, WorktreeRow};
 

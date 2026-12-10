@@ -1,6 +1,6 @@
 //! The MRs waiting on me, as every forge answers them, and how they sort into the sidebar.
 use super::rules::{self, Reason, Rules};
-use super::{Identities, Kind, Me, Mention, MrKey, MrState, PipelineStatus, ProjectPath, Readiness, Standing};
+use super::{Host, Identities, Kind, Me, Mention, MrKey, MrState, PipelineStatus, ProjectPath, Readiness, Standing};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -348,9 +348,9 @@ impl Queue {
     }
 
     /// The queue and every row marked as coming from `host`, so opening one reaches the right forge.
-    pub(crate) fn on_host(self, host: &str) -> Self {
-        let rows = self.map_rows(|mr| QueueMr { host: Some(host.to_owned()), ..mr });
-        Self { host: Some(host.to_owned()), ..rows }
+    pub(crate) fn on_host(self, host: &Host) -> Self {
+        let rows = self.map_rows(|mr| QueueMr { host: Some(host.to_string()), ..mr });
+        Self { host: Some(host.to_string()), ..rows }
     }
 
     /// Every row of every list through `change`.
@@ -544,7 +544,7 @@ mod tests {
 
     #[test]
     fn rows_from_another_host_carry_it_into_their_key() {
-        let tagged = queue().on_host("github.com");
+        let tagged = queue().on_host(&"github.com".into());
         let mr = &tagged.review_requested[0];
         assert_eq!(mr.key().host.as_deref(), Some("github.com"));
         assert_ne!(mr.key(), queue().review_requested[0].key(), "the same number on two hosts is two MRs");
@@ -554,15 +554,15 @@ mod tests {
     fn sections_mix_hosts_only_when_rows_come_from_two_of_them() {
         let here = queue().sections(&[]);
         assert!(!here.mixes_hosts());
-        assert!(!queue().on_host("github.com").sections(&[]).mixes_hosts(), "one other host alone is still one host");
-        assert!(Sections::merge(vec![here, queue().on_host("github.com").sections(&[])]).mixes_hosts());
+        assert!(!queue().on_host(&"github.com".into()).sections(&[]).mixes_hosts(), "one other host alone is still one host");
+        assert!(Sections::merge(vec![here, queue().on_host(&"github.com".into()).sections(&[])]).mixes_hosts());
         assert!(!Sections::default().mixes_hosts());
     }
 
     #[test]
     fn merged_sections_keep_every_host_newest_first() {
         let here = queue().sections(&[]);
-        let there = queue().on_host("github.com").sections(&[]);
+        let there = queue().on_host(&"github.com".into()).sections(&[]);
         let merged = Sections::merge(vec![here.clone(), there]);
         assert_eq!(merged.to_review.len(), here.to_review.len() * 2);
         assert!(merged.mine.windows(2).all(|w| w[0].updated_at >= w[1].updated_at));

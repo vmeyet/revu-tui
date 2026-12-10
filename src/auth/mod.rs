@@ -9,8 +9,8 @@ pub(crate) use store::MemoryStore;
 pub(crate) use store::SecretStore;
 
 use crate::config::Config;
-use crate::forge::Kind;
-use anyhow::{Context, Result, bail, ensure};
+use crate::forge::{Host, Kind};
+use anyhow::{Context, Result, bail};
 use std::fmt;
 
 /// The keychain of this system: macOS's own, the Secret Service elsewhere.
@@ -25,7 +25,7 @@ const GITHUB_HOST: &str = "github.com";
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Credentials {
-    pub(crate) host: String,
+    pub(crate) host: Host,
     pub(crate) token: String,
 }
 
@@ -150,12 +150,14 @@ fn variable_hint(host: &str, kind: Kind) -> String {
 /// The host this run is for, with the token its variable gives it (see `Env::token_for`), else its keychain entry.
 pub(crate) fn resolve(env: &Env, store: &dyn SecretStore, config: &Config, named: Option<&str>) -> Result<Login> {
     let PickedHost { name: host, origin: host_origin } = login_host(env, store, config, named)?;
-    if let Some(token) = env.token_for(&host, config, named) {
+    if let Some(token) = env.token_for(host.as_str(), config, named) {
         return Ok(Login { credentials: Credentials { host, token: token.clone() }, source: Source::Env, host_origin });
     }
-    match store.get(&host)? {
+    match store.get(host.as_str())? {
         Some(token) => Ok(Login { credentials: Credentials { host, token }, source: Source::Keychain, host_origin }),
-        None => bail!("no token for {host}: run `revu login {host}`{}", variable_hint(&host, Kind::for_host(&host, config))),
+        None => {
+            bail!("no token for {host}: run `revu login {host}`{}", variable_hint(host.as_str(), Kind::for_host(host.as_str(), config)))
+        }
     }
 }
 
@@ -166,44 +168,28 @@ pub(crate) fn login_host(env: &Env, store: &dyn SecretStore, config: &Config, na
 }
 
 /// An extra host the config lists: its keychain entry only, since a token variable goes to one host.
-pub(crate) fn resolve_extra(store: &dyn SecretStore, host: &str) -> Result<Credentials> {
-    check_host(host)?;
-    let token = store.get(host)?.with_context(|| format!("no token for {host}: run `revu login {host}`"))?;
-    Ok(Credentials { host: host.to_owned(), token })
+pub(crate) fn resolve_extra(store: &dyn SecretStore, host: &Host) -> Result<Credentials> {
+    let token = store.get(host.as_str())?.with_context(|| format!("no token for {host}: run `revu login {host}`"))?;
+    Ok(Credentials { host: host.clone(), token })
 }
 
 /// The host `pick_host` chose, and the rule that gave it.
 #[derive(Debug)]
 pub(crate) struct PickedHost {
-    pub(crate) name: String,
+    pub(crate) name: Host,
     pub(crate) origin: HostOrigin,
 }
 
 /// The flag, then `GITLAB_HOST`, then the checkout's own host when `usable` says a token is there
 /// for it, then the configured host, then gitlab.com.
 pub(crate) fn pick_host(env: &Env, config: &Config, host: Option<&str>, usable: impl Fn(&str) -> bool) -> Result<PickedHost> {
-    let picked = |origin| move |name| PickedHost { name, origin };
+    let picked = |origin| move |name: String| (name, origin);
     let named = host.map(str::to_owned).or_else(|| env.host.clone()).map(picked(HostOrigin::Named));
     let checkout = || env.origin.clone().filter(|origin| usable(origin)).map(picked(HostOrigin::Checkout));
     let configured = || config.host.clone().map(picked(HostOrigin::Config));
-    let host = named.or_else(checkout).or_else(configured).unwrap_or_else(|| picked(HostOrigin::Default)(DEFAULT_HOST.to_owned()));
-    check_host(&host.name)?;
-    Ok(host)
-}
-
-/// A host names a cache folder, so only a plain `name` or `name:port` passes: `..`, `/` or a path
-/// would reach outside the cache. The URL parser keeps `.` and `..` as names, hence the dot rule.
-pub(crate) fn check_host(host: &str) -> Result<()> {
-    let parsed = url::Url::parse(&format!("https://{host}")).ok();
-    let whole = parsed.and_then(|url| authority(&url)).is_some_and(|authority| authority.eq_ignore_ascii_case(host));
-    let dotted = host.starts_with('.') || host.contains("..");
-    ensure!(whole && !dotted, "not a host name: {host:?}");
-    Ok(())
-}
-
-fn authority(url: &url::Url) -> Option<String> {
-    let name = url.host_str()?;
-    Some(url.port().map_or_else(|| name.to_owned(), |port| format!("{name}:{port}")))
+    let (name, origin) =
+        named.or_else(checkout).or_else(configured).unwrap_or_else(|| picked(HostOrigin::Default)(DEFAULT_HOST.to_owned()));
+    Ok(PickedHost { name: Host::named(&name)?, origin })
 }
 
 #[cfg(test)]
@@ -227,7 +213,7 @@ mod tests {
         store.set("gitlab.example.com", "glpat-xxxx").unwrap();
         let config = Config { host: Some("gitlab.example.com".into()), ..Config::default() };
         let Login { credentials: creds, source, .. } = resolve(&Env::default(), &store, &config, None).unwrap();
-        assert_eq!(creds.host, "gitlab.example.com");
+        assert_eq!(creds.host.as_str(), "gitlab.example.com");
         assert_eq!(creds.token, "glpat-xxxx");
         assert_eq!(source, Source::Keychain);
     }
@@ -261,9 +247,10 @@ mod tests {
     #[test]
     fn an_extra_host_uses_its_keychain_entry_never_the_token_variable() {
         let store = MemoryStore::default();
-        assert!(resolve_extra(&store, "gitlab.com").is_err(), "no keychain entry, no token");
+        let host = crate::forge::Host::from("gitlab.com");
+        assert!(resolve_extra(&store, &host).is_err(), "no keychain entry, no token");
         store.set("gitlab.com", "glpat-keychain").unwrap();
-        assert_eq!(resolve_extra(&store, "gitlab.com").unwrap().token, "glpat-keychain");
+        assert_eq!(resolve_extra(&store, &host).unwrap().token, "glpat-keychain");
     }
 
     #[test]
@@ -313,7 +300,7 @@ mod tests {
         let env = Env { gitlab_token: Some("glpat-env".into()), origin: Some("gl.acme.dev".into()), ..Env::default() };
         let store = MemoryStore::default();
         assert_eq!(
-            resolve(&env, &store, &Config::default(), None).unwrap().credentials.host,
+            resolve(&env, &store, &Config::default(), None).unwrap().credentials.host.as_str(),
             "gitlab.com",
             "no token for the checkout's host"
         );
@@ -326,7 +313,7 @@ mod tests {
     fn a_github_token_variable_keeps_github_com_when_the_stated_host_is_gitlab() {
         let config = Config { host: Some("gl.acme.dev".into()), ..Config::default() };
         let env = Env { github_token: Some("ghp_xxxx".into()), origin: Some("github.com".into()), ..Env::default() };
-        assert_eq!(resolve(&env, &MemoryStore::default(), &config, None).unwrap().credentials.host, "github.com");
+        assert_eq!(resolve(&env, &MemoryStore::default(), &config, None).unwrap().credentials.host.as_str(), "github.com");
     }
 
     #[test]
@@ -343,10 +330,14 @@ mod tests {
         let config = Config { host: Some("gitlab.com".into()), ..Config::default() };
         let env = Env { origin: Some("github.com".into()), ..Env::default() };
         store.set("gitlab.com", "glpat-xxxx").unwrap();
-        assert_eq!(resolve(&env, &store, &config, None).unwrap().credentials.host, "gitlab.com", "no GitHub token yet");
+        assert_eq!(resolve(&env, &store, &config, None).unwrap().credentials.host.as_str(), "gitlab.com", "no GitHub token yet");
         store.set("github.com", "ghp_xxxx").unwrap();
-        assert_eq!(resolve(&env, &store, &config, None).unwrap().credentials.host, "github.com");
-        assert_eq!(resolve(&env, &store, &config, Some("gitlab.com")).unwrap().credentials.host, "gitlab.com", "the flag still wins");
+        assert_eq!(resolve(&env, &store, &config, None).unwrap().credentials.host.as_str(), "github.com");
+        assert_eq!(
+            resolve(&env, &store, &config, Some("gitlab.com")).unwrap().credentials.host.as_str(),
+            "gitlab.com",
+            "the flag still wins"
+        );
     }
 
     #[test]
@@ -360,9 +351,9 @@ mod tests {
             assert_eq!(picked, resolve(&env, store, &config, None).unwrap().credentials.host);
             picked
         };
-        assert_eq!(same(&store), "gitlab.com");
+        assert_eq!(same(&store).as_str(), "gitlab.com");
         store.set("github.com", "ghp_xxxx").unwrap();
-        assert_eq!(same(&store), "github.com");
+        assert_eq!(same(&store).as_str(), "github.com");
     }
 
     #[test]
@@ -380,17 +371,6 @@ mod tests {
         assert_eq!(origin(&in_checkout, &configured, None), HostOrigin::Checkout);
         assert_eq!(origin(&Env::default(), &configured, None), HostOrigin::Config);
         assert_eq!(origin(&Env::default(), &Config::default(), None), HostOrigin::Default);
-    }
-
-    #[test]
-    fn only_a_plain_host_name_passes() {
-        for host in ["gitlab.com", "gl.acme.dev", "gitlab.acme.dev:8443", "GitLab.com", "localhost", "[fd00::1]:8443"] {
-            assert!(check_host(host).is_ok(), "{host}");
-        }
-        for host in ["", ".", "..", "/", "../etc", "a/b", "a\\b", "a..b", "nina@gitlab.com", "gitlab.com?x", "gitlab.com:x", "gitlab.com/"]
-        {
-            assert!(check_host(host).is_err(), "{host:?}");
-        }
     }
 
     #[test]
