@@ -273,7 +273,7 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | change label | How much a hunk or file's change matters: `whitespace`, `formatting`, `edited` or `rewritten`, the worst run deciding; rows draw no word for `edited`, so no label means an ordinary edit; describes the text change only, not its effect, and is display only; `diff::label::ChangeLabel` |
 | prose | A Markdown file drawn rendered, block by block |
 | line | One diff row with an old and/or new number |
-| thread | One discussion, resolvable or not |
+| thread | One discussion, resolvable or not, on a line, a whole file or the MR; `review::Spot` says which |
 | note | One comment inside a thread |
 | draft | A note not yet published, written locally or held by the forge |
 | destination | Where a draft goes once published: the MR, a line, or the end of a thread; `review::Destination` |

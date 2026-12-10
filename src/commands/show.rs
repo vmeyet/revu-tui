@@ -141,7 +141,7 @@ fn anchor_label(position: &Position) -> String {
 
 fn thread_row(discussion: &Discussion, now: DateTime<Utc>) -> Option<Vec<Cell>> {
     let note: &Note = discussion.notes.iter().find(|n| !n.system)?;
-    let anchor = note.position.as_ref().map_or_else(|| "(mr)".to_owned(), anchor_label);
+    let anchor = note.position.as_ref().map(anchor_label).or_else(|| note.file_path.clone()).unwrap_or_else(|| "(mr)".to_owned());
     Some(vec![
         cell(format!("  {anchor}"), Style::Accent),
         cell(&note.author.username, Style::Plain),
@@ -200,6 +200,14 @@ mod tests {
         assert!(out.contains("1 unresolved · conflicts\n"), "{out}");
         assert!(out.contains("FILES 2\n  src/pay/charge.rs  +2  −1\n  old.rs → new.rs    +0  −0  renamed\n"), "{out}");
         assert!(out.contains("UNRESOLVED 1\n  src/pay/charge.rs:57  "), "{out}");
+    }
+
+    #[test]
+    fn an_open_thread_on_a_whole_file_reads_as_its_path() {
+        let now = Utc.with_ymd_and_hms(2026, 9, 22, 12, 0, 0).unwrap();
+        let discussions = [fixture::discussion(include_str!("../forge/gitlab/fixtures/file_note.json"))];
+        let out = text(Kind::GitLab, &mr(), &diffs(), &discussions, Theme::plain(), now);
+        assert!(out.contains("UNRESOLVED 1\n  src/pay/charge.rs  lea"), "{out}");
     }
 
     fn ctx(forge: Forge, host_origin: HostOrigin) -> Ctx {

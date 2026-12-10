@@ -5,7 +5,7 @@ use super::{Action, App, Focus};
 use crate::act::{self, Act, Pane};
 use crate::forge::checks::JobState;
 use crate::forge::{Me, MrKey, PipelineStatus, QueueMr, ReviewState, ThreadId, User};
-use crate::review::{Place, Review, Row};
+use crate::review::{Place, Review, Row, Spot};
 use chrono::{DateTime, Utc};
 use crossterm::event::KeyEvent;
 
@@ -172,22 +172,25 @@ fn unnamed(username: &str) -> User {
     User { id: 0, username: username.to_owned(), name: String::new() }
 }
 
-/// Unresolved threads: those on lines first in file order, then outdated ones, then the MR's own.
+/// Unresolved threads: those on whole files and lines first in file order, then outdated ones, then the MR's own.
 fn open_threads(review: &Review) -> Vec<ThreadRow> {
+    let path = |file: usize| review.files[file].new_path.clone();
     let mut threads: Vec<&crate::review::Thread> = review.threads.iter().filter(|t| t.unresolved()).collect();
-    threads.sort_by_key(|t| match &t.anchor {
-        Some(a) if !t.outdated => (0, a.path.clone(), a.line),
-        Some(a) => (1, a.path.clone(), a.line),
-        None => (2, String::new(), 0),
+    threads.sort_by_cached_key(|t| match t.spot() {
+        Spot::File(file) => (0, path(file), 0),
+        Spot::Line(a) => (0, a.path, a.line),
+        Spot::Outdated(a) => (1, a.path, a.line),
+        Spot::Mr => (2, String::new(), 0),
     });
     threads
         .into_iter()
         .map(|t| {
             let name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
-            let (place, short_place) = match &t.anchor {
-                Some(a) if t.outdated => (format!("{} (outdated)", a.path), format!("{} (outdated)", name(&a.path))),
-                Some(a) => (format!("{}:{}", a.path, a.line), format!("{}:{}", name(&a.path), a.line)),
-                None => ("the MR".to_owned(), "on the MR".to_owned()),
+            let (place, short_place) = match t.spot() {
+                Spot::File(file) => (path(file), name(&path(file))),
+                Spot::Outdated(a) => (format!("{} (outdated)", a.path), format!("{} (outdated)", name(&a.path))),
+                Spot::Line(a) => (format!("{}:{}", a.path, a.line), format!("{}:{}", name(&a.path), a.line)),
+                Spot::Mr => ("the MR".to_owned(), "on the MR".to_owned()),
             };
             let note = t.first();
             let first_words = note.body.split_whitespace().take(FIRST_WORDS).collect::<Vec<_>>().join(" ");
@@ -273,6 +276,11 @@ impl App {
     pub(super) fn show_thread(&mut self, id: &ThreadId) -> Vec<Action> {
         let Some(open) = &self.open else { return vec![] };
         let Some(thread) = open.review.thread(id) else { return vec![] };
+        if let Some(file) = thread.file {
+            self.update_open(|open| open.on_file_row(file));
+            self.open_pane(Place::File { file });
+            return vec![];
+        }
         let Some(anchor) = thread.anchor.clone() else {
             self.review_jump_to(|row| matches!(row, Row::Header));
             self.open_pane(Place::Mr);
@@ -425,6 +433,18 @@ mod tests {
         app.brief = app.brief.take().map(|b| Brief { description: "Drops the refund flow.".to_owned(), ..b });
         let screen = render(&mut app, 100, 30);
         assert!(screen.contains("Drops the refund flow.") && !screen.contains("Adds"), "{screen}");
+    }
+
+    #[test]
+    fn the_cover_lists_a_thread_on_a_whole_file_before_the_outdated_ones_and_enter_opens_it_on_the_file_row() {
+        let mut app = with_opened(crate::review::tests::review_with_file_thread("src/pay/charge.rs"));
+        press(&mut app, "i");
+        let places: Vec<String> = app.brief.as_ref().unwrap().threads.iter().flatten().map(|t| t.place.clone()).collect();
+        assert_eq!(places, ["src/pay/charge.rs", "src/pay/charge.rs (outdated)"]);
+        app.handle_key(code(KeyCode::Enter));
+        let open = app.open.as_ref().unwrap();
+        assert_eq!(open.pane.as_ref().map(|p| p.place.clone()), Some(Place::File { file: 0 }));
+        assert!(matches!(open.row(), Some(Row::File { index: 0, .. })));
     }
 
     #[test]

@@ -104,14 +104,15 @@ impl Open {
         Self { pane, ..self }
     }
 
-    /// Whether the row's line carries a thread or a draft, or the header conversations on the MR.
+    /// Whether the row's line carries a thread or a draft, the header conversations on the MR, or a file's row
+    /// threads on the whole file.
     pub(super) fn is_marked(&self, row: &Row) -> bool {
         self.mark_in(&self.review.markers(), row).is_some()
     }
 
     fn mark_in(&self, markers: &Markers, row: &Row) -> Option<Mark> {
         match row {
-            Row::Header => self.review.mr_mark(),
+            Row::Header | Row::File { .. } => self.review.place_of(row).and_then(|place| self.review.mark_at(&place)),
             _ => self.review.marker_of(markers, row).map(|marker| marker.mark),
         }
     }
@@ -133,7 +134,8 @@ impl App {
         self.focus = Focus::Side;
     }
 
-    /// `enter` or `l` on a marked line, or the header with conversations on the MR.
+    /// `enter` or `l` on a marked line, the header with conversations on the MR, or a file's row with threads on the
+    /// whole file.
     pub(super) fn open_pane_here(&mut self) -> bool {
         let Some(open) = &self.open else { return false };
         let Some(row) = open.row().filter(|row| open.is_marked(row)).cloned() else { return false };
@@ -414,10 +416,11 @@ fn next_marked(open: &Open, toward: Toward) -> Option<Row> {
 }
 
 /// The row showing where a conversation hangs, among the rows the review shows with every fold open:
-/// the header for the MR, the file row for an outdated line.
+/// the header for the MR, the file row for the whole file or an outdated line.
 fn row_of(review: &Review, spot: Spot) -> Option<Row> {
     match spot {
         Spot::Mr => Some(Row::Header),
+        Spot::File(index) => Some(Row::File { index, open: true }),
         Spot::Outdated(anchor) => review.file_of(&anchor).map(|index| Row::File { index, open: true }),
         Spot::Line(anchor) => {
             review.clone().with_fold(crate::diff::fold::FoldState::default()).rows().into_iter().find(|row| review.row_holds(row, &anchor))
@@ -507,6 +510,38 @@ mod tests {
         assert_eq!(app.open.as_ref().unwrap().row(), Some(&Row::Header), "the header holds the thread on the MR");
         app.handle_key(code(KeyCode::Enter));
         assert_eq!(app.open.as_ref().unwrap().pane.as_ref().map(|p| &p.place), Some(&Place::Mr));
+    }
+
+    fn with_file_thread(path: &str) -> App {
+        with_opened(crate::review::tests::review_with_file_thread(path))
+    }
+
+    #[test]
+    fn enter_on_a_file_row_opens_the_threads_on_the_whole_file_under_its_name() {
+        let mut app = with_file_thread("src/pay/charge.rs");
+        assert!(matches!(app.open.as_ref().unwrap().row(), Some(Row::File { index: 0, .. })));
+        app.handle_key(code(KeyCode::Enter));
+        assert_eq!((listed_place(&app), app.focus), (Some(Place::File { file: 0 }), Focus::Side));
+        assert_eq!(focused_thread(&app).as_deref(), Some("5e1f0c4ab7d2e9f3"));
+        let screen = render(&mut app, 160, 24);
+        assert!(screen.contains("╭ charge.rs · 1 thread ─") && screen.contains("Split this file in two?"), "{screen}");
+    }
+
+    #[test]
+    fn a_thread_on_a_file_the_diff_does_not_have_opens_from_the_header_on_the_mr() {
+        let mut app = with_file_thread("src/gone.rs");
+        app.handle_key(code(KeyCode::Enter));
+        assert_eq!(listed_place(&app), None, "the file row only folds");
+        press(&mut app, "k");
+        app.handle_key(code(KeyCode::Enter));
+        assert_eq!(listed_place(&app), Some(Place::Mr));
+        assert!(render(&mut app, 160, 24).contains("on the MR · 2 threads"));
+    }
+
+    #[test]
+    fn bracket_n_stops_on_a_file_row_with_an_open_thread_on_the_whole_file() {
+        let mut app = with_file_thread("src/pay/charge.rs");
+        assert_eq!(thread_stops(&mut app, "]n", 2), [Row::Header, Row::File { index: 0, open: true }]);
     }
 
     #[test]

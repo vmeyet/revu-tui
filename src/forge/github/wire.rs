@@ -316,15 +316,36 @@ pub(crate) struct Anchor {
     pub(crate) diff_side: Option<String>,
     #[serde(default)]
     pub(crate) start_diff_side: Option<String>,
+    /// What the thread is on: lines, or the whole file at `path`.
+    #[serde(default)]
+    pub(crate) subject_type: SubjectType,
+}
+
+/// GitHub's `PullRequestReviewThreadSubjectType`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub(crate) enum SubjectType {
+    #[default]
+    Line,
+    File,
 }
 
 impl Anchor {
+    /// The path of the file a thread on a whole file is on.
+    pub(crate) fn file_path(&self) -> Option<String> {
+        (self.subject_type == SubjectType::File).then(|| self.path.clone())
+    }
+
     /// GitHub may still give an outdated thread a `line`, over code that changed.
     pub(crate) fn lines(&self) -> forge::NoteLines {
         if self.is_outdated || self.line.is_none() { forge::NoteLines::Outdated } else { forge::NoteLines::Current }
     }
 
+    /// Where a thread on lines hangs; none on a whole file, which has no line, current or original.
     pub(crate) fn position(&self, refs: &Refs) -> Option<Position> {
+        if self.subject_type == SubjectType::File {
+            return None;
+        }
         let side = self.diff_side.as_deref().unwrap_or("RIGHT");
         let line = line_on(side, self.line.or(self.original_line)?);
         let start = self
@@ -428,6 +449,19 @@ mod tests {
         assert_eq!(outdated.position(&refs()).unwrap().line.new, Some(4));
         let nowhere: Anchor = serde_json::from_value(serde_json::json!({"path": "x"})).unwrap();
         assert!(nowhere.position(&refs()).is_none());
+    }
+
+    #[test]
+    fn a_thread_on_a_whole_file_is_on_its_path_and_on_no_line() {
+        let on_file: Anchor = serde_json::from_value(serde_json::json!({"path": "src/a.rs", "line": null, "subjectType": "FILE"})).unwrap();
+        assert_eq!((on_file.position(&refs()), on_file.file_path().as_deref()), (None, Some("src/a.rs")));
+    }
+
+    #[test]
+    fn an_outdated_thread_on_lines_with_no_line_left_is_on_no_whole_file() {
+        let outdated: Anchor =
+            serde_json::from_value(serde_json::json!({"path": "x", "line": null, "originalLine": 4, "subjectType": "LINE"})).unwrap();
+        assert_eq!((outdated.file_path(), outdated.position(&refs()).map(|p| p.line.new)), (None, Some(Some(4))));
     }
 
     #[test]

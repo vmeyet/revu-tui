@@ -1,0 +1,12 @@
+---
+source: src/tui/diff_view/rows.rs
+expression: painted(&row)
+---
+Some(Indexed(240))/None "▾ "
+Some(Indexed(245))/None "src/pay/"
+None/None "charge.rs"
+Some(Green)/None "+4"
+Some(Red)/None "−2"
+Some(Indexed(240))/None "  ✓1"
+Some(Yellow)/None " · 1 on the file"
+Some(Yellow)/None " · 1 outdated"

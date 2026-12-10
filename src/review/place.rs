@@ -1,5 +1,5 @@
 //! Where conversations live: the anchor column's marks per line, and what the right pane lists
-//! for one place (a line, the MR itself, a file's outdated threads, or all of them).
+//! for one place (a line, the MR itself, a whole file, a file's outdated threads, or all of them).
 use super::{Anchor, Draft, File, Review, Row, Side, Thread};
 use crate::forge::{Position, ThreadId};
 use std::collections::BTreeMap;
@@ -44,20 +44,23 @@ impl Markers {
     }
 }
 
-/// Where the pane looks: a line of a file (both numbers of a context line), the MR, a file's outdated
-/// threads, or every conversation of the MR.
+/// Where the pane looks: a line of a file (both numbers of a context line), the MR, a whole file, a file's
+/// outdated threads, or every conversation of the MR.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
     Line { file: usize, new: Option<u32>, old: Option<u32> },
     Mr,
+    File { file: usize },
     Outdated { file: usize },
     All,
 }
 
-/// Where one conversation hangs: on the MR, on a line of the diff, or on a line the diff no longer has.
+/// Where one conversation hangs: on the MR, on a whole file of the diff by its index, on a line of the diff, or on a
+/// line the diff no longer has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Spot {
     Mr,
+    File(usize),
     Line(Anchor),
     Outdated(Anchor),
 }
@@ -127,10 +130,10 @@ impl Review {
         Marker { mark: if replied { mark.max(Mark::Draft) } else { mark }, count: 1, unsaved }
     }
 
-    /// The most pressing mark among the conversations on the MR itself, by the anchor column's rule.
-    pub(crate) fn mr_mark(&self) -> Option<Mark> {
-        let threads = self.threads_in(&Place::Mr).into_iter().map(|t| self.marker_of_thread(t).mark);
-        let drafts = self.new_drafts_in(&Place::Mr).into_iter().map(|_| Mark::Draft);
+    /// The most pressing mark among the conversations at `place`, by the anchor column's rule.
+    pub(crate) fn mark_at(&self, place: &Place) -> Option<Mark> {
+        let threads = self.threads_in(place).into_iter().map(|t| self.marker_of_thread(t).mark);
+        let drafts = self.new_drafts_in(place).into_iter().map(|_| Mark::Draft);
         threads.chain(drafts).max()
     }
 
@@ -146,7 +149,8 @@ impl Review {
         }
     }
 
-    /// The place a row stands for in the pane, a thread row the place of its line; the header is the MR itself.
+    /// The place a row stands for in the pane, a thread row the place of its line; the header is the MR itself, a
+    /// file's row the whole file.
     pub(crate) fn place_of(&self, row: &Row) -> Option<Place> {
         match row {
             Row::Line { file, hunk, index } => {
@@ -160,7 +164,8 @@ impl Review {
             Row::Context { file, old, new, .. } => Some(Place::Line { file: *file, new: Some(*new), old: Some(*old) }),
             Row::Thread { file, new, old, .. } => Some(Place::Line { file: *file, new: *new, old: *old }),
             Row::Header => Some(Place::Mr),
-            Row::File { .. } | Row::Hunk { .. } | Row::Gap => None,
+            Row::File { index, .. } => Some(Place::File { file: *index }),
+            Row::Hunk { .. } | Row::Gap => None,
         }
     }
 
@@ -176,13 +181,14 @@ impl Review {
         groups.into_iter().flat_map(|group| if *place == Place::All { self.in_diff_order(group) } else { group }).collect()
     }
 
-    /// The MR's own conversations first, then files as the diff lists them, lines in order, a
-    /// file's outdated threads after its lines.
+    /// The MR's own conversations first, then files as the diff lists them: those on the whole file, its lines in
+    /// order, then its outdated threads.
     fn in_diff_order(&self, group: Vec<Conversation>) -> Vec<Conversation> {
         let rank = |anchor: &Anchor| self.file_of(anchor).map_or(usize::MAX, |file| file + 1);
         let mut sorted = group;
         sorted.sort_by_cached_key(|conversation| match self.spot(conversation) {
             Spot::Mr => (0, false, 0),
+            Spot::File(file) => (file + 1, false, 0),
             Spot::Line(anchor) => (rank(&anchor), false, anchor.line),
             Spot::Outdated(anchor) => (rank(&anchor), true, anchor.line),
         });
@@ -195,17 +201,14 @@ impl Review {
         !conversation.drafts.is_empty() || thread.is_some_and(|t| t.notes.iter().any(|note| note.written_by(me)))
     }
 
-    /// Where a conversation hangs: its thread's anchor, or its new draft's.
+    /// Where a conversation hangs: its thread's spot, or its new draft's line.
     pub(crate) fn spot(&self, conversation: &Conversation) -> Spot {
-        let thread = conversation.thread.as_ref().and_then(|id| self.thread(id));
-        let anchor = match thread {
-            Some(thread) => thread.anchor.clone(),
-            None => conversation.drafts.first().and_then(|&index| self.drafts.get(index)?.anchor()),
-        };
-        match anchor {
-            None => Spot::Mr,
-            Some(anchor) if thread.is_some_and(|t| t.outdated) => Spot::Outdated(anchor),
+        if let Some(thread) = conversation.thread.as_ref().and_then(|id| self.thread(id)) {
+            return thread.spot();
+        }
+        match conversation.drafts.first().and_then(|&index| self.drafts.get(index)?.anchor()) {
             Some(anchor) => Spot::Line(anchor),
+            None => Spot::Mr,
         }
     }
 
@@ -299,7 +302,8 @@ impl Review {
                 let old = old.map(|n| self.threads_at(&file.old_path, Side::Old, n)).unwrap_or_default();
                 new.into_iter().chain(old).collect()
             }
-            Place::Mr => self.threads.iter().filter(|t| t.anchor.is_none()).collect(),
+            Place::Mr => self.threads.iter().filter(|t| t.anchor.is_none() && t.file.is_none()).collect(),
+            Place::File { file } => self.threads.iter().filter(|t| t.file == Some(*file)).collect(),
             Place::Outdated { file } => self.outdated(*file),
             Place::All => self.threads.iter().collect(),
         }
@@ -317,7 +321,7 @@ impl Review {
                 self.drafts.iter().enumerate().filter(|(_, d)| d.anchor().is_none() && d.reply_to().is_none()).map(|(i, _)| i).collect()
             }
             Place::All => self.drafts.iter().enumerate().filter(|(_, d)| d.reply_to().is_none()).map(|(i, _)| i).collect(),
-            Place::Outdated { .. } => vec![],
+            Place::File { .. } | Place::Outdated { .. } => vec![],
         }
     }
 
@@ -328,7 +332,7 @@ impl Review {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{path_taken_again, renamed, review, with_threads_outdated};
+    use super::super::tests::{path_taken_again, renamed, review, review_with_file_thread, with_threads_outdated};
     use super::*;
     use crate::forge::{DiffFile, LineRef};
     use crate::review::{Anchor, Destination};
@@ -377,12 +381,12 @@ mod tests {
     #[test]
     fn the_mr_takes_the_most_pressing_mark_of_its_conversations() {
         let review = review();
-        assert_eq!(review.mr_mark(), Some(Mark::Unresolved), "a plain comment is never resolved");
+        assert_eq!(review.mark_at(&Place::Mr), Some(Mark::Unresolved), "a plain comment is never resolved");
         let resolved = review.clone().with_resolved(&"6a9c1750b2d6e4f0".into(), true);
-        assert_eq!(resolved.mr_mark(), Some(Mark::Resolved));
-        assert_eq!(resolved.with_drafts(vec![Draft::new(Destination::Mr, "one more thing")]).mr_mark(), Some(Mark::Draft));
+        assert_eq!(resolved.mark_at(&Place::Mr), Some(Mark::Resolved));
+        assert_eq!(resolved.with_drafts(vec![Draft::new(Destination::Mr, "one more thing")]).mark_at(&Place::Mr), Some(Mark::Draft));
         let anchored = review.threads.iter().filter(|t| t.anchor.is_some()).cloned().collect();
-        assert_eq!(Review { threads: anchored, ..review }.mr_mark(), None, "nothing on the MR");
+        assert_eq!(Review { threads: anchored, ..review }.mark_at(&Place::Mr), None, "nothing on the MR");
     }
 
     #[test]
@@ -473,7 +477,35 @@ mod tests {
         assert_eq!(review.place_of(&pair), Some(Place::Line { file: 0, new: Some(13), old: Some(13) }));
         assert_eq!(review.marker_of(&review.markers(), &pair).unwrap().mark, Mark::Resolved, "the fixture's thread is resolved");
         assert_eq!(review.place_of(&Row::Header), Some(Place::Mr));
-        assert_eq!(review.place_of(&Row::File { index: 0, open: true }), None);
+        assert_eq!(review.place_of(&Row::File { index: 0, open: true }), Some(Place::File { file: 0 }));
+    }
+
+    const ON_FILE: &str = "5e1f0c4ab7d2e9f3";
+
+    #[test]
+    fn a_thread_on_a_whole_file_is_listed_on_its_file_and_marks_it_not_the_mr() {
+        let review = review_with_file_thread("src/pay/charge.rs");
+        let on_file = Conversation { thread: Some(ON_FILE.into()), drafts: vec![] };
+        assert_eq!(review.conversations(&Place::File { file: 0 }), std::slice::from_ref(&on_file));
+        assert!(!review.conversations(&Place::Mr).contains(&on_file));
+        assert_eq!(review.spot(&on_file), Spot::File(0));
+        assert_eq!((review.mark_at(&Place::File { file: 0 }), review.mark_at(&Place::File { file: 1 })), (Some(Mark::Unresolved), None));
+    }
+
+    #[test]
+    fn a_thread_on_a_file_the_diff_does_not_have_reads_on_the_mr() {
+        let review = review_with_file_thread("src/gone.rs");
+        let on_file = Conversation { thread: Some(ON_FILE.into()), drafts: vec![] };
+        assert!(review.conversations(&Place::Mr).contains(&on_file));
+        assert_eq!(review.spot(&on_file), Spot::Mr);
+    }
+
+    #[test]
+    fn a_thread_on_a_whole_file_is_listed_before_the_lines_of_its_file() {
+        let review = review_with_file_thread("src/pay/charge.rs");
+        let threads: Vec<Option<ThreadId>> = review.conversations(&Place::All).into_iter().map(|c| c.thread).collect();
+        let ids = ["6a9c1750b2d6e4f0", ON_FILE, "9f2c0aa1d4e5b6c7", "c0ffee00c0ffee00"];
+        assert_eq!(threads, ids.map(|id| Some(id.into())), "the MR, the file, its outdated line; the resolved thread last");
     }
 
     #[test]

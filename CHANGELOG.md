@@ -7,6 +7,12 @@ Each entry says what changed, then where, then how to use it.
 
 ## Unreleased
 
+### New
+
+- **A comment on a whole file sits on that file's row instead of on the MR.**
+  In the diff, on GitLab and GitHub; a file the diff no longer has keeps it on the MR.
+  The file row reads `1 on the file`: press `enter` or `→` on it to open the thread, and `]n` stops there.
+
 ## 0.21.0 - 2026-12-10
 
 ### New

@@ -27,7 +27,7 @@ impl App {
         let open = self.open.as_ref()?;
         match open.review.place_of(open.row()?)? {
             Place::Line { new, old, .. } => new.or(old),
-            Place::Mr | Place::Outdated { .. } | Place::All => None,
+            Place::Mr | Place::File { .. } | Place::Outdated { .. } | Place::All => None,
         }
     }
 }
