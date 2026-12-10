@@ -204,7 +204,7 @@ mod tests {
 
     fn ctx(forge: Forge, host_origin: HostOrigin) -> Ctx {
         Ctx {
-            credentials: Credentials { host: forge.host().to_owned(), token: "ghp_xxxx".into() },
+            credentials: Credentials { host: forge.host().into(), token: "ghp_xxxx".into() },
             forge,
             source: Source::Keychain,
             host_origin,

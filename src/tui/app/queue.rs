@@ -594,7 +594,7 @@ mod tests {
         let mut app = App::new(Settings { hosts, ..settings() });
         let here = sections();
         let queue = fixture::queue(include_str!("../../forge/gitlab/fixtures/queue.json"));
-        let there = queue.on_host("github.com").sections(&[]);
+        let there = queue.on_host(&"github.com".into()).sections(&[]);
         let merged = Sections::merge(vec![here, there]);
         app.apply(Incoming::Queue { scope: None, me: "nina".into(), sections: merged, opened: HashMap::new(), cached: false });
         let screen = render(&mut app, 120, 40);

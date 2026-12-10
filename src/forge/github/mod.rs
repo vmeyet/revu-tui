@@ -8,7 +8,7 @@ mod rest;
 mod wire;
 
 use super::http::{Flavor, Transport, scrub};
-use super::{LineRef, Note, NoteKind, ProjectPath, Side};
+use super::{Host, LineRef, Note, NoteKind, ProjectPath, Side};
 use crate::auth::Credentials;
 use anyhow::{Context, Result};
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue};
@@ -28,7 +28,7 @@ static FLAVOR: Flavor =
 #[derive(Clone, Debug)]
 pub(crate) struct Client {
     http: Transport,
-    host: String,
+    host: Host,
     /// The GraphQL endpoint, relative to the REST base.
     graphql: &'static str,
     /// Where comment pictures come from; shared, so the client stays small to clone.
@@ -38,7 +38,7 @@ pub(crate) struct Client {
 impl Client {
     pub(crate) fn new(credentials: &Credentials) -> Result<Self> {
         let web = format!("https://{}/", credentials.host);
-        if credentials.host == "github.com" {
+        if credentials.host.as_str() == "github.com" {
             Self::build(credentials, "https://api.github.com/", "graphql", &web)
         } else {
             Self::build(credentials, &format!("https://{}/api/v3/", credentials.host), "../graphql", &web)
@@ -67,7 +67,7 @@ impl Client {
     }
 
     pub(crate) fn host(&self) -> &str {
-        &self.host
+        self.host.as_str()
     }
 
     pub(crate) fn rate(&self) -> super::budget::RateLimit {

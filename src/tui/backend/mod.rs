@@ -53,7 +53,7 @@ impl Homes {
 
     fn home_of(&self, key: &MrKey) -> Option<&crate::ctx::Home> {
         let host = key.host.as_deref()?;
-        self.others.iter().find(|home| home.host == host)
+        self.others.iter().find(|home| home.host.as_str() == host)
     }
 }
 

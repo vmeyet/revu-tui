@@ -1,6 +1,6 @@
 //! Cached answers under `~/.cache/revu/<host>/`, one JSON file per key. The files hold MR
 //! content, so directories are 0700 and files 0600; writes go through a temp name then a rename.
-use crate::forge::ProjectPath;
+use crate::forge::{Host, ProjectPath};
 use crate::log::OrWarn as _;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -65,9 +65,8 @@ impl<T> Entry<T> {
 }
 
 impl Cache {
-    pub(crate) fn for_host(host: &str) -> Result<Self> {
-        crate::auth::check_host(host)?;
-        Ok(Self::in_dir(root().join(host)))
+    pub(crate) fn for_host(host: &Host) -> Self {
+        Self::in_dir(root().join(host.as_str()))
     }
 
     pub(crate) fn in_dir(dir: impl Into<PathBuf>) -> Self {
@@ -653,13 +652,6 @@ mod tests {
             writer.join().unwrap();
         }
         assert_eq!(cache.read::<u32>("count.json"), Some(200));
-    }
-
-    #[test]
-    fn a_host_that_is_a_path_gets_no_cache() {
-        assert!(Cache::for_host("..").is_err());
-        assert!(Cache::for_host("/").is_err());
-        assert!(Cache::for_host("gitlab.com").is_ok());
     }
 
     #[test]

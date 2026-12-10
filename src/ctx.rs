@@ -2,7 +2,7 @@
 use crate::auth::{self, Credentials, Env, HostOrigin, Login, SecretStore, Source};
 use crate::cache::Cache;
 use crate::config::Config;
-use crate::forge::{Forge, Identities, Kind, Me, Mr, MrKey, NotFound, ProjectPath, local};
+use crate::forge::{Forge, Host, Identities, Kind, Me, Mr, MrKey, NotFound, ProjectPath, local};
 use crate::log::OrWarn as _;
 use anyhow::{Context as _, Result};
 use serde::Serialize;
@@ -43,7 +43,7 @@ impl Launch {
     pub(crate) fn forge_queue(&self, env: &Env, store: &dyn SecretStore, config: &Config) -> Result<ForgeQueue> {
         let host = auth::login_host(env, store, config, self.host.as_deref())?.name;
         let project = if self.all { None } else { project_here(&host) };
-        Ok(ForgeQueue { kind: Kind::for_host(&host, config), host, project })
+        Ok(ForgeQueue { kind: Kind::for_host(host.as_str(), config), host, project })
     }
 
     /// The repository of the current folder as `revu local` opens it, and the worktree revu runs in.
@@ -57,14 +57,14 @@ impl Launch {
 
 /// Where `revu` reads its queue: the host and its forge, and the project of the checkout unless `--all`.
 pub(crate) struct ForgeQueue {
-    pub(crate) host: String,
+    pub(crate) host: Host,
     pub(crate) kind: Kind,
     pub(crate) project: Option<ProjectPath>,
 }
 
 /// The project of the checkout revu runs in, on `host`.
-fn project_here(host: &str) -> Option<ProjectPath> {
-    std::env::current_dir().ok().and_then(|dir| crate::mrref::checkout_project(&dir, host))
+fn project_here(host: &Host) -> Option<ProjectPath> {
+    std::env::current_dir().ok().and_then(|dir| crate::mrref::checkout_project(&dir, host.as_str()))
 }
 
 /// The repository revu runs in, opened as `revu local` does, and the worktree it runs in.
@@ -94,11 +94,11 @@ impl Ctx {
         config.queue.ready.command = None;
         Ok(Self {
             forge: Forge::Local(client),
-            credentials: Credentials { host: local::HOST.to_owned(), token: String::new() },
+            credentials: Credentials { host: Host::local(), token: String::new() },
             source: Source::Env,
             host_origin: HostOrigin::Named,
             config,
-            cache: Cache::for_host(local::HOST)?,
+            cache: Cache::for_host(&Host::local()),
             json: false,
             project: None,
         })
@@ -116,8 +116,8 @@ impl Ctx {
 
     pub(crate) fn build(env: &Env, store: &dyn SecretStore, config: Config, host: Option<&str>, json: bool) -> Result<Self> {
         let Login { credentials, source, host_origin } = auth::resolve(env, store, &config, host)?;
-        let cache = Cache::for_host(&credentials.host)?;
-        let forge = Forge::connect(Kind::for_host(&credentials.host, &config), &credentials)?;
+        let cache = Cache::for_host(&credentials.host);
+        let forge = Forge::connect(Kind::for_host(credentials.host.as_str(), &config), &credentials)?;
         Ok(Self { forge, credentials, source, host_origin, config, cache, json, project: None })
     }
 }
@@ -141,15 +141,15 @@ pub(crate) fn with_host_hint(origin: HostOrigin, err: anyhow::Error) -> anyhow::
 /// Another host I am logged in to, ready for the queue to ask.
 #[derive(Clone)]
 pub(crate) struct Home {
-    pub(crate) host: String,
+    pub(crate) host: Host,
     pub(crate) forge: Forge,
     pub(crate) cache: Cache,
 }
 
 impl Home {
-    fn connect(host: &str, config: &Config, credentials: &Credentials) -> Result<Self> {
-        let forge = Forge::connect(Kind::for_host(host, config), credentials)?;
-        Ok(Self { host: host.to_owned(), forge, cache: Cache::for_host(host)? })
+    fn connect(host: &Host, config: &Config, credentials: &Credentials) -> Result<Self> {
+        let forge = Forge::connect(Kind::for_host(host.as_str(), config), credentials)?;
+        Ok(Self { host: host.clone(), forge, cache: Cache::for_host(host) })
     }
 
     /// This host's queue across every project, each row tagged with the host.
@@ -168,7 +168,7 @@ impl Home {
 /// Each MR read on its own from the host it lives on, all at once, answers in the order of `keys`.
 pub(crate) async fn fetch_each(main: &Forge, others: &[Home], keys: &[MrKey]) -> Vec<Result<Mr>> {
     let forge_of =
-        |key: &MrKey| key.host.as_deref().and_then(|h| others.iter().find(|home| home.host == h)).map_or(main, |home| &home.forge);
+        |key: &MrKey| key.host.as_deref().and_then(|h| others.iter().find(|home| home.host.as_str() == h)).map_or(main, |home| &home.forge);
     futures_util::future::join_all(keys.iter().map(|key| forge_of(key).mr(key))).await
 }
 
@@ -176,15 +176,16 @@ impl Ctx {
     /// The hosts a merged queue names: this one and every other with a login.
     pub(crate) fn hosts(&self, others: &[Home]) -> crate::forge::Hosts {
         crate::forge::Hosts {
-            main: (self.credentials.host.clone(), self.forge.kind()),
-            others: others.iter().map(|h| (h.host.clone(), h.forge.kind())).collect(),
+            main: (self.credentials.host.to_string(), self.forge.kind()),
+            others: others.iter().map(|h| (h.host.to_string(), h.forge.kind())).collect(),
         }
     }
 
     /// Who the config says I am on each host: the hint held until a forge answers.
     pub(crate) fn identities(&self, others: &[Home]) -> Identities {
-        let hint = |host: &str| Me::from(self.config.username_for(host).unwrap_or_default());
-        others.iter().fold(Identities::on_main(hint(&self.credentials.host)), |all, home| all.with_host(&home.host, hint(&home.host)))
+        let hint = |host: &Host| Me::from(self.config.username_for(host.as_str()).unwrap_or_default());
+        let main = Identities::on_main(hint(&self.credentials.host));
+        others.iter().fold(main, |all, home| all.with_host(home.host.as_str(), hint(&home.host)))
     }
 
     /// The other hosts the config remembers a login for, each with a token found for it.
@@ -194,16 +195,18 @@ impl Ctx {
     }
 }
 
-pub(crate) fn others(store: &dyn SecretStore, config: &Config, current: &str) -> Vec<Home> {
-    let mut hosts: Vec<&String> = config.host.iter().chain(config.hosts.keys()).filter(|h| !h.eq_ignore_ascii_case(current)).collect();
+pub(crate) fn others(store: &dyn SecretStore, config: &Config, current: &Host) -> Vec<Home> {
+    let mut hosts: Vec<&String> =
+        config.host.iter().chain(config.hosts.keys()).filter(|h| !h.eq_ignore_ascii_case(current.as_str())).collect();
     hosts.sort();
     hosts.dedup();
     hosts
         .into_iter()
-        .filter_map(|host| {
+        .filter_map(|name| {
+            let host = Host::named(name).inspect_err(|e| tracing::warn!("leaving out {e:#}")).ok()?;
             // A configured host without a token is one not logged in to yet: nothing went wrong.
-            let credentials = auth::resolve_extra(store, host).ok()?;
-            Home::connect(host, config, &credentials).inspect_err(|e| tracing::warn!("leaving out {host}: {e:#}")).ok()
+            let credentials = auth::resolve_extra(store, &host).ok()?;
+            Home::connect(&host, config, &credentials).inspect_err(|e| tracing::warn!("leaving out {host}: {e:#}")).ok()
         })
         .collect()
 }
@@ -227,7 +230,17 @@ mod tests {
         store.set("gl.acme.dev", "glpat-xxxx").unwrap();
         let config =
             Config { host: Some("GitLab.com".into()), hosts: [("gl.acme.dev".into(), Host::default())].into(), ..Config::default() };
-        let hosts: Vec<String> = others(&store, &config, "gitlab.com").into_iter().map(|home| home.host).collect();
+        let hosts: Vec<String> = others(&store, &config, &"gitlab.com".into()).into_iter().map(|home| home.host.to_string()).collect();
+        assert_eq!(hosts, ["gl.acme.dev"]);
+    }
+
+    #[test]
+    fn a_configured_host_that_is_a_path_is_left_out_of_the_others() {
+        let store = MemoryStore::default();
+        store.set("gl.acme.dev", "glpat-xxxx").unwrap();
+        let config =
+            Config { hosts: [("../x".into(), Host::default()), ("gl.acme.dev".into(), Host::default())].into(), ..Config::default() };
+        let hosts: Vec<String> = others(&store, &config, &"gitlab.com".into()).into_iter().map(|home| home.host.to_string()).collect();
         assert_eq!(hosts, ["gl.acme.dev"]);
     }
 }

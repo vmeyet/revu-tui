@@ -2,7 +2,7 @@
 use super::saves::Saves;
 use super::{Homes, read_cache, run_blocking, write_cache};
 use crate::cache::keys;
-use crate::forge::{Fetched, Forge, Identities, Mention, MrKey, ProjectPath, Queue, QueueMr, Sections};
+use crate::forge::{Fetched, Forge, Host, Identities, Mention, MrKey, ProjectPath, Queue, QueueMr, Sections};
 use crate::ready::Source as ReadySource;
 use crate::tui::app::{self, Incoming};
 use anyhow::Result;
@@ -64,7 +64,7 @@ impl Queues {
     }
 
     /// Each other host's queue; one that does not answer gives the rows it last answered, and its name.
-    async fn other_queues(&self) -> (Vec<Queue>, Vec<String>) {
+    async fn other_queues(&self) -> (Vec<Queue>, Vec<Host>) {
         let others = &self.homes.others;
         let answers = futures_util::future::join_all(others.iter().map(crate::ctx::Home::queue)).await;
         let mut queues = vec![];
@@ -104,7 +104,7 @@ impl Queues {
     /// My pending mentions in `scope`, from every host the queue asks; a host that cannot say is logged and gives none.
     async fn mentions(&self, scope: Option<&ProjectPath>) -> Vec<Mention> {
         let others = if scope.is_none() { self.homes.others.as_slice() } else { &[] };
-        let hosts = std::iter::once((None, &self.homes.forge)).chain(others.iter().map(|home| (Some(home.host.clone()), &home.forge)));
+        let hosts = std::iter::once((None, &self.homes.forge)).chain(others.iter().map(|home| (Some(home.host.to_string()), &home.forge)));
         let answers = futures_util::future::join_all(hosts.map(|(host, forge)| mentions_of(host, forge))).await;
         answers.into_iter().flatten().filter(|m| scope.is_none_or(|project| &m.mr.project == project)).collect()
     }
@@ -191,8 +191,9 @@ struct Found {
     mentions: Vec<Mention>,
 }
 
-fn silent_note(hosts: &[String]) -> String {
-    format!("{} did not answer · showing {} last rows", hosts.join(", "), if hosts.len() == 1 { "its" } else { "their" })
+fn silent_note(hosts: &[Host]) -> String {
+    let names: Vec<&str> = hosts.iter().map(Host::as_str).collect();
+    format!("{} did not answer · showing {} last rows", names.join(", "), if hosts.len() == 1 { "its" } else { "their" })
 }
 
 #[cfg(test)]
@@ -224,7 +225,7 @@ mod tests {
         let other =
             crate::ctx::Home { host: "github.com".into(), forge: Forge::GitHub(github), cache: Cache::in_dir(dir.path().join("gh")) };
         let queue = queue();
-        other.cache.write_entry(&keys::queue(None), &queue.clone().on_host("github.com")).unwrap();
+        other.cache.write_entry(&keys::queue(None), &queue.clone().on_host(&"github.com".into())).unwrap();
         let queues = queues(Homes { others: vec![other], ..homes_in(&dir.path().join("gl")) });
         queues.homes.cache.write_entry(&keys::queue(None), &queue).unwrap();
         let there = MrKey { host: Some("github.com".into()), ..key() };
@@ -318,7 +319,7 @@ mod tests {
         let creds = crate::auth::Credentials { host: "git.acme.test".into(), token: "glpat-xxxx".into() };
         let forge = Forge::GitLab(Client::with_base(&creds, &format!("{}/api/v4/", silent.uri())).unwrap());
         let other = crate::ctx::Home { host: "git.acme.test".into(), forge, cache: Cache::in_dir(dir.path().join("other")) };
-        other.cache.write_entry(&keys::queue(None), &queue().on_host("git.acme.test")).unwrap();
+        other.cache.write_entry(&keys::queue(None), &queue().on_host(&"git.acme.test".into())).unwrap();
         let queues = queues(Homes { others: vec![other], ..homes_on(&main, &dir.path().join("main")) });
         let (Incoming::Queue { sections, .. }, follow) = queues.load(None).await.unwrap() else { panic!("a queue") };
         let there = sections.all().filter(|mr| mr.host.as_deref() == Some("git.acme.test")).count();

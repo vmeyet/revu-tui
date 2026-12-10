@@ -44,7 +44,7 @@ enum Link {
 impl Client {
     /// The bytes of a picture a comment points at; links elsewhere are not fetched.
     pub(crate) async fn image(&self, url: &str) -> Result<Vec<u8>> {
-        let Some(link) = Link::parse(url, &self.host) else { bail!("not a picture on {}", self.host) };
+        let Some(link) = Link::parse(url, self.host.as_str()) else { bail!("not a picture on {}", self.host) };
         match link {
             Link::Attachment(path) => self.attachment(&path).await,
             Link::Open(url) => image::read(self.downloads.client.get(url).send().await.map_err(super::scrub)?).await,

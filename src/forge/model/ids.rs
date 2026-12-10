@@ -56,6 +56,42 @@ impl MrKey {
     }
 }
 
+/// A forge's host, `name` or `name:port`. It names a cache folder and a keychain account, so nothing that reaches
+/// outside a folder passes: no `..`, no `/`, no path. Stored as a plain JSON string.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct Host(Arc<str>);
+
+impl Host {
+    /// The URL parser keeps `.` and `..` as names, hence the dot rule.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let parsed = url::Url::parse(&format!("https://{text}")).ok();
+        let whole = parsed.and_then(|url| authority(&url)).is_some_and(|authority| authority.eq_ignore_ascii_case(text));
+        let dotted = text.starts_with('.') || text.contains("..");
+        (whole && !dotted).then(|| Self(text.into()))
+    }
+
+    /// `parse`, failing with the text it refused.
+    pub(crate) fn named(text: &str) -> anyhow::Result<Self> {
+        Self::parse(text).ok_or_else(|| anyhow::anyhow!("not a host name: {text:?}"))
+    }
+
+    /// Where `revu local` keeps its cache; no forge answers there.
+    pub(crate) fn local() -> Self {
+        Self(crate::forge::local::HOST.into())
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+parsed_text!(Host, "a host name");
+
+fn authority(url: &url::Url) -> Option<String> {
+    let name = url.host_str()?;
+    Some(url.port().map_or_else(|| name.to_owned(), |port| format!("{name}:{port}")))
+}
+
 /// A project's path on its forge: `group/sub/project` on GitLab, `owner/repo` on GitHub.
 /// Two or more `/`-separated names of ASCII letters, digits, `-`, `_` and `.`, none of them `.`
 /// or `..`, so it can name a cache folder. Stored as a plain JSON string.
@@ -217,5 +253,16 @@ mod tests {
         assert_eq!(serde_json::to_string(&NoteId(503)).unwrap(), "503");
         assert_eq!(serde_json::from_str::<HeldDraftId>("209").unwrap(), HeldDraftId(209));
         assert_eq!(ProjectId(7).to_string(), "7");
+    }
+
+    #[test]
+    fn only_a_plain_host_name_passes() {
+        for host in ["gitlab.com", "gl.acme.dev", "gitlab.acme.dev:8443", "GitLab.com", "localhost", "[fd00::1]:8443"] {
+            assert!(Host::parse(host).is_some(), "{host}");
+        }
+        for host in ["", ".", "..", "/", "../etc", "a/b", "a\\b", "a..b", "nina@gitlab.com", "gitlab.com?x", "gitlab.com:x", "gitlab.com/"]
+        {
+            assert_eq!(Host::parse(host), None, "{host:?}");
+        }
     }
 }

@@ -16,7 +16,7 @@ pub(crate) use upload::{UPLOADS, upload_url};
 pub(crate) use wire::fixture;
 
 use super::http::{Flavor, Transport};
-use super::{LineRef, Note, User};
+use super::{Host, LineRef, Note, User};
 use crate::auth::Credentials;
 use anyhow::{Context, Result};
 use reqwest::header::{HeaderMap, HeaderValue};
@@ -33,7 +33,7 @@ static FLAVOR: Flavor =
 #[derive(Clone, Debug)]
 pub(crate) struct Client {
     http: Transport,
-    host: String,
+    host: Host,
     /// My username here, asked once: an MR reads as mine by it.
     me: std::sync::Arc<tokio::sync::OnceCell<String>>,
 }
@@ -46,7 +46,7 @@ impl Client {
     /// For tests: point at a mock server. The origin guard still applies to that server.
     #[cfg(test)]
     pub(crate) fn with_base(credentials: &Credentials, base: &str) -> Result<Self> {
-        let host = url::Url::parse(base)?.host_str().context("base url without a host")?.to_owned();
+        let host = Host::named(url::Url::parse(base)?.host_str().context("base url without a host")?)?;
         Self::build(&Credentials { host, token: credentials.token.clone() }, base)
     }
 
@@ -59,7 +59,7 @@ impl Client {
     }
 
     pub(crate) fn host(&self) -> &str {
-        &self.host
+        self.host.as_str()
     }
 
     pub(crate) fn rate(&self) -> super::budget::RateLimit {
