@@ -71,7 +71,7 @@ impl From<File> for DiffFile {
 /// A public comment as REST answers it: a line comment of a review or a PR comment.
 #[derive(Deserialize)]
 struct PostedComment {
-    id: u64,
+    id: forge::NoteId,
     node_id: ThreadId,
     body: String,
     user: RestUser,
@@ -309,7 +309,7 @@ impl Client {
     }
 
     /// The `owner/repo` of the repository with this numeric id.
-    pub(crate) async fn project_path(&self, id: u64) -> Result<ProjectPath> {
+    pub(crate) async fn project_path(&self, id: forge::ProjectId) -> Result<ProjectPath> {
         let repo: Repo = self.http.get(&format!("repositories/{id}")).await.with_context(|| format!("repository {id}"))?;
         Ok(repo.full_name)
     }
@@ -603,7 +603,7 @@ mod tests {
         let on_line = client.comment(&key(), "hi", Some(&position)).await.unwrap();
         assert!(on_line.notes[0].resolvable && on_line.notes[0].position.is_some());
         let plain = client.comment(&key(), "hi", None).await.unwrap();
-        assert_eq!((plain.id.as_str(), plain.notes[0].id), ("N_8", 8));
+        assert_eq!((plain.id.as_str(), plain.notes[0].id), ("N_8", forge::NoteId(8)));
     }
 
     #[tokio::test]
@@ -621,7 +621,7 @@ mod tests {
             .mount(&server)
             .await;
         let client = client(&server);
-        assert_eq!(client.project_path(7).await.unwrap().as_str(), "acme/widgets");
+        assert_eq!(client.project_path(forge::ProjectId(7)).await.unwrap().as_str(), "acme/widgets");
         assert_eq!(client.mr_for_branch(&"acme/widgets".into(), "feat/checkout").await.unwrap(), Some(42));
     }
 

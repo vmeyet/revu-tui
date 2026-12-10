@@ -1,7 +1,7 @@
 //! My pending review: the drafts it holds, written and published, and replies and resolution.
 use super::threads::{Comment, Target, Thread};
 use crate::forge::github::{Client, wire};
-use crate::forge::{self, Draft, MrKey, NewDraft, ThreadId};
+use crate::forge::{self, Draft, HeldDraftId, MrKey, NewDraft, ThreadId};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -74,7 +74,7 @@ impl Client {
     }
 
     /// GitHub keeps a comment where it was written: only the text changes.
-    pub(crate) async fn update_draft(&self, key: &MrKey, id: u64, draft: &NewDraft) -> Result<Draft> {
+    pub(crate) async fn update_draft(&self, key: &MrKey, id: HeldDraftId, draft: &NewDraft) -> Result<Draft> {
         match self.threads(key).await?.node_of(id).with_context(|| format!("draft {id} is not in my pending review"))? {
             Target::Summary(review) => self.summary_draft(&review, &draft.body).await,
             Target::Comment(node) => {
@@ -84,7 +84,7 @@ impl Client {
                 let created: Created = self.graphql(&query, json!({"id": node, "body": draft.body})).await?;
                 let comment = created.update_pull_request_review_comment.context("GitHub answered without the comment")?.comment()?;
                 Ok(Draft {
-                    id: comment.number(),
+                    id: comment.draft_id(),
                     body: comment.body,
                     position: draft.position.clone(),
                     reply_to: draft.reply_to.clone(),
@@ -94,7 +94,7 @@ impl Client {
         }
     }
 
-    pub(crate) async fn delete_draft(&self, key: &MrKey, id: u64) -> Result<()> {
+    pub(crate) async fn delete_draft(&self, key: &MrKey, id: HeldDraftId) -> Result<()> {
         match self.threads(key).await?.node_of(id).with_context(|| format!("draft {id} is not in my pending review"))? {
             Target::Summary(review) => self.summary_draft(&review, "").await.map(|_| ()),
             Target::Comment(node) => {
@@ -162,7 +162,7 @@ impl Client {
         let created: Created = self.graphql(&query, json!({"input": input})).await?;
         let thread = created.add_pull_request_review_thread.context("GitHub answered without the thread")?.thread;
         let comment = thread.comments.nodes.first().context("GitHub answered a thread without its comment")?;
-        Ok(Draft { id: comment.number(), body: comment.body.clone(), position: Some(position.clone()), reply_to: None, resolve: false })
+        Ok(Draft { id: comment.draft_id(), body: comment.body.clone(), position: Some(position.clone()), reply_to: None, resolve: false })
     }
 
     async fn reply_draft(&self, review: &str, thread: &ThreadId, body: &str) -> Result<Draft> {
@@ -171,7 +171,7 @@ impl Client {
         );
         let created: Created = self.graphql(&query, json!({"review": review, "thread": thread, "body": body})).await?;
         let comment = created.add_pull_request_review_thread_reply.context("GitHub answered without the reply")?.comment()?;
-        Ok(Draft { id: comment.number(), body: comment.body, position: None, reply_to: Some(thread.clone()), resolve: false })
+        Ok(Draft { id: comment.draft_id(), body: comment.body, position: None, reply_to: Some(thread.clone()), resolve: false })
     }
 
     /// The pending review's own text: the draft that sits on the PR itself.
@@ -181,7 +181,7 @@ impl Client {
         );
         let created: Created = self.graphql(&query, json!({"id": review, "body": body})).await?;
         let review = created.update_pull_request_review.context("GitHub answered without the review")?.pull_request_review;
-        Ok(Draft { id: review.number(), body: review.body, position: None, reply_to: None, resolve: false })
+        Ok(Draft { id: review.draft_id(), body: review.body, position: None, reply_to: None, resolve: false })
     }
 }
 
@@ -248,7 +248,7 @@ mod tests {
             .create_draft(&key(), &NewDraft { body: "why?".into(), position: Some(position), ..NewDraft::default() })
             .await
             .unwrap();
-        assert_eq!((draft.id, draft.body.as_str()), (109, "why?"));
+        assert_eq!((draft.id, draft.body.as_str()), (HeldDraftId(109), "why?"));
     }
 
     #[tokio::test]
@@ -281,9 +281,9 @@ mod tests {
             .create_draft(&key(), &NewDraft { body: "agreed".into(), reply_to: Some("PRRT_1".into()), ..NewDraft::default() })
             .await
             .unwrap();
-        assert_eq!((reply.id, reply.reply_to), (107, Some("PRRT_1".into())));
+        assert_eq!((reply.id, reply.reply_to), (HeldDraftId(107), Some("PRRT_1".into())));
         let summary = client.create_draft(&key(), &NewDraft { body: "Also: docs".into(), ..NewDraft::default() }).await.unwrap();
-        assert_eq!(summary.id, 209);
+        assert_eq!(summary.id, HeldDraftId(209));
     }
 
     fn with_review_text(body: &str) -> String {
@@ -308,7 +308,11 @@ mod tests {
             .mount(&server)
             .await;
         let saved = client(&server).create_draft(&key(), &NewDraft { body: "Also: docs".into(), ..NewDraft::default() }).await.unwrap();
-        assert_eq!((saved.id, saved.body.as_str()), (209, "Two nits.\n\nAlso: docs"), "the whole text comes back as the one draft");
+        assert_eq!(
+            (saved.id, saved.body.as_str()),
+            (HeldDraftId(209), "Two nits.\n\nAlso: docs"),
+            "the whole text comes back as the one draft"
+        );
     }
 
     #[tokio::test]
@@ -327,8 +331,8 @@ mod tests {
             .await;
         let client = client(&server);
         let edit = NewDraft { body: "Two nits.\n\nAlso: tests".into(), ..NewDraft::default() };
-        let first = client.update_draft(&key(), 209, &edit).await.unwrap();
-        let again = client.update_draft(&key(), 209, &edit).await.unwrap();
+        let first = client.update_draft(&key(), HeldDraftId(209), &edit).await.unwrap();
+        let again = client.update_draft(&key(), HeldDraftId(209), &edit).await.unwrap();
         assert_eq!(first, again, "a second run changes nothing");
     }
 
@@ -366,15 +370,16 @@ mod tests {
             .mount(&server)
             .await;
         let client = client(&server);
-        let edited = client.update_draft(&key(), 105, &NewDraft { body: "nit: unused".into(), ..NewDraft::default() }).await.unwrap();
+        let edited =
+            client.update_draft(&key(), HeldDraftId(105), &NewDraft { body: "nit: unused".into(), ..NewDraft::default() }).await.unwrap();
         assert_eq!(edited.body, "nit: unused");
-        client.delete_draft(&key(), 103).await.unwrap();
+        client.delete_draft(&key(), HeldDraftId(103)).await.unwrap();
         assert_eq!(
             client.publish(&key(), forge::ReviewKind::Approve).await.unwrap(),
             forge::Approval::Given,
             "one review carries the notes and the approval"
         );
-        let err = client.delete_draft(&key(), 101).await.unwrap_err().to_string();
+        let err = client.delete_draft(&key(), HeldDraftId(101)).await.unwrap_err().to_string();
         assert!(err.contains("not in my pending review"), "{err}");
     }
 

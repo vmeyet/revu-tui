@@ -2,9 +2,9 @@
 use super::selection::SelectedBy;
 use super::{Action, App, EntryKind, Failure, Input, MrKey, Open, SelectionStart};
 use crate::act::{self, Act, Pane};
-use crate::forge::{Approval, ApprovalChange, Position, ReviewKind, ThreadId};
+use crate::forge::{Approval, ApprovalChange, HeldDraftId, Position, ReviewKind, ThreadId};
 use crate::review::suggestion::{self, Prefilled};
-use crate::review::{Draft, LineAt, Row, position};
+use crate::review::{Draft, LineAt, LocalDraftId, Row, position};
 use crossterm::event::{KeyCode, KeyEvent};
 
 /// The publish modal: the cursor walks the drafts and ends on the publish row.
@@ -316,15 +316,15 @@ impl App {
         vec![action]
     }
 
-    pub(super) fn new_local_id(&mut self) -> u64 {
+    pub(super) fn new_local_id(&mut self) -> LocalDraftId {
         self.next_draft += 1;
-        self.next_draft
+        LocalDraftId(self.next_draft)
     }
 
     /// The save's answer finds its draft by local id. A draft gone meanwhile, or held already under another id,
     /// is deleted from the forge so publishing never shows it; one edited meanwhile is updated there.
     /// Any other draft under the same id is the one the forge folded this note into: it goes.
-    pub(super) fn apply_draft_saved(&mut self, key: &MrKey, sent: &Draft, id: u64, body: &str) -> Vec<Action> {
+    pub(super) fn apply_draft_saved(&mut self, key: &MrKey, sent: &Draft, id: HeldDraftId, body: &str) -> Vec<Action> {
         self.draft_write_answered(key);
         let Some(open) = self.open.as_ref().filter(|o| &o.key == key) else { return vec![] };
         let landed = Draft { local_id: None, ..sent.clone() }.held_as(id, body);
@@ -470,12 +470,13 @@ mod tests {
     fn a_draft_the_forge_folds_into_one_it_already_holds_leaves_one_draft() {
         let mut app = with_review();
         let open = app.open.clone().unwrap();
-        let sent = Draft::new(None, "Also: docs").with_local_id(2);
-        let drafts = vec![Draft::new(None, "Two nits.").with_id(209).with_local_id(1), sent.clone()];
+        let sent = Draft::new(None, "Also: docs").with_local_id(LocalDraftId(2));
+        let drafts = vec![Draft::new(None, "Two nits.").with_id(HeldDraftId(209)).with_local_id(LocalDraftId(1)), sent.clone()];
         app.open = Some(open.relaid(|review| review.with_drafts(drafts)));
-        let follow = app.apply_draft_saved(&mr_key(), &sent, 209, "Two nits.\n\nAlso: docs");
-        let held: Vec<(Option<u64>, &str)> = app.open.as_ref().unwrap().review.drafts.iter().map(|d| (d.id, d.body.as_str())).collect();
-        assert_eq!(held, [(Some(209), "Two nits.\n\nAlso: docs")], "an edit or a delete of it then keeps both texts");
+        let follow = app.apply_draft_saved(&mr_key(), &sent, HeldDraftId(209), "Two nits.\n\nAlso: docs");
+        let held: Vec<(Option<HeldDraftId>, &str)> =
+            app.open.as_ref().unwrap().review.drafts.iter().map(|d| (d.id, d.body.as_str())).collect();
+        assert_eq!(held, [(Some(HeldDraftId(209)), "Two nits.\n\nAlso: docs")], "an edit or a delete of it then keeps both texts");
         assert_eq!(follow, vec![]);
     }
 
@@ -483,11 +484,14 @@ mod tests {
     fn a_folded_draft_edited_while_its_save_ran_updates_only_its_own_text() {
         let mut app = with_review();
         let open = app.open.clone().unwrap();
-        let sent = Draft::new(None, "Also: docs").with_local_id(2);
-        let drafts = vec![Draft::new(None, "Two nits.").with_id(209).with_local_id(1), sent.clone().with_body("Also: docs, please")];
+        let sent = Draft::new(None, "Also: docs").with_local_id(LocalDraftId(2));
+        let drafts = vec![
+            Draft::new(None, "Two nits.").with_id(HeldDraftId(209)).with_local_id(LocalDraftId(1)),
+            sent.clone().with_body("Also: docs, please"),
+        ];
         app.open = Some(open.relaid(|review| review.with_drafts(drafts)));
-        let follow = app.apply_draft_saved(&mr_key(), &sent, 209, "Two nits.\n\nAlso: docs");
-        let [Action::UpdateDraft { id: 209, draft, .. }] = follow.as_slice() else { panic!("{follow:?}") };
+        let follow = app.apply_draft_saved(&mr_key(), &sent, HeldDraftId(209), "Two nits.\n\nAlso: docs");
+        let [Action::UpdateDraft { id: HeldDraftId(209), draft, .. }] = follow.as_slice() else { panic!("{follow:?}") };
         assert_eq!(draft.body, "Two nits.\n\nAlso: docs, please", "the other note on the PR stays");
     }
 
@@ -576,11 +580,11 @@ mod tests {
         press(&mut app, "e");
         assert_eq!((app.input_label(), app.buffer.text()), ("edit draft".to_owned(), "nit"));
         let actions = type_text(&mut app, " (typo)");
-        let [Action::UpdateDraft { key, id: 9, draft, .. }] = actions.as_slice() else { panic!("{actions:?}") };
+        let [Action::UpdateDraft { key, id: HeldDraftId(9), draft, .. }] = actions.as_slice() else { panic!("{actions:?}") };
         assert_eq!(*key, mr_key());
         assert_eq!((draft.body.as_str(), draft.position.is_some()), ("nit (typo)", true), "the position travels with the edit");
         assert_eq!(app.open.as_ref().unwrap().review.drafts[0].body, "nit (typo)");
-        assert_eq!(deletes(&press(&mut app, "d")), [9]);
+        assert_eq!(deletes(&press(&mut app, "d")), [HeldDraftId(9)]);
         assert_eq!(app.draft_count(), 0);
         assert_eq!(marker_here(&app), None, "the line is plain again");
     }
@@ -601,7 +605,7 @@ mod tests {
     }
 
     /// The review as the forge lists it once the one draft save in `actions` landed as `id`.
-    fn listing(actions: &[Action], id: u64) -> Review {
+    fn listing(actions: &[Action], id: HeldDraftId) -> Review {
         let [Action::SaveDraft { draft, .. }] = actions else { panic!("{actions:?}") };
         review().with_drafts(vec![Draft { id: Some(id), local_id: None, ..draft.as_ref().clone() }])
     }
@@ -621,8 +625,8 @@ mod tests {
         let save = type_text(&mut app, "nit");
         press(&mut app, "l");
         assert_eq!(press(&mut app, "d"), vec![], "no id to delete yet");
-        app.apply(saved(&save, 9));
-        assert_eq!(deletes(&app.take_actions()), [9], "the forge would publish it otherwise");
+        app.apply(saved(&save, HeldDraftId(9)));
+        assert_eq!(deletes(&app.take_actions()), [HeldDraftId(9)], "the forge would publish it otherwise");
         assert_eq!(app.draft_count(), 0);
     }
 
@@ -632,12 +636,12 @@ mod tests {
         on_line(&mut app);
         press(&mut app, "c");
         let save = type_text(&mut app, "nit");
-        app.apply(saved(&save, 9));
-        app.apply(saved(&save, 9));
+        app.apply(saved(&save, HeldDraftId(9)));
+        app.apply(saved(&save, HeldDraftId(9)));
         assert_eq!(app.take_actions(), vec![]);
-        app.apply(saved(&save, 11));
-        assert_eq!(deletes(&app.take_actions()), [11], "two saves raced and both posted");
-        assert_eq!(app.open.as_ref().unwrap().review.drafts[0].id, Some(9));
+        app.apply(saved(&save, HeldDraftId(11)));
+        assert_eq!(deletes(&app.take_actions()), [HeldDraftId(11)], "two saves raced and both posted");
+        assert_eq!(app.open.as_ref().unwrap().review.drafts[0].id, Some(HeldDraftId(9)));
     }
 
     #[test]
@@ -650,12 +654,12 @@ mod tests {
         let second = type_text(&mut app, "second");
         press(&mut app, "Pd");
         app.handle_key(code(KeyCode::Esc));
-        app.apply(saved(&first, 9));
-        assert_eq!(deletes(&app.take_actions()), [9]);
+        app.apply(saved(&first, HeldDraftId(9)));
+        assert_eq!(deletes(&app.take_actions()), [HeldDraftId(9)]);
         assert_eq!(app.unsaved_drafts(), 1, "the second draft did not take the first one's id");
-        app.apply(saved(&second, 10));
+        app.apply(saved(&second, HeldDraftId(10)));
         let drafts = &app.open.as_ref().unwrap().review.drafts;
-        assert_eq!((drafts.len(), drafts[0].id, drafts[0].body.as_str()), (1, Some(10), "second"));
+        assert_eq!((drafts.len(), drafts[0].id, drafts[0].body.as_str()), (1, Some(HeldDraftId(10)), "second"));
     }
 
     #[test]
@@ -666,14 +670,18 @@ mod tests {
         let save = type_text(&mut app, "nit");
         press(&mut app, "le");
         assert_eq!(type_text(&mut app, " (typo)"), vec![], "no id to update yet");
-        app.apply(Incoming::Review { key: mr_key(), review: Box::new(listing(&save, 9)), cached: None });
+        app.apply(Incoming::Review { key: mr_key(), review: Box::new(listing(&save, HeldDraftId(9))), cached: None });
         app.take_actions();
-        app.apply(saved(&save, 9));
+        app.apply(saved(&save, HeldDraftId(9)));
         let actions = draft_writes(app.take_actions());
-        let [Action::UpdateDraft { id: 9, draft, .. }] = actions.as_slice() else { panic!("{actions:?}") };
+        let [Action::UpdateDraft { id: HeldDraftId(9), draft, .. }] = actions.as_slice() else { panic!("{actions:?}") };
         assert_eq!(draft.body, "nit (typo)");
         let drafts = &app.open.as_ref().unwrap().review.drafts;
-        assert_eq!((drafts.len(), drafts[0].id, drafts[0].body.as_str()), (1, Some(9), "nit (typo)"), "one draft, the new text");
+        assert_eq!(
+            (drafts.len(), drafts[0].id, drafts[0].body.as_str()),
+            (1, Some(HeldDraftId(9)), "nit (typo)"),
+            "one draft, the new text"
+        );
     }
 
     #[test]
@@ -685,7 +693,7 @@ mod tests {
         app.apply(Incoming::Failed { what: Failure::Draft { key: mr_key() }, message: "offline".into() });
         app.apply(Incoming::Review { key: mr_key(), review: Box::new(review()), cached: None });
         assert_eq!((app.draft_count(), app.unsaved_drafts()), (1, 1), "the poll did not lose it");
-        app.apply(Incoming::Review { key: mr_key(), review: Box::new(listing(&save, 9)), cached: None });
+        app.apply(Incoming::Review { key: mr_key(), review: Box::new(listing(&save, HeldDraftId(9))), cached: None });
         assert_eq!((app.draft_count(), app.unsaved_drafts()), (1, 0), "the post had landed: one draft, saved");
         assert_eq!(draft_writes(app.take_actions()), vec![]);
     }
@@ -695,7 +703,7 @@ mod tests {
         let mut app = with_saved_draft();
         press(&mut app, "jjc");
         let save = type_text(&mut app, "second");
-        app.apply(saved(&save, 10));
+        app.apply(saved(&save, HeldDraftId(10)));
         press(&mut app, "P");
         let publish = app.publish.clone().unwrap();
         assert_eq!((publish.selected, publish.approve, publish.busy), (0, false, false));
@@ -735,14 +743,14 @@ mod tests {
         press(&mut app, "Pe");
         let nit = app.open.as_ref().unwrap().review.drafts[0].clone();
         let held = |id: u64, body: &str, position| {
-            Draft::from_held(&crate::forge::Draft { id, body: body.into(), position, reply_to: None, resolve: false })
+            Draft::from_held(&crate::forge::Draft { id: HeldDraftId(id), body: body.into(), position, reply_to: None, resolve: false })
         };
         let refreshed = review().with_drafts(vec![held(3, "from the web", None), held(9, "nit", nit.position)]);
         app.apply(Incoming::Review { key: mr_key(), review: Box::new(refreshed), cached: None });
         let actions = type_text(&mut app, "!");
         let drafts = &app.open.as_ref().unwrap().review.drafts;
         assert_eq!((drafts[0].body.as_str(), drafts[1].body.as_str()), ("from the web", "nit!"));
-        assert!(matches!(actions.as_slice(), [Action::UpdateDraft { id: 9, .. }]), "{actions:?}");
+        assert!(matches!(actions.as_slice(), [Action::UpdateDraft { id: HeldDraftId(9), .. }]), "{actions:?}");
     }
 
     #[test]
@@ -759,7 +767,7 @@ mod tests {
         assert!(!app.publish.as_ref().unwrap().busy);
         assert_eq!(app.open.as_ref().unwrap().review.drafts[0].body, "nit!");
         assert!(app.live_toast().unwrap().text.contains("not published"));
-        assert_eq!(deletes(&press(&mut app, "d")), [9]);
+        assert_eq!(deletes(&press(&mut app, "d")), [HeldDraftId(9)]);
         assert_eq!(app.draft_count(), 0);
         app.handle_key(code(KeyCode::Esc));
         assert_eq!(app.publish, None);
@@ -816,7 +824,7 @@ mod tests {
         assert_eq!(app.draft_here(), Some(0));
         let actions = press(&mut app, "E");
         assert!(
-            matches!(actions.as_slice(), [Action::Compose { input: Input::EditDraft { draft: crate::review::DraftId::Local(1) }, draft }] if draft == "from the editor")
+            matches!(actions.as_slice(), [Action::Compose { input: Input::EditDraft { draft: crate::review::DraftId::Local(LocalDraftId(1)) }, draft }] if draft == "from the editor")
         );
     }
 
@@ -873,7 +881,7 @@ mod tests {
         let open = app.open.clone().unwrap();
         let path = open.review.drafts[0].anchor.as_ref().unwrap().path.clone();
         let gone = Draft {
-            id: Some(5),
+            id: Some(HeldDraftId(5)),
             anchor: Some(crate::review::Anchor { path, side: crate::review::Side::New, line: 9_999 }),
             ..open.review.drafts[0].clone()
         };
@@ -884,7 +892,9 @@ mod tests {
         assert_eq!(app.publish.as_ref().unwrap().selected, 1, "the cursor lands on the stranded draft");
         assert!(app.live_toast().unwrap().text.contains("m moves it to the MR"));
         let actions = press(&mut app, "m");
-        let [Action::DeleteDraft { id: 5, .. }, Action::SaveDraft { draft, .. }] = actions.as_slice() else { panic!("{actions:?}") };
+        let [Action::DeleteDraft { id: HeldDraftId(5), .. }, Action::SaveDraft { draft, .. }] = actions.as_slice() else {
+            panic!("{actions:?}")
+        };
         assert_eq!((draft.anchor.clone(), draft.position.clone()), (None, None), "the note now sits on the MR");
         let first = app.open.as_ref().unwrap().review.drafts[0].local_id;
         assert!(draft.local_id.is_some() && draft.local_id != first, "the save's answer finds the moved draft, not its neighbour");

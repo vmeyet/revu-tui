@@ -536,7 +536,7 @@ mod tests {
         let mut app = with_review();
         let mut more = discussions();
         let extra = more[1].notes[0].clone();
-        more[1].notes.push(crate::forge::Note { id: 999, ..extra });
+        more[1].notes.push(crate::forge::Note { id: NoteId(999), ..extra });
         app.apply(Incoming::Discussions { key: mr_key(), discussions: more });
         assert_eq!(app.news.as_deref(), Some("● 1 new note"));
         assert!(render(&mut app, 120, 20).contains("● 1 new note"));

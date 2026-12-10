@@ -2,7 +2,7 @@
 //! (`local_drafts`), which nothing publishes.
 use super::{Homes, local_drafts, run_blocking, write_cache};
 use crate::cache::{Cache, keys};
-use crate::forge::{Draft as HeldDraft, MrKey, NewDraft, ReviewKind};
+use crate::forge::{Draft as HeldDraft, HeldDraftId, MrKey, NewDraft, ReviewKind};
 use crate::log::OrWarn as _;
 use crate::review::Draft;
 use crate::tui::app::Incoming;
@@ -36,7 +36,7 @@ impl Drafts {
         self.homes.forge_of(key).create_draft(key, &draft).await
     }
 
-    pub(in crate::tui) async fn update(&self, key: &MrKey, id: u64, draft: &Draft) -> Result<()> {
+    pub(in crate::tui) async fn update(&self, key: &MrKey, id: HeldDraftId, draft: &Draft) -> Result<()> {
         let _lane = self.lanes.enter(key).await;
         let draft = draft.payload();
         if key.is_local() {
@@ -45,7 +45,7 @@ impl Drafts {
         self.homes.forge_of(key).update_draft(key, id, &draft).await.map(|_| ())
     }
 
-    pub(in crate::tui) async fn delete(&self, key: &MrKey, id: u64) -> Result<()> {
+    pub(in crate::tui) async fn delete(&self, key: &MrKey, id: HeldDraftId) -> Result<()> {
         let _lane = self.lanes.enter(key).await;
         if key.is_local() {
             return self.in_cache(key, move |cache, key| local_drafts::delete(cache, key, &[id])).await;
@@ -64,7 +64,7 @@ impl Drafts {
             bail!("these drafts were sent already, or changed meanwhile: nothing was sent");
         }
         let delivered = deliver.await?;
-        let sent: Vec<u64> = drafts.iter().filter_map(|draft| draft.id).collect();
+        let sent: Vec<HeldDraftId> = drafts.iter().filter_map(|draft| draft.id).collect();
         self.in_cache(key, move |cache, key| local_drafts::delete(cache, key, &sent)).await.or_warn("forgetting the drafts sent");
         Ok(delivered)
     }
@@ -184,7 +184,7 @@ mod tests {
         Mock::given(method("POST")).and(path(format!("{base}/approve"))).respond_with(ResponseTemplate::new(401)).mount(&server).await;
         let dir = tempfile::tempdir().unwrap();
         let drafts = drafts(homes_on(&server, dir.path()));
-        let held = vec![HeldDraft { id: 5, body: "nit".into(), position: None, reply_to: None, resolve: false }];
+        let held = vec![HeldDraft { id: HeldDraftId(5), body: "nit".into(), position: None, reply_to: None, resolve: false }];
         drafts.homes.cache.write(&keys::drafts(&key()), &held).unwrap();
         let Incoming::Published { approval, count: 1, .. } = drafts.publish(key(), ReviewKind::Approve, 1).await.unwrap() else {
             panic!("not published")
@@ -202,7 +202,7 @@ mod tests {
         let first = drafts.save(worktree.clone(), draft.clone()).await.unwrap();
         assert_eq!(drafts.save(worktree.clone(), draft).await.unwrap(), first);
         let kept = held(&drafts.homes, &worktree).await.unwrap();
-        assert_eq!(kept.iter().map(|note| (note.id, note.body.as_str())).collect::<Vec<_>>(), [(1, "rename this")]);
+        assert_eq!(kept.iter().map(|note| (note.id, note.body.as_str())).collect::<Vec<_>>(), [(HeldDraftId(1), "rename this")]);
     }
 
     /// Drafts on a worktree whose cache is in `dir`, holding one draft, `nit`, under id 1.
@@ -217,7 +217,7 @@ mod tests {
     async fn a_worktree_draft_is_changed_in_the_cache() {
         let dir = tempfile::tempdir().unwrap();
         let (drafts, worktree) = worktree_with_a_draft(dir.path()).await;
-        drafts.update(&worktree, 1, &draft_at(12, "nit: rename")).await.unwrap();
+        drafts.update(&worktree, HeldDraftId(1), &draft_at(12, "nit: rename")).await.unwrap();
         assert_eq!(held(&drafts.homes, &worktree).await.unwrap()[0].body, "nit: rename");
     }
 
@@ -225,20 +225,20 @@ mod tests {
     async fn a_worktree_draft_is_deleted_from_the_cache() {
         let dir = tempfile::tempdir().unwrap();
         let (drafts, worktree) = worktree_with_a_draft(dir.path()).await;
-        drafts.delete(&worktree, 1).await.unwrap();
+        drafts.delete(&worktree, HeldDraftId(1)).await.unwrap();
         assert_eq!(held(&drafts.homes, &worktree).await.unwrap(), vec![]);
     }
 
     /// The draft `worktree_with_a_draft` keeps, as the diff holds it.
     fn kept_draft() -> Draft {
-        draft_at(12, "nit").held_as(1, "nit")
+        draft_at(12, "nit").held_as(HeldDraftId(1), "nit")
     }
 
     #[tokio::test]
     async fn a_draft_edited_since_it_was_handed_over_is_not_sent() {
         let dir = tempfile::tempdir().unwrap();
         let (drafts, worktree) = worktree_with_a_draft(dir.path()).await;
-        drafts.update(&worktree, 1, &draft_at(12, "nit: rename")).await.unwrap();
+        drafts.update(&worktree, HeldDraftId(1), &draft_at(12, "nit: rename")).await.unwrap();
         assert!(drafts.hand_over(&worktree, &[kept_draft()], async { Ok(()) }).await.is_err());
         assert_eq!(held(&drafts.homes, &worktree).await.unwrap()[0].body, "nit: rename");
     }
@@ -296,12 +296,12 @@ mod tests {
         let same = Box::new(draft_at(12, "nit"));
         assert_eq!(
             drafts.save(key(), same.clone()).await.unwrap(),
-            Incoming::DraftSaved { key: key(), draft: same, id: 5, body: "nit".into() }
+            Incoming::DraftSaved { key: key(), draft: same, id: HeldDraftId(5), body: "nit".into() }
         );
         let fresh = Box::new(draft_at(13, "other"));
         assert_eq!(
             drafts.save(key(), fresh.clone()).await.unwrap(),
-            Incoming::DraftSaved { key: key(), draft: fresh, id: 6, body: "other".into() }
+            Incoming::DraftSaved { key: key(), draft: fresh, id: HeldDraftId(6), body: "other".into() }
         );
     }
 }

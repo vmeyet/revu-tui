@@ -3,7 +3,7 @@
 use super::input::target_key;
 use super::pane::Stop;
 use super::{Action, App, Confirm, EntryKind, Input, MrKey, Open};
-use crate::forge::{Me, Note, NoteKind, ThreadId};
+use crate::forge::{Me, Note, NoteId, NoteKind, ThreadId};
 use crate::review::Thread;
 
 impl App {
@@ -62,7 +62,7 @@ impl App {
     }
 
     /// The forge deleted it: the note leaves the screen, and the MR is read again for what else changed.
-    pub(super) fn note_deleted(&mut self, key: &MrKey, thread: &ThreadId, note: u64) -> Vec<Action> {
+    pub(super) fn note_deleted(&mut self, key: &MrKey, thread: &ThreadId, note: NoteId) -> Vec<Action> {
         self.update_open_of(key, |open| open.relaid(|review| review.without_note(thread, note)));
         self.close_pane_left_empty();
         self.toast("comment deleted");
@@ -210,7 +210,7 @@ mod tests {
         insta::assert_snapshot!("edit_comment_box", render(&mut app, 120, 14));
         let actions = app.handle_key(code(KeyCode::Enter));
         let [Action::EditNote { thread, note, body, .. }] = actions.as_slice() else { panic!("{actions:?}") };
-        assert_eq!((thread.as_str(), note.id, body.as_str()), ("aaa", 7000, "note 0 of aaa, fixed"));
+        assert_eq!((thread.as_str(), note.id, body.as_str()), ("aaa", NoteId(7000), "note 0 of aaa, fixed"));
         assert_eq!((body_of_the_note(&app).as_str(), app.draft_count()), ("note 0 of aaa", 0), "no draft, and no guess on screen");
     }
 
@@ -295,7 +295,7 @@ mod tests {
         press(&mut app, "d");
         let actions = press(&mut app, "y");
         assert!(
-            matches!(actions.as_slice(), [Action::DeleteNote { key, thread, note }] if (key, thread.as_str(), note.id) == (&mr_key(), "aaa", 7000)),
+            matches!(actions.as_slice(), [Action::DeleteNote { key, thread, note }] if (key, thread.as_str(), note.id) == (&mr_key(), "aaa", NoteId(7000))),
             "{actions:?}"
         );
     }
@@ -318,7 +318,7 @@ mod tests {
     fn d_on_my_reply_asks_to_delete_that_reply_alone() {
         let mut app = on_note(with_mine(thread_on_line_13("aaa", 3), &[0, 1]), 1);
         press(&mut app, "d");
-        assert!(matches!(&app.confirm, Some(Confirm::DeleteNote { note, .. }) if note.id == 7001), "{:?}", app.confirm);
+        assert!(matches!(&app.confirm, Some(Confirm::DeleteNote { note, .. }) if note.id == NoteId(7001)), "{:?}", app.confirm);
     }
 
     #[test]
@@ -334,13 +334,13 @@ mod tests {
     fn d_on_a_thread_row_of_the_diff_asks_as_the_pane_does() {
         let mut app = zen_with_threads(vec![with_mine(thread_on_line_13("aaa", 1), &[0])]);
         press(&mut app, "jd");
-        assert!(matches!(&app.confirm, Some(Confirm::DeleteNote { note, .. }) if note.id == 7000), "{:?}", app.confirm);
+        assert!(matches!(&app.confirm, Some(Confirm::DeleteNote { note, .. }) if note.id == NoteId(7000)), "{:?}", app.confirm);
     }
 
     #[test]
     fn a_deleted_comment_leaves_the_screen_the_pane_closes_once_empty_and_the_mr_is_read_again() {
         let mut app = on_my_only_note();
-        app.apply(Incoming::NoteDeleted { key: mr_key(), thread: "aaa".into(), note: 7000 });
+        app.apply(Incoming::NoteDeleted { key: mr_key(), thread: "aaa".into(), note: NoteId(7000) });
         assert_eq!(toast(&app), "comment deleted");
         assert_eq!((listed_place(&app), app.focus), (None, Focus::Review), "nothing left to list on the line");
         assert!(app.take_actions().contains(&Action::RefreshMr(mr_key())), "the forge then says what else changed");
@@ -349,9 +349,9 @@ mod tests {
     #[test]
     fn a_deleted_reply_leaves_the_rest_of_its_thread_and_the_cursor_where_it_was() {
         let mut app = on_note(with_mine(thread_on_line_13("aaa", 3), &[1]), 1);
-        app.apply(Incoming::NoteDeleted { key: mr_key(), thread: "aaa".into(), note: 7001 });
-        let left: Vec<u64> = app.open.as_ref().unwrap().review.thread(&"aaa".into()).unwrap().notes.iter().map(|n| n.id).collect();
-        assert_eq!((left, listed_place(&app), app.focus), (vec![7000, 7002], Some(LINE_13), Focus::Side));
+        app.apply(Incoming::NoteDeleted { key: mr_key(), thread: "aaa".into(), note: NoteId(7001) });
+        let left: Vec<NoteId> = app.open.as_ref().unwrap().review.thread(&"aaa".into()).unwrap().notes.iter().map(|n| n.id).collect();
+        assert_eq!((left, listed_place(&app), app.focus), (vec![NoteId(7000), NoteId(7002)], Some(LINE_13), Focus::Side));
         assert_eq!(app.stop_here().map(|stop| stop.kind), Some(EntryKind::Note(1)), "on the note that followed it");
     }
 

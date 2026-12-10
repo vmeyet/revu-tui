@@ -136,7 +136,7 @@ impl From<JobWire> for Found {
 
 impl Client {
     /// The path of the project with this numeric id.
-    pub(crate) async fn project_path(&self, id: u64) -> Result<ProjectPath> {
+    pub(crate) async fn project_path(&self, id: forge::ProjectId) -> Result<ProjectPath> {
         let project: Project = self.http.get(&format!("projects/{id}")).await.with_context(|| format!("project {id}"))?;
         Ok(project.path_with_namespace)
     }
@@ -230,22 +230,22 @@ impl Client {
     }
 
     /// The whole draft goes again: GitLab drops the position of a draft updated with its text alone.
-    pub(crate) async fn update_draft(&self, key: &MrKey, id: u64, draft: &forge::NewDraft) -> Result<forge::Draft> {
+    pub(crate) async fn update_draft(&self, key: &MrKey, id: forge::HeldDraftId, draft: &forge::NewDraft) -> Result<forge::Draft> {
         let body = serde_json::to_value(NewDraft::from(draft))?;
         self.http.put_json::<DraftNote>(&format!("{}/draft_notes/{id}", mr_path(key)), &body).await.map(forge::Draft::from)
     }
 
-    pub(crate) async fn delete_draft(&self, key: &MrKey, id: u64) -> Result<()> {
+    pub(crate) async fn delete_draft(&self, key: &MrKey, id: forge::HeldDraftId) -> Result<()> {
         self.http.delete(&format!("{}/draft_notes/{id}", mr_path(key))).await
     }
 
     /// Deletes one published note, replies after it staying in their thread; one already gone is no error.
-    pub(crate) async fn delete_note(&self, key: &MrKey, id: u64) -> Result<()> {
+    pub(crate) async fn delete_note(&self, key: &MrKey, id: forge::NoteId) -> Result<()> {
         http::deleted_or_gone(self.http.delete(&format!("{}/notes/{id}", mr_path(key))).await)
     }
 
     /// Replaces the text of one published note; answers the text GitLab now holds.
-    pub(crate) async fn edit_note(&self, key: &MrKey, id: u64, body: &str) -> Result<String> {
+    pub(crate) async fn edit_note(&self, key: &MrKey, id: forge::NoteId, body: &str) -> Result<String> {
         let path = format!("{}/notes/{id}", mr_path(key));
         self.http.put_json::<wire::Note>(&path, &json!({"body": body})).await.map(|note| note.body).map_err(http::edit_refused)
     }
@@ -370,7 +370,7 @@ mod tests {
             .mount(&server)
             .await;
         let client = client(&server);
-        assert_eq!(client.project_path(7).await.unwrap().as_str(), "acme/widgets");
+        assert_eq!(client.project_path(forge::ProjectId(7)).await.unwrap().as_str(), "acme/widgets");
         assert_eq!(client.mr_for_branch(&"acme/widgets".into(), "feat/checkout").await.unwrap(), Some(42));
     }
 
@@ -507,11 +507,11 @@ mod tests {
         Mock::given(method("POST")).and(path(format!("{base}/bulk_publish"))).respond_with(ResponseTemplate::new(204)).mount(&server).await;
         let client = client(&server);
         let draft = forge::NewDraft { body: "nit".into(), position: Some(at_line(13)), ..forge::NewDraft::default() };
-        assert_eq!(client.drafts(&key()).await.unwrap()[0].id, 1);
-        assert_eq!(client.create_draft(&key(), &draft).await.unwrap().id, 2);
+        assert_eq!(client.drafts(&key()).await.unwrap()[0].id, forge::HeldDraftId(1));
+        assert_eq!(client.create_draft(&key(), &draft).await.unwrap().id, forge::HeldDraftId(2));
         let renamed = forge::NewDraft { body: "nit: renamed".into(), ..draft.clone() };
-        assert_eq!(client.update_draft(&key(), 2, &renamed).await.unwrap().id, 2);
-        client.delete_draft(&key(), 2).await.unwrap();
+        assert_eq!(client.update_draft(&key(), forge::HeldDraftId(2), &renamed).await.unwrap().id, forge::HeldDraftId(2));
+        client.delete_draft(&key(), forge::HeldDraftId(2)).await.unwrap();
         client.publish(&key(), forge::ReviewKind::Comment).await.unwrap();
         assert_eq!(server.received_requests().await.unwrap().len(), 5);
     }
@@ -524,7 +524,7 @@ mod tests {
             .expect(1)
             .mount(&server)
             .await;
-        client(&server).delete_note(&key(), 503).await
+        client(&server).delete_note(&key(), forge::NoteId(503)).await
     }
 
     #[tokio::test]
@@ -555,14 +555,14 @@ mod tests {
             .expect(1)
             .mount(&server)
             .await;
-        assert_eq!(client(&server).edit_note(&key(), 503, "nit, fixed").await.unwrap(), "nit, fixed");
+        assert_eq!(client(&server).edit_note(&key(), forge::NoteId(503), "nit, fixed").await.unwrap(), "nit, fixed");
     }
 
     #[tokio::test]
     async fn an_edit_of_a_note_deleted_meanwhile_says_it_is_gone() {
         let server = MockServer::start().await;
         Mock::given(method("PUT")).respond_with(ResponseTemplate::new(404)).mount(&server).await;
-        let gone = client(&server).edit_note(&key(), 503, "nit").await.unwrap_err().to_string();
+        let gone = client(&server).edit_note(&key(), forge::NoteId(503), "nit").await.unwrap_err().to_string();
         assert_eq!(gone, "the comment is gone from the forge: refresh with r");
     }
 
@@ -770,8 +770,15 @@ mod tests {
             .expect(1)
             .mount(&server)
             .await;
-        let suggestion =
-            forge::Suggestion { id: Some(77), path: "src/a.rs".into(), head: "beef".into(), line: 3, above: 0, below: 0, text: "x".into() };
+        let suggestion = forge::Suggestion {
+            id: Some(forge::SuggestionId(77)),
+            path: "src/a.rs".into(),
+            head: "beef".into(),
+            line: 3,
+            above: 0,
+            below: 0,
+            text: "x".into(),
+        };
         client(&server).apply(&suggestion).await.unwrap();
         let unlisted = forge::Suggestion { id: None, ..suggestion };
         assert!(client(&server).apply(&unlisted).await.unwrap_err().to_string().contains("appliable"));

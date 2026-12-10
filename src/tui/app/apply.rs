@@ -1,7 +1,7 @@
 //! `S` and `d` in the thread pane, `M` in the review: a change others see, which waits for the reader's `y`.
 use super::pane::Stop;
 use super::{Action, App, EntryKind, Open};
-use crate::forge::{AutoMerge, MergePlan, MrKey, Note, NoteLines, Side, Suggestion, SuggestionSpan, ThreadId};
+use crate::forge::{AutoMerge, MergePlan, MrKey, Note, NoteLines, Side, Suggestion, SuggestionId, SuggestionSpan, ThreadId};
 use crate::render::truncate;
 use crate::review::suggestion;
 use crossterm::event::{KeyCode, KeyEvent};
@@ -138,7 +138,7 @@ fn check_lines_current(note: &Note) -> Result<(), &'static str> {
 }
 
 /// GitLab's own id for the suggestion when it lists one; it also says when it cannot apply.
-fn note_applicable(note: &Note) -> Result<Option<u64>, &'static str> {
+fn note_applicable(note: &Note) -> Result<Option<SuggestionId>, &'static str> {
     match note.suggestions.first() {
         None => Ok(None),
         Some(s) if s.applied => Err("this suggestion is already applied"),
@@ -158,7 +158,7 @@ mod tests {
         let mut app = with_suggestion(body, json!([{"id": 77, "applied": false, "appliable": true}]));
         assert_eq!(press(&mut app, "S"), vec![]);
         let Some(Confirm::Apply { suggestion: asked, .. }) = app.confirm.clone() else { panic!("a question waits") };
-        assert_eq!((asked.id, asked.path.as_str(), asked.line), (Some(77), "src/pay/charge.rs", 13));
+        assert_eq!((asked.id, asked.path.as_str(), asked.line), (Some(crate::forge::SuggestionId(77)), "src/pay/charge.rs", 13));
         assert!(render(&mut app, 150, 20).contains("commit this suggestion to src/pay/charge.rs on feat/checkout?"));
         assert_eq!(press(&mut app, "n"), vec![], "any other key cancels");
         assert!(app.confirm.is_none());

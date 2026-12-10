@@ -18,7 +18,7 @@ fn draft_write_of(action: &Action) -> Option<&MrKey> {
 
 /// `held` back in the list: in its place when a refresh brought it back already, else last.
 fn put_back(drafts: Vec<Draft>, held: &Draft) -> Vec<Draft> {
-    let is_held = |draft: &Draft| held.id.is_some_and(|id| draft.is(DraftId::Forge(id)));
+    let is_held = |draft: &Draft| held.id.is_some_and(|id| draft.is(DraftId::Held(id)));
     if !drafts.iter().any(is_held) {
         return drafts.into_iter().chain([held.clone()]).collect();
     }
@@ -94,7 +94,7 @@ mod tests {
         app.apply(deleted(&delete));
         assert_eq!(
             app.open.as_ref().unwrap().review.drafts.iter().map(|d| (d.id, d.body.as_str())).collect::<Vec<_>>(),
-            [(Some(9), "nit")]
+            [(Some(HeldDraftId(9)), "nit")]
         );
         assert_eq!(app.live_toast().unwrap().text, "draft not deleted: offline · it is back, d deletes it again");
         assert_eq!(publish_keys(&mut app), vec![], "the forge would publish what it still holds");
@@ -121,7 +121,7 @@ mod tests {
         let mut app = with_saved_draft();
         press(&mut app, "jjc");
         let save = type_text(&mut app, "second");
-        app.apply(saved(&save, 10));
+        app.apply(saved(&save, HeldDraftId(10)));
         press(&mut app, "l");
         press(&mut app, "d");
         assert_eq!(publish_keys(&mut app), vec![]);
@@ -135,7 +135,7 @@ mod tests {
         let mut app = with_saved_draft();
         press(&mut app, "le");
         let update = type_text(&mut app, " (typo)");
-        let [Action::UpdateDraft { key, id: 9, draft, held }] = update.as_slice() else { panic!("{update:?}") };
+        let [Action::UpdateDraft { key, id: HeldDraftId(9), draft, held }] = update.as_slice() else { panic!("{update:?}") };
         assert_eq!((draft.body.as_str(), held.body.as_str()), ("nit (typo)", "nit"));
         let wanted = draft.body.clone();
         app.apply(Incoming::Failed {
@@ -146,7 +146,10 @@ mod tests {
         assert_eq!((app.input_label(), app.buffer.text()), ("edit draft".to_owned(), "nit (typo)"));
         assert!(app.live_toast().unwrap().text.starts_with("draft not changed: offline"));
         let again = app.handle_key(code(KeyCode::Enter));
-        assert!(matches!(again.as_slice(), [Action::UpdateDraft { id: 9, draft, .. }] if draft.body == "nit (typo)"), "{again:?}");
+        assert!(
+            matches!(again.as_slice(), [Action::UpdateDraft { id: HeldDraftId(9), draft, .. }] if draft.body == "nit (typo)"),
+            "{again:?}"
+        );
     }
 
     #[test]

@@ -359,7 +359,7 @@ mod tests {
         let review = review().with_resolved(&"c0ffee00c0ffee00".into(), true);
         let markers = review.markers();
         assert_eq!(review.marker_of(&markers, &removed_line()).unwrap().mark, Mark::Resolved);
-        let replied = review.with_drafts(vec![Draft::reply("c0ffee00c0ffee00".into(), "agreed").with_id(3)]);
+        let replied = review.with_drafts(vec![Draft::reply("c0ffee00c0ffee00".into(), "agreed").with_id(crate::forge::HeldDraftId(3))]);
         let markers = replied.markers();
         let marker = replied.marker_of(&markers, &removed_line()).unwrap();
         assert_eq!((marker.mark, marker.count, marker.unsaved), (Mark::Draft, 1, false), "a reply counts with its thread");

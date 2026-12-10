@@ -2,6 +2,7 @@
 //! Markdown message, and they go once the session has it.
 use super::{Action, App, MrKey};
 use crate::agent::Outcome;
+use crate::forge::HeldDraftId;
 use crate::review::markdown::drafts_message;
 
 impl App {
@@ -27,7 +28,7 @@ impl App {
     }
 
     /// The session has the drafts `sent`: they leave the diff, and the session shows as `a` would show it.
-    pub(super) fn apply_drafts_sent(&mut self, key: &MrKey, sent: &[u64], outcome: Outcome) {
+    pub(super) fn apply_drafts_sent(&mut self, key: &MrKey, sent: &[HeldDraftId], outcome: Outcome) {
         self.update_open_of(key, |open| {
             open.with_drafts_changed(|drafts| drafts.into_iter().filter(|draft| draft.id.is_none_or(|id| !sent.contains(&id))).collect())
         });
@@ -104,7 +105,7 @@ mod tests {
         on_line(&mut app);
         press(&mut app, "c");
         let actions = type_text(&mut app, "rename this");
-        app.apply(saved(&actions, 1));
+        app.apply(saved(&actions, HeldDraftId(1)));
         insta::assert_snapshot!("local_draft", render(&mut app, 110, 16));
     }
 
@@ -121,7 +122,7 @@ mod tests {
         on_line(&mut app);
         press(&mut app, "c");
         let actions = type_text(&mut app, "rename this");
-        app.apply(saved(&actions, 1));
+        app.apply(saved(&actions, HeldDraftId(1)));
         app.take_actions();
         app
     }
@@ -131,7 +132,7 @@ mod tests {
         let mut app = with_a_kept_draft();
         let actions = press(&mut app, "P");
         let [Action::SendDrafts { branch, message, drafts }] = actions.as_slice() else { panic!("nothing sent: {actions:?}") };
-        let ids: Vec<Option<u64>> = drafts.iter().map(|draft| draft.id).collect();
+        let ids: Vec<Option<u64>> = drafts.iter().map(|draft| draft.id.map(|id| id.0)).collect();
         assert_eq!((branch.key.clone(), branch.name.as_str(), ids), (local_key(), "feat/checkout", vec![Some(1)]));
         assert!(message.contains("## src/pay/charge.rs:12\n") && message.ends_with("rename this\n"), "{message}");
     }
@@ -164,7 +165,7 @@ mod tests {
     fn sent_drafts_leave_the_diff_and_the_toast_says_where_they_went() {
         let mut app = with_a_kept_draft();
         let outcome = Outcome::Shown("the session working in feat/checkout · in a pane beside revu".into());
-        app.apply(Incoming::DraftsSent { key: local_key(), drafts: vec![1], outcome });
+        app.apply(Incoming::DraftsSent { key: local_key(), drafts: vec![HeldDraftId(1)], outcome });
         assert!(app.open.as_ref().unwrap().review.drafts.is_empty());
         assert_eq!(toast(&app), "sent 1 draft to the session working in feat/checkout · in a pane beside revu");
     }
@@ -175,7 +176,7 @@ mod tests {
         let argv = vec!["claude".into(), "attach".into(), "5e5510n0".into()];
         let call = crate::agent::Call { argv, dir: None, path: None, limit: Duration::from_secs(15), input: None };
         let handoff = Handoff { call, said: "a new session".into() };
-        app.apply(Incoming::DraftsSent { key: local_key(), drafts: vec![1], outcome: Outcome::Handoff(handoff.clone()) });
+        app.apply(Incoming::DraftsSent { key: local_key(), drafts: vec![HeldDraftId(1)], outcome: Outcome::Handoff(handoff.clone()) });
         assert_eq!(app.take_handoff(), Some(handoff));
     }
 

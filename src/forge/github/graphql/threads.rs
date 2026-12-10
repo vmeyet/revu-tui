@@ -2,7 +2,7 @@
 use crate::forge::github::wire::{Actor, Anchor, user_of};
 use crate::forge::github::{Client, owner_and_name};
 use crate::forge::http::Missing;
-use crate::forge::{self, Discussion, Draft, MrKey, Note, NoteKind, Refs, Sha, ThreadId};
+use crate::forge::{self, Discussion, Draft, HeldDraftId, MrKey, Note, NoteId, NoteKind, Refs, Sha, ThreadId};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -165,8 +165,13 @@ impl Comment {
         self.state.as_deref() == Some("PENDING")
     }
 
-    pub(super) fn number(&self) -> u64 {
+    fn number(&self) -> u64 {
         self.full_database_id.as_deref().and_then(|id| id.parse().ok()).unwrap_or_default()
+    }
+
+    /// GitHub names a pending comment, and a pending review's text, by the same number it keeps once published.
+    pub(super) fn draft_id(&self) -> HeldDraftId {
+        HeldDraftId(self.number())
     }
 
     /// A note in a review thread, `position` on its first one.
@@ -181,7 +186,7 @@ impl Comment {
 
     fn note(&self, kind: NoteKind) -> Note {
         Note {
-            id: self.number(),
+            id: NoteId(self.number()),
             body: self.body.clone(),
             author: user_of(self.author.clone()),
             created_at: self.created_at,
@@ -266,7 +271,7 @@ impl PrThreads {
         let in_threads = self.review_threads.nodes.iter().flat_map(|thread| {
             let position = thread.anchor.position(&refs);
             thread.comments.nodes.iter().enumerate().filter(|(_, c)| c.pending()).map(move |(i, c)| Draft {
-                id: c.number(),
+                id: c.draft_id(),
                 body: c.body.clone(),
                 position: if i == 0 { position.clone() } else { None },
                 reply_to: (i > 0).then(|| thread.id.clone()),
@@ -274,7 +279,7 @@ impl PrThreads {
             })
         });
         let summary = self.pending_review().filter(|r| !r.body.trim().is_empty()).map(|r| Draft {
-            id: r.number(),
+            id: r.draft_id(),
             body: r.body.clone(),
             position: None,
             reply_to: None,
@@ -284,15 +289,15 @@ impl PrThreads {
     }
 
     /// The node id of my pending comment `id`, or of the pending review when `id` is its own.
-    pub(super) fn node_of(&self, id: u64) -> Option<Target> {
-        if let Some(review) = self.pending_review().filter(|r| r.number() == id) {
+    pub(super) fn node_of(&self, id: HeldDraftId) -> Option<Target> {
+        if let Some(review) = self.pending_review().filter(|r| r.draft_id() == id) {
             return Some(Target::Summary(review.id.clone()));
         }
         self.review_threads
             .nodes
             .iter()
             .flat_map(|t| &t.comments.nodes)
-            .find(|c| c.pending() && c.number() == id)
+            .find(|c| c.pending() && c.draft_id() == id)
             .map(|c| Target::Comment(c.id.clone()))
     }
 }
@@ -373,7 +378,7 @@ mod tests {
         }))
         .unwrap();
         let note = comment.note(NoteKind::General);
-        assert_eq!((note.id, note.node.as_deref()), (77, Some("PRRC_kw1")));
+        assert_eq!((note.id, note.node.as_deref()), (NoteId(77), Some("PRRC_kw1")));
         assert_eq!(note.reactions, [forge::Reaction { emoji: forge::Emoji::ThumbsUp, count: 2, mine: true }], "empty groups are left out");
     }
 
@@ -421,7 +426,7 @@ mod tests {
     #[test]
     fn drafts_are_my_pending_comments_and_the_pending_review_text() {
         let drafts = threads().drafts();
-        let shape: Vec<(u64, Option<ThreadId>, bool)> = drafts.iter().map(|d| (d.id, d.reply_to.clone(), d.position.is_some())).collect();
+        let shape: Vec<(u64, Option<ThreadId>, bool)> = drafts.iter().map(|d| (d.id.0, d.reply_to.clone(), d.position.is_some())).collect();
         assert_eq!(shape, [(103, Some("PRRT_1".into()), false), (105, None, true), (209, None, false)]);
         assert_eq!(drafts[1].position.as_ref().unwrap().line, LineRef { old: None, new: Some(4) });
     }
@@ -429,9 +434,9 @@ mod tests {
     #[test]
     fn draft_ids_name_their_node() {
         let prs = threads();
-        assert!(matches!(prs.node_of(105), Some(Target::Comment(id)) if id == "PRRC_5"));
-        assert!(matches!(prs.node_of(209), Some(Target::Summary(id)) if id == "PRR_9"));
-        assert!(prs.node_of(101).is_none(), "a published comment is no draft");
+        assert!(matches!(prs.node_of(HeldDraftId(105)), Some(Target::Comment(id)) if id == "PRRC_5"));
+        assert!(matches!(prs.node_of(HeldDraftId(209)), Some(Target::Summary(id)) if id == "PRR_9"));
+        assert!(prs.node_of(HeldDraftId(101)).is_none(), "a published comment is no draft");
     }
 
     fn page_info(next: Option<&str>) -> Value {
@@ -476,7 +481,7 @@ mod tests {
             .mount(&server)
             .await;
         let prs = client(&server).threads(&key()).await.unwrap();
-        let drafts: Vec<u64> = prs.drafts().iter().map(|d| d.id).collect();
+        let drafts: Vec<u64> = prs.drafts().iter().map(|d| d.id.0).collect();
         assert_eq!(drafts, [103, 106, 105, 108, 209]);
         assert!(prs.discussions().iter().any(|d| d.id == "IC_2".into()));
     }

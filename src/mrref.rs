@@ -1,6 +1,6 @@
 //! How a merge request is named on the command line: `group/project!42`, `owner/repo#42`, `42`, `!42`
 //! or `#42`, an MR or PR URL, or nothing.
-use crate::forge::ProjectPath;
+use crate::forge::{ProjectId, ProjectPath};
 use anyhow::{Context, Result};
 use std::path::Path;
 use std::process::Command;
@@ -8,7 +8,7 @@ use std::process::Command;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ProjectRef {
     Path(ProjectPath),
-    Id(u64),
+    Id(ProjectId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,7 +51,7 @@ pub(crate) fn parse(text: &str, local_project: impl FnOnce() -> Option<ProjectPa
         "" => ProjectRef::Path(
             local_project().context("`42`, `!42` and `#42` need a checkout with an origin remote: name the MR as group/project!42")?,
         ),
-        digits if digits.bytes().all(|b| b.is_ascii_digit()) => ProjectRef::Id(digits.parse()?),
+        digits if digits.bytes().all(|b| b.is_ascii_digit()) => ProjectRef::Id(ProjectId(digits.parse()?)),
         path => ProjectRef::Path(ProjectPath::parse(path).with_context(|| format!("not a project path: {path}"))?),
     };
     Ok(MrRef { project, number })
@@ -130,7 +130,7 @@ mod tests {
         let cases = [
             ("acme/widgets!42", ProjectRef::Path("acme/widgets".into()), 42),
             ("acme/sub/widgets!7", ProjectRef::Path("acme/sub/widgets".into()), 7),
-            ("123!42", ProjectRef::Id(123), 42),
+            ("123!42", ProjectRef::Id(ProjectId(123)), 42),
             ("https://gitlab.com/acme/widgets/-/merge_requests/42", ProjectRef::Path("acme/widgets".into()), 42),
             ("https://gitlab.com/acme/sub/widgets/-/merge_requests/42/diffs#note_9", ProjectRef::Path("acme/sub/widgets".into()), 42),
             ("http://gl.example/acme/widgets/-/merge_requests/3?tab=1", ProjectRef::Path("acme/widgets".into()), 3),
