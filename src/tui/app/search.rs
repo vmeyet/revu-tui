@@ -210,7 +210,7 @@ impl Open {
     fn seeking(self, hit: Option<Hit>) -> Self {
         let Some(SearchStart { row, fold }) = self.search_from.clone() else { return self };
         let opened = hit.and_then(|hit| Some(fold.with_opened(&self.review.files.get(hit.file)?.new_path, hit.hunk.as_slice())));
-        let back = self.move_to(row).with_fold(opened.unwrap_or(fold));
+        let back = self.jump_to(row).with_fold(opened.unwrap_or(fold));
         match hit {
             Some(hit) => back.on_hit(hit),
             None => back,
@@ -224,7 +224,7 @@ impl Open {
     fn on_hit(self, hit: Hit) -> Self {
         let row = self.rows.iter().position(|row| shows(row, hit)).or_else(|| self.rows.iter().position(|row| shows_hunk(row, hit)));
         match row {
-            Some(at) => self.move_to(at),
+            Some(at) => self.jump_to(at),
             None => self,
         }
     }

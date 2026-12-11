@@ -277,7 +277,7 @@ impl App {
         let Some(open) = &self.open else { return vec![] };
         let Some(thread) = open.review.thread(id) else { return vec![] };
         if let Some(file) = thread.file {
-            self.update_open(|open| open.on_file_row(file));
+            self.update_open(|open| open.jump_to_file_row(file));
             self.open_pane(Place::File { file });
             return vec![];
         }
@@ -288,7 +288,7 @@ impl App {
         };
         let Some(file) = open.review.file_of(&anchor) else { return vec![] };
         if thread.outdated {
-            self.update_open(|open| open.on_file_row(file));
+            self.update_open(|open| open.jump_to_file_row(file));
             self.open_pane(Place::Outdated { file });
             return vec![];
         }
@@ -298,10 +298,10 @@ impl App {
         let found = open.rows.iter().enumerate().find(|(_, row)| open.review.row_holds(row, &anchor));
         let found = found.and_then(|(i, row)| open.review.place_of(row).map(|p| (i, p)));
         if let Some((index, place)) = found {
-            self.update_open(|open| open.move_to(index));
+            self.update_open(|open| open.jump_to(index));
             self.open_pane(place);
         } else {
-            self.update_open(|open| open.on_file_row(file));
+            self.update_open(|open| open.jump_to_file_row(file));
             self.toast("its hunk is folded: zo opens it");
         }
         actions

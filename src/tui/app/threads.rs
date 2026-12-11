@@ -71,8 +71,12 @@ impl Open {
     pub(super) fn comment_row(&self, position: &Position) -> Option<usize> {
         let anchor = anchor_of(position).filter(|_| !self.review.shows_side_by_side())?;
         let line = self.rows.iter().position(|row| self.review.row_holds(row, &anchor))?;
-        let hung = self.rows[line + 1..].iter().take_while(|row| matches!(row, Row::Thread { .. })).count();
-        Some(line + hung)
+        Some(self.thread_end(line))
+    }
+
+    /// The last thread row hung under row `at`, or `at` when none hangs there.
+    pub(crate) fn thread_end(&self, at: usize) -> usize {
+        at + self.rows.iter().skip(at + 1).take_while(|row| matches!(row, Row::Thread { .. })).count()
     }
 
     /// Whether the diff holds the box of `input`: a new thread wherever its line has a row to hang it under, a

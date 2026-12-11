@@ -138,7 +138,7 @@ impl App {
         }
         if let Some(row) = row_of(open, spot) {
             self.spot_saved = Some((key.clone(), spot.clone()));
-            self.update_open(|open| Open { selected: row, ..open });
+            self.update_open(|open| open.jump_to(row));
         }
     }
 

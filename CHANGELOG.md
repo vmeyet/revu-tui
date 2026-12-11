@@ -7,6 +7,12 @@ Each entry says what changed, then where, then how to use it.
 
 ## Unreleased
 
+### Fixed
+
+- **A jump no longer lands its line on the last row, with the comments under it off the screen.**
+  In the diff, on `]n`, `]c`, `]f`, `n`, `gg`, a search and a thread opened from a list.
+  The line lands a third down, higher under a long thread, and the view stays put when both already show.
+
 ## 0.21.1 - 2026-12-10
 
 ### New
