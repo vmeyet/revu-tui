@@ -16,6 +16,8 @@ pub(crate) struct Open {
     pub(crate) rows: Vec<Row>,
     pub(crate) selected: usize,
     pub(crate) scroll: usize,
+    /// The cursor jumped to its row and no draw has placed that row yet: the next one shows it with its thread.
+    pub(crate) jumped: bool,
     /// The conversations of one place, when the right pane holds them.
     pub(crate) pane: Option<super::pane::Pane>,
     /// How old the painted data was when it came from the cache, and when that was.
@@ -54,6 +56,7 @@ impl Open {
             rows,
             selected,
             scroll: 0,
+            jumped: false,
             pane: None,
             cached: None,
             select_from: None,
@@ -112,8 +115,14 @@ impl Open {
         self.cached.map(|(at, age)| age + now.saturating_duration_since(at))
     }
 
+    /// The cursor on row `index`, reached by stepping: the view moves only as far as it must to show it.
     pub(super) fn move_to(self, index: usize) -> Self {
-        Self { selected: index.min(self.rows.len().saturating_sub(1)), ..self }
+        Self { selected: index.min(self.rows.len().saturating_sub(1)), jumped: false, ..self }
+    }
+
+    /// The cursor on row `index`, far from where it was: the view shows it with the thread under it.
+    pub(super) fn jump_to(self, index: usize) -> Self {
+        Self { jumped: true, ..self.move_to(index) }
     }
 
     fn move_by(self, delta: isize) -> Self {
@@ -135,11 +144,22 @@ impl Open {
         self.move_to(at as usize)
     }
 
-    /// The cursor on the row of file `index`.
+    fn file_row(&self, index: usize) -> Option<usize> {
+        self.rows.iter().position(|row| matches!(row, Row::File { index: i, .. } if *i == index))
+    }
+
+    /// The cursor on the row of file `index`, as a step: the file it was in, folded under it.
     pub(super) fn on_file_row(self, index: usize) -> Self {
-        let at = self.rows.iter().position(|row| matches!(row, Row::File { index: i, .. } if *i == index));
-        match at {
+        match self.file_row(index) {
             Some(at) => self.move_to(at),
+            None => self,
+        }
+    }
+
+    /// The cursor on the row of file `index`, as a jump: a file picked from elsewhere.
+    pub(super) fn jump_to_file_row(self, index: usize) -> Self {
+        match self.file_row(index) {
+            Some(at) => self.jump_to(at),
             None => self,
         }
     }
@@ -245,7 +265,7 @@ impl App {
     pub(super) fn review_jump(&mut self, toward: Toward, wanted: impl Fn(&Row) -> bool) {
         let Some(open) = &self.open else { return };
         match open.seek(toward, wanted) {
-            Some(index) => self.update_open(|open| open.move_to(index)),
+            Some(index) => self.update_open(|open| open.jump_to(index)),
             None => self.toast("nothing to jump to"),
         }
     }
@@ -254,14 +274,14 @@ impl App {
     pub(super) fn review_jump_to(&mut self, wanted: impl Fn(&Row) -> bool) {
         let Some(open) = &self.open else { return };
         if let Some(index) = open.rows.iter().position(wanted) {
-            self.update_open(|open| open.move_to(index));
+            self.update_open(|open| open.jump_to(index));
         }
     }
 
     pub(super) fn review_first(&mut self) {
         self.update_open(|open| {
             let first = first_selectable(&open.rows);
-            open.move_to(first)
+            open.jump_to(first)
         });
     }
 

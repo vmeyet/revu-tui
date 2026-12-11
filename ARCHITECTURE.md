@@ -288,4 +288,5 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | pin | An MR kept on top of the queue, in `PINNED`, until it is merged or closed |
 | mention | Someone wrote my name, or to me, on an MR and I have not answered; a GitLab to-do item of kind `mentioned` or `directly_addressed`; `forge::Mention` |
 | username | Who someone is on the forge, their `@` handle: what revu types, copies and sends, and what colours a person; `[display] people` may show their name in its place, `people::Person` |
+| jump | A move of the diff's cursor far from where it was (`]n`, `]f`, a search hit, a thread picked in a list, the spot an MR was left on): the next draw leaves the view alone when the row and the thread under it show, else puts the row a third down, higher when the thread needs the room; a step (`j`, a page, the wheel, `G`) only keeps the cursor on screen; `Open::jump_to`, `Open::move_to` |
 | sticky header | The file row, and the cursor's hunk row, kept on top of the diff once they scroll off; `tui/app/sticky.rs` |

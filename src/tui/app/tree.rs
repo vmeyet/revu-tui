@@ -83,7 +83,7 @@ impl App {
         let Some(open) = &self.open else { return vec![] };
         let path = open.review.files[index].new_path.clone();
         let actions = self.unfold_file(&path);
-        self.update_open(|open| open.on_file_row(index));
+        self.update_open(|open| open.jump_to_file_row(index));
         self.focus = Focus::Review;
         actions
     }

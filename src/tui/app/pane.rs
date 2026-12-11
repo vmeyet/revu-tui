@@ -256,7 +256,7 @@ impl App {
         };
         let changed = laid.review.fold != before;
         let index = laid.rows.iter().position(|row| super::relaid::same_place(row, target)).unwrap_or(laid.selected);
-        let next = laid.move_to(index);
+        let next = laid.jump_to(index);
         let actions = if changed {
             self.show_and_save(next)
         } else {

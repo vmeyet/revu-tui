@@ -1,5 +1,6 @@
 //! Sticky headers: the file row, and the hunk row under the cursor, stay on top of the diff
 //! once they scroll off, so a long file never loses its name.
+//! Where the view starts below them is settled here too, after a step and after a jump.
 use crate::review::Row;
 
 /// Below this many diff rows sticky headers would eat too much of the view.
@@ -45,6 +46,38 @@ pub(crate) fn settle(rows: &[Row], scroll: usize, selected: usize, height: usize
         (scroll, sticky) = (next, next_sticky);
     }
     (scroll, sticky)
+}
+
+/// Where the view starts once the cursor jumped: where it was while the cursor's row and its thread, down to row
+/// `last_to_show`, show whole; else with that row a third down, higher when its thread needs the room, at most on top.
+/// `room_from` says how many screen rows a view starting on a row has under its sticky headers, `height_of` how many
+/// a row takes.
+pub(crate) fn scroll_after_jump(
+    open: &super::Open,
+    last_to_show: usize,
+    room_from: impl Fn(usize) -> usize,
+    mut height_of: impl FnMut(usize) -> usize,
+) -> usize {
+    let room_now = room_from(open.scroll);
+    let may_fit = open.scroll <= open.selected && last_to_show - open.scroll < room_now;
+    if may_fit && (open.scroll..=last_to_show).map(&mut height_of).sum::<usize>() <= room_now {
+        return open.scroll;
+    }
+    let landing_height = (open.selected..=last_to_show).map(&mut height_of).sum();
+    let above = (0..open.selected).rev().map(&mut height_of);
+    open.selected - rows_kept_above(above, landing_height, room_from(open.selected))
+}
+
+/// How many rows stay on screen above the row a jump lands on: those that fit in a third of the `room`, fewer when
+/// that row and its thread, `landing_height` screen rows tall, need more of it, and none once they fill it.
+/// `above` gives the screen rows each row before it takes, the nearest one first.
+fn rows_kept_above(above: impl Iterator<Item = usize>, landing_height: usize, room: usize) -> usize {
+    let free = (room / 3).min(room.saturating_sub(landing_height));
+    let fits = |total: &mut usize, height: usize| {
+        *total += height;
+        (*total <= free).then_some(())
+    };
+    above.scan(0, fits).count()
 }
 
 fn hunk_above(rows: &[Row], file: usize, scroll: usize, selected: usize) -> Option<usize> {
@@ -133,6 +166,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn kept_above<const N: usize>(above: [usize; N], landing_height: usize, room: usize) -> usize {
+        rows_kept_above(above.into_iter(), landing_height, room)
+    }
+
+    #[test]
+    fn a_jump_lands_a_third_down_the_room() {
+        assert_eq!(kept_above([1; 10], 1, 30), 10, "every row given fits in the third");
+        assert_eq!(kept_above([1; 20], 1, 30), 10);
+        assert_eq!(kept_above([4, 4, 4, 1, 1], 1, 30), 2, "wrapped rows count the screen rows they take");
+        assert_eq!(kept_above([], 1, 30), 0, "the first row has nothing above it");
+    }
+
+    #[test]
+    fn a_tall_thread_lifts_the_landing_up_to_the_top_and_never_past_it() {
+        assert_eq!(kept_above([1; 10], 20, 30), 10, "it still fits under the third");
+        assert_eq!(kept_above([1; 10], 26, 30), 4);
+        assert_eq!(kept_above([1; 10], 30, 30), 0);
+        assert_eq!(kept_above([1; 10], 45, 30), 0, "taller than the room");
+        assert_eq!(kept_above([1; 10], 1, 0), 0, "no room at all");
     }
 
     #[test]
@@ -275,5 +329,74 @@ mod tests {
         render(&mut app, 120, 30);
         press(&mut app, "zo");
         assert!(app.open.as_ref().unwrap().review.fold.file_is_open("src/pay/charge.rs"));
+    }
+
+    /// The long file in zen, where threads read in the diff, with a thread of `notes` notes on its line 13.
+    fn long_file_with_a_thread(notes: usize) -> App {
+        let mut app = with_long_review();
+        app.apply(Incoming::Discussions { key: mr_key(), discussions: vec![thread_on_line_13("aaa", notes)] });
+        press(&mut app, "zz");
+        app
+    }
+
+    /// Every note of the thread shown under its line: `enter` on that line.
+    fn unfold_the_thread(app: &mut App) {
+        press(app, "]n");
+        app.handle_key(code(KeyCode::Enter));
+    }
+
+    fn scroll_of(app: &App) -> usize {
+        app.open.as_ref().unwrap().scroll
+    }
+
+    #[test]
+    fn a_jump_below_the_screen_shows_the_line_with_its_thread_under_it() {
+        let mut app = long_file_with_a_thread(3);
+        let screen = screen_after(&mut app, "]n", 120, 12);
+        let shown: Vec<&str> = screen.lines().skip_while(|line| !line.contains("step_13")).collect();
+        assert!(shown.len() > 2 && shown[1].contains("note 0 of aaa"), "the thread reads under its line:\n{screen}");
+        assert!(screen.contains("step_10") && !screen.contains("step_9 "), "the line sits a third down:\n{screen}");
+    }
+
+    #[test]
+    fn a_jump_to_a_thread_taller_than_the_screen_puts_its_line_on_top() {
+        let mut app = long_file_with_a_thread(20);
+        unfold_the_thread(&mut app);
+        let screen = screen_after(&mut app, "gg]n", 120, 12);
+        assert!(screen.contains("step_13") && screen.contains("note 0 of aaa") && !screen.contains("step_12"), "{screen}");
+    }
+
+    #[test]
+    fn a_jump_to_a_line_already_shown_with_its_thread_leaves_the_view_alone() {
+        let mut app = long_file_with_a_thread(3);
+        screen_after(&mut app, "]n", 120, 12);
+        let before = scroll_of(&app);
+        let screen = screen_after(&mut app, "kk]n", 120, 12);
+        assert_eq!(scroll_of(&app), before, "{screen}");
+        assert!(text_beside_cursor(&app, 0).contains("step_13"));
+    }
+
+    #[test]
+    fn a_jump_lands_a_third_down_under_the_sticky_file_row() {
+        let mut app = with_long_review();
+        let screen = screen_after(&mut app, "]c]c", 120, 30);
+        let lines: Vec<&str> = screen.lines().collect();
+        let row_of = |text: &str| lines.iter().position(|line| line.contains(text)).unwrap();
+        assert!(app.open.as_ref().unwrap().sticky_file.is_some(), "{screen}");
+        assert_eq!(row_of("fn refund") - row_of("src/pay/charge.rs"), 9, "{screen}");
+    }
+
+    #[test]
+    fn a_step_past_the_last_screen_row_still_scrolls_by_one_row() {
+        let mut app = with_long_review();
+        for _ in 0..20 {
+            screen_after(&mut app, "j", 120, 14);
+        }
+        let before = scroll_of(&app);
+        let screen = screen_after(&mut app, "j", 120, 14);
+        assert!(before > 0, "the cursor was on the last screen row");
+        assert_eq!(scroll_of(&app), before + 1);
+        let shows = |offset: isize| screen.contains(&text_beside_cursor(&app, offset));
+        assert!(shows(0) && !shows(1), "the cursor's line is the last one shown:\n{screen}");
     }
 }

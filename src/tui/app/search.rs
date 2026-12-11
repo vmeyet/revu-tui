@@ -224,7 +224,7 @@ impl Open {
     fn on_hit(self, hit: Hit) -> Self {
         let row = self.rows.iter().position(|row| shows(row, hit)).or_else(|| self.rows.iter().position(|row| shows_hunk(row, hit)));
         match row {
-            Some(at) => self.move_to(at),
+            Some(at) => self.jump_to(at),
             None => self,
         }
     }

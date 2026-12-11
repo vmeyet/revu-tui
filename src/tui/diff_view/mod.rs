@@ -9,7 +9,7 @@ mod side_by_side;
 mod test_support;
 mod wrap;
 
-use super::app::{App, Focus, Legend, Open, STICKY_MIN_HEIGHT, StickyRows, settle_with_sticky, sticky_rows};
+use super::app::{App, Focus, Legend, Open, STICKY_MIN_HEIGHT, StickyRows, scroll_after_jump, settle_with_sticky, sticky_rows};
 use super::prose::Deadline;
 use super::theme::Theme;
 use super::thread_view;
@@ -225,19 +225,26 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, gutter: Gutter)
         row_lines(open, i).into_iter().chain(std::iter::repeat_n(Line::default(), room)).collect()
     };
     let room_for_sticky = height >= STICKY_MIN_HEIGHT;
-    let sticky_at = |open: &Open| if room_for_sticky { sticky_rows(&open.rows, open.scroll, open.selected) } else { StickyRows::default() };
-    open.scroll = if room_for_sticky {
+    let sticky_from = |open: &Open, scroll: usize| {
+        if room_for_sticky { sticky_rows(&open.rows, scroll, open.selected) } else { StickyRows::default() }
+    };
+    let jumped = std::mem::take(&mut open.jumped);
+    let last_to_show = if jumped { open.thread_end(open.selected).min(open.selected + height) } else { open.selected };
+    open.scroll = if jumped {
+        let room_from = |scroll: usize| height.saturating_sub(sticky_from(open, scroll).count());
+        scroll_after_jump(open, last_to_show, room_from, |i| render(open, i).len())
+    } else if room_for_sticky {
         settle_with_sticky(&open.rows, open.scroll, open.selected, height).0
     } else {
         settle_scroll(open.scroll, open.selected, height)
     };
-    let mut drawn: VecDeque<Vec<Line<'_>>> = (open.scroll..=open.selected).map(|i| render(open, i)).collect();
+    let mut drawn: VecDeque<Vec<Line<'_>>> = (open.scroll..=last_to_show).map(|i| render(open, i)).collect();
     let mut drawn_height: usize = drawn.iter().map(Vec::len).sum();
-    while open.scroll < open.selected && drawn_height > height.saturating_sub(sticky_at(open).count()) {
+    while open.scroll < open.selected && drawn_height > height.saturating_sub(sticky_from(open, open.scroll).count()) {
         drawn_height -= drawn.pop_front().map_or(0, |row| row.len());
         open.scroll += 1;
     }
-    let sticky = sticky_at(open);
+    let sticky = sticky_from(open, open.scroll);
     open.sticky_file = sticky.file;
     let mut lines: Vec<Line<'_>> = [sticky.file, sticky.hunk]
         .into_iter()
