@@ -339,6 +339,12 @@ mod tests {
         app
     }
 
+    /// Every note of the thread shown under its line: `enter` on that line.
+    fn unfold_the_thread(app: &mut App) {
+        press(app, "]n");
+        app.handle_key(code(KeyCode::Enter));
+    }
+
     fn scroll_of(app: &App) -> usize {
         app.open.as_ref().unwrap().scroll
     }
@@ -355,8 +361,7 @@ mod tests {
     #[test]
     fn a_jump_to_a_thread_taller_than_the_screen_puts_its_line_on_top() {
         let mut app = long_file_with_a_thread(20);
-        press(&mut app, "]n");
-        app.handle_key(code(KeyCode::Enter));
+        unfold_the_thread(&mut app);
         let screen = screen_after(&mut app, "gg]n", 120, 12);
         assert!(screen.contains("step_13") && screen.contains("note 0 of aaa") && !screen.contains("step_12"), "{screen}");
     }
@@ -369,6 +374,16 @@ mod tests {
         let screen = screen_after(&mut app, "kk]n", 120, 12);
         assert_eq!(scroll_of(&app), before, "{screen}");
         assert!(text_beside_cursor(&app, 0).contains("step_13"));
+    }
+
+    #[test]
+    fn a_jump_lands_a_third_down_under_the_sticky_file_row() {
+        let mut app = with_long_review();
+        let screen = screen_after(&mut app, "]c]c", 120, 30);
+        let lines: Vec<&str> = screen.lines().collect();
+        let row_of = |text: &str| lines.iter().position(|line| line.contains(text)).unwrap();
+        assert!(app.open.as_ref().unwrap().sticky_file.is_some(), "{screen}");
+        assert_eq!(row_of("fn refund") - row_of("src/pay/charge.rs"), 9, "{screen}");
     }
 
     #[test]
