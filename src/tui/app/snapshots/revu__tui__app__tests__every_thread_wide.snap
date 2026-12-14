@@ -9,7 +9,7 @@ expression: wide
 │ ▎ omar · !42 · +412 −38               2h ││                                                  ││ ▎Looks good overall, one question inline.                    │
 │                                          ││ ▎▾ src/pay/charge.rs      +4 −2  ✓1 · 1 outdated ││  ─────────────────────────────────────────────────────────── │
 │   ── MINE · 1 ────────────────────────── ││     ▾ @@ -12,4 +12,5 @@ pub async fn charge      ││  src/pay/charge.rs:57 · outdated                             │
-│   ▾ acme/widgets · 1                     ││      12   12  pub async fn charge(card: &Card, … ││  ◆ outdated                                                  │
+│   ▾ acme/widgets · 1                     ││      12   12  pub async fn charge(card: &Card, … ││  ◆ unresolved                                                │
 │   fix flaky cache test                 D ││  ✓   13      -    let client = Client::new();    ││  lea · 1h                                                    │
 │   nina · !41 · +3 −1                  4h ││           13 +    let client = Client::with_key… ││  Should this retry on timeout?                               │
 │                                          ││           14 +    let attempt = Attempt::first(… ││  ─────────────────────────────────────────────────────────── │

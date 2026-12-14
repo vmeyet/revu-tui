@@ -199,9 +199,7 @@ fn line_name(anchor: &Anchor) -> String {
 }
 
 fn status(thread: &Thread, shown: usize, theme: Theme) -> Line<'static> {
-    let (text, colour) = if thread.outdated {
-        ("◆ outdated".to_owned(), theme.faded)
-    } else if thread.resolved && shown < thread.notes.len() {
+    let (text, colour) = if thread.resolved && shown < thread.notes.len() {
         let hidden = thread.notes.len() - shown;
         (format!("✓ resolved · {hidden} more note{} · enter unfolds", if hidden == 1 { "" } else { "s" }), theme.faded)
     } else if thread.resolved {
@@ -265,4 +263,35 @@ fn reactions_line(reactions: &[crate::forge::Reaction], theme: Theme, ascii: boo
         [Span::raw(gap), Span::styled(format!("{face} {}", r.count), style)]
     });
     Line::from(spans.collect::<Vec<_>>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::review::tests::{review, with_threads_outdated};
+    use ratatui::style::Color;
+
+    /// An open outdated thread of three notes.
+    fn outdated_thread() -> Thread {
+        let thread = with_threads_outdated(review()).threads[0].clone();
+        Thread { resolvable: true, resolved: false, notes: vec![thread.notes[0].clone(); 3], ..thread }
+    }
+
+    fn text_and_colour(line: &Line<'_>) -> (String, Option<Color>) {
+        (line.to_string(), line.spans[0].style.fg)
+    }
+
+    #[test]
+    fn an_unresolved_outdated_thread_reads_unresolved_in_the_warn_colour() {
+        let theme = Theme::default();
+        let line = status(&outdated_thread(), 3, theme);
+        assert_eq!(text_and_colour(&line), ("◆ unresolved".to_owned(), Some(theme.warn)));
+    }
+
+    #[test]
+    fn a_folded_resolved_outdated_thread_keeps_its_unfold_hint() {
+        let theme = Theme::default();
+        let line = status(&Thread { resolved: true, ..outdated_thread() }, 1, theme);
+        assert_eq!(text_and_colour(&line), ("✓ resolved · 2 more notes · enter unfolds".to_owned(), Some(theme.faded)));
+    }
 }
