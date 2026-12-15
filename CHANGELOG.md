@@ -14,6 +14,8 @@ Each entry says what changed, then where, then how to use it.
   The line lands a third down, higher under a long thread, and the view stays put when both already show.
 - **An outdated thread shows whether it is resolved.**
   In the thread pane, an outdated thread reads `resolved` or `unresolved` like any other, and a folded resolved one says how many notes it hides.
+- **Interactive Claude Code sessions no longer fill the log with a warning at every poll.**
+  In `revu.log`, which kept rolling over and lost the warnings that matter.
 
 ## 0.21.1 - 2026-12-10
 
