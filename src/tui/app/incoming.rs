@@ -124,6 +124,7 @@ impl App {
                     self.composed.extend(follow);
                 }
             }
+            Incoming::MrToMerge { key, mr } => self.mr_to_merge(&key, &mr),
             Incoming::Merged { key } => {
                 let follow = self.merged(&key);
                 self.composed.extend(follow);

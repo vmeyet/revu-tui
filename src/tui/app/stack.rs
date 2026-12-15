@@ -114,6 +114,7 @@ mod tests {
             approved_by: vec![],
             approvals_left: None,
             reviewers: vec![],
+            merge_verdict: crate::forge::MergeVerdict::Unknown,
             pipeline: None,
             size: None,
             unresolved: 0,

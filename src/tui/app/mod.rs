@@ -279,6 +279,8 @@ pub(crate) enum Action {
         host: String,
         emoji: crate::forge::Emoji,
     },
+    /// `M` on the queue: read the MR fresh, then ask whether to merge it.
+    ReadToMerge(MrKey),
     /// Merge the MR as `plan` says while its head is `head`; asked only after the reader said yes.
     Merge {
         key: MrKey,
@@ -497,6 +499,10 @@ pub(crate) enum Failure {
     Apply,
     /// The forge did not merge the MR.
     Merge,
+    /// `M` on the queue could not read the MR `key`.
+    ReadToMerge {
+        key: MrKey,
+    },
     /// The forge kept the MR's auto-merge as it was; its verdict may be stale, so the MR is read again.
     AutoMerge {
         key: MrKey,
@@ -627,6 +633,11 @@ pub(crate) enum Incoming {
     Approved {
         key: MrKey,
         change: ApprovalChange,
+    },
+    /// The MR `M` read on the queue, to ask whether to merge it.
+    MrToMerge {
+        key: MrKey,
+        mr: Box<crate::forge::Mr>,
     },
     /// The forge merged the MR.
     Merged {

@@ -76,3 +76,11 @@ fn a_queue_view_saved_with_a_sort_order_still_reads() {
 fn a_cached_queue_reads_back_unchanged() {
     reads_back::<Entry<Queue>>(include_str!("fixtures/queue.json"));
 }
+
+#[test]
+fn a_queue_cached_before_its_rows_held_a_merge_verdict_still_reads_and_none_is_mergeable() {
+    let mut older: serde_json::Value = serde_json::from_str(include_str!("fixtures/queue.json")).unwrap();
+    older["value"]["authored"][0].as_object_mut().unwrap().remove("merge_verdict");
+    let read: Entry<Queue> = serde_json::from_value(older).unwrap();
+    assert_eq!(read.value.authored[0].merge_verdict, MergeVerdict::Unknown);
+}

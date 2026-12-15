@@ -233,6 +233,8 @@ pub(crate) struct App {
     pub(crate) session_states: HashMap<MrKey, crate::agent::SessionState>,
     /// The MRs the agent is reviewing now, `K`: one review per MR at a time.
     pub(crate) quick_reviews: HashSet<MrKey>,
+    /// The MRs `M` on the queue is reading before it asks: one read per MR at a time.
+    pub(crate) merge_reads: HashSet<MrKey>,
     /// The sessions `a` found for an MR, which the search box lists.
     pub(crate) session_pick: Option<super::SessionPick>,
     /// An agent session ready for the terminal; the loop takes it and hands the terminal over.
@@ -372,6 +374,7 @@ impl App {
             agent: settings.agent,
             session_states: HashMap::new(),
             quick_reviews: HashSet::new(),
+            merge_reads: HashSet::new(),
             session_pick: None,
             handoff: None,
             composed: vec![],

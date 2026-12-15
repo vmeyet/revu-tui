@@ -241,6 +241,7 @@ impl App {
             Act::Pin => return self.toggle_pin(),
             Act::MentionDone => return self.mention_done(),
             Act::EditTitle => self.ask_title(),
+            Act::Merge => return self.merge_selected(),
             Act::ChangeTarget => self.ask_target(),
             Act::ToggleUncommitted => return self.change_local(crate::forge::local::Change::Uncommitted),
             Act::Description => self.open_brief_from_queue(),

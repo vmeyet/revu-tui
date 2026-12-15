@@ -34,12 +34,13 @@ While someone's mention waits on you.
 |---|---|
 | `@` | someone mentioned you |
 
-## Approval
+## Approval and merge
 
 On every MR row.
 
 | Mark | Means |
 |---|---|
+| `M` | your MR can merge now: press M |
 | `✓` | your MR is approved, or you approved theirs |
 
 ## Badge

@@ -18,10 +18,10 @@ pub(super) fn verdict(status: Option<&str>, can_merge: Option<bool>) -> MergeVer
     }
 }
 
-/// `detailed_merge_status` as a verdict.
+/// `detailed_merge_status` as a verdict, spelt as REST (`ci_must_pass`) or GraphQL (`CI_MUST_PASS`) spells it.
 /// A status missing, or newer than this list, is unknown; the old names of renamed ones still read.
 fn status_verdict(status: Option<&str>) -> MergeVerdict {
-    match status.unwrap_or_default() {
+    match status.unwrap_or_default().to_ascii_lowercase().as_str() {
         "mergeable" => MergeVerdict::Mergeable,
         "checking" | "unchecked" | "preparing" | "approvals_syncing" => MergeVerdict::Checking,
         "conflict" | "broken_status" => MergeVerdict::Conflicts,

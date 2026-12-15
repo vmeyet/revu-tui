@@ -67,7 +67,7 @@ impl Slot {
             }
             Self::Jev => [Mark::WaitsOnMe, Mark::Urgent, Mark::Sprawling].map(jev).to_vec(),
             Self::Mention => vec![MENTION],
-            Self::Approval => vec![APPROVED],
+            Self::Approval => vec![MERGEABLE, APPROVED],
             Self::Badge => [Badge::Failed, Badge::Running, Badge::Activity, Badge::Draft].map(badge).to_vec(),
             Self::Uncommitted => vec![UNCOMMITTED],
         }
@@ -80,7 +80,7 @@ impl Slot {
             Self::Session => "Agent session",
             Self::Jev => "Jev",
             Self::Mention => "Mention",
-            Self::Approval => "Approval",
+            Self::Approval => "Approval and merge",
             Self::Badge => "Badge",
             Self::Uncommitted => "Worktree",
         }
@@ -143,7 +143,7 @@ impl Marks {
             session,
             jev: app.triaged().then(|| app.mark(mr)).flatten().map(jev),
             mention: app.mentioned(mr).then_some(MENTION),
-            approval: app.approved(mr).then_some(APPROVED),
+            approval: app.mergeable_now(mr).then_some(MERGEABLE).or_else(|| app.approved(mr).then_some(APPROVED)),
             badge: app.badge(mr).map(badge),
             uncommitted: None,
         }
@@ -165,6 +165,7 @@ impl Marks {
 }
 
 pub(crate) const MENTION: Glyph = still("@", |t| t.mention, "someone mentioned you");
+pub(crate) const MERGEABLE: Glyph = Glyph { bold: true, ..still("M", |t| t.success, "your MR can merge now: press M") };
 pub(crate) const APPROVED: Glyph = still("✓", |t| t.success, "your MR is approved, or you approved theirs");
 pub(crate) const UNCOMMITTED: Glyph = still("●", |t| t.warn, "uncommitted work");
 

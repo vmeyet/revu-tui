@@ -199,6 +199,9 @@ pub(super) struct QueuePr {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Repository {
     pub(crate) name_with_owner: ProjectPath,
+    /// Asked by the verdict query only.
+    #[serde(default)]
+    pub(crate) viewer_permission: Option<String>,
 }
 
 /// A review state as the queue sorts it: a pending request counts over any earlier review.
@@ -232,6 +235,57 @@ fn approvals_left(decision: Option<&str>) -> Option<u32> {
     match decision? {
         "APPROVED" => Some(0),
         _ => Some(1),
+    }
+}
+
+/// What GitHub says about merging a PR, read the same from one PR and from a queue row.
+pub(super) struct MergeFacts<'a> {
+    pub(super) open: bool,
+    pub(super) merge_state_status: Option<&'a str>,
+    pub(super) review_decision: Option<&'a str>,
+    pub(super) pipeline: Option<PipelineStatus>,
+}
+
+impl MergeFacts<'_> {
+    /// GitHub's verdict on merging this PR, for me. `mergeStateStatus` leaves out my right to push to the
+    /// repository, so `permission` decides first; GitHub may leave it out, and then revu cannot tell.
+    pub(super) fn verdict(&self, permission: Option<&str>) -> forge::MergeVerdict {
+        if !self.open {
+            return forge::MergeVerdict::NotOpen;
+        }
+        match permission {
+            Some("WRITE" | "MAINTAIN" | "ADMIN") => self.merge_state_verdict(),
+            None => forge::MergeVerdict::Unknown,
+            Some(_) => forge::MergeVerdict::NotAllowed,
+        }
+    }
+
+    /// `mergeStateStatus` as a verdict; a status missing, or newer than this list, is unknown.
+    fn merge_state_verdict(&self) -> forge::MergeVerdict {
+        match self.merge_state_status.unwrap_or_default() {
+            "CLEAN" | "HAS_HOOKS" | "UNSTABLE" => forge::MergeVerdict::Mergeable,
+            "UNKNOWN" => forge::MergeVerdict::Checking,
+            "DIRTY" => forge::MergeVerdict::Conflicts,
+            "BEHIND" => forge::MergeVerdict::Behind,
+            "DRAFT" => forge::MergeVerdict::Draft,
+            "BLOCKED" => self.blocked_by(),
+            _ => forge::MergeVerdict::Unknown,
+        }
+    }
+
+    /// GitHub's `BLOCKED` names no reason: the review decision, then the checks, say which one shows.
+    /// Once approved, failing checks may not be the ones the branch requires, so the rule stays unnamed; running ones
+    /// still name the wait, which auto-merge can take over.
+    fn blocked_by(&self) -> forge::MergeVerdict {
+        match (self.review_decision, self.pipeline) {
+            (Some("CHANGES_REQUESTED"), _) => forge::MergeVerdict::ChangesRequested,
+            (Some("REVIEW_REQUIRED"), _) => forge::MergeVerdict::NotApproved,
+            (Some("APPROVED"), Some(PipelineStatus::Running)) => forge::MergeVerdict::PipelineRunning,
+            (Some("APPROVED"), _) => forge::MergeVerdict::Blocked,
+            (_, Some(PipelineStatus::Failed)) => forge::MergeVerdict::PipelineNotPassed,
+            (_, Some(PipelineStatus::Running)) => forge::MergeVerdict::PipelineRunning,
+            _ => forge::MergeVerdict::Blocked,
+        }
     }
 }
 
@@ -274,6 +328,7 @@ impl From<QueuePr> for QueueMr {
             approved_by,
             approvals_left: approvals_left(pr.review_decision.as_deref()),
             reviewers: reviewers(&pr.review_requests, &pr.latest_reviews),
+            merge_verdict: forge::MergeVerdict::Unknown,
             pipeline: pipeline(&pr.commits),
             size: Some(forge::Size { additions: pr.additions, deletions: pr.deletions, files: pr.changed_files }),
             unresolved: pr.review_threads.nodes.iter().filter(|t| !t.is_resolved).count() as u32,

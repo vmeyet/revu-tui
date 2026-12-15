@@ -107,45 +107,15 @@ struct Pr {
 }
 
 impl Pr {
-    /// GitHub's verdict on merging this PR, for me. `mergeStateStatus` leaves out my right to push to the
-    /// repository, so `permission` decides first; GitHub may leave it out, and then revu cannot tell.
+    /// GitHub's verdict on merging this PR, for me, `permission` being my right on its repository.
     fn merge_verdict(&self, permission: Option<&str>) -> forge::MergeVerdict {
-        if self.state != "OPEN" {
-            return forge::MergeVerdict::NotOpen;
-        }
-        match permission {
-            Some("WRITE" | "MAINTAIN" | "ADMIN") => self.merge_state_verdict(),
-            None => forge::MergeVerdict::Unknown,
-            Some(_) => forge::MergeVerdict::NotAllowed,
-        }
-    }
-
-    /// `mergeStateStatus` as a verdict; a status missing, or newer than this list, is unknown.
-    fn merge_state_verdict(&self) -> forge::MergeVerdict {
-        match self.merge_state_status.as_deref().unwrap_or_default() {
-            "CLEAN" | "HAS_HOOKS" | "UNSTABLE" => forge::MergeVerdict::Mergeable,
-            "UNKNOWN" => forge::MergeVerdict::Checking,
-            "DIRTY" => forge::MergeVerdict::Conflicts,
-            "BEHIND" => forge::MergeVerdict::Behind,
-            "DRAFT" => forge::MergeVerdict::Draft,
-            "BLOCKED" => self.blocked_by(),
-            _ => forge::MergeVerdict::Unknown,
-        }
-    }
-
-    /// GitHub's `BLOCKED` names no reason: the review decision, then the checks, say which one shows.
-    /// Once approved, failing checks may not be the ones the branch requires, so the rule stays unnamed; running ones
-    /// still name the wait, which auto-merge can take over.
-    fn blocked_by(&self) -> forge::MergeVerdict {
-        match (self.review_decision.as_deref(), wire::pipeline(&self.commits)) {
-            (Some("CHANGES_REQUESTED"), _) => forge::MergeVerdict::ChangesRequested,
-            (Some("REVIEW_REQUIRED"), _) => forge::MergeVerdict::NotApproved,
-            (Some("APPROVED"), Some(forge::PipelineStatus::Running)) => forge::MergeVerdict::PipelineRunning,
-            (Some("APPROVED"), _) => forge::MergeVerdict::Blocked,
-            (_, Some(forge::PipelineStatus::Failed)) => forge::MergeVerdict::PipelineNotPassed,
-            (_, Some(forge::PipelineStatus::Running)) => forge::MergeVerdict::PipelineRunning,
-            _ => forge::MergeVerdict::Blocked,
-        }
+        let facts = wire::MergeFacts {
+            open: self.state == "OPEN",
+            merge_state_status: self.merge_state_status.as_deref(),
+            review_decision: self.review_decision.as_deref(),
+            pipeline: wire::pipeline(&self.commits),
+        };
+        facts.verdict(permission)
     }
 
     fn into_model(self, project: &ProjectPath, me: &str) -> forge::Mr {

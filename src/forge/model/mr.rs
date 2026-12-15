@@ -53,12 +53,15 @@ pub(crate) struct Mr {
     pub(crate) no_diff: Option<String>,
 }
 
+/// Why revu refuses to merge an MR that is not mine: its own rule, before the forge's.
+pub(crate) const ONLY_MINE: &str = "only your own MRs merge from revu";
+
 impl Mr {
     /// Why I may not merge this MR from revu, or `None` when I may: it is mine, open, and the forge says it is mergeable.
     /// Only "mine" is revu's own rule; the forge decides the rest, with its project's rules.
     pub(crate) fn merge_refusal(&self) -> Option<String> {
         if !self.mine {
-            return Some("only your own MRs merge from revu".to_owned());
+            return Some(ONLY_MINE.to_owned());
         }
         if self.state != MrState::Open {
             return Some(format!("this MR is {}", self.state.word()));
