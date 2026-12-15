@@ -7,6 +7,7 @@
           {
             "id": "gid://gitlab/MergeRequest/1042",
             "iid": "42",
+            "diffHeadSha": "c0ffee42",
             "title": "feat: charge cards at checkout",
             "draft": false,
             "webUrl": "https://gitlab.com/acme/widgets/-/merge_requests/42",
@@ -35,6 +36,7 @@
           {
             "id": "gid://gitlab/MergeRequest/1040",
             "iid": "40",
+            "diffHeadSha": "c0ffee40",
             "title": "refactor: rename Invoice to Bill",
             "draft": false,
             "webUrl": "https://gitlab.com/acme/widgets/-/merge_requests/40",
@@ -64,6 +66,7 @@
           {
             "id": "gid://gitlab/MergeRequest/1041",
             "iid": "41",
+            "diffHeadSha": "c0ffee41",
             "title": "fix: flaky cache test",
             "draft": true,
             "webUrl": "https://gitlab.com/acme/widgets/-/merge_requests/41",
@@ -93,6 +96,7 @@
           {
             "id": "gid://gitlab/MergeRequest/1035",
             "iid": "35",
+            "diffHeadSha": "c0ffee35",
             "title": "infra: new runner",
             "draft": false,
             "webUrl": "https://gitlab.com/acme/infra/-/merge_requests/35",
@@ -116,6 +120,7 @@
           {
             "id": "gid://gitlab/MergeRequest/1041",
             "iid": "41",
+            "diffHeadSha": "c0ffee41",
             "title": "fix: flaky cache test",
             "draft": true,
             "webUrl": "https://gitlab.com/acme/widgets/-/merge_requests/41",

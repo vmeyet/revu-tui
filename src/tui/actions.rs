@@ -3,10 +3,17 @@ use super::app::{self, Action, Failure, Incoming, Post};
 use super::backend::{Backend, MrState, read_cache, run_blocking};
 use crate::blocking;
 use crate::cache::Cache;
-use crate::forge::{Forge, MrKey};
+use crate::forge::{Forge, MrKey, Sections};
 use crate::log::OrWarn as _;
 use anyhow::{Context as _, Result};
 use tokio::sync::mpsc;
+
+/// Sends the reading progress of the MRs `sections` shows, which counts files by their size, and hands `sections` back.
+async fn send_progress(backend: &Backend, sections: Sections, send: &impl Fn(Incoming)) -> Option<Sections> {
+    let (progress, sections) = run_blocking(&backend.saves, move |saves| (saves.progress(&sections), sections)).await.ok()?;
+    send(Incoming::Progress(progress));
+    Some(sections)
+}
 
 /// Every action runs in its own task and answers through `Incoming`; the loop never awaits the network.
 pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender<Incoming>) {
@@ -34,17 +41,21 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                 }
                 match backend.queues.load(scope).await {
                     Ok((answer, follow)) => {
-                        let counted = match &answer {
+                        let shown = match &answer {
                             Incoming::Queue { sections, .. } => Some(sections.clone()),
                             _ => None,
                         };
                         send(answer);
-                        if let Some(sections) = counted
-                            && let Ok(progress) = run_blocking(&backend.saves, move |saves| saves.progress(&sections)).await
-                        {
-                            send(Incoming::Progress(progress));
-                        }
+                        let awaiting = shown.as_ref().map(Sections::awaiting_sizes).unwrap_or_default();
+                        let shown = match shown {
+                            Some(sections) => send_progress(&backend, sections, &send).await,
+                            None => None,
+                        };
                         follow.into_iter().for_each(send);
+                        let counted = backend.queues.count_sizes(awaiting, &send).await;
+                        if let Some(sections) = shown.filter(|_| !counted.is_empty()) {
+                            send_progress(&backend, sections.with_sizes(&counted), &send).await;
+                        }
                     }
                     Err(e) => send(failed(Failure::Queue, &e)),
                 }

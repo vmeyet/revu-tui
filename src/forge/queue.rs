@@ -1,6 +1,9 @@
 //! The MRs waiting on me, as every forge answers them, and how they sort into the sidebar.
 use super::rules::{self, Reason, Rules};
-use super::{Host, Identities, Kind, Me, Mention, MergeVerdict, MrKey, MrState, PipelineStatus, ProjectPath, Readiness, Standing, Where};
+use super::{
+    Host, Identities, Kind, Me, Mention, MergeVerdict, MrKey, MrState, PipelineStatus, ProjectPath, Readiness, Sha, Standing, Where,
+};
+use crate::cache::{Cache, keys};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -53,7 +56,10 @@ pub(crate) struct QueueMr {
     pub(crate) merge_verdict: MergeVerdict,
     #[serde(serialize_with = "upper_case")]
     pub(crate) pipeline: Option<PipelineStatus>,
-    /// `None` when the forge did not count the change in time; `revu list --json` then leaves out its three fields.
+    /// The commit its branch pointed to when listed; `None` when the forge did not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) head: Option<Sha>,
+    /// `None` until the forge counted the change at `head`; `revu list --json` then leaves out its three fields.
     #[serde(flatten)]
     pub(crate) size: Option<Size>,
     pub(crate) unresolved: u32,
@@ -98,6 +104,27 @@ pub(crate) struct Size {
 impl Size {
     pub(crate) fn lines(self) -> u32 {
         self.additions + self.deletions
+    }
+}
+
+/// An MR at one head commit: what a size is counted for, and kept by.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct MrHead {
+    pub(crate) key: MrKey,
+    pub(crate) head: Sha,
+}
+
+/// How much an MR changes at one head commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SizeAt {
+    pub(crate) mr: MrHead,
+    pub(crate) size: Size,
+}
+
+impl SizeAt {
+    /// The size `sizes` holds for `mr` at its head.
+    pub(crate) fn find(sizes: &[SizeAt], mr: &MrHead) -> Option<Size> {
+        sizes.iter().find(|counted| &counted.mr == mr).map(|counted| counted.size)
     }
 }
 
@@ -253,6 +280,39 @@ impl Sections {
         rows
     }
 
+    /// Every row of every section through `change`; the mentions keep theirs.
+    fn map_rows(self, change: impl Fn(QueueMr) -> QueueMr) -> Self {
+        let each = |rows: Vec<QueueMr>| rows.into_iter().map(&change).collect();
+        Self {
+            pinned: each(self.pinned),
+            to_review: each(self.to_review),
+            mine: each(self.mine),
+            ready: each(self.ready),
+            watching: each(self.watching),
+            open: each(self.open),
+            drafts: each(self.drafts),
+            done: each(self.done),
+            other: each(self.other),
+            mentions: self.mentions,
+        }
+    }
+
+    /// Each row still waiting on its size takes the one `size_of` gives for its MR at the head it shows.
+    pub(crate) fn with_sizes_from(self, size_of: impl Fn(MrHead) -> Option<Size>) -> Self {
+        self.map_rows(|mr| mr.sized(&size_of))
+    }
+
+    /// Every MR whose row still waits on its size, once each.
+    pub(crate) fn awaiting_sizes(&self) -> Vec<MrHead> {
+        let mut seen = HashSet::new();
+        self.all().filter_map(QueueMr::awaiting_size).filter(|mr| seen.insert(mr.clone())).collect()
+    }
+
+    /// Each row still waiting on its size takes the one `sizes` counted at the head it shows.
+    pub(crate) fn with_sizes(self, sizes: &[SizeAt]) -> Self {
+        self.with_sizes_from(|mr| SizeAt::find(sizes, &mr))
+    }
+
     /// Rows from more than one host share the queue: only then does a row need its host's tag.
     /// A queue scoped to a checkout holds one host's rows even when several hosts are logged in.
     pub(crate) fn mixes_hosts(&self) -> bool {
@@ -272,7 +332,7 @@ impl QueueMr {
     }
 
     /// A queue row for an MR fetched on its own, as the ready command names MRs outside my lists.
-    /// What only a list answers (comments, sizes, threads) is left empty; `None` once it is closed.
+    /// What only a list answers (comments, threads) is left empty, and its size comes later; `None` once it is closed.
     pub(crate) fn from_mr(mr: &super::Mr, host: Where) -> Option<Self> {
         if mr.state != MrState::Open {
             return None;
@@ -298,6 +358,7 @@ impl QueueMr {
             reviewers: vec![],
             merge_verdict: mr.merge_verdict,
             pipeline: mr.pipeline.as_ref().map(|p| p.status),
+            head: Some(mr.refs.head.clone()),
             size: None,
             unresolved: 0,
             labels: mr.labels.clone(),
@@ -324,6 +385,20 @@ impl QueueMr {
         MrKey { host: self.host.clone(), ..MrKey::new(self.project.clone(), self.number) }
     }
 
+    /// Its MR at the head it was listed at, while it has no size yet.
+    pub(crate) fn awaiting_size(&self) -> Option<MrHead> {
+        if self.size.is_some() {
+            return None;
+        }
+        Some(MrHead { key: self.key(), head: self.head.clone()? })
+    }
+
+    /// The row with the size `size_of` gives for its MR at its head, while it has none.
+    pub(crate) fn sized(self, size_of: impl FnOnce(MrHead) -> Option<Size>) -> Self {
+        let size = self.size.or_else(|| self.awaiting_size().and_then(size_of));
+        Self { size, ..self }
+    }
+
     /// `!42 title` on a forge of `kind`; a worktree has no number to read.
     pub(crate) fn label(&self, kind: Kind) -> String {
         if self.key().is_local() { self.title.clone() } else { format!("{} {}", kind.reference(self.number), self.title) }
@@ -337,8 +412,8 @@ impl Queue {
     }
 
     /// The queue of `scope` as `cache` last held it.
-    pub(crate) fn cached(cache: &crate::cache::Cache, scope: Option<&ProjectPath>) -> Option<Self> {
-        cache.read_entry(&crate::cache::keys::queue(scope)).map(|entry: crate::cache::Entry<Self>| entry.value)
+    pub(crate) fn cached(cache: &Cache, scope: Option<&ProjectPath>) -> Option<Self> {
+        cache.read_entry(&keys::queue(scope)).map(|entry: crate::cache::Entry<Self>| entry.value)
     }
 
     /// Every MR the forge listed, once each, in the order of its lists.
@@ -598,6 +673,35 @@ mod tests {
         ];
         let sections = sections.with_mentions(mentions, day(6));
         assert_eq!(numbers(&sections.mentioned_outside().into_iter().cloned().collect::<Vec<_>>()), [91, 90], "newest first, never twice");
+    }
+
+    fn without_sizes() -> Sections {
+        let sections = queue().sections(&[]);
+        let drop_size = |rows: Vec<QueueMr>| rows.into_iter().map(|mr| QueueMr { size: None, ..mr }).collect();
+        Sections { to_review: drop_size(sections.to_review), done: drop_size(sections.done), ..sections }
+    }
+
+    fn sizes_of(rows: &[QueueMr]) -> Vec<Option<u32>> {
+        rows.iter().map(|mr| mr.size.map(Size::lines)).collect()
+    }
+
+    fn at(number: u64, head: &str) -> MrHead {
+        MrHead { key: MrKey::new("acme/widgets", number), head: head.into() }
+    }
+
+    const SMALL: Size = Size { additions: 2, deletions: 1, files: 1 };
+
+    #[test]
+    fn only_rows_listed_at_a_head_without_a_size_wait_on_one() {
+        let sections = Sections { watching: vec![QueueMr { head: None, ..without_sizes().watching[0].clone() }], ..without_sizes() };
+        assert_eq!(sections.awaiting_sizes(), [at(42, "c0ffee42"), at(40, "c0ffee40")], "41 is sized, 35 has no head");
+    }
+
+    #[test]
+    fn a_size_counted_at_another_head_leaves_the_row_waiting() {
+        let sizes = [SizeAt { mr: at(42, "c0ffee42"), size: SMALL }, SizeAt { mr: at(40, "beef"), size: SMALL }];
+        let sections = without_sizes().with_sizes(&sizes);
+        assert_eq!((sizes_of(&sections.to_review), sizes_of(&sections.done)), (vec![Some(3)], vec![None]));
     }
 
     #[test]

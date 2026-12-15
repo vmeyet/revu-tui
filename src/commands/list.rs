@@ -1,14 +1,19 @@
 use crate::cache::keys;
 use crate::cli::ListArgs;
 use crate::ctx::{Ctx, Home};
-use crate::forge::{Fetched, Hosts, ProjectPath, Queue, QueueMr, Sections};
+use crate::forge::{Fetched, Hosts, ProjectPath, Queue, QueueMr, Sections, SizeAt};
 use crate::log::OrWarn as _;
 use crate::ready;
 use crate::render::{self, Cell, Style, Theme, cell, right};
+use crate::sizes::{Counter, Missed};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
+use futures_util::StreamExt as _;
+use std::time::Duration;
 
 const TITLE_W: usize = 64;
+/// How long the list waits on the sizes its cache does not hold.
+const SIZE_PATIENCE: Duration = Duration::from_secs(4);
 
 /// Prints the queue, scoped to the checkout's project unless `--all`.
 /// Outside a checkout (or with `--all`) the other hosts I am logged in to join the list; one that
@@ -28,6 +33,9 @@ pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
         Some(source) => source.apply(sections, ctx.forge.host(), &others, ctx.project.as_ref(), &me, rules),
         None => sections,
     };
+    let counter = Counter { forge: &ctx.forge, cache: &ctx.cache, others: &others };
+    let sections = crate::sizes::with_cached(sections, |key| counter.cache_of(key));
+    let sections = if args.cached { sections } else { with_counted_sizes(counter, sections).await };
     if ctx.json {
         return crate::ctx::emit(&sections);
     }
@@ -55,6 +63,20 @@ async fn ready(ctx: &Ctx, others: &[Home], queues: &[&Queue], cached: bool) -> O
             kept()
         }
     }
+}
+
+/// The sizes the rows still wait on, counted for `SIZE_PATIENCE` at most; each that lands is cached too.
+async fn with_counted_sizes(counter: Counter<'_>, sections: Sections) -> Sections {
+    let asks = counter.count(sections.awaiting_sizes()).take_until(tokio::time::sleep(SIZE_PATIENCE));
+    let sizes: Vec<SizeAt> = asks
+        .flat_map(|ask| {
+            let answered = ask.answered();
+            answered.missed.iter().for_each(Missed::warn);
+            futures_util::stream::iter(answered.sizes)
+        })
+        .collect()
+        .await;
+    sections.with_sizes(&sizes)
 }
 
 async fn other_queues(others: &[Home], cached: bool) -> Vec<Queue> {
@@ -144,28 +166,17 @@ fn badges(mr: &QueueMr) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::Credentials;
-    use crate::forge::gitlab::{Client, fixture};
+    use crate::forge::gitlab::fixture;
     use chrono::TimeZone;
-    use wiremock::matchers::{method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    async fn sections() -> Sections {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/api/graphql"))
-            .respond_with(ResponseTemplate::new(200).set_body_string(include_str!("../forge/gitlab/fixtures/queue.json")))
-            .mount(&server)
-            .await;
-        let client =
-            Client::with_base(&Credentials { host: "x".into(), token: "glpat-xxxx".into() }, &format!("{}/api/v4/", server.uri())).unwrap();
-        client.queue(None).await.unwrap().queue.sections(&[])
+    fn sections() -> Sections {
+        fixture::queue(include_str!("../forge/gitlab/fixtures/queue.json")).sections(&[])
     }
 
-    #[tokio::test]
-    async fn sections_print_as_headed_aligned_blocks() {
+    #[test]
+    fn sections_print_as_headed_aligned_blocks() {
         let now = Utc.with_ymd_and_hms(2026, 9, 22, 12, 0, 0).unwrap();
-        let out = text(&Hosts::one("gitlab.com", crate::forge::Kind::GitLab), &sections().await, None, Theme::plain(), now);
+        let out = text(&Hosts::one("gitlab.com", crate::forge::Kind::GitLab), &sections(), None, Theme::plain(), now);
         assert!(out.starts_with("TO REVIEW 1\n  !42  "), "{out}");
         assert!(out.contains("\nMINE 1\n") && out.contains("\nWATCHING 1\n") && out.contains("\nDONE 1\n"), "{out}");
         assert!(out.contains("+412") && out.contains("−38") && out.contains("acme/widgets"), "{out}");

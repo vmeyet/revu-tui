@@ -88,6 +88,7 @@ flowchart LR
 
 revu asks the forge at start, then again every minute.
 It paints from its cache first, so the screen is never empty.
+On GitLab, the size of each MR fills in after its row shows, and is counted again only after a push.
 It also loads the first 5 MRs that need you ahead, so opening them needs no network.
 `[queue] prefetch` changes that number, and 0 turns it off.
 
@@ -128,7 +129,7 @@ flowchart LR
 | Cache | `~/Library/Caches/revu/` on macOS, `~/.cache/revu/` (or `$XDG_CACHE_HOME/revu/`) on Linux |
 | Log | `revu.log` in the cache folder |
 
-The cache keeps each MR's diff and threads.
+The cache keeps each MR's diff and threads, and the size of each MR in the queue.
 Once a day revu drops what it keeps for merged or closed MRs, and for MRs you have not opened in 30 days.
 `revu local` keeps what you read of each worktree, its viewed files, folds and cursor, and the agent session of each branch.
 It also keeps your drafts on each worktree.

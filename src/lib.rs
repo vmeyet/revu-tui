@@ -30,6 +30,7 @@ mod render;
 mod review;
 mod sanitize;
 mod share;
+mod sizes;
 #[cfg(test)]
 mod sources;
 mod syntax;

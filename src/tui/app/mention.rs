@@ -100,6 +100,7 @@ mod tests {
             number,
             title: "fix: round the totals".into(),
             draft: false,
+            head: None,
             size: None,
             ..sections().mine[0].clone()
         });

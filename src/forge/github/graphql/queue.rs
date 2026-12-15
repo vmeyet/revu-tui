@@ -1,16 +1,16 @@
 //! The queue: every PR waiting on me in four searches, and which PRs are done.
 use crate::forge::github::wire::{self, Actor, CommitNode, MergeFacts, Nodes, QueuePr, Repository};
 use crate::forge::github::{Client, owner_and_name};
-use crate::forge::{Fetched, MergeVerdict, MrKey, ProjectPath, Queue, QueueMr, Where};
+use crate::forge::{Fetched, MergeVerdict, MrHead, MrKey, ProjectPath, Queue, QueueMr, Sha, Size, SizeAt, Where};
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 const PR_FIELDS: &str = r"
 fragment pr on PullRequest {
-  number title body isDraft url updatedAt createdAt headRefName baseRefName mergeable
+  number title body isDraft url updatedAt createdAt headRefName headRefOid baseRefName mergeable
   repository { nameWithOwner }
   author { login ... on User { name databaseId } }
   reviewDecision
@@ -76,6 +76,21 @@ struct QueueData {
     authored: Nodes<Value>,
     assigned: Nodes<Value>,
     reviewed: Nodes<Value>,
+}
+
+const SIZE: &str = "headRefOid additions deletions changedFiles";
+
+/// The sizes query's answer: each repository by its alias, each PR in it by its own; `None` where GitHub found none.
+type SizesData = BTreeMap<String, Option<BTreeMap<String, Option<SizedPr>>>>;
+
+/// One PR as the sizes query answers it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SizedPr {
+    head_ref_oid: String,
+    additions: u32,
+    deletions: u32,
+    changed_files: u32,
 }
 
 #[derive(Deserialize)]
@@ -195,6 +210,40 @@ impl Client {
         let open: OpenData = self.graphql(&format!("{OPEN}{PR_FIELDS}"), json!({"owner": owner, "name": name})).await?;
         let repository = open.repository.with_context(|| format!("repository {project} not found, or not visible with this token"))?;
         prs(repository.pull_requests)
+    }
+
+    /// The size of each of `mrs`, all on this client's host, at the head GitHub holds now: one query, each
+    /// repository and PR an alias. My lists size their rows already; this sizes the rows read one by one.
+    pub(crate) async fn sizes(&self, mrs: &[MrKey]) -> Result<Vec<SizeAt>> {
+        let mut by_repository: BTreeMap<&ProjectPath, Vec<u64>> = BTreeMap::new();
+        for key in mrs {
+            by_repository.entry(&key.project).or_default().push(key.number);
+        }
+        if by_repository.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut variables = serde_json::Map::new();
+        let mut repositories = vec![];
+        for (n, (project, numbers)) in by_repository.iter().enumerate() {
+            let (owner, name) = owner_and_name(project)?;
+            variables.insert(format!("o{n}"), json!(owner));
+            variables.insert(format!("n{n}"), json!(name));
+            let prs: String = numbers.iter().map(|k| format!(" p{k}: pullRequest(number: {k}) {{ {SIZE} }}")).collect();
+            repositories.push(format!(" r{n}: repository(owner: $o{n}, name: $n{n}) {{{prs} }}"));
+        }
+        let declared: Vec<String> = (0..by_repository.len()).map(|n| format!("$o{n}: String!, $n{n}: String!")).collect();
+        let query = format!("query Sizes({}) {{{} }}", declared.join(", "), repositories.concat());
+        let body = json!({"query": query, "variables": variables});
+        let answer: wire::Answer<SizesData> = self.http.post_json(self.graphql, &body).await?;
+        let data = answer.into_answered_data()?;
+        let alias: BTreeMap<&ProjectPath, usize> = by_repository.keys().enumerate().map(|(n, project)| (*project, n)).collect();
+        let size_of = |key: &MrKey| {
+            let repository = data.get(&format!("r{}", alias.get(&key.project)?))?.as_ref()?;
+            let pr = repository.get(&format!("p{}", key.number))?.as_ref()?;
+            let size = Size { additions: pr.additions, deletions: pr.deletions, files: pr.changed_files };
+            Some(SizeAt { mr: MrHead { key: key.clone(), head: Sha::parse(&pr.head_ref_oid)? }, size })
+        };
+        Ok(mrs.iter().filter_map(size_of).collect())
     }
 
     /// Which of `numbers` in `project` are merged or closed: one query per fifty, each PR an alias.
@@ -320,6 +369,25 @@ mod tests {
         let Fetched { queue, missing } = client(&server).queue(None).await.unwrap();
         assert_eq!((numbers(&queue.authored), missing), (vec![41], None));
         assert_eq!(queue.authored[0].merge_verdict, MergeVerdict::Unknown);
+    }
+
+    #[tokio::test]
+    async fn sizes_ask_every_pr_in_one_query_at_the_head_github_holds() {
+        let server = MockServer::start().await;
+        let pr = |head: &str, additions: u32| json!({"headRefOid": head, "additions": additions, "deletions": 1, "changedFiles": 2});
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("r1: repository(owner: $o1, name: $n1) { p42: pullRequest(number: 42)"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"r0": {"p7": pr("c0ffee07", 3)}, "r1": {"p42": pr("c0ffee42", 412), "p40": null}},
+                "errors": [{"type": "NOT_FOUND", "message": "Could not resolve to a PullRequest with the number of 40."}]
+            })))
+            .mount(&server)
+            .await;
+        let asked = [MrKey::new("acme/widgets", 42), MrKey::new("acme/widgets", 40), MrKey::new("acme/gadgets", 7)];
+        let sizes = client(&server).sizes(&asked).await.unwrap();
+        let counted: Vec<(u64, &str, u32)> = sizes.iter().map(|s| (s.mr.key.number, s.mr.head.as_str(), s.size.additions)).collect();
+        assert_eq!(counted, [(42, "c0ffee42", 412), (7, "c0ffee07", 3)], "a PR GitHub did not answer has no size");
     }
 
     #[test]

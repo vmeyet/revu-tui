@@ -84,6 +84,7 @@ impl Todo {
             reviewers: vec![],
             merge_verdict: MergeVerdict::Unknown,
             pipeline: None,
+            head: None,
             size: None,
             unresolved: 0,
             labels,

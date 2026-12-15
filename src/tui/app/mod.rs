@@ -105,7 +105,7 @@ use crate::diff::fold::FoldState;
 pub(crate) use crate::forge::MrKey;
 use crate::forge::{
     ApprovalChange, Discussion, HeldDraftId, Identities, NoteId, Position, ProjectPath, QueueMr, ReactionChange, Readiness, ReviewKind,
-    Sections, Sha, ThreadId, Title,
+    Sections, Sha, SizeAt, ThreadId, Title,
 };
 use crate::review::{Draft, Review};
 pub(crate) use crate::review::{Entry, EntryKind};
@@ -537,6 +537,8 @@ pub(crate) enum Incoming {
         opened: HashMap<MrKey, DateTime<Utc>>,
         cached: bool,
     },
+    /// Sizes counted after the queue showed, each at the head it was counted at.
+    Sizes(Vec<SizeAt>),
     /// How the queue of `scope` was last sorted and grouped.
     QueueView {
         scope: Option<ProjectPath>,
