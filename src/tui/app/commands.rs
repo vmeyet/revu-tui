@@ -107,12 +107,10 @@ impl App {
             let line = palette.submit();
             self.palette_history.clone_from(&palette.history);
             return match palette::parse(&line) {
-                Ok(command) if !command.act().row().reach.serves(self.open_diff()) => {
-                    self.warn(format!("`{line}` does nothing here"));
-                    vec![]
-                }
-                Ok(command) if let Some(reason) = self.refusal(command.act()) => {
-                    self.warn(reason);
+                Ok(command) if !self.offers_command(command.act()) => {
+                    let served = command.act().row().reach.serves(self.open_diff());
+                    let refusal = self.refusal(command.act()).filter(|_| served);
+                    self.warn(refusal.unwrap_or_else(|| format!("`{line}` does nothing here")));
                     vec![]
                 }
                 Ok(command) => {
