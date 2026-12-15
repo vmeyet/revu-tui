@@ -54,7 +54,7 @@ impl App {
 
     fn count_on(&mut self, name: &'static str, screen: &'static str) {
         if let Some(tally) = &mut self.usage.tally {
-            tally.act(name, screen);
+            tally.act_on(name, screen);
         }
     }
 
