@@ -118,6 +118,8 @@ pub(crate) struct Line {
     pub(crate) keys: &'static str,
     pub(crate) does: &'static str,
     reach: Reach,
+    /// The action it tells of, when the forge may refuse it on the MR under the keys: the help then leaves it out.
+    pub(crate) act: Option<Act>,
 }
 
 pub(crate) use vtui::palette::Verb;
@@ -297,12 +299,16 @@ macro_rules! command {
 }
 
 const fn line(group: Group, keys: &'static str, does: &'static str) -> Line {
-    Line { group, keys, does, reach: group.reach() }
+    Line { group, keys, does, reach: group.reach(), act: None }
 }
 
 impl Line {
     const fn reach(self, reach: Reach) -> Self {
         Self { reach, ..self }
+    }
+
+    const fn act(self, act: Act) -> Self {
+        Self { act: Some(act), ..self }
     }
 }
 
@@ -463,7 +469,7 @@ const HELP: &[Line] = &[
     line(Group::Queue, "zo zc", "open, fold the section, project or stack"),
     line(Group::Queue, "x", "mark the mentions of the MR done").reach(Reach::Forge),
     line(Group::Queue, "e", "change the title of your MR").reach(Reach::Forge),
-    line(Group::Queue, "M", "merge your MR").reach(Reach::Forge),
+    line(Group::Queue, "M", "merge your MR").reach(Reach::Forge).act(Act::Merge),
     line(Group::View, "/ n N", "find text in the MR, next, previous"),
     line(Group::View, "i", "the MR cover page").reach(Reach::Forge),
     line(Group::View, "D", "inline or side by side, diff and prose"),
@@ -495,7 +501,8 @@ const HELP: &[Line] = &[
     line(Group::Comment, "^a ^e ^u ^k", "in the box: line start, end, delete to them").reach(Reach::Whole),
     line(Group::Comment, "esc", "drop the selection, leave the box").reach(Reach::Any),
     line(Group::Comment, "P", "publish every draft"),
-    line(Group::Comment, "A M", "approve or unapprove, merge mine"),
+    line(Group::Comment, "A", "approve or unapprove").act(Act::Approve),
+    line(Group::Comment, "M", "merge mine").act(Act::Merge),
     line(Group::Comment, "H", "mark mine draft or ready"),
     line(Group::Comment, "Y", "share the MR, after a preview"),
     line(Group::Thread, "r c", "reply, as a draft"),
@@ -523,9 +530,9 @@ pub(crate) fn verbs() -> impl Iterator<Item = Verb> {
     ROWS.iter().filter_map(|row| row.verb)
 }
 
-/// The palette's verbs that do something on `diff`.
-pub(crate) fn verbs_on(diff: DiffKind) -> impl Iterator<Item = Verb> {
-    ROWS.iter().filter(move |row| row.reach.serves(diff)).filter_map(|row| row.verb)
+/// The palette's verbs whose action is `offered`.
+pub(crate) fn verbs_where(offered: impl Fn(Act) -> bool) -> impl Iterator<Item = Verb> {
+    ROWS.iter().filter_map(|row| row.verb.map(|verb| (row.act, verb))).filter(move |(act, _)| offered(*act)).map(|(_, verb)| verb)
 }
 
 impl Act {

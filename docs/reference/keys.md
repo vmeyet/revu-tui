@@ -76,7 +76,8 @@ A key like `]n` is two keys in a row: `]`, then `n`.
 | `^a` `^e` `^u` `^k` | in the box: line start, end, delete to them |
 | `esc` | drop the selection, leave the box |
 | `P` | publish every draft |
-| `A` `M` | approve or unapprove, merge mine |
+| `A` | approve or unapprove |
+| `M` | merge mine |
 | `H` | mark mine draft or ready |
 | `Y` | share the MR, after a preview |
 

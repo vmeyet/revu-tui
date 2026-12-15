@@ -33,22 +33,43 @@ impl App {
         }
     }
 
-    /// Whether `act` does something on the diff the keys act on: the one place an action's reach is read.
+    /// Whether `act` does something on the diff the keys act on, and the forge would not refuse it: the one place an
+    /// action's reach is read.
     pub(super) fn reaches(&self, act: Act) -> bool {
-        act.row().reach.serves(self.diff_kind())
+        act.row().reach.serves(self.diff_kind()) && self.refusal(act).is_none()
     }
 
-    /// A key out of reach does nothing; on one commit's diff it says why, since the MR's diff under it takes that key.
-    pub(super) fn refuse_key(&mut self) -> Vec<Action> {
-        if self.diff_kind() == DiffKind::Commit {
-            self.toast("not on one commit's diff · esc goes back to the MR");
+    /// Whether the command `act` does something on the open diff, and the forge would not refuse it.
+    pub(crate) fn offers_command(&self, act: Act) -> bool {
+        act.row().reach.serves(self.open_diff()) && self.refusal(act).is_none()
+    }
+
+    /// Why the forge would refuse `act` on the MR under the keys, as it last said, in the words a toast shows.
+    pub(crate) fn refusal(&self, act: Act) -> Option<String> {
+        match act {
+            Act::Merge => self.merge_refusal().map(|reason| format!("cannot merge: {reason}")),
+            Act::Approve | Act::ApproveCommand => self.approval_refusal(),
+            _ => None,
+        }
+    }
+
+    /// A key out of reach does nothing but say why: the forge's refusal, or, on one commit's diff, that the MR's diff
+    /// under it takes that key.
+    pub(super) fn refuse_key(&mut self, act: Act) -> Vec<Action> {
+        if !act.row().reach.serves(self.diff_kind()) {
+            if self.diff_kind() == DiffKind::Commit {
+                self.toast("not on one commit's diff · esc goes back to the MR");
+            }
+        } else if let Some(reason) = self.refusal(act) {
+            self.warn(reason);
         }
         vec![]
     }
 
-    /// `key` stands for an action this diff has no use for. `y` over a `V` selection is none: it copies the selected
+    /// The action `key` stands for when this diff has no use for it, or the forge would refuse it.
+    /// `y` over a `V` selection is none: it copies the selected
     /// lines, which any diff with a selection has, where `y` alone copies the MR's link.
-    pub(super) fn out_of_reach(&self, key: KeyEvent) -> bool {
+    pub(super) fn out_of_reach(&self, key: KeyEvent) -> Option<Act> {
         let pane = match self.focus {
             Focus::Queue => Pane::Queue,
             Focus::Review => Pane::Diff,
@@ -56,7 +77,7 @@ impl App {
         };
         let act = act::act_in(Pane::Anywhere, key).or_else(|| act::act_in(pane, key));
         let copies_lines = act == Some(Act::CopyLink) && self.open.as_ref().is_some_and(|open| open.select_from.is_some());
-        act.is_some_and(|act| !self.reaches(act)) && !copies_lines
+        act.filter(|act| !self.reaches(*act) && !copies_lines)
     }
 
     /// Out of zen; on a local diff, on to the worktree screen, the keys on its rows.

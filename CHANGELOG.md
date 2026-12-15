@@ -9,6 +9,9 @@ Each entry says what changed, then where, then how to use it.
 
 ### New
 
+- **`A` and `M` say at once why the forge would refuse them.**
+  In the diff and the queue, on GitLab and GitHub, where the forge would refuse them.
+  The key says why and asks nothing; the `?` help and the `ctrl-k` palette leave it out.
 - **Merge your MR from the queue.**
   In the queue, on GitLab and GitHub: your MR the forge would merge now carries a green `M` on its row.
   Press `M` on the row: revu reads the MR again, then asks as it does in the diff, or says why it cannot merge.

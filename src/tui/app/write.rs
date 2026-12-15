@@ -185,6 +185,13 @@ impl App {
         vec![Action::Approve { key: open.key.clone(), change }]
     }
 
+    /// Why `A` is refused on the open MR: the forge says I may not approve it, and I have no approval to take back.
+    pub(super) fn approval_refusal(&self) -> Option<String> {
+        let approvals = &self.open.as_ref()?.review.mr.approvals;
+        let refused = !approvals.user_can_approve && !approvals.user_has_approved;
+        refused.then(|| "cannot approve: it is yours, or its approval rules leave you out".to_owned())
+    }
+
     pub(super) fn draft_count(&self) -> usize {
         self.open.as_ref().map_or(0, |o| o.review.drafts.len())
     }
@@ -800,6 +807,32 @@ mod tests {
         assert_eq!(press(&mut app, "A"), vec![Action::Approve { key: mr_key(), change: ApprovalChange::Unapprove }]);
         app.apply(Incoming::Failed { what: Failure::Approve, message: "you cannot approve this MR".into() });
         assert!(app.live_toast().unwrap().danger);
+    }
+
+    fn not_mine_to_approve(mr: Mr) -> Mr {
+        Mr { approvals: crate::forge::Approvals { user_can_approve: false, ..mr.approvals.clone() }, ..mr }
+    }
+
+    #[test]
+    fn big_a_on_an_mr_the_forge_will_not_let_me_approve_says_why_and_asks_nothing() {
+        let mut app = with_mr(not_mine_to_approve);
+        assert_eq!(press(&mut app, "A"), vec![]);
+        assert_eq!(app.live_toast().unwrap().text, "cannot approve: it is yours, or its approval rules leave you out");
+    }
+
+    #[test]
+    fn the_approve_command_is_left_out_of_the_palette_where_the_forge_refuses_it() {
+        assert!(with_review().offers_command(crate::act::Act::ApproveCommand));
+        assert!(!with_mr(not_mine_to_approve).offers_command(crate::act::Act::ApproveCommand));
+    }
+
+    #[test]
+    fn an_approval_i_gave_can_be_taken_back_though_the_forge_lets_me_approve_no_more() {
+        let mut app = with_mr(|mr| {
+            let approvals = crate::forge::Approvals { user_has_approved: true, ..not_mine_to_approve(mr.clone()).approvals };
+            Mr { approvals, ..mr }
+        });
+        assert_eq!(press(&mut app, "A"), vec![Action::Approve { key: mr_key(), change: ApprovalChange::Unapprove }]);
     }
 
     #[test]

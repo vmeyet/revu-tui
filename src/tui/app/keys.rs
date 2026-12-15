@@ -89,8 +89,8 @@ impl App {
         if let Some(prefix) = self.pending.take() {
             return self.handle_prefixed(prefix, key);
         }
-        if self.out_of_reach(key) {
-            return self.refuse_key();
+        if let Some(act) = self.out_of_reach(key) {
+            return self.refuse_key(act);
         }
         if let Some(mode) = palette_key(key) {
             self.did(if mode == Mode::Commands { Act::Palette } else { Act::Jump });
@@ -407,8 +407,8 @@ impl App {
             return vec![];
         }
         let act = act::act_after(prefix, c);
-        if act.is_some_and(|act| !self.reaches(act)) {
-            return self.refuse_key();
+        if let Some(act) = act.filter(|act| !self.reaches(*act)) {
+            return self.refuse_key(act);
         }
         if self.focus == Focus::Queue {
             return act.map(|act| self.queue_prefixed(act)).unwrap_or_default();
