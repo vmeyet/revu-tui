@@ -21,7 +21,7 @@ pub(crate) use model::{
     ReactionChange, Readiness, Refs, ReviewKind, Sha, Side, Standing, Suggestion, SuggestionId, SuggestionSpan, ThreadId, Title, User,
     Where, tally, toggled,
 };
-pub(crate) use queue::{Fetched, Queue, QueueMr, ReviewState, ReviewerState, Sections, Size, WorktreeRow};
+pub(crate) use queue::{Fetched, MrHead, Queue, QueueMr, ReviewState, ReviewerState, Sections, Size, SizeAt, WorktreeRow};
 
 use crate::auth::Credentials;
 use crate::config::Config;
@@ -254,6 +254,16 @@ impl Forge {
             Forge::GitLab(client) => client.queue(project).await,
             Forge::GitHub(client) => client.queue(project).await,
             Forge::Local(client) => Box::pin(client.queue()).await,
+        }
+    }
+
+    /// The size of each of `mrs`, all on this host, at its head now, for the rows the queue shows without one.
+    /// GitLab's lists never carry one; GitHub's do, so only the rows read one by one (pins, the ready command's) ask.
+    pub(crate) async fn sizes(&self, mrs: &[MrKey]) -> Result<Vec<SizeAt>> {
+        match self {
+            Forge::GitLab(client) => client.sizes(mrs).await,
+            Forge::GitHub(client) => client.sizes(mrs).await,
+            Forge::Local(_) => Ok(vec![]),
         }
     }
 

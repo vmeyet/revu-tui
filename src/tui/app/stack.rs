@@ -116,6 +116,7 @@ mod tests {
             reviewers: vec![],
             merge_verdict: crate::forge::MergeVerdict::Unknown,
             pipeline: None,
+            head: None,
             size: None,
             unresolved: 0,
             labels: vec![],

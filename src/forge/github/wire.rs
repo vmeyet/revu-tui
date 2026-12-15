@@ -22,6 +22,12 @@ struct Message {
 }
 
 impl<T> Answer<T> {
+    /// The data GitHub answered, whatever failed beside it: a pull request that is gone costs only its own alias.
+    pub(super) fn into_answered_data(self) -> Result<T> {
+        let said = self.errors.iter().flatten().map(|e| e.message.as_str()).collect::<Vec<_>>().join("; ");
+        self.data.with_context(|| format!("GraphQL: {said}"))
+    }
+
     pub(super) fn into_data(self) -> Result<T> {
         let Some(errors) = self.errors.filter(|e| !e.is_empty()) else { return self.data.context("GraphQL answered without data") };
         let said = format!("GraphQL: {}", errors.iter().map(|e| e.message.as_str()).collect::<Vec<_>>().join("; "));
@@ -168,6 +174,8 @@ pub(super) struct QueuePr {
     pub(crate) updated_at: DateTime<Utc>,
     pub(crate) created_at: DateTime<Utc>,
     pub(crate) head_ref_name: String,
+    #[serde(default)]
+    pub(crate) head_ref_oid: Option<String>,
     pub(crate) base_ref_name: String,
     #[serde(default)]
     pub(crate) mergeable: Option<String>,
@@ -330,6 +338,7 @@ impl From<QueuePr> for QueueMr {
             reviewers: reviewers(&pr.review_requests, &pr.latest_reviews),
             merge_verdict: forge::MergeVerdict::Unknown,
             pipeline: pipeline(&pr.commits),
+            head: pr.head_ref_oid.as_deref().and_then(forge::Sha::parse),
             size: Some(forge::Size { additions: pr.additions, deletions: pr.deletions, files: pr.changed_files }),
             unresolved: pr.review_threads.nodes.iter().filter(|t| !t.is_resolved).count() as u32,
             labels: pr.labels.nodes.into_iter().map(|l| l.name).collect(),

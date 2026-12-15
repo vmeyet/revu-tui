@@ -30,6 +30,7 @@
         ],
         "merge_verdict": "unknown",
         "pipeline": "RUNNING",
+        "head": "c0ffee07",
         "additions": 4,
         "deletions": 2,
         "files": 1,

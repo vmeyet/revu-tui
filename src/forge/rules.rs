@@ -201,6 +201,7 @@ mod tests {
             reviewers: vec![],
             merge_verdict: crate::forge::MergeVerdict::Unknown,
             pipeline: Some(PipelineStatus::Success),
+            head: None,
             size: Some(crate::forge::Size { additions: 10, deletions: 2, files: 1 }),
             unresolved: 0,
             labels: vec![],

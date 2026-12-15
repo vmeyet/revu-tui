@@ -384,6 +384,11 @@ pub(crate) mod keys {
         format!("{}/{}.{head}.json", dir(key), forge_text("diffs"))
     }
 
+    /// How much the MR changes at one head commit: a number, no forge text.
+    pub(crate) fn size(key: &MrKey, head: &Sha) -> String {
+        format!("{}/size.{head}.json", dir(key))
+    }
+
     /// What one commit of the MR changed, under another name than the MR's own diffs.
     pub(crate) fn commit_diff(key: &MrKey, sha: &Sha) -> String {
         format!("{}/{}.{sha}.json", dir(key), forge_text("commit"))

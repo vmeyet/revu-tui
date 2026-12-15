@@ -2,13 +2,15 @@
 use super::saves::Saves;
 use super::{Homes, read_cache, run_blocking, write_cache};
 use crate::cache::keys;
-use crate::forge::{Fetched, Forge, Host, Identities, Mention, MrKey, ProjectPath, Queue, QueueMr, Sections, Where};
+use crate::forge::{Fetched, Forge, Host, Identities, Mention, MrHead, MrKey, ProjectPath, Queue, QueueMr, Sections, Size, SizeAt, Where};
 use crate::ready::Source as ReadySource;
+use crate::sizes::{Answered, Counter, Next};
 use crate::tui::app::{self, Incoming};
 use anyhow::Result;
 use chrono::Utc;
-use std::collections::HashSet;
-use std::sync::Arc;
+use futures_util::StreamExt as _;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 #[derive(Clone)]
 pub(in crate::tui) struct Queues {
@@ -18,6 +20,40 @@ pub(in crate::tui) struct Queues {
     pub(super) rules: crate::forge::rules::Rules,
     /// `[queue.ready] command`: what prints the MRs ready for review.
     pub(super) ready_command: Option<String>,
+    /// What this session knows of sizes: shared by every poll's task, so none reads a file, asks a size or logs a
+    /// miss another already did.
+    pub(super) sizes: Arc<Mutex<SizesSeen>>,
+}
+
+/// The sizes this session read or counted, by head, and the heads asked or logged.
+#[derive(Default)]
+pub(super) struct SizesSeen {
+    known: HashMap<MrHead, Size>,
+    /// Asked, still on the way, or gone without and not worth asking again at that head.
+    asked: HashSet<MrHead>,
+    /// Logged as going without a size, so a miss is logged once.
+    logged: HashSet<MrHead>,
+}
+
+impl SizesSeen {
+    /// The MRs of `awaiting` neither known nor asked yet, now marked as asked.
+    fn mark_asked(&mut self, awaiting: Vec<MrHead>) -> Vec<MrHead> {
+        awaiting.into_iter().filter(|mr| !self.known.contains_key(mr) && self.asked.insert(mr.clone())).collect()
+    }
+
+    /// Takes in what an ask brought back: a miss is logged once, and asked again when the ask itself failed.
+    fn take(&mut self, answered: Answered) -> Vec<SizeAt> {
+        for missed in answered.missed {
+            if self.logged.insert(missed.mr.clone()) {
+                missed.warn();
+            }
+            if missed.next == Next::AskAgain {
+                self.asked.remove(&missed.mr);
+            }
+        }
+        self.known.extend(answered.sizes.iter().map(|counted| (counted.mr.clone(), counted.size)));
+        answered.sizes
+    }
 }
 
 impl Queues {
@@ -61,6 +97,37 @@ impl Queues {
         let found = Found { pinned, mentions };
         let answer = run_blocking(self, move |queues| queues.answer(scope, &queue, &others, ready.as_ref(), found, false)).await?;
         Ok((answer, follow.into_iter().flatten().collect()))
+    }
+
+    /// Counts the sizes of `awaiting`, the rows the queue showed without one, sends each ask's as it lands, and
+    /// gives back every size counted.
+    pub(in crate::tui) async fn count_sizes(&self, awaiting: Vec<MrHead>, send: &impl Fn(Incoming)) -> Vec<SizeAt> {
+        let counter = Counter { forge: &self.homes.forge, cache: &self.homes.cache, others: &self.homes.others };
+        let to_ask = self.seen().mark_asked(awaiting);
+        let mut asks = std::pin::pin!(counter.count(to_ask));
+        let mut counted = vec![];
+        while let Some(ask) = asks.next().await {
+            let sizes = self.seen().take(ask.answered());
+            if !sizes.is_empty() {
+                send(Incoming::Sizes(sizes.clone()));
+            }
+            counted.extend(sizes);
+        }
+        counted
+    }
+
+    /// The size of `mr` at its head, from what this session saw, else from its host's cache.
+    fn size_of(&self, mr: MrHead) -> Option<Size> {
+        let known = self.seen().known.get(&mr).copied();
+        known.or_else(|| {
+            let size = crate::sizes::cached(self.homes.cache_to_read(&mr.key)?, &mr)?;
+            self.seen().known.insert(mr, size);
+            Some(size)
+        })
+    }
+
+    fn seen(&self) -> MutexGuard<'_, SizesSeen> {
+        self.sizes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Each other host's queue; one that does not answer gives the rows it last answered, and its name.
@@ -168,6 +235,7 @@ impl Queues {
             None => sections,
         };
         let sections = Sections { pinned: found.pinned, ..sections }.with_mentions(found.mentions, now);
+        let sections = sections.with_sizes_from(|mr| self.size_of(mr));
         let opened = self.saves.opened_at(&sections);
         Incoming::Queue { scope, me, sections, opened, cached }
     }
@@ -215,6 +283,7 @@ mod tests {
             watch_labels: vec![],
             rules: crate::forge::rules::Rules::disabled(),
             ready_command: None,
+            sizes: Arc::default(),
         }
     }
 
@@ -385,6 +454,81 @@ mod tests {
         };
         let kept: Vec<(u64, Option<u64>)> = sections.mentions.iter().map(|m| (m.id.0, m.note.map(|note| note.0))).collect();
         assert_eq!(kept, [(11, Some(502))], "acme/billing is out of scope");
+    }
+
+    #[tokio::test]
+    async fn a_fresh_queue_paints_the_sizes_cached_for_the_heads_it_lists() {
+        let server = queue_server(wiremock::ResponseTemplate::new(200).set_body_json([0; 0])).await;
+        let dir = tempfile::tempdir().unwrap();
+        let queues = queues(homes_on(&server, dir.path()));
+        let size = Size { additions: 2, deletions: 1, files: 1 };
+        queues.homes.cache.write(&keys::size(&key(), &"c0ffee42".into()), &size).unwrap();
+        let (Incoming::Queue { sections, .. }, _) = queues.load(None).await.unwrap() else { panic!("a queue") };
+        assert_eq!(sections.to_review[0].size, Some(size));
+        assert_eq!(sections.done[0].size, None, "40 waits on its count");
+    }
+
+    #[tokio::test]
+    async fn a_size_read_once_is_not_read_from_the_cache_again() {
+        let server = queue_server(wiremock::ResponseTemplate::new(200).set_body_json([0; 0])).await;
+        let dir = tempfile::tempdir().unwrap();
+        let queues = queues(homes_on(&server, dir.path()));
+        let size = Size { additions: 2, deletions: 1, files: 1 };
+        let file = keys::size(&key(), &"c0ffee42".into());
+        queues.homes.cache.write(&file, &size).unwrap();
+        queues.load(None).await.unwrap();
+        std::fs::remove_file(dir.path().join(&file)).unwrap();
+        let (Incoming::Queue { sections, .. }, _) = queues.load(None).await.unwrap() else { panic!("a queue") };
+        assert_eq!(sections.to_review[0].size, Some(size));
+    }
+
+    #[tokio::test]
+    async fn sizes_counted_after_the_queue_are_sent_as_they_land() {
+        use wiremock::matchers::{body_string_contains, method};
+        let server = wiremock::MockServer::start().await;
+        let node = serde_json::json!({"iid": "42", "diffHeadSha": "c0ffee42", "project": {"fullPath": "acme/widgets"},
+            "diffStatsSummary": {"additions": 2, "deletions": 1, "fileCount": 1}});
+        wiremock::Mock::given(method("POST"))
+            .and(body_string_contains("query Sizes("))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"data": {"p0": {"mergeRequests": {"nodes": [node]}}}})),
+            )
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let sent = Mutex::new(vec![]);
+        let at = |number| MrHead { key: MrKey::new("acme/widgets", number), head: format!("c0ffee{number}").as_str().into() };
+        queues(homes_on(&server, dir.path())).count_sizes(vec![at(42), at(40)], &|incoming| sent.lock().unwrap().push(incoming)).await;
+        let size = Size { additions: 2, deletions: 1, files: 1 };
+        assert_eq!(sent.into_inner().unwrap(), [Incoming::Sizes(vec![SizeAt { mr: at(42), size }])]);
+    }
+
+    /// `count_sizes` run twice for MR 42 at its head, against a forge that answers every ask with `answer` and
+    /// expects it `times` times; what it logged.
+    async fn count_twice(answer: wiremock::ResponseTemplate, times: u64) -> String {
+        crate::log::capture::start();
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST")).respond_with(answer).expect(times).mount(&server).await;
+        let dir = tempfile::tempdir().unwrap();
+        let queues = queues(homes_on(&server, dir.path()));
+        let awaiting = vec![MrHead { key: key(), head: "c0ffee42".into() }];
+        for _ in 0..2 {
+            queues.count_sizes(awaiting.clone(), &|_| {}).await;
+        }
+        crate::log::capture::text()
+    }
+
+    #[tokio::test]
+    async fn a_size_the_forge_did_not_count_is_not_asked_again_at_that_head() {
+        let logged = count_twice(wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": {}})), 1).await;
+        assert_eq!(logged.matches("goes without a size").count(), 1, "{logged}");
+    }
+
+    #[tokio::test]
+    async fn a_failed_ask_is_asked_again_and_logged_once() {
+        let logged = count_twice(wiremock::ResponseTemplate::new(502), 2).await;
+        assert_eq!(logged.matches("goes without a size").count(), 1, "{logged}");
     }
 
     #[tokio::test]

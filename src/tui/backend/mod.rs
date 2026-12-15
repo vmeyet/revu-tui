@@ -116,6 +116,7 @@ impl Backend {
                 watch_labels: setup.watch_labels,
                 rules: setup.rules,
                 ready_command: setup.ready_command,
+                sizes: Arc::default(),
             },
             reviews: Reviews {
                 homes: Arc::clone(&homes),

@@ -3,19 +3,20 @@
 //! GitLab refuses a query scoring over 250 (200 without a token). Its `queryComplexity` scored, in December 2026: the
 //! MRs asking me 169, with the fields the "needs me" rules read; mine 80, which skip them; a project's open MRs 114;
 //! whether GitLab would merge mine 21. Each call stays under the limit, one query for all would not.
-//! GitLab can take a minute to count an MR's changed lines, or give up on it, so the sizes come
-//! from their own queries over the same lists: the queue waits on them a few seconds at most.
-//! Whether GitLab would merge my MRs is worked out MR by MR too, so it comes the same way.
+//! No list asks for sizes: GitLab counts an MR's changed lines with one Gitaly call per MR, one after
+//! another, so a list of a hundred takes minutes or gives up. `Client::sizes` counts a few MRs at a time apart.
+//! Whether GitLab would merge my MRs is worked out MR by MR too, so it comes from a query of its own, a few seconds at most.
 use super::Client;
 use crate::forge::{
-    Fetched, MergeVerdict, MrKey, PipelineStatus, ProjectPath, Queue, QueueMr, Readiness, ReviewState, ReviewerState, Size, Where,
+    Fetched, MergeVerdict, MrHead, MrKey, PipelineStatus, ProjectPath, Queue, QueueMr, Readiness, ReviewState, ReviewerState, Sha, Size,
+    SizeAt, Where,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 const REQUESTED: &str = "reviewRequested: reviewRequestedMergeRequests(state: opened, first: 50, sort: UPDATED_DESC)";
@@ -23,7 +24,7 @@ const ASSIGNED: &str = "assigned: assignedMergeRequests(state: opened, first: 50
 const AUTHORED: &str = "authored: authoredMergeRequests(state: opened, first: 50, sort: UPDATED_DESC)";
 const OPEN: &str = "mergeRequests(state: opened, first: 100, sort: UPDATED_DESC)";
 
-const FIELDS: &str = "id iid title description draft webUrl updatedAt createdAt
+const FIELDS: &str = "id iid diffHeadSha title description draft webUrl updatedAt createdAt
     sourceBranch targetBranch conflicts
     project { id fullPath }
     author { username name avatarUrl }
@@ -38,10 +39,10 @@ const FIELDS: &str = "id iid title description draft webUrl updatedAt createdAt
 const RULES: &str = "approvalsLeft commenters { nodes { username } }";
 
 /// Whether GitLab would merge my own MRs now, for me: only they merge from revu. GitLab works it out MR by MR, so it
-/// comes from a query of its own, which the queue waits on as it does on the sizes.
+/// comes from a query of its own, which the queue waits on a few seconds at most.
 const MERGE: &str = "iid project { fullPath } detailedMergeStatus userPermissions { canMerge }";
 
-const SIZE: &str = "iid project { fullPath } diffStatsSummary { additions deletions fileCount }";
+const SIZE: &str = "iid diffHeadSha project { fullPath } diffStatsSummary { additions deletions fileCount }";
 
 const SET_DRAFT: &str = r"
 mutation SetDraft($project: ID!, $iid: String!, $draft: Boolean!) {
@@ -53,13 +54,11 @@ mutation SetDraft($project: ID!, $iid: String!, $draft: Boolean!) {
 struct Patience {
     /// The project's open MRs, before my own lists come back without them.
     open: Duration,
-    /// The sizes, before the rows come back without one.
-    sizes: Duration,
     /// Whether GitLab would merge my MRs, before they come back `Unknown`.
     verdicts: Duration,
 }
 
-const PATIENCE: Patience = Patience { open: Duration::from_secs(20), sizes: Duration::from_secs(4), verdicts: Duration::from_secs(4) };
+const PATIENCE: Patience = Patience { open: Duration::from_secs(20), verdicts: Duration::from_secs(4) };
 
 fn nodes(list: &str, fields: &str) -> String {
     format!("{list} {{ nodes {{ {fields} }} }}")
@@ -86,16 +85,17 @@ fn project_query() -> String {
     open_query("Open", &format!("{FIELDS} {RULES}"))
 }
 
-fn my_sizes_query() -> String {
-    mine_query("MySizes", &[nodes(REQUESTED, SIZE), nodes(ASSIGNED, SIZE), nodes(AUTHORED, SIZE)])
-}
-
 fn my_verdicts_query() -> String {
     mine_query("MyVerdicts", &[nodes(AUTHORED, MERGE)])
 }
 
-fn open_sizes_query() -> String {
-    open_query("OpenSizes", SIZE)
+/// The sizes of the MRs of `projects` projects, each named by its variables `$p<n>` and `$i<n>`.
+fn sizes_query(projects: usize) -> String {
+    let variables: Vec<String> = (0..projects).map(|n| format!("$p{n}: ID!, $i{n}: [String!]")).collect();
+    let fields: String = (0..projects)
+        .map(|n| format!(" p{n}: project(fullPath: $p{n}) {{ {} }}", nodes(&format!("mergeRequests(iids: $i{n})"), SIZE)))
+        .collect();
+    format!("query Sizes({}) {{{fields} }}", variables.join(", "))
 }
 
 impl Client {
@@ -105,13 +105,9 @@ impl Client {
     }
 
     async fn queue_within(&self, project: Option<&ProjectPath>, patience: Patience) -> Result<Fetched> {
-        let (lists, sizes, verdicts) = tokio::join!(
-            Box::pin(self.lists(project, patience.open)),
-            Box::pin(self.sizes(project, patience.sizes)),
-            Box::pin(self.verdicts(patience.verdicts))
-        );
+        let (lists, verdicts) = tokio::join!(Box::pin(self.lists(project, patience.open)), Box::pin(self.verdicts(patience.verdicts)));
         let Fetched { queue, missing } = lists?;
-        Ok(Fetched { queue: judged(sized(queue, &sizes), &verdicts), missing })
+        Ok(Fetched { queue: judged(queue, &verdicts), missing })
     }
 
     /// Whether GitLab would merge each of my MRs, by MR; when it fails or takes longer than `patience`, it is logged
@@ -138,19 +134,23 @@ impl Client {
         Ok(Fetched::scoped(queue_from(asking, authored)?, path, open.and_then(|answer| open_mrs(answer, path))))
     }
 
-    /// The size of every MR the lists hold, by MR; a list that fails or takes longer than `patience` is logged and left out.
-    async fn sizes(&self, project: Option<&ProjectPath>, patience: Duration) -> HashMap<MrKey, Size> {
-        let mine = within(patience, self.ask(my_sizes_query(), None));
-        let open = futures_util::future::OptionFuture::from(project.map(|path| within(patience, self.ask(open_sizes_query(), Some(path)))));
-        let (mine, open) = tokio::join!(mine, open);
-        let mut sizes = HashMap::new();
-        for answer in std::iter::once(mine).chain(open) {
-            match answer {
-                Ok(lists) => sizes.extend(sizes_of(lists)),
-                Err(e) => tracing::warn!("the queue goes without some sizes: {e:#}"),
-            }
+    /// The size of each of `mrs`, all on this client's host, at the head GitLab holds now, in one query.
+    /// An MR GitLab gave up counting is left out with its error: the caller says which MRs went without.
+    pub(crate) async fn sizes(&self, mrs: &[MrKey]) -> Result<Vec<SizeAt>> {
+        let Some(first) = mrs.first() else { return Ok(vec![]) };
+        let mut by_project: BTreeMap<&ProjectPath, Vec<String>> = BTreeMap::new();
+        for key in mrs {
+            by_project.entry(&key.project).or_default().push(key.number.to_string());
         }
-        sizes
+        let mut variables = serde_json::Map::new();
+        for (n, (path, iids)) in by_project.iter().enumerate() {
+            variables.insert(format!("p{n}"), json!(path));
+            variables.insert(format!("i{n}"), json!(iids));
+        }
+        let body = json!({"query": sizes_query(by_project.len()), "variables": variables});
+        let answer: Answer<BTreeMap<String, Option<WireProjectMrs<WireSized>>>> = self.http.post_json(super::GRAPHQL, &body).await?;
+        let projects = answer.into_answered_data()?.into_values().flatten();
+        Ok(projects.flat_map(|project| project.merge_requests.nodes).filter_map(|node| size_at(node, &first.host)).collect())
     }
 
     /// One GraphQL query, about `project` when given; what GitLab answered is kept even when part of it failed.
@@ -205,10 +205,6 @@ fn open_mrs(answer: Lists<WireMr>, path: &ProjectPath) -> Result<Vec<QueueMr>> {
     convert(found.merge_requests)
 }
 
-fn sized(queue: Queue, sizes: &HashMap<MrKey, Size>) -> Queue {
-    queue.map_rows(|mr| QueueMr { size: sizes.get(&mr.key()).copied(), ..mr })
-}
-
 fn judged(queue: Queue, verdicts: &HashMap<MrKey, MergeVerdict>) -> Queue {
     queue.map_rows(|mr| QueueMr { merge_verdict: verdicts.get(&mr.key()).copied().unwrap_or_default(), ..mr })
 }
@@ -221,14 +217,14 @@ fn verdicts_of(lists: Lists<WireJudged>) -> impl Iterator<Item = (MrKey, MergeVe
     })
 }
 
-/// A row with an iid GitLab spelled wrong, or no count, is left without a size.
-fn sizes_of(lists: Lists<WireSized>) -> impl Iterator<Item = (MrKey, Size)> {
-    let mine = lists.current_user.into_iter().flat_map(|user| [user.review_requested, user.assigned, user.authored]);
-    let open = lists.project.map(|project| project.merge_requests);
-    mine.chain(open).flat_map(|list| list.nodes).filter_map(|node| {
-        let stats = node.diff_stats_summary?;
-        let key = MrKey::new(node.project.full_path, node.iid.parse().ok()?);
-        Some((key, Size { additions: stats.additions, deletions: stats.deletions, files: stats.file_count }))
+/// A node with an iid or a head GitLab spelled wrong, or no count, has no size.
+fn size_at(node: WireSized, host: &Where) -> Option<SizeAt> {
+    let stats = node.diff_stats_summary?;
+    let key = MrKey { host: host.clone(), ..MrKey::new(node.project.full_path, node.iid.parse().ok()?) };
+    let head = Sha::parse(&node.diff_head_sha?)?;
+    Some(SizeAt {
+        mr: MrHead { key, head },
+        size: Size { additions: stats.additions, deletions: stats.deletions, files: stats.file_count },
     })
 }
 
@@ -241,9 +237,15 @@ pub(super) fn queue_from_json(body: &str, project: Option<&str>) -> Result<Queue
         Some(path) => Queue { project: Some(path.into()), open: open_mrs(lists()?, &path.into())?, ..queue },
         None => queue,
     };
-    let sizes = sizes_of(serde_json::from_str::<Answer<Lists<WireSized>>>(body)?.into_partial_data()?).collect();
+    let sized = serde_json::from_str::<Answer<Lists<WireSized>>>(body)?.into_partial_data()?;
+    let mine = sized.current_user.into_iter().flat_map(|user| [user.review_requested, user.assigned, user.authored]);
+    let sizes: Vec<SizeAt> = mine
+        .chain(sized.project.map(|p| p.merge_requests))
+        .flat_map(|list| list.nodes)
+        .filter_map(|node| size_at(node, &Where::Main))
+        .collect();
     let verdicts = verdicts_of(serde_json::from_str::<Answer<Lists<WireJudged>>>(body)?.into_partial_data()?).collect();
-    Ok(judged(sized(queue, &sizes), &verdicts))
+    Ok(judged(queue.map_rows(|mr| mr.sized(|at| SizeAt::find(&sizes, &at))), &verdicts))
 }
 
 fn convert(connection: Connection<WireMr>) -> Result<Vec<QueueMr>> {
@@ -280,6 +282,7 @@ impl TryFrom<WireMr> for QueueMr {
                 .collect(),
             merge_verdict: MergeVerdict::Unknown,
             pipeline: w.head_pipeline.map(|p| p.status),
+            head: w.diff_head_sha.as_deref().and_then(Sha::parse),
             size: None,
             unresolved: w.resolvable_discussions_count.saturating_sub(w.resolved_discussions_count),
             labels: w.labels.nodes.into_iter().map(|l| l.title).collect(),
@@ -304,6 +307,13 @@ impl<T> Answer<T> {
             bail!("GraphQL: {message}");
         }
         self.data.context("GraphQL answered without data")
+    }
+
+    /// The data GitLab answered, whatever failed beside it, logging nothing: a count GitLab gives up on fails
+    /// at every poll, and the caller logs once what went missing.
+    fn into_answered_data(self) -> Result<T> {
+        let message = self.error_message();
+        self.data.with_context(|| format!("GraphQL: {}", message.as_deref().unwrap_or("answered without data")))
     }
 
     /// The data GitLab answered, its errors logged: a field that timed out costs that field, not the rest.
@@ -387,6 +397,8 @@ fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> R
 #[serde(rename_all = "camelCase")]
 struct WireMr {
     iid: String,
+    #[serde(default)]
+    diff_head_sha: Option<String>,
     title: String,
     description: Option<String>,
     draft: bool,
@@ -435,6 +447,8 @@ struct WirePermissions {
 #[serde(rename_all = "camelCase")]
 struct WireSized {
     iid: String,
+    #[serde(default)]
+    diff_head_sha: Option<String>,
     project: WireProject,
     diff_stats_summary: Option<WireStats>,
 }
@@ -497,8 +511,7 @@ mod tests {
     const FIXTURE: &str = include_str!("fixtures/queue.json");
     const SCOPED: &str = include_str!("fixtures/queue_scoped.json");
     /// Patience for the parts a test makes late; my own lists wait as long as they take.
-    const QUICK: Patience =
-        Patience { open: Duration::from_millis(100), sizes: Duration::from_millis(100), verdicts: Duration::from_millis(100) };
+    const QUICK: Patience = Patience { open: Duration::from_millis(100), verdicts: Duration::from_millis(100) };
     /// An answer that never comes within `QUICK`.
     const LATE: Duration = Duration::from_secs(30);
 
@@ -538,17 +551,14 @@ mod tests {
     async fn queue_posts_the_query_and_parses_the_answer() {
         let server = MockServer::start().await;
         mount_mine(&server, FIXTURE).await;
-        answer(&server, my_sizes_query(), None, ok(FIXTURE)).await;
         let Fetched { queue, missing } = client(&server).queue(None).await.unwrap();
         assert_eq!((queue.me.as_str(), missing), ("nina", None));
         assert_eq!(iids(&queue.review_requested), [42, 40]);
         let first = &queue.review_requested[0];
         assert_eq!(first.key(), MrKey::new("acme/widgets", 42));
         assert_eq!(first.my_state(&"nina".into()), Some(ReviewState::Unreviewed));
-        assert_eq!(first.size, Some(Size { additions: 412, deletions: 38, files: 9 }));
         assert_eq!(first.unresolved, 1);
         assert_eq!(first.pipeline, Some(PipelineStatus::Success));
-        assert_eq!(queue.assigned[0].size, None, "an MR GitLab did not count has no size");
     }
 
     #[test]
@@ -575,23 +585,72 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sizes_that_fail_leave_the_rows_without_one() {
+    async fn the_queue_lists_each_row_at_its_head_and_leaves_its_size_to_count_later() {
         let server = MockServer::start().await;
         mount_mine(&server, FIXTURE).await;
-        answer(&server, my_sizes_query(), None, ResponseTemplate::new(500)).await;
         let queue = client(&server).queue(None).await.unwrap().queue;
-        assert_eq!(iids(&queue.review_requested), [42, 40]);
-        assert!(queue.review_requested.iter().chain(&queue.authored).chain(&queue.assigned).all(|mr| mr.size.is_none()));
+        let first = &queue.review_requested[0];
+        assert_eq!((first.head.clone(), first.size), (Some("c0ffee42".into()), None));
+        let asked = server.received_requests().await.unwrap();
+        assert!(asked.iter().all(|request| !String::from_utf8_lossy(&request.body).contains("diffStatsSummary")), "no list asks a size");
+    }
+
+    /// The sizes query of `answer` mounted for the MRs 42 and 40 of acme/widgets and 7 of acme/gadgets.
+    async fn mount_sizes(server: &MockServer, answer: serde_json::Value) {
+        let variables = json!({"p0": "acme/gadgets", "i0": ["7"], "p1": "acme/widgets", "i1": ["42", "40"]});
+        Mock::given(method("POST"))
+            .and(path("/api/graphql"))
+            .and(body_partial_json(json!({"query": sizes_query(2), "variables": variables})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .mount(server)
+            .await;
+    }
+
+    fn sized(iid: &str, head: &str, path: &str, additions: u32) -> serde_json::Value {
+        json!({"iid": iid, "diffHeadSha": head, "project": {"fullPath": path}, "diffStatsSummary": {"additions": additions, "deletions": 1, "fileCount": 2}})
+    }
+
+    fn asked() -> [MrKey; 3] {
+        [MrKey::new("acme/widgets", 42), MrKey::new("acme/widgets", 40), MrKey::new("acme/gadgets", 7)]
     }
 
     #[tokio::test]
-    async fn sizes_that_come_too_late_leave_the_rows_without_one() {
+    async fn sizes_ask_each_project_once_and_answer_each_mr_at_its_head() {
         let server = MockServer::start().await;
-        mount_mine(&server, FIXTURE).await;
-        answer(&server, my_sizes_query(), None, ok(FIXTURE).set_delay(LATE)).await;
-        let queue = client(&server).queue_within(None, QUICK).await.unwrap().queue;
-        assert_eq!(iids(&queue.review_requested), [42, 40]);
-        assert_eq!(queue.review_requested[0].size, None);
+        let widgets = json!({"mergeRequests": {"nodes": [sized("42", "c0ffee42", "acme/widgets", 412), sized("40", "c0ffee40", "acme/widgets", 10)]}});
+        let gadgets = json!({"mergeRequests": {"nodes": [sized("7", "c0ffee07", "acme/gadgets", 3)]}});
+        mount_sizes(&server, json!({"data": {"p0": gadgets, "p1": widgets}})).await;
+        let sizes = client(&server).sizes(&asked()).await.unwrap();
+        let counted: Vec<(u64, &str, u32)> = sizes.iter().map(|s| (s.mr.key.number, s.mr.head.as_str(), s.size.additions)).collect();
+        assert_eq!(counted, [(7, "c0ffee07", 3), (42, "c0ffee42", 412), (40, "c0ffee40", 10)]);
+    }
+
+    #[tokio::test]
+    async fn an_mr_gitlab_gave_up_counting_is_left_out_and_the_others_kept() {
+        let server = MockServer::start().await;
+        let gave_up = json!({"iid": "40", "diffHeadSha": "c0ffee40", "project": {"fullPath": "acme/widgets"}, "diffStatsSummary": null});
+        let widgets = json!({"mergeRequests": {"nodes": [sized("42", "c0ffee42", "acme/widgets", 412), gave_up]}});
+        let answer = json!({"errors": [{"message": "Timeout on DiffStatsSummary.additions"}], "data": {"p0": null, "p1": widgets}});
+        mount_sizes(&server, answer).await;
+        let sizes = client(&server).sizes(&asked()).await.unwrap();
+        assert_eq!(sizes.iter().map(|s| s.mr.key.number).collect::<Vec<_>>(), [42]);
+    }
+
+    #[tokio::test]
+    async fn sizes_keep_the_host_of_the_mrs_asked() {
+        let server = MockServer::start().await;
+        let gadgets = json!({"mergeRequests": {"nodes": [sized("7", "c0ffee07", "acme/gadgets", 3)]}});
+        mount_sizes(&server, json!({"data": {"p0": gadgets, "p1": null}})).await;
+        let there = asked().map(|key| MrKey { host: Where::Other("git.acme.test".into()), ..key });
+        let sizes = client(&server).sizes(&there).await.unwrap();
+        assert_eq!(sizes[0].mr.key, there[2]);
+    }
+
+    #[tokio::test]
+    async fn no_mr_to_count_asks_nothing() {
+        let server = MockServer::start().await;
+        assert_eq!(client(&server).sizes(&[]).await.unwrap(), []);
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -613,10 +672,8 @@ mod tests {
             .replacen("{\n  \"data\"", "{\"errors\": [{\"message\": \"Timeout on DiffStatsSummary.additions\"}], \"data\"", 1)
             .replacen("\"nodes\": [", "\"nodes\": [null, ", 1);
         mount_mine(&server, &partial).await;
-        answer(&server, my_sizes_query(), None, ok(&partial)).await;
         let queue = client(&server).queue(None).await.unwrap().queue;
         assert_eq!(iids(&queue.review_requested), [42, 40], "the failed node is left out, the others stay");
-        assert_eq!(queue.review_requested[0].size.map(Size::lines), Some(450));
     }
 
     #[test]
@@ -644,13 +701,11 @@ mod tests {
         let server = MockServer::start().await;
         let project = ProjectPath::from("acme/widgets");
         answer(&server, project_query(), Some(&project), ok(SCOPED)).await;
-        answer(&server, open_sizes_query(), Some(&project), ok(SCOPED)).await;
         mount_mine(&server, FIXTURE).await;
         let Fetched { queue, missing } = client(&server).queue(Some(&"acme/widgets".into())).await.unwrap();
         assert_eq!((queue.project.as_ref().map(ProjectPath::as_str), missing), (Some("acme/widgets"), None));
         assert_eq!(iids(&queue.open), [42, 50, 51]);
         assert_eq!(queue.open[1].description, "Adds the refund flow.");
-        assert!(queue.open[1].size.is_some(), "the project's sizes come from their own query");
     }
 
     #[tokio::test]

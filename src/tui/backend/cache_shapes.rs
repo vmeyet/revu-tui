@@ -2,7 +2,7 @@
 //! and with it the reader's pins, viewed files and drafts.
 use super::MrState;
 use crate::cache::Entry;
-use crate::forge::{DiffFile, Discussion, Draft as HeldDraft, MergeVerdict, Mr, MrKey, Queue};
+use crate::forge::{DiffFile, Discussion, Draft as HeldDraft, MergeVerdict, Mr, MrKey, Queue, Size};
 use crate::tui::app::QueueView;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -83,4 +83,9 @@ fn a_queue_cached_before_its_rows_held_a_merge_verdict_still_reads_and_none_is_m
     older["value"]["authored"][0].as_object_mut().unwrap().remove("merge_verdict");
     let read: Entry<Queue> = serde_json::from_value(older).unwrap();
     assert_eq!(read.value.authored[0].merge_verdict, MergeVerdict::Unknown);
+}
+
+#[test]
+fn a_cached_size_reads_back_unchanged() {
+    reads_back::<Size>(include_str!("fixtures/size.json"));
 }

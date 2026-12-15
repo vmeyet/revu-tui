@@ -67,6 +67,7 @@ impl App {
                 self.notice(notice);
                 self.prefetch();
             }
+            Incoming::Sizes(sizes) => self.sections = self.sections.take().map(|sections| sections.with_sizes(&sizes)),
             Incoming::Review { key, review, cached } => self.apply_review(key, *review, cached),
             Incoming::Threads { key, mr, discussions, drafts } => self.apply_threads(key, *mr, discussions, drafts),
             Incoming::Mr { key, mr } => self.apply_mr(&key, *mr),
@@ -340,6 +341,7 @@ fn carried_fold(files: &[File], kept: &FoldState, fresh: &Review) -> FoldState {
 
 #[cfg(test)]
 mod tests {
+    use crate::forge::{MrHead, QueueMr, Sections, Size, SizeAt};
     use crate::tui::app::test_support::*;
 
     #[test]
@@ -522,6 +524,25 @@ mod tests {
         assert!(render(&mut app, 160, 16).contains("Queue · all · ≤7d · not refreshed"), "the mark outlives the toast");
         app.apply(Incoming::Queue { scope: None, me: "nina".into(), sections: sections(), opened: HashMap::new(), cached: false });
         assert!(!render(&mut app, 100, 16).contains("not refreshed"));
+    }
+
+    #[test]
+    fn a_size_that_lands_fills_the_row_listed_at_its_head() {
+        let shown = sections();
+        let waiting = |mr: &QueueMr| QueueMr { size: None, ..mr.clone() };
+        let mut app = with_queue();
+        app.apply(Incoming::Queue {
+            scope: None,
+            me: "nina".into(),
+            sections: Sections { to_review: shown.to_review.iter().map(waiting).collect(), ..shown.clone() },
+            opened: HashMap::new(),
+            cached: false,
+        });
+        let size = Size { additions: 2, deletions: 1, files: 1 };
+        let row = &shown.to_review[0];
+        let at = MrHead { key: row.key(), head: row.head.clone().unwrap() };
+        app.apply(Incoming::Sizes(vec![SizeAt { mr: at, size }]));
+        assert_eq!(app.sections.as_ref().map(|s| s.to_review[0].size), Some(Some(size)));
     }
 
     #[test]

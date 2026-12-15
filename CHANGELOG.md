@@ -22,6 +22,9 @@ Each entry says what changed, then where, then how to use it.
   In the thread pane, an outdated thread reads `resolved` or `unresolved` like any other, and a folded resolved one says how many notes it hides.
 - **Interactive Claude Code sessions no longer fill the log with a warning at every poll.**
   In `revu.log`, which kept rolling over and lost the warnings that matter.
+- **The queue shows as soon as its MRs are known, and their sizes fill in after.**
+  In the queue and `revu list`, on GitLab.
+  A size is counted once per push and kept, so a slow GitLab no longer holds the queue back or leaves every row without one.
 
 ## 0.21.1 - 2026-12-10
 

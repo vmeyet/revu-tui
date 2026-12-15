@@ -53,6 +53,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `notify.rs` | The desktop notification for an MR to review: `terminal-notifier`, whose click switches tmux to revu's pane and brings its terminal in front, else `osascript` on macOS and `notify-send` on Linux |
 | `desktop.rs` | The programs a link or a copy goes to, their output kept off the screen: `open` and `pbcopy` on macOS; on Linux `xdg-open`, and the first of `wl-copy`, `xclip`, `xsel` the display allows, found once at start |
 | `open.rs`, `program.rs`, `share.rs`, `ready.rs` | Programs the user configures: a viewer, a share target, a ready source |
+| `sizes.rs` | `Counter`: the sizes the queue rows wait on, counted after the queue shows, on each row's host, and kept by head |
 | `changelog.rs`, `update.rs`, `version.rs` | `CHANGELOG.md` built into the binary, `revu update`, the version label |
 | `docs.rs`, `sources.rs` | Tests only: `docs/reference/` checked against the code, written with `UPDATE_DOCS=1`; the crate's own source files for checks that read them |
 | `usage.rs`, `reactions.rs`, `log.rs` | Local usage counts (revu's `Rules` for vtui's `usage`: the actions it lists, their groups and the file in the cache), the reactions used most, the log file |
@@ -76,12 +77,19 @@ Reading an MR:
 
 Loading the queue:
 
-1. `Forge::queue` asks my own lists and, when scoped, the project's open MRs, in parallel; on GitLab, each MR's size comes from queries of its own, and on both forges whether my MRs can merge comes from one more.
-2. Only my own lists can fail it: open MRs that do not load come back as `Fetched::missing`, and sizes and merge verdicts that take more than a few seconds are left out, so the row shows none.
+1. `Forge::queue` asks my own lists and, when scoped, the project's open MRs, in parallel; each row carries its head commit, and on both forges whether my MRs can merge comes from one more query.
+   GitHub sizes each row as it lists it; GitLab counts lines with one Gitaly call per MR, one after another, so its lists ask none.
+   `Forge::sizes` counts the rows still without one: every GitLab row, and on GitHub the rows read one by one (pins, the ready command's).
+2. Only my own lists can fail it: open MRs that do not load come back as `Fetched::missing`, and merge verdicts that take more than a few seconds are left out, so the row shows none.
 3. `Queues::load` adds the other hosts, the pins and the ready command; each part that fails follows the queue as an `Incoming::Failed`.
    It asks `Forge::mentions` alongside, kept in `Sections::mentions`; a host that cannot answer is logged and gives none, and nothing of it is cached.
-4. A queue that fails as a whole keeps the one on screen, its title marked `not refreshed` until one lands.
-5. Each queue says who I am on its host, and `Incoming::Queue` carries the names as `Identities`.
+   `Queues::answer` gives each row without a size the one this session already knows for its head (`Queues::sizes`), else the one its host's cache keeps.
+4. Once the queue is sent, `Queues::count_sizes` asks the rows still without one through `sizes::Counter`: on each row's host, ten MRs per ask, four asks at once, each size kept by head as it lands and sent as `Incoming::Sizes`.
+   `Queues::sizes` keeps what the session knows: no head is asked twice while its ask runs, and one the forge answered without a size is not asked again until it moves; an ask that failed is asked again at the next poll, and each miss is logged once.
+   Once sizes land, the reading progress is sent again, as it counts files by the size.
+   `revu list` does the same, waiting on the count a few seconds at most.
+5. A queue that fails as a whole keeps the one on screen, its title marked `not refreshed` until one lands.
+6. Each queue says who I am on its host, and `Incoming::Queue` carries the names as `Identities`.
    `App::me` starts from the config's names (`Ctx::identities`); a fresh answer replaces them, a cached one only fills a host with no name.
    "Is this mine" asks `App::me` for the name on the MR's or the row's host (`me.on(&key)`, `me.on_row(mr)`), then `Me::is`.
    A fresh name that differs from a held one goes out as `Action::RememberMe`, and `Config::correct_username` saves it under `[hosts."<host>"]`.
@@ -216,6 +224,7 @@ State shared between tasks, and why:
 | `forge::local::Client::choice: Arc<RwLock<Choice>>` | `B` and `I` answer for every clone of the client, since `Forge` methods take only a key; `Action::ChangeLocal` is its one writer |
 | `Saves::saved: Arc<Mutex<HashMap<MrKey, u64>>>` | The one lock every `state.json` write takes, the reader's saves and the opened stamp alike; saves finish out of order, and one older than the last is dropped |
 | `Saves::changed: Arc<Mutex<HashMap<String, u64>>>` | The same for pins and the queue view |
+| `Queues::sizes: Arc<Mutex<SizesSeen>>` | Every poll's task gives its rows the sizes known, and counts the rest: none reads a file, asks a size or logs a miss another already did |
 | `Drafts::lanes: Lanes` | Draft writes and publishing of one MR run one at a time: on GitHub each reads the pending review, then writes it |
 | `Backend::session_lanes: Lanes` | Opening one MR's agent session runs one at a time, so a second open finds the session the first one started |
 | `forge::budget::Budget` (atomics) | Every clone of a client shares the rate limit, so the loop shows what the tasks saw |
@@ -238,6 +247,7 @@ The internals:
 - `Cache::shared()` is the root, for what belongs to no host: the changelog position, reactions, usage, the last share, the prune stamp, the log.
 - Opening an MR paints the cached review at once, then fetches it again; when the head did not move, the diffs are not read again.
 - Diffs are keyed by head sha; a file at a sha is cached forever.
+- A queue row's size is kept by head sha too, in its MR's folder (`keys::size`): a head that did not move is never counted again.
 - One commit's diff is kept with its MR, by its sha, under a name of its own: it never changes, and it goes when the MR's folder is pruned.
 - Files holding forge text (queue, ready list, MR, diffs, one commit's diff, threads, files at a commit) carry `keys::FORGE_TEXT` in their name: files from before revu cleaned that text are never read, and the forge is asked again.
 - Each MR keeps `state.json`: folds, viewed files, the cursor spot, the side-by-side setting.

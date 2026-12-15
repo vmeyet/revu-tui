@@ -174,6 +174,7 @@ mod tests {
             reviewers: vec![],
             merge_verdict: crate::forge::MergeVerdict::Unknown,
             pipeline: None,
+            head: None,
             size: Some(crate::forge::Size { additions: 10, deletions: 5, files: 1 }),
             unresolved: 0,
             labels: vec!["infra".into(), "needs review".into()],
