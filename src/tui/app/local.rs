@@ -25,10 +25,15 @@ impl App {
         }
     }
 
-    /// Which diff is open under the keys: an MR's while they are on the queue, whose rows are MRs whatever shows beside it.
+    /// Which diff is open under the keys.
     pub(crate) fn diff_kind(&self) -> DiffKind {
+        self.diff_kind_in(self.focus)
+    }
+
+    /// Which diff a key pressed in `pane` acts on: an MR's on the queue, whose rows are MRs whatever shows beside it.
+    pub(crate) fn diff_kind_in(&self, pane: Focus) -> DiffKind {
         match self.open_diff() {
-            DiffKind::Commit if self.focus == Focus::Queue => DiffKind::Mr,
+            DiffKind::Commit if pane == Focus::Queue => DiffKind::Mr,
             open => open,
         }
     }
@@ -46,8 +51,13 @@ impl App {
 
     /// Why the forge would refuse `act` on the MR under the keys, as it last said, in the words a toast shows.
     pub(crate) fn refusal(&self, act: Act) -> Option<String> {
+        self.refusal_in(self.focus, act)
+    }
+
+    /// Why the forge would refuse `act` pressed in `pane`, on the MR that key acts on: the queue's row, else the open MR.
+    pub(crate) fn refusal_in(&self, pane: Focus, act: Act) -> Option<String> {
         match act {
-            Act::Merge => self.merge_refusal().map(|reason| format!("cannot merge: {reason}")),
+            Act::Merge => self.merge_refusal(pane).map(|reason| format!("cannot merge: {reason}")),
             Act::Approve | Act::ApproveCommand => self.approval_refusal(),
             _ => None,
         }

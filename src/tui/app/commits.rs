@@ -188,6 +188,14 @@ mod tests {
     }
 
     #[test]
+    fn every_key_on_a_commit_diff_lists_the_queue_keys_as_they_act_on_its_rows() {
+        let mut app = with_commit_diff();
+        app.focus = Focus::Review;
+        press(&mut app, "??");
+        assert!(render(&mut app, 160, 200).contains("pin on top of the queue"));
+    }
+
+    #[test]
     fn the_cursor_moves_through_the_commits_and_stops_at_both_ends() {
         let mut app = with_commits();
         press(&mut app, "jjjj");

@@ -25,10 +25,10 @@ impl App {
         vec![Action::ReadToMerge(key)]
     }
 
-    /// Why `M` is refused on the MR under the keys, as the forge last said; `None` where `M` asks, or reads the MR again
-    /// to know. On the queue, the row decides only when it is not mine or its verdict is settled.
-    pub(super) fn merge_refusal(&self) -> Option<String> {
-        if self.focus == Focus::Queue {
+    /// Why `M` pressed in `pane` is refused, as the forge last said; `None` where `M` asks, or reads the MR again to
+    /// know. On the queue, the row decides only when it is not mine or its verdict is settled.
+    pub(super) fn merge_refusal(&self, pane: Focus) -> Option<String> {
+        if pane == Focus::Queue {
             let mr = self.selected_mr()?;
             if !self.me.on_row(mr).is(&mr.author) {
                 return Some(ONLY_MINE.to_owned());
@@ -36,9 +36,10 @@ impl App {
             return settled(mr.merge_verdict).then(|| mr.merge_verdict.refusal(0)).flatten();
         }
         let open = self.open.as_ref()?;
-        let mr = &open.review.mr;
-        let asks = (mr.auto_merge && mr.change_refusal().is_none()) || mr.waits_on_its_pipeline();
-        if asks || !read_again_while_unanswered(open).is_empty() { None } else { mr.merge_refusal() }
+        match merge_step(&open.review.mr) {
+            MergeStep::Refuse(reason) if read_again_while_unanswered(open).is_empty() => Some(reason),
+            _ => None,
+        }
     }
 
     /// The MR `M` read on the queue: the same question as in its diff, unless a box opened meanwhile.
@@ -80,20 +81,35 @@ impl App {
     }
 }
 
+/// What `M` does to an MR, as the forge last judged it: the one place its order of checks lives.
+enum MergeStep {
+    CancelAutoMerge,
+    /// Its pipeline still runs: the forge merges it once it passes.
+    AutoMerge,
+    Merge,
+    Refuse(String),
+}
+
+fn merge_step(mr: &Mr) -> MergeStep {
+    if mr.auto_merge && mr.change_refusal().is_none() {
+        return MergeStep::CancelAutoMerge;
+    }
+    if mr.waits_on_its_pipeline() {
+        return MergeStep::AutoMerge;
+    }
+    mr.merge_refusal().map_or(MergeStep::Merge, MergeStep::Refuse)
+}
+
 /// What `M` asks about `mr`, named `name`: cancel its auto-merge, set one while its pipeline runs, or merge it;
 /// else why not.
 fn merge_question(key: &MrKey, mr: &Mr, name: String) -> Result<Confirm, String> {
     let key = key.clone();
-    if mr.auto_merge && mr.change_refusal().is_none() {
-        return Ok(Confirm::CancelAutoMerge { key, name });
-    }
     let (head, into, plan) = (mr.refs.head.clone(), mr.target_branch.clone(), mr.merge);
-    if mr.waits_on_its_pipeline() {
-        return Ok(Confirm::AutoMerge { key, name, head, into, plan });
-    }
-    match mr.merge_refusal() {
-        Some(reason) => Err(reason),
-        None => Ok(Confirm::Merge { key, name, head, into, plan }),
+    match merge_step(mr) {
+        MergeStep::CancelAutoMerge => Ok(Confirm::CancelAutoMerge { key, name }),
+        MergeStep::AutoMerge => Ok(Confirm::AutoMerge { key, name, head, into, plan }),
+        MergeStep::Merge => Ok(Confirm::Merge { key, name, head, into, plan }),
+        MergeStep::Refuse(reason) => Err(reason),
     }
 }
 
@@ -290,6 +306,53 @@ mod tests {
         assert!(lists_m(as_author_of(crate::forge::MergeVerdict::Unknown)), "M reads the MR again to know");
         assert!(!lists_m(as_author_of(crate::forge::MergeVerdict::Conflicts)));
         assert!(!lists_m(with_queue()), "not mine");
+    }
+
+    #[test]
+    fn every_key_on_the_queue_judges_each_m_by_the_mr_it_acts_on() {
+        let lists = |change: fn(Mr) -> Mr, me: &str| {
+            let mut app = with_mr(change);
+            app.me = me.into();
+            app.focus = Focus::Queue;
+            press(&mut app, "??");
+            let screen = render(&mut app, 160, 200);
+            (screen.contains("merge mine"), screen.contains("merge your MR"))
+        };
+        assert_eq!(lists(approved_and_mine, "nina"), (true, false), "the open MR is mine, the row is not");
+        assert_eq!(lists(|mr| mr, "omar"), (false, true), "the row is mine, the open MR is not");
+    }
+
+    #[test]
+    fn the_diffs_m_is_refused_exactly_where_pressing_it_says_why() {
+        use crate::forge::{MergeVerdict, MrState};
+        let verdicts = [
+            MergeVerdict::Mergeable,
+            MergeVerdict::Checking,
+            MergeVerdict::Conflicts,
+            MergeVerdict::Behind,
+            MergeVerdict::PipelineNotPassed,
+            MergeVerdict::PipelineRunning,
+            MergeVerdict::NotApproved,
+            MergeVerdict::ChangesRequested,
+            MergeVerdict::UnresolvedThreads,
+            MergeVerdict::Draft,
+            MergeVerdict::NotOpen,
+            MergeVerdict::NotAllowed,
+            MergeVerdict::Blocked,
+            MergeVerdict::Unknown,
+        ];
+        let standings = [(false, false), (false, true), (true, false), (true, true)];
+        for merge_verdict in verdicts {
+            for (auto_merge, mine) in standings {
+                for state in [MrState::Open, MrState::Merged] {
+                    let mut app = with_mr(|mr| Mr { state, merge_verdict, auto_merge, mine, ..approved_and_mine(mr) });
+                    let refusal = app.refusal(crate::act::Act::Merge);
+                    let asked = press(&mut app, "M");
+                    let said = (app.confirm.is_none() && asked.is_empty()).then(|| app.live_toast().unwrap().text.clone());
+                    assert_eq!(refusal, said, "{merge_verdict:?}, auto-merge {auto_merge}, mine {mine}, {state:?}");
+                }
+            }
+        }
     }
 
     #[test]

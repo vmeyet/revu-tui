@@ -33,6 +33,12 @@ fn groups(every_key: bool, focus: Focus) -> impl Iterator<Item = Group> {
     GROUPS.into_iter().filter(move |g| every_key || panes(*g).contains(&focus))
 }
 
+/// The pane the keys of `group` act in: the focused one when it shows the group, else the first that does.
+fn acting_pane(group: Group, focus: Focus) -> Focus {
+    let panes = panes(group);
+    if panes.contains(&focus) { focus } else { panes.first().copied().unwrap_or(focus) }
+}
+
 /// The last row the list can scroll to.
 pub(super) fn last_row(app: &App, every_key: bool) -> usize {
     vtui::help::last_row(&shown(app, every_key, &app.legend()))
@@ -59,7 +65,8 @@ fn key_sections(app: &App, every_key: bool) -> Vec<Section> {
     let row = |line: &crate::act::Line| Row { keys: keymap.label(line.keys), does: line.does };
     groups(every_key, app.focus)
         .map(|g| {
-            let offered = g.lines_on(app.diff_kind()).filter(|line| line.act.is_none_or(|act| app.refusal(act).is_none()));
+            let pane = acting_pane(g, app.focus);
+            let offered = g.lines_on(app.diff_kind_in(pane)).filter(|line| line.act.is_none_or(|act| app.refusal_in(pane, act).is_none()));
             Section { title: g.title(), rows: offered.map(row).collect() }
         })
         .filter(|section| !section.rows.is_empty())
