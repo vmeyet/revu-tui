@@ -58,7 +58,10 @@ fn key_sections(app: &App, every_key: bool) -> Vec<Section> {
     }
     let row = |line: &crate::act::Line| Row { keys: keymap.label(line.keys), does: line.does };
     groups(every_key, app.focus)
-        .map(|g| Section { title: g.title(), rows: g.lines_on(app.diff_kind()).map(row).collect() })
+        .map(|g| {
+            let offered = g.lines_on(app.diff_kind()).filter(|line| line.act.is_none_or(|act| app.refusal(act).is_none()));
+            Section { title: g.title(), rows: offered.map(row).collect() }
+        })
         .filter(|section| !section.rows.is_empty())
         .collect()
 }

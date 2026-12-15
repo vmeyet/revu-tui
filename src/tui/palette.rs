@@ -2,7 +2,7 @@
 //! character as VS Code does. Nothing typed finds MRs (`@author`, `!42`, `~label` narrow them, see
 //! `query`), `>` runs commands. `:` opens it on commands, with fuzzy tab completion, a ghost
 //! suggestion and history.
-use crate::act::{self, Act, DiffKind, Verb};
+use crate::act::{self, Act, Verb};
 use crate::forge::{MrKey, Title};
 use crate::tui::app::Space;
 use vtui::palette::typed::{Setting, TypedLine, Typing, unknown_verb};
@@ -130,8 +130,8 @@ impl Command {
 }
 
 /// revu's commands that match what is typed, best first.
-pub(super) fn verbs_for(input: &str, diff: DiffKind) -> Vec<Verb> {
-    vtui::palette::verbs_for(input, act::verbs_on(diff))
+pub(super) fn verbs_for(input: &str, offered: impl Fn(Act) -> bool) -> Vec<Verb> {
+    vtui::palette::verbs_for(input, act::verbs_where(offered))
 }
 
 pub(crate) fn parse(line: &str) -> Result<Command, String> {
@@ -200,6 +200,7 @@ pub(crate) fn slot(line: &str) -> Slot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::act::DiffKind;
     use vtui::toward::Toward;
 
     fn typed(text: &str) -> Palette {
@@ -295,9 +296,10 @@ mod tests {
 
     #[test]
     fn the_command_list_follows_the_typed_verb() {
-        assert_eq!(verbs_for("", DiffKind::Mr).len(), act::verbs_on(DiffKind::Mr).count().min(vtui::palette::MAX_SHOWN));
-        assert_eq!(verbs_for("pub", DiffKind::Mr).first().map(|verb| verb.word), Some("publish"));
-        assert_eq!(verbs_for("go !42", DiffKind::Mr).first().map(|verb| verb.word), Some("go"));
+        let on_mr = |act: Act| act.row().reach.serves(DiffKind::Mr);
+        assert_eq!(verbs_for("", on_mr).len(), act::verbs_where(on_mr).count().min(vtui::palette::MAX_SHOWN));
+        assert_eq!(verbs_for("pub", on_mr).first().map(|verb| verb.word), Some("publish"));
+        assert_eq!(verbs_for("go !42", on_mr).first().map(|verb| verb.word), Some("go"));
         assert!(typed("pu").naming_command() && !typed("go !4").naming_command());
     }
 }

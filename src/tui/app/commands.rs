@@ -71,7 +71,7 @@ impl App {
     /// The rows the palette lists: the commands while one is being named, none while its arguments are typed.
     fn listed_rows(&self, palette: &Palette) -> usize {
         match palette.mode {
-            Mode::Commands if palette.naming_command() => palette::verbs_for(palette.input(), self.open_diff()).len(),
+            Mode::Commands if palette.naming_command() => palette::verbs_for(palette.input(), |act| self.offers_command(act)).len(),
             _ => self.palette_candidates(palette).len(),
         }
     }
@@ -80,7 +80,7 @@ impl App {
     /// the options of the argument as tab does; ^p ^n walk the history from any line, as in a shell.
     fn command_key(&self, palette: &mut Palette, code: KeyCode) {
         let candidates = self.completions_for(palette.input());
-        let listed = palette::verbs_for(palette.input(), self.open_diff()).len();
+        let listed = palette::verbs_for(palette.input(), |act| self.offers_command(act)).len();
         match code {
             KeyCode::Up | KeyCode::Down if palette.naming_command() || palette.walking_history() => {
                 palette.arrow(Toward::next_if(code == KeyCode::Down), listed);
@@ -93,7 +93,7 @@ impl App {
 
     fn palette_enter(&mut self, mut palette: Palette) -> Vec<Action> {
         if palette.naming_command() {
-            let picked = palette::verbs_for(palette.input(), self.open_diff()).get(palette.selected).map(|verb| verb.word);
+            let picked = palette::verbs_for(palette.input(), |act| self.offers_command(act)).get(palette.selected).map(|verb| verb.word);
             if let Some(verb) = picked {
                 palette.set_input(verb);
                 if palette::parse(verb).is_err() {
@@ -109,6 +109,10 @@ impl App {
             return match palette::parse(&line) {
                 Ok(command) if !command.act().row().reach.serves(self.open_diff()) => {
                     self.warn(format!("`{line}` does nothing here"));
+                    vec![]
+                }
+                Ok(command) if let Some(reason) = self.refusal(command.act()) => {
+                    self.warn(reason);
                     vec![]
                 }
                 Ok(command) => {
@@ -179,7 +183,7 @@ impl App {
     /// What the token under the cursor completes to, for tab and the ghost text.
     pub(crate) fn completions_for(&self, line: &str) -> Vec<String> {
         match palette::slot(line) {
-            Slot::Verb => crate::act::verbs_on(self.open_diff()).map(|verb| verb.word.to_owned()).collect(),
+            Slot::Verb => crate::act::verbs_where(|act| self.offers_command(act)).map(|verb| verb.word.to_owned()).collect(),
             Slot::Mr => self.queue_mrs().iter().map(|mr| self.hosts.reference(&mr.key())).collect(),
             Slot::Setting => vec!["theme=".to_owned()],
             Slot::Theme => Theme::NAMES.iter().map(|name| format!("theme={name}")).collect(),

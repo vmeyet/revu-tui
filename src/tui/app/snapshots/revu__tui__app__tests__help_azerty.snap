@@ -19,7 +19,7 @@ expression: "render(&mut app, 160, 45)"
 │   omar · !3│    F )n (n  next, previous open conversation                          ^a ^e ^u ^k  in the box: line start, end, delete to them     │            │
 │            │        n N  the same, while no search is on                                   esc  drop the selection, leave the box               │            │
 │   ── ▸ DONE│      )m (m  next, previous MR in the queue                                      P  publish every draft                             │            │
-│            │                                                                               A M  approve or unapprove, merge mine                │            │
+│            │                                                                                 A  approve or unapprove                            │            │
 │            │  QUEUE                                                                          H  mark mine draft or ready                        │            │
 │            │          /  filter: words @author !42 ~label                                    Y  share the MR, after a preview                   │            │
 │            │      ' 1-9  a saved view, by letter or rank                                                                                        │            │
@@ -29,20 +29,20 @@ expression: "render(&mut app, 160, 45)"
 │            │      zo zc  open, fold the section, project or stack                            T  every thread; enter goes to it                  │            │
 │            │          x  mark the mentions of the MR done                                    m  every thread: only mine, or all                 │            │
 │            │          e  change the title of your MR                                       e d  edit, delete my draft or my comment             │            │
-│            │          M  merge your MR                                                     S +  apply the suggestion, react                     │            │
-│            │                                                                               u U  open, copy the first link                       │            │
-│            │  VIEW                                                                                                                              │            │
-│            │      / n N  find text in the MR, next, previous                       SEARCH & APP                                                 │            │
-│            │          i  the MR cover page                                                ^k ,  MRs · > commands                                │            │
-│            │          D  inline or side by side, diff and prose                              :  commands: :go !42, :set theme=nord              │            │
-│            │        > <  the code after, before, alone                                     o y  open in the browser, copy the link              │            │
-│            │          t  file tree                                                           a  the agent session of the MR or branch           │            │
-│            │          T  every thread of the MR                                              K  the agent reviews the MR first, as your drafts  │            │
-│            │          p  pipeline                                                            r  refresh                                         │            │
-│            │          L  the commits of the MR; enter reads one                              ?  this help                                       │            │
-│            │          v  prose: the Markdown file rendered, its blocks marked             q ^c  quit: twice; q closes a pane first              │            │
+│            │                                                                               S +  apply the suggestion, react                     │            │
+│            │  VIEW                                                                         u U  open, copy the first link                       │            │
+│            │      / n N  find text in the MR, next, previous                                                                                    │            │
+│            │          i  the MR cover page                                         SEARCH & APP                                                 │            │
+│            │          D  inline or side by side, diff and prose                           ^k ,  MRs · > commands                                │            │
+│            │        > <  the code after, before, alone                                       :  commands: :go !42, :set theme=nord              │            │
+│            │          t  file tree                                                         o y  open in the browser, copy the link              │            │
+│            │          T  every thread of the MR                                              a  the agent session of the MR or branch           │            │
+│            │          p  pipeline                                                            K  the agent reviews the MR first, as your drafts  │            │
+│            │          L  the commits of the MR; enter reads one                              r  refresh                                         │            │
+│            │          v  prose: the Markdown file rendered, its blocks marked                ?  this help                                       │            │
+│            │         zz  zen: the diff alone, quiet                                       q ^c  quit: twice; q closes a pane first              │            │
 │            │                                                                                                                                    │            │
-│            ╰─────────────────────────────────────────────────────────────────────────────────────────────── 1–35 of 45 · j k scroll · esc close ╯            │
+│            ╰─────────────────────────────────────────────────────────────────────────────────────────────── 1–35 of 44 · j k scroll · esc close ╯            │
 │                                          ││                                                                                                                  │
 │                                          ││                                                                                                                  │
 ╰──────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

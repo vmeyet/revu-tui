@@ -95,7 +95,8 @@ impl App {
 
     /// The labels of the page that do something on this diff.
     pub(crate) fn taps_here(&self) -> Vec<&'static Tap> {
-        let usable = |tap: &&Tap| !crate::keymap::parse(tap.keys).unwrap_or_default().iter().any(|key| self.out_of_reach(key.event()));
+        let usable =
+            |tap: &&Tap| !crate::keymap::parse(tap.keys).unwrap_or_default().iter().any(|key| self.out_of_reach(key.event()).is_some());
         self.page().taps().iter().filter(usable).collect()
     }
 

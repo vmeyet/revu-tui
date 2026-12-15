@@ -1,8 +1,8 @@
 //! `M` in the diff or on the queue: merge my own MR once the forge says it can merge, or hand it the wait while its
 //! pipeline runs, after a `y` that names the method.
 use super::receiver::Receiver;
-use super::{Action, App, Confirm, Open};
-use crate::forge::{AutoMerge, MergeVerdict, Mr, MrKey, ONLY_MINE};
+use super::{Action, App, Confirm, Focus, Open};
+use crate::forge::{AutoMerge, MergeVerdict, Mr, MrKey, ONLY_MINE, QueueMr};
 
 impl App {
     /// `M` in the diff: the question when the MR may merge, else why not.
@@ -17,17 +17,28 @@ impl App {
     /// `M` on the queue: the row's MR is read fresh first, so the question rests on the forge's verdict of now; a
     /// second `M` while that read runs reads nothing more.
     pub(super) fn merge_selected(&mut self) -> Vec<Action> {
-        let Some(mr) = self.selected_mr() else { return vec![] };
-        let (key, mine) = (mr.key(), self.me.on_row(mr).is(&mr.author));
-        if !mine {
-            self.ask_to_merge(Err(ONLY_MINE.to_owned()));
-            return vec![];
-        }
+        let Some(key) = self.selected_mr().map(QueueMr::key) else { return vec![] };
         self.toast(format!("reading {} to merge…", self.hosts.reference(&key)));
         if !self.merge_reads.insert(key.clone()) {
             return vec![];
         }
         vec![Action::ReadToMerge(key)]
+    }
+
+    /// Why `M` is refused on the MR under the keys, as the forge last said; `None` where `M` asks, or reads the MR again
+    /// to know. On the queue, the row decides only when it is not mine or its verdict is settled.
+    pub(super) fn merge_refusal(&self) -> Option<String> {
+        if self.focus == Focus::Queue {
+            let mr = self.selected_mr()?;
+            if !self.me.on_row(mr).is(&mr.author) {
+                return Some(ONLY_MINE.to_owned());
+            }
+            return settled(mr.merge_verdict).then(|| mr.merge_verdict.refusal(0)).flatten();
+        }
+        let open = self.open.as_ref()?;
+        let mr = &open.review.mr;
+        let asks = (mr.auto_merge && mr.change_refusal().is_none()) || mr.waits_on_its_pipeline();
+        if asks || !read_again_while_unanswered(open).is_empty() { None } else { mr.merge_refusal() }
     }
 
     /// The MR `M` read on the queue: the same question as in its diff, unless a box opened meanwhile.
@@ -84,6 +95,12 @@ fn merge_question(key: &MrKey, mr: &Mr, name: String) -> Result<Confirm, String>
         Some(reason) => Err(reason),
         None => Ok(Confirm::Merge { key, name, head, into, plan }),
     }
+}
+
+/// A verdict that holds until the reader changes the MR on the forge, and never sits beside an auto-merge `M` could
+/// cancel: the queue's row refuses `M` on it alone; any other verdict is read again fresh first.
+fn settled(verdict: MergeVerdict) -> bool {
+    matches!(verdict, MergeVerdict::Conflicts | MergeVerdict::Draft | MergeVerdict::NotOpen | MergeVerdict::NotAllowed)
 }
 
 /// My MR the forge gave no answer on yet is read again at once, alone, so the next `M` decides on a fresh verdict.
@@ -238,6 +255,41 @@ mod tests {
         let mut app = with_queue();
         assert_eq!(press(&mut app, "M"), vec![]);
         assert_eq!(app.live_toast().unwrap().text, "cannot merge: only your own MRs merge from revu");
+    }
+
+    /// The queue, read by omar, its first row !42 as the forge judged it.
+    fn as_author_of(merge_verdict: crate::forge::MergeVerdict) -> App {
+        let mut sections = sections();
+        sections.to_review[0].merge_verdict = merge_verdict;
+        let mut app = app();
+        app.apply(queue_answer(None, sections, false));
+        app.me = "omar".into();
+        app
+    }
+
+    #[test]
+    fn big_m_on_my_row_the_forge_refused_says_why_without_asking_it() {
+        let mut app = as_author_of(crate::forge::MergeVerdict::Conflicts);
+        assert_eq!(press(&mut app, "M"), vec![]);
+        assert_eq!(app.live_toast().unwrap().text, "cannot merge: it has conflicts with its target branch");
+    }
+
+    #[test]
+    fn big_m_on_my_row_a_fresh_read_may_answer_otherwise_reads_it() {
+        let mut app = as_author_of(crate::forge::MergeVerdict::NotApproved);
+        assert_eq!(press(&mut app, "M"), vec![Action::ReadToMerge(mr_key())], "approved since, or its auto-merge to cancel");
+    }
+
+    #[test]
+    fn the_help_on_the_queue_lists_m_only_where_the_forge_would_not_refuse_it() {
+        let lists_m = |mut app: App| {
+            press(&mut app, "?");
+            render(&mut app, 150, 50).contains("merge your MR")
+        };
+        assert!(lists_m(as_author_of(crate::forge::MergeVerdict::Mergeable)));
+        assert!(lists_m(as_author_of(crate::forge::MergeVerdict::Unknown)), "M reads the MR again to know");
+        assert!(!lists_m(as_author_of(crate::forge::MergeVerdict::Conflicts)));
+        assert!(!lists_m(with_queue()), "not mine");
     }
 
     #[test]

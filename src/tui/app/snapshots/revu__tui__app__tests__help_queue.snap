@@ -35,9 +35,9 @@ expression: "render(&mut app, 160, 45)"
 │                     │      zo zc  open, fold the section, project or stack                                                            │                      │
 │                     │          x  mark the mentions of the MR done                                                                    │                      │
 │                     │          e  change the title of your MR                                                                         │                      │
-│                     │          M  merge your MR                                                                                       │                      │
 │                     │                                                                                                                 │                      │
 │                     ╰──────────────────────────────────────────────────────────────────────────────────────── ? every key · esc close ╯                      │
+│                                          ││                                                                                                                  │
 │                                          ││                                                                                                                  │
 │                                          ││                                                                                                                  │
 │                                          ││                                                                                                                  │

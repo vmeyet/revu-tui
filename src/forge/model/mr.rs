@@ -66,32 +66,7 @@ impl Mr {
         if self.state != MrState::Open {
             return Some(format!("this MR is {}", self.state.word()));
         }
-        self.refusal_for(self.merge_verdict)
-    }
-
-    /// `verdict` in words the reader can act on, the end of `cannot merge: …`; `None` when it is mergeable.
-    fn refusal_for(&self, verdict: MergeVerdict) -> Option<String> {
-        let left = self.approvals.approvals_left;
-        let reason = match verdict {
-            MergeVerdict::Mergeable => return None,
-            MergeVerdict::Checking => "the forge is still checking whether it can merge: try again in a moment".to_owned(),
-            MergeVerdict::Conflicts => "it has conflicts with its target branch".to_owned(),
-            MergeVerdict::Behind => "its branch is behind its target branch: rebase it first".to_owned(),
-            MergeVerdict::PipelineNotPassed => "its pipeline must pass first".to_owned(),
-            MergeVerdict::PipelineRunning => "its pipeline is still running".to_owned(),
-            MergeVerdict::NotApproved if left > 0 => format!("it needs {left} more approval{}", if left == 1 { "" } else { "s" }),
-            MergeVerdict::NotApproved => "it is not approved yet".to_owned(),
-            MergeVerdict::ChangesRequested => "a reviewer requested changes".to_owned(),
-            MergeVerdict::UnresolvedThreads => "its threads must be resolved first".to_owned(),
-            MergeVerdict::Draft => "a draft cannot merge: mark it ready first".to_owned(),
-            MergeVerdict::NotOpen => "this MR is not open".to_owned(),
-            MergeVerdict::NotAllowed => "you are not allowed to merge into this branch".to_owned(),
-            MergeVerdict::Blocked => "a rule of its project blocks it: its page on the forge says which".to_owned(),
-            MergeVerdict::Unknown => {
-                "the forge did not say whether it can merge: try again in a moment, or merge it from its page".to_owned()
-            }
-        };
-        Some(reason)
+        self.merge_verdict.refusal(self.approvals.approvals_left)
     }
 
     /// My open MR that only waits on its pipeline: the forge can merge it once the pipeline passes.
@@ -192,6 +167,33 @@ pub(crate) enum MergeVerdict {
     #[default]
     #[serde(other)]
     Unknown,
+}
+
+impl MergeVerdict {
+    /// The verdict in words the reader can act on, the end of `cannot merge: …`, `left` being the approvals still
+    /// missing; `None` when it is mergeable.
+    pub(crate) fn refusal(self, left: u32) -> Option<String> {
+        let reason = match self {
+            MergeVerdict::Mergeable => return None,
+            MergeVerdict::Checking => "the forge is still checking whether it can merge: try again in a moment".to_owned(),
+            MergeVerdict::Conflicts => "it has conflicts with its target branch".to_owned(),
+            MergeVerdict::Behind => "its branch is behind its target branch: rebase it first".to_owned(),
+            MergeVerdict::PipelineNotPassed => "its pipeline must pass first".to_owned(),
+            MergeVerdict::PipelineRunning => "its pipeline is still running".to_owned(),
+            MergeVerdict::NotApproved if left > 0 => format!("it needs {left} more approval{}", if left == 1 { "" } else { "s" }),
+            MergeVerdict::NotApproved => "it is not approved yet".to_owned(),
+            MergeVerdict::ChangesRequested => "a reviewer requested changes".to_owned(),
+            MergeVerdict::UnresolvedThreads => "its threads must be resolved first".to_owned(),
+            MergeVerdict::Draft => "a draft cannot merge: mark it ready first".to_owned(),
+            MergeVerdict::NotOpen => "this MR is not open".to_owned(),
+            MergeVerdict::NotAllowed => "you are not allowed to merge into this branch".to_owned(),
+            MergeVerdict::Blocked => "a rule of its project blocks it: its page on the forge says which".to_owned(),
+            MergeVerdict::Unknown => {
+                "the forge did not say whether it can merge: try again in a moment, or merge it from its page".to_owned()
+            }
+        };
+        Some(reason)
+    }
 }
 
 /// The method, and whether the forge deletes the source branch afterwards.
@@ -419,7 +421,8 @@ impl Approvals {
         if approve {
             approved_by.push(User { id: 0, username: me.to_string(), name: me.to_string() });
         }
-        Self { approved: approvals_left == 0, approvals_left, user_has_approved: approve, approved_by, ..self.clone() }
+        let user_can_approve = self.user_can_approve || (change == ApprovalChange::Unapprove && had);
+        Self { approved: approvals_left == 0, approvals_left, user_has_approved: approve, user_can_approve, approved_by }
     }
 }
 
@@ -434,7 +437,8 @@ mod tests {
         let mine = before.with_mine(ApprovalChange::Approve, &"nina".into());
         assert_eq!((mine.approved, mine.approvals_left, mine.user_has_approved, mine.approved_by.len()), (true, 0, true, 2));
         assert_eq!(mine.with_mine(ApprovalChange::Approve, &"nina".into()), mine, "approving twice counts once");
-        assert_eq!(mine.with_mine(ApprovalChange::Unapprove, &"nina".into()), Approvals { user_has_approved: false, ..before });
+        let taken_back = Approvals { user_has_approved: false, user_can_approve: true, ..before };
+        assert_eq!(mine.with_mine(ApprovalChange::Unapprove, &"nina".into()), taken_back, "and I may approve it again");
     }
 
     fn mergeable() -> Mr {

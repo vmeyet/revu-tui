@@ -107,7 +107,7 @@ pub(super) fn mr() -> Mr {
             "updated_at": "2026-09-22T09:12:00Z", "sha": "bbbb",
             "diff_refs": {"base_sha": "aaaa", "head_sha": "bbbb", "start_sha": "aaaa"},
             "head_pipeline": {"status": "success", "web_url": "https://gitlab.com/acme/widgets/-/pipelines/1"},
-            "approvals": {"approved": false, "approvals_left": 1, "approved_by": [{"user": {"id": 3, "username": "lea", "name": "Léa"}}]}
+            "approvals": {"approved": false, "approvals_left": 1, "user_can_approve": true, "approved_by": [{"user": {"id": 3, "username": "lea", "name": "Léa"}}]}
         })
         .to_string(),
     )
