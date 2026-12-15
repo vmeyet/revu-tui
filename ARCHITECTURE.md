@@ -131,7 +131,9 @@ Merging an MR:
 7. Each backend reads it back into `Mr::auto_merge` (`merge_when_pipeline_succeeds`, `autoMergeRequest`), only on an open MR, which the header shows as `auto-merge on`; `M` on such an MR offers `AutoMerge::Cancel` before anything else.
    GitLab cancels on `cancel_auto_merge`, where 409 means it was off, so cancelling twice cancels once; before 17.11 that path is a 404 and the older one answers 201 with any refusal in its body, which fails.
    Set or cancelled, `Incoming::AutoMergeChanged` toasts and reads the MR and the queue again, as a merge does.
-8. The rows of the queue hold no verdict: only reading one MR asks for it.
+8. The rows of my own MRs hold a verdict too, asked in the query of my authored list (GitLab's `detailedMergeStatus` and `userPermissions.canMerge`, GitHub's `mergeStateStatus` and `viewerPermission`), never one request per row; the other rows of the lists hold `Unknown`.
+   The queue marks my row `M` while it is `Mergeable` (`App::mergeable_now`).
+9. `M` on the queue reads the row's MR again with `Action::ReadToMerge`, then asks the question `M` asks in its diff (`tui/app/merge.rs`), so a merge never rests on the queue's older verdict; an answer that finds a box open is dropped.
 
 Listing the commits of an MR:
 

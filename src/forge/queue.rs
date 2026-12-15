@@ -1,6 +1,6 @@
 //! The MRs waiting on me, as every forge answers them, and how they sort into the sidebar.
 use super::rules::{self, Reason, Rules};
-use super::{Host, Identities, Kind, Me, Mention, MrKey, MrState, PipelineStatus, ProjectPath, Readiness, Standing, Where};
+use super::{Host, Identities, Kind, Me, Mention, MergeVerdict, MrKey, MrState, PipelineStatus, ProjectPath, Readiness, Standing, Where};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -48,6 +48,9 @@ pub(crate) struct QueueMr {
     #[serde(default)]
     pub(crate) approvals_left: Option<u32>,
     pub(crate) reviewers: Vec<ReviewerState>,
+    /// Whether the forge would merge it now: my lists ask it on my own MRs only, since only they merge from revu.
+    #[serde(default)]
+    pub(crate) merge_verdict: MergeVerdict,
     #[serde(serialize_with = "upper_case")]
     pub(crate) pipeline: Option<PipelineStatus>,
     /// `None` when the forge did not count the change in time; `revu list --json` then leaves out its three fields.
@@ -293,6 +296,7 @@ impl QueueMr {
             approved_by: mr.approvals.approved_by.iter().map(|u| u.username.clone()).collect(),
             approvals_left: Some(mr.approvals.approvals_left),
             reviewers: vec![],
+            merge_verdict: mr.merge_verdict,
             pipeline: mr.pipeline.as_ref().map(|p| p.status),
             size: None,
             unresolved: 0,

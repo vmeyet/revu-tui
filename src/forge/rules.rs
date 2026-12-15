@@ -199,6 +199,7 @@ mod tests {
             approved_by: vec![],
             approvals_left: Some(1),
             reviewers: vec![],
+            merge_verdict: crate::forge::MergeVerdict::Unknown,
             pipeline: Some(PipelineStatus::Success),
             size: Some(crate::forge::Size { additions: 10, deletions: 2, files: 1 }),
             unresolved: 0,

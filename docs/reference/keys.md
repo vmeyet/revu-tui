@@ -34,6 +34,7 @@ A key like `]n` is two keys in a row: `]`, then `n`.
 | `zo` `zc` | open, fold the section, project or stack |
 | `x` | mark the mentions of the MR done |
 | `e` | change the title of your MR |
+| `M` | merge your MR |
 
 ## View
 

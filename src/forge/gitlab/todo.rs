@@ -2,7 +2,7 @@
 use super::Client;
 use super::wire::User;
 use crate::forge::http;
-use crate::forge::{Mention, MentionId, NoteId, ProjectPath, QueueMr, Where};
+use crate::forge::{Mention, MentionId, MergeVerdict, NoteId, ProjectPath, QueueMr, Where};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use reqwest::{Method, StatusCode};
@@ -82,6 +82,7 @@ impl Todo {
             approved_by: vec![],
             approvals_left: None,
             reviewers: vec![],
+            merge_verdict: MergeVerdict::Unknown,
             pipeline: None,
             size: None,
             unresolved: 0,

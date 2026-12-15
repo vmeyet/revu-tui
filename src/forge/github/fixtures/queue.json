@@ -148,8 +148,10 @@
      "headRefName": "feat/41",
      "baseRefName": "main",
      "mergeable": "MERGEABLE",
+     "mergeStateStatus": "CLEAN",
      "repository": {
-      "nameWithOwner": "acme/widgets"
+      "nameWithOwner": "acme/widgets",
+      "viewerPermission": "WRITE"
      },
      "author": {
       "login": "nina",

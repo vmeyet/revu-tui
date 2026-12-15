@@ -22,11 +22,18 @@ fragment pr on PullRequest {
   participants(first: 30) { nodes { login } }
 }";
 
+/// What only my own PRs need, since only they merge from revu: whether GitHub would merge them now, for me.
+const MERGE_FIELDS: &str = r"
+fragment merge on PullRequest {
+  mergeStateStatus
+  repository { viewerPermission }
+}";
+
 const QUEUE: &str = r"
 query Queue($requested: String!, $authored: String!, $assigned: String!, $reviewed: String!) {
   viewer { login }
   requested: search(type: ISSUE, first: 50, query: $requested) { nodes { ...pr } }
-  authored: search(type: ISSUE, first: 50, query: $authored) { nodes { ...pr } }
+  authored: search(type: ISSUE, first: 50, query: $authored) { nodes { ...pr ...merge } }
   assigned: search(type: ISSUE, first: 50, query: $assigned) { nodes { ...pr } }
   reviewed: search(type: ISSUE, first: 50, query: $reviewed) { nodes { ...pr } }
 }";
@@ -103,7 +110,7 @@ impl Client {
     /// Every PR waiting on me; with `project`, only that repository's, plus all its other open PRs.
     /// Two calls in parallel keep each query small; when the repository's fails, my searches still answer.
     pub(crate) async fn queue(&self, project: Option<&ProjectPath>) -> Result<Fetched> {
-        let mine_query = format!("{QUEUE}{PR_FIELDS}");
+        let mine_query = format!("{QUEUE}{PR_FIELDS}{MERGE_FIELDS}");
         let mine = self.graphql::<QueueData>(&mine_query, searches(project));
         let Some(project) = project else { return Ok(Fetched { queue: queue_from(mine.await?, None, vec![])?, missing: None }) };
         let (mine, open) = tokio::join!(mine, self.open_prs(project));
@@ -170,6 +177,13 @@ mod tests {
         assert!(sections.done[0].conflicts);
         assert_eq!(sections.done[0].my_state(&"nina".into()), Some(ReviewState::Reviewed));
         assert!(sections.mine[0].approved && sections.mine[0].approved_by == ["lea"]);
+    }
+
+    #[test]
+    fn my_own_rows_carry_the_merge_verdict_and_the_others_do_not() {
+        let queue = queue_from_json(include_str!("../fixtures/queue.json"), None).unwrap();
+        assert_eq!(queue.authored[0].merge_verdict, forge::MergeVerdict::Mergeable);
+        assert_eq!(queue.review_requested[0].merge_verdict, forge::MergeVerdict::Unknown, "no permission asked, so revu cannot tell");
     }
 
     #[test]

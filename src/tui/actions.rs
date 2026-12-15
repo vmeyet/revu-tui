@@ -191,6 +191,10 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
             Action::CountReaction { host, emoji } => {
                 blocking::run(move || crate::reactions::record(&Cache::shared(), &host, emoji)).await.or_warn("counting the reaction");
             }
+            Action::ReadToMerge(key) => {
+                let read = backend.homes.with_forge(&key, async |forge| forge.mr(&key).await).await;
+                send(read.map_or_else(|e| failed(Failure::Merge, &e), |mr| Incoming::MrToMerge { key, mr: Box::new(mr) }));
+            }
             Action::Merge { key, head, plan } => {
                 let outcome = backend.homes.with_forge(&key, async |forge| forge.merge(&key, &head, plan).await).await;
                 send(outcome.map_or_else(|e| failed(Failure::Merge, &e), |()| Incoming::Merged { key }));

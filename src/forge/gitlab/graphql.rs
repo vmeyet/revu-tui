@@ -34,6 +34,9 @@ const FIELDS: &str = "id iid title description draft webUrl updatedAt createdAt
 /// What only the "needs me" rules read: approvals still missing, and who commented.
 const RULES: &str = "approvalsLeft commenters { nodes { username } }";
 
+/// What only my own MRs need, since only they merge from revu: whether GitLab would merge them now, for me.
+const MERGE: &str = "detailedMergeStatus userPermissions { canMerge }";
+
 const SIZE: &str = "iid project { fullPath } diffStatsSummary { additions deletions fileCount }";
 
 const SET_DRAFT: &str = r"
@@ -70,7 +73,7 @@ fn asking_query() -> String {
 }
 
 fn authored_query() -> String {
-    mine_query("Authored", &[nodes(AUTHORED, FIELDS)])
+    mine_query("Authored", &[nodes(AUTHORED, &format!("{FIELDS} {MERGE}"))])
 }
 
 fn project_query() -> String {
@@ -236,6 +239,7 @@ impl TryFrom<WireMr> for QueueMr {
                 .into_iter()
                 .map(|r| ReviewerState { username: r.username, state: r.merge_request_interaction.review_state })
                 .collect(),
+            merge_verdict: super::merge::verdict(w.detailed_merge_status.as_deref(), w.user_permissions.map(|rights| rights.can_merge)),
             pipeline: w.head_pipeline.map(|p| p.status),
             size: None,
             unresolved: w.resolvable_discussions_count.saturating_sub(w.resolved_discussions_count),
@@ -367,6 +371,16 @@ struct WireMr {
     approvals_left: Option<u32>,
     #[serde(default)]
     commenters: Option<Connection<WireUsername>>,
+    #[serde(default)]
+    detailed_merge_status: Option<String>,
+    #[serde(default)]
+    user_permissions: Option<WirePermissions>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WirePermissions {
+    can_merge: bool,
 }
 
 /// One MR as the size queries answer it.
@@ -430,6 +444,7 @@ struct WireLabel {
 mod tests {
     use super::*;
     use crate::auth::Credentials;
+    use crate::forge::MergeVerdict;
     use wiremock::matchers::{body_partial_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -487,6 +502,19 @@ mod tests {
         assert_eq!(first.unresolved, 1);
         assert_eq!(first.pipeline, Some(PipelineStatus::Success));
         assert_eq!(queue.assigned[0].size, None, "an MR GitLab did not count has no size");
+    }
+
+    #[test]
+    fn my_own_rows_carry_the_merge_verdict_and_the_others_do_not() {
+        let queue = queue();
+        assert_eq!(queue.authored[0].merge_verdict, MergeVerdict::Draft);
+        assert_eq!(queue.review_requested[0].merge_verdict, MergeVerdict::Unknown);
+    }
+
+    #[test]
+    fn my_right_to_merge_wins_over_the_status_on_my_rows() {
+        let refused = FIXTURE.replace(r#""canMerge": true"#, r#""canMerge": false"#);
+        assert_eq!(queue_from_json(&refused, None).unwrap().authored[0].merge_verdict, MergeVerdict::NotAllowed);
     }
 
     #[tokio::test]

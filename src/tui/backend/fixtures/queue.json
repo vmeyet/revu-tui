@@ -28,6 +28,7 @@
             "state": "UNREVIEWED"
           }
         ],
+        "merge_verdict": "unknown",
         "pipeline": "RUNNING",
         "additions": 4,
         "deletions": 2,
@@ -64,6 +65,7 @@
             "state": "REVIEWED"
           }
         ],
+        "merge_verdict": "mergeable",
         "pipeline": "SUCCESS",
         "additions": 120,
         "deletions": 8,
@@ -96,6 +98,7 @@
         "approved_by": [],
         "approvals_left": 1,
         "reviewers": [],
+        "merge_verdict": "unknown",
         "pipeline": null,
         "unresolved": 0,
         "labels": [],

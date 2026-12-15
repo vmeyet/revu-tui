@@ -82,7 +82,9 @@
             "resolvableDiscussionsCount": 0,
             "resolvedDiscussionsCount": 0,
             "labels": { "nodes": [] },
-            "userNotesCount": 0
+            "userNotesCount": 0,
+            "detailedMergeStatus": "DRAFT_STATUS",
+            "userPermissions": { "canMerge": true }
           }
         ]
       },

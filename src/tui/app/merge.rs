@@ -1,23 +1,35 @@
-//! `M` in the review: merge my own MR once the forge says it can merge, or hand it the wait while its pipeline runs,
-//! after a `y` that names the method.
+//! `M` in the diff or on the queue: merge my own MR once the forge says it can merge, or hand it the wait while its
+//! pipeline runs, after a `y` that names the method.
+use super::receiver::Receiver;
 use super::{Action, App, Confirm, Open};
-use crate::forge::{AutoMerge, MergeVerdict, MrKey};
+use crate::forge::{AutoMerge, MergeVerdict, Mr, MrKey};
 
 impl App {
-    /// `M`: the question when the MR may merge, else why not.
+    /// `M` in the diff: the question when the MR may merge, else why not.
     pub(super) fn merge_here(&mut self) -> Vec<Action> {
         let Some(open) = &self.open else { return vec![] };
-        let name = self.hosts.reference(&open.key);
-        match merge_question(open, name) {
-            Ok(question) => {
-                self.confirm = Some(question);
-                vec![]
-            }
-            Err(reason) => {
-                let read_again = read_again_while_unanswered(open);
-                self.warn(format!("cannot merge: {reason}"));
-                read_again
-            }
+        let question = merge_question(&open.key, &open.review.mr, self.hosts.reference(&open.key));
+        let read_again = if question.is_err() { read_again_while_unanswered(open) } else { vec![] };
+        self.ask_to_merge(question);
+        read_again
+    }
+
+    /// `M` on the queue: the row's MR is read fresh first, so the question rests on the forge's verdict of now.
+    pub(super) fn merge_selected(&self) -> Vec<Action> {
+        self.selected_mr().map(|mr| vec![Action::ReadToMerge(mr.key())]).unwrap_or_default()
+    }
+
+    /// The MR `M` read on the queue: the same question as in its diff, unless a box opened meanwhile.
+    pub(super) fn mr_to_merge(&mut self, key: &MrKey, mr: &Mr) {
+        if self.receiver() == Receiver::Panes {
+            self.ask_to_merge(merge_question(key, mr, self.hosts.reference(key)));
+        }
+    }
+
+    fn ask_to_merge(&mut self, question: Result<Confirm, String>) {
+        match question {
+            Ok(question) => self.confirm = Some(question),
+            Err(reason) => self.warn(format!("cannot merge: {reason}")),
         }
     }
 
@@ -45,11 +57,10 @@ impl App {
     }
 }
 
-/// What `M` asks about the open MR, named `name`: cancel its auto-merge, set one while its pipeline runs, or merge it;
+/// What `M` asks about `mr`, named `name`: cancel its auto-merge, set one while its pipeline runs, or merge it;
 /// else why not.
-fn merge_question(open: &Open, name: String) -> Result<Confirm, String> {
-    let mr = &open.review.mr;
-    let key = open.key.clone();
+fn merge_question(key: &MrKey, mr: &Mr, name: String) -> Result<Confirm, String> {
+    let key = key.clone();
     if mr.auto_merge && mr.change_refusal().is_none() {
         return Ok(Confirm::CancelAutoMerge { key, name });
     }
@@ -193,6 +204,43 @@ mod tests {
         let mut app = with_mr(auto_merging);
         app.apply(Incoming::AutoMergeChanged { key: mr_key(), change: AutoMerge::Cancel });
         assert_eq!(app.live_toast().unwrap().text, "auto-merge of !42 cancelled");
+    }
+
+    #[test]
+    fn big_m_on_the_queue_reads_the_mr_of_the_row_fresh_first() {
+        let mut app = with_queue();
+        assert_eq!(press(&mut app, "M"), vec![Action::ReadToMerge(mr_key())]);
+        assert!(app.confirm.is_none());
+    }
+
+    fn read_on_the_queue(change: fn(Mr) -> Mr) -> App {
+        let mut app = with_queue();
+        app.apply(Incoming::MrToMerge { key: mr_key(), mr: Box::new(change(mr())) });
+        app
+    }
+
+    #[test]
+    fn the_mr_read_on_the_queue_gets_the_question_its_review_asks() {
+        let mut app = read_on_the_queue(approved_and_mine);
+        assert!(render(&mut app, 150, 20).contains("merge !42 into main (squash, delete the branch)? y merges"));
+        let plan = crate::forge::MergePlan { method: crate::forge::MergeMethod::Squash, remove_branch: true };
+        assert_eq!(press(&mut app, "y"), vec![Action::Merge { key: mr_key(), head: "bbbb".into(), plan }]);
+    }
+
+    #[test]
+    fn the_mr_read_on_the_queue_says_why_it_will_not_merge_and_reads_nothing_more() {
+        let mut app = read_on_the_queue(|mr| Mr { merge_verdict: crate::forge::MergeVerdict::Unknown, ..approved_and_mine(mr) });
+        assert_eq!(app.take_actions(), vec![]);
+        assert!(app.confirm.is_none());
+        assert!(app.live_toast().unwrap().text.starts_with("cannot merge: the forge did not say"));
+    }
+
+    #[test]
+    fn the_mr_read_on_the_queue_asks_nothing_once_a_box_opened_meanwhile() {
+        let mut app = with_queue();
+        press(&mut app, "/");
+        app.apply(Incoming::MrToMerge { key: mr_key(), mr: Box::new(approved_and_mine(mr())) });
+        assert!(app.confirm.is_none());
     }
 
     fn auto_merge_refused(app: &mut App) {

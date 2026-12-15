@@ -7,6 +7,12 @@ Each entry says what changed, then where, then how to use it.
 
 ## Unreleased
 
+### New
+
+- **Merge your MR from the queue.**
+  In the queue, on GitLab and GitHub: your MR the forge would merge now carries a green `M` on its row.
+  Press `M` on the row: revu reads the MR again, then asks as it does in the diff, or says why it cannot merge.
+
 ### Fixed
 
 - **A jump no longer lands its line on the last row, with the comments under it off the screen.**

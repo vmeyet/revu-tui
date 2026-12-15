@@ -2,7 +2,7 @@ use super::order::{self, ViewChange};
 use super::stack::{self, Item};
 use super::{Action, App};
 use crate::diff::fold::{Fold, FoldMove};
-use crate::forge::{PipelineStatus, ProjectPath, QueueMr, Sections};
+use crate::forge::{MergeVerdict, PipelineStatus, ProjectPath, QueueMr, Sections};
 
 /// The one glyph at the right edge of a queue row, most pressing first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -235,6 +235,11 @@ impl App {
         if me.is(&mr.author) { mr.approved && !mr.approved_by.is_empty() } else { mr.approved_by_me(me) }
     }
 
+    /// My MR the queue last read as mergeable: the row's green `M`, a hint, since `M` reads any row's MR again.
+    pub(crate) fn mergeable_now(&self, mr: &QueueMr) -> bool {
+        mr.merge_verdict == MergeVerdict::Mergeable && self.me.on_row(mr).is(&mr.author)
+    }
+
     /// The row's host, named only when rows from several hosts share the queue.
     pub(crate) fn host_tag(&self, mr: &QueueMr) -> Option<String> {
         self.sections.as_ref().filter(|s| s.mixes_hosts()).and_then(|_| self.hosts.tag(&mr.key()))
@@ -359,7 +364,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use crate::forge::Where;
+    use crate::forge::{MergeVerdict, Where};
     use crate::tui::app::test_support::*;
 
     #[test]
@@ -481,6 +486,17 @@ mod tests {
         assert!(!app.approved(&mine), "not approved");
         assert!(app.approved(&QueueMr { approved: true, approved_by: vec!["lea".into()], ..mine.clone() }));
         assert!(!app.approved(&QueueMr { approved: true, ..mine }), "no approval rule and nobody approved");
+    }
+
+    #[test]
+    fn only_my_mr_the_forge_would_merge_now_carries_the_merge_mark_over_the_approval() {
+        let app = with_queue();
+        let mergeable =
+            |mr: QueueMr| QueueMr { merge_verdict: MergeVerdict::Mergeable, approved: true, approved_by: vec!["lea".into()], ..mr };
+        let symbol = |mr: &QueueMr| crate::tui::marks::Marks::for_row(&app, mr).approval.map(|glyph| glyph.symbol);
+        assert_eq!(symbol(&mergeable(queued(41))), Some("M"));
+        assert_eq!(symbol(&QueueMr { merge_verdict: MergeVerdict::NotApproved, ..mergeable(queued(41)) }), Some("✓"));
+        assert!(!app.mergeable_now(&mergeable(queued(42))), "not mine: M does not merge it");
     }
 
     #[test]

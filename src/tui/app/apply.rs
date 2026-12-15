@@ -76,15 +76,15 @@ impl App {
 
     pub(super) fn handle_confirm_key(&mut self, key: KeyEvent) -> Vec<Action> {
         let Some(confirm) = self.confirm.take() else { return vec![] };
-        let Some(open) = &self.open else { return vec![] };
         if key.code != KeyCode::Char('y') {
             self.toast(confirm.cancelled());
             return vec![];
         }
         match confirm {
-            Confirm::Apply { suggestion, branch } => {
-                vec![Action::Apply { key: open.key.clone(), branch, suggestion: Box::new(suggestion) }]
-            }
+            Confirm::Apply { suggestion, branch } => match &self.open {
+                Some(open) => vec![Action::Apply { key: open.key.clone(), branch, suggestion: Box::new(suggestion) }],
+                None => vec![],
+            },
             Confirm::Merge { key, head, plan, .. } => vec![Action::Merge { key, head, plan }],
             Confirm::AutoMerge { key, head, plan, .. } => vec![Action::AutoMerge { key, change: AutoMerge::Set { head, plan } }],
             Confirm::CancelAutoMerge { key, .. } => vec![Action::AutoMerge { key, change: AutoMerge::Cancel }],
