@@ -1,10 +1,12 @@
 //! The queue: every PR waiting on me in four searches, and which PRs are done.
-use crate::forge::github::wire::{Actor, Nodes, QueuePr};
+use crate::forge::github::wire::{self, Actor, CommitNode, MergeFacts, Nodes, QueuePr, Repository};
 use crate::forge::github::{Client, owner_and_name};
-use crate::forge::{Fetched, ProjectPath, Queue, QueueMr, Where};
+use crate::forge::{Fetched, MergeVerdict, MrKey, ProjectPath, Queue, QueueMr, Where};
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::time::Duration;
 
 const PR_FIELDS: &str = r"
 fragment pr on PullRequest {
@@ -22,18 +24,28 @@ fragment pr on PullRequest {
   participants(first: 30) { nodes { login } }
 }";
 
-/// What only my own PRs need, since only they merge from revu: whether GitHub would merge them now, for me.
-const MERGE_FIELDS: &str = r"
-fragment merge on PullRequest {
-  mergeStateStatus
-  repository { viewerPermission }
+/// Whether GitHub would merge my own PRs now, for me: only they merge from revu. GitHub works it out PR by PR, so it is a
+/// query of its own, which the queue waits on a few seconds at most.
+const VERDICTS: &str = r"
+query Verdicts($authored: String!) {
+  authored: search(type: ISSUE, first: 50, query: $authored) {
+    nodes {
+      ... on PullRequest {
+        number mergeStateStatus reviewDecision
+        repository { nameWithOwner viewerPermission }
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+      }
+    }
+  }
 }";
+
+const VERDICTS_PATIENCE: Duration = Duration::from_secs(4);
 
 const QUEUE: &str = r"
 query Queue($requested: String!, $authored: String!, $assigned: String!, $reviewed: String!) {
   viewer { login }
   requested: search(type: ISSUE, first: 50, query: $requested) { nodes { ...pr } }
-  authored: search(type: ISSUE, first: 50, query: $authored) { nodes { ...pr ...merge } }
+  authored: search(type: ISSUE, first: 50, query: $authored) { nodes { ...pr } }
   assigned: search(type: ISSUE, first: 50, query: $assigned) { nodes { ...pr } }
   reviewed: search(type: ISSUE, first: 50, query: $reviewed) { nodes { ...pr } }
 }";
@@ -64,6 +76,46 @@ struct QueueData {
     authored: Nodes<Value>,
     assigned: Nodes<Value>,
     reviewed: Nodes<Value>,
+}
+
+#[derive(Deserialize)]
+struct VerdictData {
+    authored: Nodes<Value>,
+}
+
+/// One of my PRs as the verdict query answers it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Judged {
+    number: u64,
+    #[serde(default)]
+    merge_state_status: Option<String>,
+    #[serde(default)]
+    review_decision: Option<String>,
+    repository: Repository,
+    #[serde(default)]
+    commits: Nodes<CommitNode>,
+}
+
+impl Judged {
+    fn verdict(&self) -> (MrKey, MergeVerdict) {
+        let facts = MergeFacts {
+            open: true,
+            merge_state_status: self.merge_state_status.as_deref(),
+            review_decision: self.review_decision.as_deref(),
+            pipeline: wire::pipeline(&self.commits),
+        };
+        (MrKey::new(self.repository.name_with_owner.clone(), self.number), facts.verdict(self.repository.viewer_permission.as_deref()))
+    }
+}
+
+/// Search answers every issue type: a node that is no pull request does not read, and is skipped.
+fn verdicts_of(nodes: Nodes<Value>) -> HashMap<MrKey, MergeVerdict> {
+    nodes.nodes.into_iter().filter_map(|node| serde_json::from_value::<Judged>(node).ok()).map(|pr| pr.verdict()).collect()
+}
+
+fn judged(queue: Queue, verdicts: &HashMap<MrKey, MergeVerdict>) -> Queue {
+    queue.map_rows(|mr| QueueMr { merge_verdict: verdicts.get(&mr.key()).copied().unwrap_or_default(), ..mr })
 }
 
 #[derive(Deserialize)]
@@ -110,11 +162,32 @@ impl Client {
     /// Every PR waiting on me; with `project`, only that repository's, plus all its other open PRs.
     /// Two calls in parallel keep each query small; when the repository's fails, my searches still answer.
     pub(crate) async fn queue(&self, project: Option<&ProjectPath>) -> Result<Fetched> {
-        let mine_query = format!("{QUEUE}{PR_FIELDS}{MERGE_FIELDS}");
+        let mine_query = format!("{QUEUE}{PR_FIELDS}");
         let mine = self.graphql::<QueueData>(&mine_query, searches(project));
-        let Some(project) = project else { return Ok(Fetched { queue: queue_from(mine.await?, None, vec![])?, missing: None }) };
-        let (mine, open) = tokio::join!(mine, self.open_prs(project));
-        Ok(Fetched::scoped(queue_from(mine?, Some(project), vec![])?, project, open))
+        let verdicts = self.verdicts(project);
+        let Some(project) = project else {
+            let (mine, verdicts) = tokio::join!(mine, verdicts);
+            return Ok(Fetched { queue: judged(queue_from(mine?, None, vec![])?, &verdicts), missing: None });
+        };
+        let (mine, open, verdicts) = tokio::join!(mine, self.open_prs(project), verdicts);
+        Ok(Fetched::scoped(judged(queue_from(mine?, Some(project), vec![])?, &verdicts), project, open))
+    }
+
+    /// Whether GitHub would merge each of my PRs, by PR; when it fails or takes longer than `VERDICTS_PATIENCE`, it is
+    /// logged and my rows stay `Unknown`.
+    async fn verdicts(&self, project: Option<&ProjectPath>) -> HashMap<MrKey, MergeVerdict> {
+        let ask = self.graphql::<VerdictData>(VERDICTS, json!({"authored": searches(project)["authored"]}));
+        match tokio::time::timeout(VERDICTS_PATIENCE, ask).await {
+            Ok(Ok(data)) => verdicts_of(data.authored),
+            Ok(Err(e)) => {
+                tracing::warn!("the queue goes without whether my PRs can merge: {e:#}");
+                HashMap::new()
+            }
+            Err(_) => {
+                tracing::warn!("the queue goes without whether my PRs can merge: no answer within {} s", VERDICTS_PATIENCE.as_secs());
+                HashMap::new()
+            }
+        }
     }
 
     async fn open_prs(&self, project: &ProjectPath) -> Result<Vec<QueueMr>> {
@@ -143,15 +216,15 @@ impl Client {
 mod tests {
     use super::super::test_support::client;
     use super::*;
-    use crate::forge::github::wire;
     use crate::forge::{self, ReviewState};
     use wiremock::matchers::{body_string_contains, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     /// A queue straight from GraphQL answer bodies, for tests.
     fn queue_from_json(mine: &str, open: Option<(&str, &str)>) -> Result<Queue> {
+        let verdicts = verdicts_of(serde_json::from_str::<wire::Answer<VerdictData>>(mine)?.into_data()?.authored);
         let mine: QueueData = serde_json::from_str::<wire::Answer<QueueData>>(mine)?.into_data()?;
-        let Some((body, project)) = open else { return queue_from(mine, None, vec![]) };
+        let Some((body, project)) = open else { return Ok(judged(queue_from(mine, None, vec![])?, &verdicts)) };
         let open: OpenData = serde_json::from_str::<wire::Answer<OpenData>>(body)?.into_data()?;
         queue_from(mine, Some(&project.into()), prs(open.repository.context("no repository")?.pull_requests)?)
     }
@@ -182,8 +255,8 @@ mod tests {
     #[test]
     fn my_own_rows_carry_the_merge_verdict_and_the_others_do_not() {
         let queue = queue_from_json(include_str!("../fixtures/queue.json"), None).unwrap();
-        assert_eq!(queue.authored[0].merge_verdict, forge::MergeVerdict::Mergeable);
-        assert_eq!(queue.review_requested[0].merge_verdict, forge::MergeVerdict::Unknown, "no permission asked, so revu cannot tell");
+        assert_eq!(queue.authored[0].merge_verdict, MergeVerdict::Mergeable);
+        assert_eq!(queue.review_requested[0].merge_verdict, MergeVerdict::Unknown, "asked on my own PRs only");
     }
 
     #[test]
@@ -227,6 +300,26 @@ mod tests {
         assert_eq!(queue.open, [] as [QueueMr; 0]);
         let missing = missing.expect("the missing part is named");
         assert!(missing.starts_with("the open MRs of acme/widgets did not load"), "{missing}");
+    }
+
+    #[tokio::test]
+    async fn a_verdict_query_that_fails_leaves_the_queue_whole_and_my_rows_unknown() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("query Queue("))
+            .respond_with(ResponseTemplate::new(200).set_body_string(include_str!("../fixtures/queue.json")))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("query Verdicts("))
+            .respond_with(ResponseTemplate::new(502))
+            .mount(&server)
+            .await;
+        let Fetched { queue, missing } = client(&server).queue(None).await.unwrap();
+        assert_eq!((numbers(&queue.authored), missing), (vec![41], None));
+        assert_eq!(queue.authored[0].merge_verdict, MergeVerdict::Unknown);
     }
 
     #[test]

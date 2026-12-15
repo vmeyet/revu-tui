@@ -2,7 +2,7 @@
 //! pipeline runs, after a `y` that names the method.
 use super::receiver::Receiver;
 use super::{Action, App, Confirm, Open};
-use crate::forge::{AutoMerge, MergeVerdict, Mr, MrKey};
+use crate::forge::{AutoMerge, MergeVerdict, Mr, MrKey, ONLY_MINE};
 
 impl App {
     /// `M` in the diff: the question when the MR may merge, else why not.
@@ -14,13 +14,25 @@ impl App {
         read_again
     }
 
-    /// `M` on the queue: the row's MR is read fresh first, so the question rests on the forge's verdict of now.
-    pub(super) fn merge_selected(&self) -> Vec<Action> {
-        self.selected_mr().map(|mr| vec![Action::ReadToMerge(mr.key())]).unwrap_or_default()
+    /// `M` on the queue: the row's MR is read fresh first, so the question rests on the forge's verdict of now; a
+    /// second `M` while that read runs reads nothing more.
+    pub(super) fn merge_selected(&mut self) -> Vec<Action> {
+        let Some(mr) = self.selected_mr() else { return vec![] };
+        let (key, mine) = (mr.key(), self.me.on_row(mr).is(&mr.author));
+        if !mine {
+            self.ask_to_merge(Err(ONLY_MINE.to_owned()));
+            return vec![];
+        }
+        self.toast(format!("reading {} to merge…", self.hosts.reference(&key)));
+        if !self.merge_reads.insert(key.clone()) {
+            return vec![];
+        }
+        vec![Action::ReadToMerge(key)]
     }
 
     /// The MR `M` read on the queue: the same question as in its diff, unless a box opened meanwhile.
     pub(super) fn mr_to_merge(&mut self, key: &MrKey, mr: &Mr) {
+        self.merge_reads.remove(key);
         if self.receiver() == Receiver::Panes {
             self.ask_to_merge(merge_question(key, mr, self.hosts.reference(key)));
         }
@@ -206,11 +218,44 @@ mod tests {
         assert_eq!(app.live_toast().unwrap().text, "auto-merge of !42 cancelled");
     }
 
-    #[test]
-    fn big_m_on_the_queue_reads_the_mr_of_the_row_fresh_first() {
+    /// The queue, read by omar, the author of its first row: !42.
+    fn as_author() -> App {
         let mut app = with_queue();
+        app.me = "omar".into();
+        app
+    }
+
+    #[test]
+    fn big_m_on_the_queue_reads_the_mr_of_my_row_fresh_first_and_says_so() {
+        let mut app = as_author();
         assert_eq!(press(&mut app, "M"), vec![Action::ReadToMerge(mr_key())]);
         assert!(app.confirm.is_none());
+        assert_eq!(app.live_toast().unwrap().text, "reading !42 to merge…");
+    }
+
+    #[test]
+    fn big_m_on_someone_elses_row_says_why_without_asking_the_forge() {
+        let mut app = with_queue();
+        assert_eq!(press(&mut app, "M"), vec![]);
+        assert_eq!(app.live_toast().unwrap().text, "cannot merge: only your own MRs merge from revu");
+    }
+
+    #[test]
+    fn a_second_big_m_while_the_read_runs_reads_nothing_more() {
+        let mut app = as_author();
+        press(&mut app, "M");
+        assert_eq!(press(&mut app, "M"), vec![]);
+    }
+
+    #[test]
+    fn big_m_reads_again_once_the_last_read_answered_or_failed() {
+        let mut app = as_author();
+        press(&mut app, "M");
+        app.apply(Incoming::Failed { what: Failure::ReadToMerge { key: mr_key() }, message: "timed out".into() });
+        assert_eq!(app.live_toast().unwrap().text, "not merged: timed out");
+        assert_eq!(press(&mut app, "M"), vec![Action::ReadToMerge(mr_key())]);
+        app.apply(Incoming::MrToMerge { key: mr_key(), mr: Box::new(mr()) });
+        assert_eq!(press(&mut app, "M"), vec![Action::ReadToMerge(mr_key())]);
     }
 
     fn read_on_the_queue(change: fn(Mr) -> Mr) -> App {

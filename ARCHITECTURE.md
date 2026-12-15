@@ -76,8 +76,8 @@ Reading an MR:
 
 Loading the queue:
 
-1. `Forge::queue` asks my own lists and, when scoped, the project's open MRs, in parallel; on GitLab, each MR's size comes from queries of its own.
-2. Only my own lists can fail it: open MRs that do not load come back as `Fetched::missing`, and sizes that take more than a few seconds are left out, so the row shows none.
+1. `Forge::queue` asks my own lists and, when scoped, the project's open MRs, in parallel; on GitLab, each MR's size comes from queries of its own, and on both forges whether my MRs can merge comes from one more.
+2. Only my own lists can fail it: open MRs that do not load come back as `Fetched::missing`, and sizes and merge verdicts that take more than a few seconds are left out, so the row shows none.
 3. `Queues::load` adds the other hosts, the pins and the ready command; each part that fails follows the queue as an `Incoming::Failed`.
    It asks `Forge::mentions` alongside, kept in `Sections::mentions`; a host that cannot answer is logged and gives none, and nothing of it is cached.
 4. A queue that fails as a whole keeps the one on screen, its title marked `not refreshed` until one lands.
@@ -117,7 +117,7 @@ Sending a worktree's drafts, `P` or `:send` on `revu local`:
 
 Merging an MR:
 
-1. Reading one MR, each backend turns the forge's own answer into `Mr::merge_verdict`: GitLab's `detailed_merge_status` and `user.can_merge` in `forge/gitlab/merge.rs`, GitHub's `mergeStateStatus` and `viewerPermission` in `forge/github/graphql/pr.rs`.
+1. Reading one MR, each backend turns the forge's own answer into `Mr::merge_verdict`: GitLab's `detailed_merge_status` and `user.can_merge` in `forge/gitlab/merge.rs`, GitHub's `mergeStateStatus` and `viewerPermission` in `forge/github/wire.rs` (`MergeFacts`), which a queue row reads the same way.
    GitHub's `BLOCKED` names no reason, so its backend takes one from the review decision, then from the checks.
    Once approved, running checks read as `PipelineRunning`, the wait auto-merge can take over; failing ones name no reason.
    The trade-off: a hidden rule (required deployments, push restrictions) beside running checks reads as running too, and GitHub's auto-merge still waits on it.
@@ -131,9 +131,10 @@ Merging an MR:
 7. Each backend reads it back into `Mr::auto_merge` (`merge_when_pipeline_succeeds`, `autoMergeRequest`), only on an open MR, which the header shows as `auto-merge on`; `M` on such an MR offers `AutoMerge::Cancel` before anything else.
    GitLab cancels on `cancel_auto_merge`, where 409 means it was off, so cancelling twice cancels once; before 17.11 that path is a 404 and the older one answers 201 with any refusal in its body, which fails.
    Set or cancelled, `Incoming::AutoMergeChanged` toasts and reads the MR and the queue again, as a merge does.
-8. The rows of my own MRs hold a verdict too, asked in the query of my authored list (GitLab's `detailedMergeStatus` and `userPermissions.canMerge`, GitHub's `mergeStateStatus` and `viewerPermission`), never one request per row; the other rows of the lists hold `Unknown`.
+8. The rows of my own MRs hold a verdict too, from one query over my authored list beside the queue's (GitLab's `detailedMergeStatus` and `userPermissions.canMerge`, GitHub's `mergeStateStatus` and `viewerPermission`), never one request per row.
+   The forge works it out MR by MR, so the queue waits on it a few seconds at most, as on the sizes; past that, or on a failure, my rows hold `Unknown`, as every other row does.
    The queue marks my row `M` while it is `Mergeable` (`App::mergeable_now`).
-9. `M` on the queue reads the row's MR again with `Action::ReadToMerge`, then asks the question `M` asks in its diff (`tui/app/merge.rs`), so a merge never rests on the queue's older verdict; an answer that finds a box open is dropped.
+9. `M` on the queue refuses a row that is not mine at once; on mine it reads the MR again with `Action::ReadToMerge`, one read per MR at a time (`App::merge_reads`), then asks the question `M` asks in its diff (`tui/app/merge.rs`), so a merge never rests on the queue's older verdict; an answer that finds a box open is dropped.
 
 Listing the commits of an MR:
 

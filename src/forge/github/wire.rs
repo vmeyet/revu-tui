@@ -171,9 +171,6 @@ pub(super) struct QueuePr {
     pub(crate) base_ref_name: String,
     #[serde(default)]
     pub(crate) mergeable: Option<String>,
-    /// Asked on my own PRs only, which alone merge from revu.
-    #[serde(default)]
-    pub(crate) merge_state_status: Option<String>,
     pub(crate) repository: Repository,
     #[serde(default)]
     pub(crate) author: Option<Actor>,
@@ -202,7 +199,7 @@ pub(super) struct QueuePr {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Repository {
     pub(crate) name_with_owner: ProjectPath,
-    /// Asked on my own PRs only, which alone merge from revu.
+    /// Asked by the verdict query only.
     #[serde(default)]
     pub(crate) viewer_permission: Option<String>,
 }
@@ -312,14 +309,6 @@ impl From<QueuePr> for QueueMr {
             .filter(|r| r.state == "APPROVED")
             .filter_map(|r| r.author.as_ref().map(|a| a.login.clone()))
             .collect();
-        let pipeline = pipeline(&pr.commits);
-        let facts = MergeFacts {
-            open: true,
-            merge_state_status: pr.merge_state_status.as_deref(),
-            review_decision: pr.review_decision.as_deref(),
-            pipeline,
-        };
-        let merge_verdict = facts.verdict(pr.repository.viewer_permission.as_deref());
         Self {
             host: Where::Main,
             number: pr.number,
@@ -339,8 +328,8 @@ impl From<QueuePr> for QueueMr {
             approved_by,
             approvals_left: approvals_left(pr.review_decision.as_deref()),
             reviewers: reviewers(&pr.review_requests, &pr.latest_reviews),
-            merge_verdict,
-            pipeline,
+            merge_verdict: forge::MergeVerdict::Unknown,
+            pipeline: pipeline(&pr.commits),
             size: Some(forge::Size { additions: pr.additions, deletions: pr.deletions, files: pr.changed_files }),
             unresolved: pr.review_threads.nodes.iter().filter(|t| !t.is_resolved).count() as u32,
             labels: pr.labels.nodes.into_iter().map(|l| l.name).collect(),

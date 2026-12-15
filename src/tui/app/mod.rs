@@ -499,6 +499,10 @@ pub(crate) enum Failure {
     Apply,
     /// The forge did not merge the MR.
     Merge,
+    /// `M` on the queue could not read the MR `key`.
+    ReadToMerge {
+        key: MrKey,
+    },
     /// The forge kept the MR's auto-merge as it was; its verdict may be stale, so the MR is read again.
     AutoMerge {
         key: MrKey,

@@ -1,12 +1,15 @@
 //! The queue in two calls, three when scoped to a project, all in parallel. Wire shapes stay
 //! private; callers get `Fetched`, its `Queue` and their `Sections`.
-//! GitLab refuses a query scoring over 250. With the fields the "needs me" rules read, the MRs
-//! asking me scored 185, mine 87 (the rules skip them, so they skip the fields) and a project's
-//! open MRs 124, sizes included: each call stays under the limit, one query for all would not.
+//! GitLab refuses a query scoring over 250 (200 without a token). Its `queryComplexity` scored, in December 2026: the
+//! MRs asking me 169, with the fields the "needs me" rules read; mine 80, which skip them; a project's open MRs 114;
+//! whether GitLab would merge mine 21. Each call stays under the limit, one query for all would not.
 //! GitLab can take a minute to count an MR's changed lines, or give up on it, so the sizes come
 //! from their own queries over the same lists: the queue waits on them a few seconds at most.
+//! Whether GitLab would merge my MRs is worked out MR by MR too, so it comes the same way.
 use super::Client;
-use crate::forge::{Fetched, MrKey, PipelineStatus, ProjectPath, Queue, QueueMr, Readiness, ReviewState, ReviewerState, Size, Where};
+use crate::forge::{
+    Fetched, MergeVerdict, MrKey, PipelineStatus, ProjectPath, Queue, QueueMr, Readiness, ReviewState, ReviewerState, Size, Where,
+};
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
@@ -34,8 +37,9 @@ const FIELDS: &str = "id iid title description draft webUrl updatedAt createdAt
 /// What only the "needs me" rules read: approvals still missing, and who commented.
 const RULES: &str = "approvalsLeft commenters { nodes { username } }";
 
-/// What only my own MRs need, since only they merge from revu: whether GitLab would merge them now, for me.
-const MERGE: &str = "detailedMergeStatus userPermissions { canMerge }";
+/// Whether GitLab would merge my own MRs now, for me: only they merge from revu. GitLab works it out MR by MR, so it
+/// comes from a query of its own, which the queue waits on as it does on the sizes.
+const MERGE: &str = "iid project { fullPath } detailedMergeStatus userPermissions { canMerge }";
 
 const SIZE: &str = "iid project { fullPath } diffStatsSummary { additions deletions fileCount }";
 
@@ -51,9 +55,11 @@ struct Patience {
     open: Duration,
     /// The sizes, before the rows come back without one.
     sizes: Duration,
+    /// Whether GitLab would merge my MRs, before they come back `Unknown`.
+    verdicts: Duration,
 }
 
-const PATIENCE: Patience = Patience { open: Duration::from_secs(20), sizes: Duration::from_secs(4) };
+const PATIENCE: Patience = Patience { open: Duration::from_secs(20), sizes: Duration::from_secs(4), verdicts: Duration::from_secs(4) };
 
 fn nodes(list: &str, fields: &str) -> String {
     format!("{list} {{ nodes {{ {fields} }} }}")
@@ -73,7 +79,7 @@ fn asking_query() -> String {
 }
 
 fn authored_query() -> String {
-    mine_query("Authored", &[nodes(AUTHORED, &format!("{FIELDS} {MERGE}"))])
+    mine_query("Authored", &[nodes(AUTHORED, FIELDS)])
 }
 
 fn project_query() -> String {
@@ -82,6 +88,10 @@ fn project_query() -> String {
 
 fn my_sizes_query() -> String {
     mine_query("MySizes", &[nodes(REQUESTED, SIZE), nodes(ASSIGNED, SIZE), nodes(AUTHORED, SIZE)])
+}
+
+fn my_verdicts_query() -> String {
+    mine_query("MyVerdicts", &[nodes(AUTHORED, MERGE)])
 }
 
 fn open_sizes_query() -> String {
@@ -95,9 +105,25 @@ impl Client {
     }
 
     async fn queue_within(&self, project: Option<&ProjectPath>, patience: Patience) -> Result<Fetched> {
-        let (lists, sizes) = tokio::join!(Box::pin(self.lists(project, patience.open)), Box::pin(self.sizes(project, patience.sizes)));
+        let (lists, sizes, verdicts) = tokio::join!(
+            Box::pin(self.lists(project, patience.open)),
+            Box::pin(self.sizes(project, patience.sizes)),
+            Box::pin(self.verdicts(patience.verdicts))
+        );
         let Fetched { queue, missing } = lists?;
-        Ok(Fetched { queue: sized(queue, &sizes), missing })
+        Ok(Fetched { queue: judged(sized(queue, &sizes), &verdicts), missing })
+    }
+
+    /// Whether GitLab would merge each of my MRs, by MR; when it fails or takes longer than `patience`, it is logged
+    /// and my rows stay `Unknown`.
+    async fn verdicts(&self, patience: Duration) -> HashMap<MrKey, MergeVerdict> {
+        match within(patience, self.ask(my_verdicts_query(), None)).await {
+            Ok(lists) => verdicts_of(lists).collect(),
+            Err(e) => {
+                tracing::warn!("the queue goes without whether my MRs can merge: {e:#}");
+                HashMap::new()
+            }
+        }
     }
 
     /// My lists, which the queue cannot do without, and the project's open MRs, which it can.
@@ -183,6 +209,18 @@ fn sized(queue: Queue, sizes: &HashMap<MrKey, Size>) -> Queue {
     queue.map_rows(|mr| QueueMr { size: sizes.get(&mr.key()).copied(), ..mr })
 }
 
+fn judged(queue: Queue, verdicts: &HashMap<MrKey, MergeVerdict>) -> Queue {
+    queue.map_rows(|mr| QueueMr { merge_verdict: verdicts.get(&mr.key()).copied().unwrap_or_default(), ..mr })
+}
+
+/// A row with an iid GitLab spelled wrong is left `Unknown`.
+fn verdicts_of(lists: Lists<WireJudged>) -> impl Iterator<Item = (MrKey, MergeVerdict)> {
+    lists.current_user.into_iter().flat_map(|user| user.authored.nodes).filter_map(|node| {
+        let key = MrKey::new(node.project.full_path, node.iid.parse().ok()?);
+        Some((key, super::merge::verdict(node.detailed_merge_status.as_deref(), node.user_permissions.map(|rights| rights.can_merge))))
+    })
+}
+
 /// A row with an iid GitLab spelled wrong, or no count, is left without a size.
 fn sizes_of(lists: Lists<WireSized>) -> impl Iterator<Item = (MrKey, Size)> {
     let mine = lists.current_user.into_iter().flat_map(|user| [user.review_requested, user.assigned, user.authored]);
@@ -204,7 +242,8 @@ pub(super) fn queue_from_json(body: &str, project: Option<&str>) -> Result<Queue
         None => queue,
     };
     let sizes = sizes_of(serde_json::from_str::<Answer<Lists<WireSized>>>(body)?.into_partial_data()?).collect();
-    Ok(sized(queue, &sizes))
+    let verdicts = verdicts_of(serde_json::from_str::<Answer<Lists<WireJudged>>>(body)?.into_partial_data()?).collect();
+    Ok(judged(sized(queue, &sizes), &verdicts))
 }
 
 fn convert(connection: Connection<WireMr>) -> Result<Vec<QueueMr>> {
@@ -239,7 +278,7 @@ impl TryFrom<WireMr> for QueueMr {
                 .into_iter()
                 .map(|r| ReviewerState { username: r.username, state: r.merge_request_interaction.review_state })
                 .collect(),
-            merge_verdict: super::merge::verdict(w.detailed_merge_status.as_deref(), w.user_permissions.map(|rights| rights.can_merge)),
+            merge_verdict: MergeVerdict::Unknown,
             pipeline: w.head_pipeline.map(|p| p.status),
             size: None,
             unresolved: w.resolvable_discussions_count.saturating_sub(w.resolved_discussions_count),
@@ -371,6 +410,14 @@ struct WireMr {
     approvals_left: Option<u32>,
     #[serde(default)]
     commenters: Option<Connection<WireUsername>>,
+}
+
+/// One of my MRs as the verdict query answers it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireJudged {
+    iid: String,
+    project: WireProject,
     #[serde(default)]
     detailed_merge_status: Option<String>,
     #[serde(default)]
@@ -444,14 +491,14 @@ struct WireLabel {
 mod tests {
     use super::*;
     use crate::auth::Credentials;
-    use crate::forge::MergeVerdict;
     use wiremock::matchers::{body_partial_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const FIXTURE: &str = include_str!("fixtures/queue.json");
     const SCOPED: &str = include_str!("fixtures/queue_scoped.json");
     /// Patience for the parts a test makes late; my own lists wait as long as they take.
-    const QUICK: Patience = Patience { open: Duration::from_millis(100), sizes: Duration::from_millis(100) };
+    const QUICK: Patience =
+        Patience { open: Duration::from_millis(100), sizes: Duration::from_millis(100), verdicts: Duration::from_millis(100) };
     /// An answer that never comes within `QUICK`.
     const LATE: Duration = Duration::from_secs(30);
 
@@ -515,6 +562,16 @@ mod tests {
     fn my_right_to_merge_wins_over_the_status_on_my_rows() {
         let refused = FIXTURE.replace(r#""canMerge": true"#, r#""canMerge": false"#);
         assert_eq!(queue_from_json(&refused, None).unwrap().authored[0].merge_verdict, MergeVerdict::NotAllowed);
+    }
+
+    #[tokio::test]
+    async fn verdicts_that_come_too_late_leave_my_rows_unknown() {
+        let server = MockServer::start().await;
+        mount_mine(&server, FIXTURE).await;
+        answer(&server, my_verdicts_query(), None, ok(FIXTURE).set_delay(LATE)).await;
+        let queue = client(&server).queue_within(None, QUICK).await.unwrap().queue;
+        assert_eq!(iids(&queue.authored), [41]);
+        assert_eq!(queue.authored[0].merge_verdict, MergeVerdict::Unknown);
     }
 
     #[tokio::test]

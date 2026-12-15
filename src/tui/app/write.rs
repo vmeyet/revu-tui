@@ -426,6 +426,10 @@ impl App {
             }
             Failure::Apply => self.warn(format!("not applied: {message}")),
             Failure::Merge => self.warn(format!("not merged: {message}")),
+            Failure::ReadToMerge { key } => {
+                self.merge_reads.remove(&key);
+                self.warn(format!("not merged: {message}"));
+            }
             Failure::AutoMerge { key } => {
                 self.warn(format!("auto-merge not changed: {message}"));
                 self.composed.push(Action::RefreshMr(key));

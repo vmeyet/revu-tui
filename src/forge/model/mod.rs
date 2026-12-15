@@ -15,7 +15,7 @@ pub(crate) use discussion::{Applicable, Discussion, Draft, NewDraft, Note, NoteK
 pub(crate) use ids::{HeldDraftId, Host, MentionId, MrKey, NoteId, ProjectId, ProjectPath, Sha, SuggestionId, ThreadId, Where};
 pub(crate) use mention::Mention;
 pub(crate) use mr::{
-    Approval, ApprovalChange, Approvals, AutoMerge, Deployment, MergeMethod, MergePlan, MergeVerdict, MergeableNow, Mr, MrState, Pipeline,
-    PipelineStatus, Readiness, Refs, ReviewKind, Standing, Title, User,
+    Approval, ApprovalChange, Approvals, AutoMerge, Deployment, MergeMethod, MergePlan, MergeVerdict, MergeableNow, Mr, MrState, ONLY_MINE,
+    Pipeline, PipelineStatus, Readiness, Refs, ReviewKind, Standing, Title, User,
 };
 pub(crate) use reaction::{Emoji, Reaction, ReactionChange, tally, toggled};

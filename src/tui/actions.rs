@@ -193,7 +193,10 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
             }
             Action::ReadToMerge(key) => {
                 let read = backend.homes.with_forge(&key, async |forge| forge.mr(&key).await).await;
-                send(read.map_or_else(|e| failed(Failure::Merge, &e), |mr| Incoming::MrToMerge { key, mr: Box::new(mr) }));
+                send(match read {
+                    Ok(mr) => Incoming::MrToMerge { key, mr: Box::new(mr) },
+                    Err(e) => failed(Failure::ReadToMerge { key }, &e),
+                });
             }
             Action::Merge { key, head, plan } => {
                 let outcome = backend.homes.with_forge(&key, async |forge| forge.merge(&key, &head, plan).await).await;
