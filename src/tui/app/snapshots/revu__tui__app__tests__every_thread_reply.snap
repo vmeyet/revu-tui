@@ -12,7 +12,7 @@ expression: screen
 │   ▾ acme/widgets · 1                     ││      12   12  pub async fn charge(card: &Card, … ││ ╰ enter save · ⌘enter post · ⌥enter newline ───────────────╯ │
 │   fix flaky cache test                 D ││  ✓   13      -    let client = Client::new();    ││  ─────────────────────────────────────────────────────────── │
 │   nina · !41 · +3 −1                  4h ││           13 +    let client = Client::with_key… ││  src/pay/charge.rs:57 · outdated                             │
-│                                          ││           14 +    let attempt = Attempt::first(… ││  ◆ outdated                                                  │
+│                                          ││           14 +    let attempt = Attempt::first(… ││  ◆ unresolved                                                │
 │   ── WATCHING · 1 ────────────────────── ││      14   15      let response = client.charge(… ││  lea · 1h                                                    │
 │   ▾ acme/infra · 1                       ││      15   16      audit::record(&response);      ││  Should this retry on timeout?                               │
 │   infra: new runner                    ⠋ ││     ▾ @@ -40,3 +41,4 @@ fn idempotency_key       ││  ─────────────────────────────────────────────────────────── │

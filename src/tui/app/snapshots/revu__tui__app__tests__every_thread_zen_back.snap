@@ -11,7 +11,7 @@ expression: "render(&mut app, 138, 24)"
            Looks good overall, one question inline.
            ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
            src/pay/charge.rs:57 · outdated
-           ◆ outdated
+           ◆ unresolved
            lea · 1h
            Should this retry on timeout?
            ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
