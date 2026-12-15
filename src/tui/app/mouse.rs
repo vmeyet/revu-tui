@@ -90,6 +90,7 @@ impl App {
         self.drag = None;
         let Some(pane) = self.areas.under(at) else { return vec![] };
         self.repeat = None;
+        self.count_scroll(pane);
         let times = if pane == Focus::Review { NOTCH_ROWS } else { 1 };
         let moved: Vec<Action> = (0..times).flat_map(|_| self.pane_key(pane, arrow(toward))).collect();
         if pane != Focus::Queue {
@@ -103,6 +104,7 @@ impl App {
     fn wheel_overlay(&mut self, toward: Toward) -> Vec<Action> {
         let times = match self.receiver() {
             Receiver::Palette => {
+                self.count_scroll(self.focus);
                 self.wheel_palette(toward);
                 return vec![];
             }
@@ -110,6 +112,9 @@ impl App {
             Receiver::Share | Receiver::Publish => 1,
             Receiver::Confirm | Receiver::React | Receiver::Compose | Receiver::Filter | Receiver::Search | Receiver::Panes => 0,
         };
+        if times > 0 {
+            self.count_scroll(self.focus);
+        }
         (0..times).flat_map(|_| self.route_key(arrow(toward))).collect()
     }
 

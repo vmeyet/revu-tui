@@ -15,6 +15,9 @@ Each entry says what changed, then where, then how to use it.
 - **Merge your MR from the queue.**
   In the queue, on GitLab and GitHub: your MR the forge would merge now carries a green `M` on its row.
   Press `M` on the row: revu reads the MR again, then asks as it does in the diff, or says why it cannot merge.
+- **Usage counts say which screen each action ran on, and count wheel scrolling.**
+  In `revu usage`, with `[usage] enabled = true`.
+  MOST USED shows the screens next to each action, like `diff 40 · queue 2`, and `--json` gives them under `places`; a wheel notch counts as `scroll`.
 
 ### Fixed
 
