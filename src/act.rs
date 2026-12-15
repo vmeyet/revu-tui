@@ -71,6 +71,7 @@ pub(crate) enum Act {
     FullPageUp,
     Top,
     Bottom,
+    Scroll,
     Open,
     Back,
     FocusLeft,
@@ -392,6 +393,7 @@ pub(crate) const ROWS: &[Row] = &[
     listed(Act::FullPageUp, "full_page_up", &["ctrl-b"]).panes(MOVES).report(Group::Move),
     listed(Act::Top, "top", &["g"]).panes(MOVES).report(Group::Move),
     listed(Act::Bottom, "bottom", &["G"]).panes(MOVES).report(Group::Move),
+    listed(Act::Scroll, "scroll", &[]).report(Group::Move),
     listed(Act::Open, "open", &["enter"])
         .panes(&[Pane::Queue, Pane::Diff, Pane::Threads, Pane::Tree, Pane::Commits, Pane::Cover])
         .report(Group::Move),

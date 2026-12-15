@@ -4025,7 +4025,7 @@ dependencies = [
 [[package]]
 name = "vtui"
 version = "0.9.0"
-source = "git+https://github.com/vmeyet/vtui?rev=cc63c2c36e0d0a6da9bca148c99efa0e6d6720fe#cc63c2c36e0d0a6da9bca148c99efa0e6d6720fe"
+source = "git+https://github.com/vmeyet/vtui?rev=012e8d83bf010d26af7edfd6e0c793b010a06d58#012e8d83bf010d26af7edfd6e0c793b010a06d58"
 dependencies = [
  "base64 0.22.1",
  "chrono",

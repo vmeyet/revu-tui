@@ -48,7 +48,13 @@ fn text(report: &Report, since: &str, enabled: bool, theme: Theme) -> String {
     if !report.most.is_empty() {
         section(&mut out, theme, "MOST USED");
         for count in &report.most {
-            let _ = writeln!(out, "  {:<22}{}", count.action, theme.paint(&format!("{:>6}", count.count), Style::Accent));
+            let _ = writeln!(
+                out,
+                "  {:<22}{}{}",
+                count.action,
+                theme.paint(&format!("{:>6}", count.count), Style::Accent),
+                screens_of(report, &count.action, theme)
+            );
         }
     }
     if !report.screens.is_empty() {
@@ -58,6 +64,13 @@ fn text(report: &Report, since: &str, enabled: bool, theme: Theme) -> String {
         }
     }
     out
+}
+
+/// The screens `action` ran on, as `  diff 40 · queue 2`; empty when no day counted its screens.
+fn screens_of(report: &Report, action: &str, theme: Theme) -> String {
+    let Some(place) = report.places.iter().find(|place| place.action == action) else { return String::new() };
+    let screens: Vec<String> = place.screens.iter().map(|screen| format!("{} {}", screen.screen, screen.count)).collect();
+    format!("  {}", theme.paint(&screens.join(" · "), Style::Dim))
 }
 
 fn section(out: &mut String, theme: Theme, title: &str) {
@@ -71,7 +84,7 @@ mod tests {
     fn report() -> Report {
         let days = usage::rules().parse(
             "{\"date\":\"2026-09-23\",\"actions\":{\"next_thread\":1},\"screens\":{\"diff\":36000}}\n\
-             {\"date\":\"2026-09-24\",\"version\":2,\"actions\":{\"next_thread\":40,\"zen\":2},\"screens\":{\"diff\":4320}}\n",
+             {\"date\":\"2026-09-24\",\"version\":2,\"actions\":{\"next_thread\":40,\"zen\":2},\"screens\":{\"diff\":4320},\"places\":{\"next_thread\":{\"diff\":38,\"zen\":2}}}\n",
         );
         usage::rules().report(&days, "2026-09-24".parse().unwrap(), Window::Days(30))
     }
@@ -87,6 +100,13 @@ mod tests {
         assert!(text.contains("zen 2") && text.contains(&format!("{:<22}{:>6}", "next_thread", 41)) && text.contains("1h 12m"), "{text}");
         assert!(!text.contains("11h"), "the old day's ten hours are left out: {text}");
         assert!(!text.contains("counting is off"));
+    }
+
+    #[test]
+    fn most_used_shows_the_screens_each_action_ran_on() {
+        let text = text(&report(), "30d", true, Theme::plain());
+        assert!(text.contains(&format!("{:<22}{:>6}  diff 38 · zen 2\n", "next_thread", 41)), "{text}");
+        assert!(text.contains(&format!("{:<22}{:>6}\n", "zen", 2)), "no screens counted, none shown: {text}");
     }
 
     #[test]

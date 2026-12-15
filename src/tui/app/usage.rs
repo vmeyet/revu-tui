@@ -42,8 +42,19 @@ impl App {
     }
 
     pub(super) fn count(&mut self, name: &'static str) {
+        self.count_on(name, self.screen());
+    }
+
+    /// One notch of the wheel over `pane`, on the screen it scrolled; the arrows it plays count as nothing.
+    pub(super) fn count_scroll(&mut self, pane: Focus) {
+        if let Some(name) = Act::Scroll.row().name.counted() {
+            self.count_on(name, self.screen_with(pane));
+        }
+    }
+
+    fn count_on(&mut self, name: &'static str, screen: &'static str) {
         if let Some(tally) = &mut self.usage.tally {
-            tally.act(name);
+            tally.act(name, screen);
         }
     }
 
@@ -85,12 +96,17 @@ impl App {
     }
 
     fn screen(&self) -> &'static str {
+        self.screen_with(self.focus)
+    }
+
+    /// The screen on show if `focus` had the keys: an overlay or zen first, else that pane.
+    fn screen_with(&self, focus: Focus) -> &'static str {
         match () {
             () if self.help.is_some() => "help",
             () if self.palette.is_some() => "palette",
             () if self.brief.is_some() => "cover",
             () if self.layout.zen => "zen",
-            () => match self.focus {
+            () => match focus {
                 Focus::Queue => "queue",
                 Focus::Review => "diff",
                 Focus::Side => "pane",
@@ -117,6 +133,38 @@ mod tests {
         assert_eq!(counts.actions.get("fold_toggle"), Some(&1));
         assert_eq!(counts.actions.get("move_down"), Some(&2));
         assert_eq!(app.take_usage(), None, "taken once, gone");
+    }
+
+    fn places_of(app: &mut App, action: &str) -> Vec<(String, u64)> {
+        app.take_usage().and_then(|mut counts| counts.places.remove(action)).unwrap_or_default().into_iter().collect()
+    }
+
+    #[test]
+    fn a_key_is_counted_on_the_screen_it_was_pressed_on() {
+        let mut app = counting();
+        press(&mut app, "jzzj");
+        assert_eq!(places_of(&mut app, "move_down"), [("diff".to_owned(), 1), ("zen".to_owned(), 1)]);
+    }
+
+    #[test]
+    fn a_wheel_notch_counts_one_scroll_on_the_pane_under_the_pointer_and_no_move() {
+        let mut app = counting();
+        render(&mut app, 160, 30);
+        wheel(&mut app, true, 80, 10);
+        wheel(&mut app, true, 5, 5);
+        let counts = app.take_usage().unwrap();
+        assert_eq!((counts.actions.get("scroll"), counts.actions.get("move_down")), (Some(&2), None));
+        assert_eq!(counts.places["scroll"], BTreeMap::from([("diff".to_owned(), 1), ("queue".to_owned(), 1)]));
+    }
+
+    #[test]
+    fn a_wheel_notch_over_an_overlay_counts_on_the_overlay() {
+        let mut app = counting();
+        render(&mut app, 160, 30);
+        press(&mut app, "?");
+        app.take_usage();
+        wheel(&mut app, true, 80, 10);
+        assert_eq!(places_of(&mut app, "scroll"), [("help".to_owned(), 1)]);
     }
 
     #[test]
