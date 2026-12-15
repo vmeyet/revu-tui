@@ -19,7 +19,6 @@ const PROGRAM: &str = "claude";
 struct Listed {
     id: String,
     session_id: String,
-    kind: String,
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
@@ -39,10 +38,15 @@ struct Listed {
 /// A listing that is not a list is an error: read as no session, it would start a second one beside the first.
 fn sessions(printed: &str) -> Result<Vec<Session>> {
     let items: Vec<Value> = serde_json::from_str(printed).context("`claude agents --json` printed something other than a list")?;
-    let listed = items.into_iter().filter_map(|item| {
+    let listed = items.into_iter().filter(is_background).filter_map(|item| {
         serde_json::from_value::<Listed>(item).inspect_err(|error| tracing::warn!("skipping a session claude listed: {error}")).ok()
     });
-    Ok(listed.filter(|item| item.kind == "background").map(session_of).collect())
+    Ok(listed.map(session_of).collect())
+}
+
+/// Only a background session is revu's; any other, such as an interactive one with no `id`, is left out unread.
+fn is_background(item: &Value) -> bool {
+    item.get("kind").and_then(Value::as_str) == Some("background")
 }
 
 fn session_of(item: Listed) -> Session {
@@ -408,6 +412,23 @@ mod tests {
         assert!(sessions[0].live && sessions[0].started.is_some_and(|at| at.timestamp() == 1_782_983_839));
         assert_eq!((sessions[1].name.as_str(), sessions[1].live, sessions[1].started), ("dd", false, None), "a name falls back to the id");
         assert!(super::sessions("claude: not logged in").is_err(), "a listing that is not a list is an error, not no session");
+    }
+
+    #[test]
+    fn an_interactive_session_with_no_id_is_left_out_without_a_warning() {
+        crate::log::capture::start();
+        let interactive = r#"{"cwd": "/code/widgets", "kind": "interactive", "name": "nina", "pid": 4242, "sessionId": "ee-1", "startedAt": 1, "status": "idle"}"#;
+        let found = sessions(&list(&[interactive.to_owned(), item("ab12cd34", "revu: nxt", REPO, true, 1)])).unwrap();
+        assert_eq!(found.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["ab12cd34"]);
+        assert_eq!(crate::log::capture::text(), "");
+    }
+
+    #[test]
+    fn a_background_session_with_no_id_is_left_out_with_a_warning() {
+        crate::log::capture::start();
+        assert_eq!(sessions(r#"[{"kind": "background", "sessionId": "ff-1"}]"#).unwrap(), [] as [Session; 0]);
+        let text = crate::log::capture::text();
+        assert!(text.contains("skipping a session claude listed: missing field `id`"), "{text}");
     }
 
     #[test]
