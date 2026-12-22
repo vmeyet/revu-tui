@@ -7,9 +7,10 @@ pub(crate) mod label;
 pub(crate) mod words;
 
 use label::ChangeLabel;
+use serde::Serialize;
 use std::ops::Range;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum LineKind {
     Context,
     Added,

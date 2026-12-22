@@ -38,6 +38,9 @@ Each entry says what changed, then where, then how to use it.
   Until then, one your ready command names from outside your lists shows in Ready, where a single approval used to hide it.
 - **A pull request short of approvals no longer says how many it needs, as GitHub never tells.**
   On `M` and `revu merge`, on GitHub: it reads `it needs more approvals`.
+- **`revu diff --json` prints JSON instead of the coloured diff.**
+  On the command line, on GitLab and GitHub.
+  It holds the MR, its files and how each changed, then every line of their hunks with its old and new number.
 - **A jump no longer lands its line on the last row, with the comments under it off the screen.**
   In the diff, on `]n`, `]c`, `]f`, `n`, `gg`, a search and a thread opened from a list.
   The line lands a third down, higher under a long thread, and the view stays put when both already show.
