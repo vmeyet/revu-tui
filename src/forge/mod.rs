@@ -16,10 +16,10 @@ pub(crate) use budget::RateLimit;
 pub(crate) use identity::{Identities, Me, Renamed};
 pub(crate) use model::{
     Applicable, Approval, ApprovalChange, Approvals, AutoMerge, Commit, CommitMessage, Deployment, DiffFile, Discussion, Draft, Emoji,
-    FileKind, HeldDraftId, Host, LeftPrecision, LineRef, Mention, MentionId, MergeMethod, MergePlan, MergeVerdict, MergeableNow, Mr, MrKey,
-    MrState, NewDraft, Note, NoteId, NoteKind, NoteLines, ONLY_MINE, Pipeline, PipelineStatus, Position, ProjectId, ProjectPath, Reaction,
-    ReactionChange, Readiness, Refs, ReviewKind, Sha, Side, Standing, Suggestion, SuggestionId, SuggestionSpan, ThreadId, Title, User,
-    Where, approvals_in_words, tally, toggled,
+    FileKind, HeldDraftId, Host, Issue, LeftPrecision, LineRef, Mention, MentionId, MergeMethod, MergePlan, MergeVerdict, MergeableNow, Mr,
+    MrKey, MrState, NewDraft, Note, NoteId, NoteKind, NoteLines, ONLY_MINE, Pipeline, PipelineStatus, Position, ProjectId, ProjectPath,
+    Reaction, ReactionChange, Readiness, Refs, ReviewKind, Sha, Side, Standing, Suggestion, SuggestionId, SuggestionSpan, ThreadId, Title,
+    User, Where, approvals_in_words, tally, toggled,
 };
 pub(crate) use queue::{Fetched, MrHead, Queue, QueueMr, ReviewState, ReviewerState, Sections, Size, SizeAt, WorktreeRow};
 
@@ -400,6 +400,15 @@ impl Forge {
             Forge::Local(_) => local::forge_only(),
         };
         self.found(|| format!("commit {} of {}", sha.short(), key.project), files)
+    }
+
+    /// The issues merging the MR closes, as its forge's own tracker holds them.
+    pub(crate) async fn closing_issues(&self, key: &MrKey) -> Result<Vec<Issue>> {
+        match self {
+            Forge::GitLab(client) => client.closing_issues(key).await,
+            Forge::GitHub(client) => client.closing_issues(key).await,
+            Forge::Local(_) => Ok(vec![]),
+        }
     }
 
     /// The review apps up for the MR of `branch`, each saying whether it runs `head`.

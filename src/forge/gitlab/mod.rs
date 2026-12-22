@@ -3,6 +3,7 @@
 mod award;
 mod commits;
 mod graphql;
+mod issues;
 mod merge;
 mod rest;
 mod title;

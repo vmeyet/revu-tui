@@ -13,12 +13,13 @@ When a boundary or a flow changes, change this page in the same MR.
 | `commands/` | One module per subcommand, each with a `run`; plain output through `render.rs`, JSON through `ctx::emit`; `prompt.rs` asks on the terminal |
 | `ctx.rs` | `Ctx`: forge, credentials, config, cache and the checkout's project, opened once per command |
 | `forge/mod.rs` | `Forge`, one enum over the backends (GitLab, GitHub, local); every method takes and returns the neutral model |
-| `forge/model/` | The neutral model, one file per concern: `ids.rs` (`MrKey` and its `Where`, `Host`, `ProjectPath`, `Sha`, `ThreadId`, and the forge's numbers: `ProjectId`, `NoteId`, `HeldDraftId`, `SuggestionId`, `MentionId`), `mr.rs` (`Mr`, pipeline, approvals, merge and its `MergeVerdict`), `commit.rs` (`Commit`, `CommitMessage`), `diff.rs` (`DiffFile`, `Position`), `discussion.rs` (`Discussion`, `Note` and its `NoteKind`, `Draft`), `mention.rs` (`Mention`), `reaction.rs` |
+| `forge/model/` | The neutral model, one file per concern: `ids.rs` (`MrKey` and its `Where`, `Host`, `ProjectPath`, `Sha`, `ThreadId`, and the forge's numbers: `ProjectId`, `NoteId`, `HeldDraftId`, `SuggestionId`, `MentionId`), `mr.rs` (`Mr`, pipeline, approvals, merge and its `MergeVerdict`), `commit.rs` (`Commit`, `CommitMessage`), `diff.rs` (`DiffFile`, `Position`), `discussion.rs` (`Discussion`, `Note` and its `NoteKind`, `Draft`), `mention.rs` (`Mention`), `issue.rs` (`Issue`), `reaction.rs` |
 | `forge/gitlab/`, `forge/github/` | One backend each: the client in `mod.rs`, calls and wire shapes in `rest.rs` and GraphQL (`graphql.rs` on GitLab, `graphql/` on GitHub), shared shapes and conversion in `wire.rs` |
 | `forge/local/` | The local backend, `revu local`: a worktree's branch read with `git`, in `git.rs`, cut into files by `split.rs`, with no host and no token |
-| `forge/github/graphql/` | GitHub's GraphQL calls, one file per concern: `queue.rs`, `pr.rs` (one PR, readiness, reactions, auto-merge), `threads.rs` (read page after page), `drafts.rs` (the pending review and replies) |
+| `forge/github/graphql/` | GitHub's GraphQL calls, one file per concern: `queue.rs`, `pr.rs` (one PR, readiness, reactions, auto-merge), `issues.rs` (the issues it closes), `threads.rs` (read page after page), `drafts.rs` (the pending review and replies) |
 | `forge/gitlab/award.rs`, `upload.rs`, `todo.rs`, `merge.rs`, `forge/github/attachment.rs` | GitLab reactions (award emoji), pictures GitLab notes hold as uploads, mentions read from and marked done in the to-do list, the merge, its auto-merge and GitLab's verdict on it, pictures in GitHub comments |
 | `forge/gitlab/commits.rs`, `forge/github/commits.rs` | `Forge::commits`: the commits of an MR, every page of them, turned oldest first whatever order the forge lists them in; `Forge::commit_diff`: what one commit changed against its first parent, every page of its files, read as the MR's own diff is |
+| `forge/gitlab/issues.rs`, `forge/github/graphql/issues.rs` | `Forge::closing_issues`: the issues merging an MR closes, which the quick review reads as its spec; confidential ones and those of another project or an outside tracker are left out, as what a review says of them lands on the MR |
 | `forge/http.rs`, `http.rs` | The shared transport: the token goes to one host (and GitHub's web host for attachments), no redirects, TLS on rustls and ring |
 | `sanitize.rs` | Forge text made safe to show: every string of a forge's JSON answer and error body, cleaned with mrk's `sanitize` as the transport decodes it; code shown for review keeps its hidden characters as markers (`code`, `markers`, `unmarked`), and a suggestion revu sends gets them back (`outgoing`) |
 | `forge/queue.rs`, `rules.rs`, `checks.rs`, `budget.rs`, `image.rs` | The queue and its sections, the "needs me" rules, CI runs, the rate limit, pictures in notes |
@@ -49,7 +50,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `config/` | `config.toml`: one file per section group (`queue`, `tui`, `programs`), load, and `save` that rewrites only the changed keys; keys this revu does not read are warned, secrets refused (`ignored`) |
 | `auth/` | Credentials and the keychain, `auth::keychain()`: `/usr/bin/security` on macOS (`security.rs`), the Secret Service through `secret-tool` elsewhere (`secret_tool.rs`) |
 | `ai/` | Jev (`typesafe.rs`, `triage.rs`, marks on the queue) and where its key comes from |
-| `agent/` | Coding-agent sessions per MR, or per branch on `revu local` (`a`, `subject.rs`): find or start one, show it in tmux or a terminal split; `Agent::states` reads what the remembered session of every queue row is doing, in one `claude agents` listing; `quick_review.rs` runs `claude -p` with read-only tools on an MR (`K`) and turns its findings into drafts; `Agent::send` hands a session a message as its next turn (`P` on `revu local`) |
+| `agent/` | Coding-agent sessions per MR, or per branch on `revu local` (`a`, `subject.rs`): find or start one, show it in tmux or a terminal split; `Agent::states` reads what the remembered session of every queue row is doing, in one `claude agents` listing; `quick_review.rs` runs `claude -p` with read-only tools on an MR (`K`) and turns its findings into drafts; `spec.rs` finds what the MR was supposed to do and turns the gaps into drafts too; `Agent::send` hands a session a message as its next turn (`P` on `revu local`) |
 | `notify.rs` | The desktop notification for an MR to review: `terminal-notifier`, whose click switches tmux to revu's pane and brings its terminal in front, else `osascript` on macOS and `notify-send` on Linux |
 | `desktop.rs` | The programs a link or a copy goes to, their output kept off the screen: `open` and `pbcopy` on macOS; on Linux `xdg-open`, and the first of `wl-copy`, `xclip`, `xsel` the display allows, found once at start |
 | `open.rs`, `program.rs`, `share.rs`, `ready.rs` | Programs the user configures: a viewer, a share target, a ready source |
@@ -107,9 +108,13 @@ Handling a key:
 A quick review, `K`:
 
 1. `App::start_quick_review` sends `Action::QuickReview` for the MR under the cursor, unless one runs for it (`App::quick_reviews`, which the queue row shows as `✎`).
-2. `Backend::quick_review` refuses an MR that holds drafts, so a second run never doubles them; then it reads the MR and its diff.
+2. `Backend::quick_review` refuses an MR that holds drafts, so a second run never doubles them; then it reads the MR, its diff and the issues it closes (`Forge::closing_issues`; a failure is logged and the review goes on without them).
 3. `Agent::quick_review` runs `claude -p` on the blocking pool, in a new detached worktree at the commit its diff was read at, fetched from the ref the forge keeps the MR's head under (`forge::Kind::head_ref`), so a fork's branch too (`worktree::fresh`: a `.review+<number>` folder no branch can name, symlinks off, removed after), with `Read`, `Grep` and `Glob` only, `dontAsk`, `--safe-mode`, the user's settings alone and no MCP server; the MR reaches it on stdin, fenced as data.
+   `spec::read_specs` adds what the MR was supposed to do, each text cut at `SPEC_CHARS` and fenced the same way: those issues, and the plan or spec files its description names.
+   Such a file is read by git from the commit under review (`worktree::file_at`), never from the disk, so no path and no symlink in a description leads out of the repository; its text is cleaned with `sanitize::text`.
+   Only then does the answer's shape hold `gaps`, each naming one of these specs.
 4. Its JSON is decoded through `sanitize::json`; the 20 most serious findings are kept, each becomes a draft on its line (`review::position::for_anchor`) that starts with its level (`Level::prefixed_to`), should fix when the agent named none revu knows, and the summary and the findings off the diff one draft on the MR.
+   Gaps go the same way (`spec::Comparison`): on their line, else in the draft on the MR under `Against the spec`.
 5. `Drafts::save` writes each draft; nothing publishes. `Incoming::QuickReviewed` toasts the count and reads the open MR again.
 
 Sending a worktree's drafts, `P` or `:send` on `revu local`:
@@ -301,6 +306,8 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | forge | The host's code platform: GitLab or GitHub |
 | file | One changed file in the MR diff |
 | hunk | One `@@` block inside a file |
+| spec | What an MR was supposed to do: an issue it closes, or a plan or spec file its description names; `agent::spec::Spec` |
+| gap | What an MR misses, adds or does another way than its spec; `agent::spec::Gap` |
 | commit diff | What one commit changed against its first parent, read in place of the MR's diff and read-only; `tui::app::OneCommit` |
 | commit | One commit of the MR's branch, as its forge lists it: a sha, its first parent, a message cut in title and description, the author's name as git holds it; `forge::Commit` |
 | change label | How much a hunk or file's change matters: `whitespace`, `formatting`, `edited` or `rewritten`, the worst run deciding; rows draw no word for `edited`, so no label means an ordinary edit; describes the text change only, not its effect, and is display only; `diff::label::ChangeLabel` |

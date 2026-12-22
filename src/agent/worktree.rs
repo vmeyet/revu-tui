@@ -70,6 +70,11 @@ pub(super) fn fresh(run: &dyn Run, repo: &Path, head: &Head<'_>) -> Result<PathB
     Ok(dir)
 }
 
+/// The file at `path` as the commit `sha` of `repo` holds it.
+pub(super) fn file_at(run: &dyn Run, repo: &Path, sha: &Sha, path: &str) -> Result<String> {
+    git(run, repo, &["cat-file", "blob", &format!("{sha}:{path}")])
+}
+
 /// The worktree `dir` revu just added, taken away whatever it holds, and git told so; one that is not there is no error.
 pub(super) fn remove(run: &dyn Run, repo: &Path, dir: &Path) -> Result<()> {
     if run.has_folder(dir) {
