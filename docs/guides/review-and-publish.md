@@ -58,6 +58,21 @@ Side by side, a new comment written from the diff closes the pane once saved or 
 When the editor exits with an error, as vim does on `:cq`, the text you wrote waits in the box: `enter` saves it.
 `esc` leaves the box and keeps the text for later.
 
+## Say how serious a comment is
+
+Start the comment with a level and a colon.
+
+| Start with | Means | Colour |
+|---|---|---|
+| `must fix:` | The MR should not merge with it | red |
+| `should fix:` | A real problem, but the MR could merge with it | yellow |
+| `nit:` | A detail the author may ignore | grey |
+
+Capitals do not matter, and the bold `**Must fix:**` counts too: the quick review of `K` writes it that way.
+revu shows the level after who wrote the comment, `you · draft ◇ · must fix`, and leaves the prefix out of the text.
+The forge keeps the comment as you wrote it, so your team reads the level there too.
+A teammate's comment that starts the same way shows its level as well.
+
 ## Read and answer threads
 
 A line with a conversation has a mark left of its numbers.
@@ -67,6 +82,7 @@ A line with a conversation has a mark left of its numbers.
 | `◆` | An open thread |
 | `◇` | Your draft |
 | `✓` | A resolved thread |
+| `!` after the mark | One of them is a must fix; else a digit counts them when there are several |
 
 | Key | Does |
 |---|---|
@@ -134,7 +150,7 @@ Set `[tui] ascii = true` when your terminal draws emoji at the wrong width.
 ## Publish
 
 1. Press `P`.
-2. Move through your drafts with `j` `k`.
+2. Move through your drafts with `j` `k`: the most serious come first, those with no level last.
 3. Press `a` to approve in the same step.
 4. Press `enter` to publish.
 

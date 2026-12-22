@@ -1,5 +1,6 @@
 //! revu's colours on top of vtui's palette: the fills of a changed line.
 //! vtui's tokens and code colours read through `Deref`, so a view writes `theme.accent`, `theme.syntax` and `theme.added_fill` alike.
+use crate::review::Level;
 use ratatui::style::Color;
 use std::ops::Deref;
 use vtui::theme::mix;
@@ -46,6 +47,15 @@ impl Theme {
     /// Case, spaces and dashes do not matter: `Tokyo Night`, `tokyo-night` and `tokyonight` are one theme.
     pub(crate) fn named(name: &str) -> Option<Theme> {
         vtui::theme::Theme::named(name).map(Theme::over)
+    }
+
+    /// The colour of a comment's level, which always sits on its name or its mark.
+    pub(super) fn level(self, level: Level) -> Color {
+        match level {
+            Level::MustFix => self.danger,
+            Level::ShouldFix => self.warn,
+            Level::Nit => self.muted,
+        }
     }
 
     /// A palette that does not know its ground takes the terminal's: changed lines get the same

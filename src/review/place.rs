@@ -1,6 +1,6 @@
 //! Where conversations live: the anchor column's marks per line, and what the right pane lists
 //! for one place (a line, the MR itself, a whole file, a file's threads off the diff, or all of them).
-use super::{Anchor, Draft, File, Review, Row, Side, Thread};
+use super::{Anchor, Draft, File, Level, Review, Row, Side, Thread, by_level};
 use crate::forge::{NoteLines, Position, ThreadId};
 use std::collections::BTreeMap;
 
@@ -21,11 +21,18 @@ pub(crate) struct Marker {
     pub(crate) count: usize,
     /// One of my drafts on the line has not reached the forge yet.
     pub(crate) unsaved: bool,
+    /// The most serious level among the unresolved threads and my drafts on the line.
+    pub(crate) level: Option<Level>,
 }
 
 impl Marker {
     fn merge(self, other: Self) -> Self {
-        Self { mark: self.mark.max(other.mark), count: self.count + other.count, unsaved: self.unsaved || other.unsaved }
+        Self {
+            mark: self.mark.max(other.mark),
+            count: self.count + other.count,
+            unsaved: self.unsaved || other.unsaved,
+            level: [self.level, other.level].into_iter().flatten().min(),
+        }
     }
 }
 
@@ -118,7 +125,7 @@ impl Review {
         }
         for draft in self.drafts.iter() {
             let Some(anchor) = draft.anchor() else { continue };
-            markers.add(&anchor, Marker { mark: Mark::Draft, count: 1, unsaved: draft.id.is_none() });
+            markers.add(&anchor, Marker { mark: Mark::Draft, count: 1, unsaved: draft.id.is_none(), level: draft.level() });
         }
         markers
     }
@@ -127,7 +134,8 @@ impl Review {
         let mark = if thread.resolved { Mark::Resolved } else { Mark::Unresolved };
         let unsaved = self.replies_to(&thread.id).any(|(_, d)| d.id.is_none());
         let replied = self.replies_to(&thread.id).next().is_some();
-        Marker { mark: if replied { mark.max(Mark::Draft) } else { mark }, count: 1, unsaved }
+        let level = if thread.resolved { None } else { thread.level() };
+        Marker { mark: if replied { mark.max(Mark::Draft) } else { mark }, count: 1, unsaved, level }
     }
 
     /// The most pressing mark among the conversations at `place`, by the anchor column's rule.
@@ -170,13 +178,14 @@ impl Review {
     }
 
     /// What the pane lists at `place`: unresolved threads, then my new drafts, then resolved
-    /// threads; oldest first inside each group, or in diff order when the pane lists them all.
+    /// threads; threads oldest first and drafts most serious first, or in diff order when the pane lists them all.
     pub(crate) fn conversations(&self, place: &Place) -> Vec<Conversation> {
         let threads = self.threads_in(place);
         let (resolved, open): (Vec<&Thread>, Vec<&Thread>) = threads.into_iter().partition(|t| t.resolved);
         let with_replies =
             |t: &Thread| Conversation { thread: Some(t.id.clone()), drafts: self.replies_to(&t.id).map(|(i, _)| i).collect() };
-        let new_drafts = self.new_drafts_in(place).into_iter().map(|index| Conversation { thread: None, drafts: vec![index] }).collect();
+        let new_drafts = by_level(self.new_drafts_in(place));
+        let new_drafts = new_drafts.into_iter().map(|(index, _)| Conversation { thread: None, drafts: vec![index] }).collect();
         let groups = [open.into_iter().map(with_replies).collect(), new_drafts, resolved.into_iter().map(with_replies).collect()];
         groups.into_iter().flat_map(|group| if *place == Place::All { self.in_diff_order(group) } else { group }).collect()
     }
@@ -309,18 +318,17 @@ impl Review {
         }
     }
 
-    fn new_drafts_in(&self, place: &Place) -> Vec<usize> {
+    fn new_drafts_in(&self, place: &Place) -> Vec<(usize, &Draft)> {
+        let starts_a_thread = |(_, draft): &(usize, &Draft)| draft.reply_to().is_none();
         match place {
             Place::Line { file, new, old } => {
                 let file = &self.files[*file];
                 let new = new.map(|n| self.drafts_at(&file.new_path, Side::New, n)).unwrap_or_default();
                 let old = old.map(|n| self.drafts_at(&file.old_path, Side::Old, n)).unwrap_or_default();
-                new.into_iter().chain(old).map(|(index, _)| index).collect()
+                new.into_iter().chain(old).collect()
             }
-            Place::Mr => {
-                self.drafts.iter().enumerate().filter(|(_, d)| d.anchor().is_none() && d.reply_to().is_none()).map(|(i, _)| i).collect()
-            }
-            Place::All => self.drafts.iter().enumerate().filter(|(_, d)| d.reply_to().is_none()).map(|(i, _)| i).collect(),
+            Place::Mr => self.drafts.iter().enumerate().filter(|(_, d)| d.anchor().is_none()).filter(starts_a_thread).collect(),
+            Place::All => self.drafts.iter().enumerate().filter(starts_a_thread).collect(),
             Place::File { .. } | Place::OffDiff { .. } => vec![],
         }
     }
@@ -350,7 +358,10 @@ mod tests {
     fn a_line_shows_its_most_pressing_mark_and_counts_threads_and_new_drafts() {
         let review = review().with_resolved(&"c0ffee00c0ffee00".into(), false);
         let markers = review.markers();
-        assert_eq!(review.marker_of(&markers, &removed_line()), Some(Marker { mark: Mark::Unresolved, count: 1, unsaved: false }));
+        assert_eq!(
+            review.marker_of(&markers, &removed_line()),
+            Some(Marker { mark: Mark::Unresolved, count: 1, unsaved: false, level: None })
+        );
         assert_eq!(review.marker_of(&markers, &Row::Line { file: 0, hunk: 0, index: 0 }), None);
         let with_draft = review.with_drafts(vec![Draft::at(old_13(), "nit")]);
         let markers = with_draft.markers();
@@ -367,6 +378,24 @@ mod tests {
         let markers = replied.markers();
         let marker = replied.marker_of(&markers, &removed_line()).unwrap();
         assert_eq!((marker.mark, marker.count, marker.unsaved), (Mark::Draft, 1, false), "a reply counts with its thread");
+    }
+
+    #[test]
+    fn a_line_takes_the_most_serious_level_of_its_drafts_and_open_threads() {
+        let level = |review: &Review| review.marker_of(&review.markers(), &removed_line()).unwrap().level;
+        let thread = review().threads.iter().find(|t| t.id == "c0ffee00c0ffee00".into()).unwrap().clone();
+        let on_thread = review().with_note_body(&thread.id, thread.first().id, "**Must fix:** it drops the key");
+        let with_a_nit = on_thread.with_drafts(vec![Draft::at(old_13(), "nit: name the key")]);
+        assert_eq!(level(&with_a_nit.clone().with_resolved(&thread.id, false)), Some(Level::MustFix));
+        assert_eq!(level(&with_a_nit.with_resolved(&thread.id, true)), Some(Level::Nit), "a resolved thread asks nothing more");
+    }
+
+    #[test]
+    fn drafts_on_the_mr_list_the_most_serious_first() {
+        let on_mr = |body: &str| Draft::new(Destination::Mr, body);
+        let review = review().with_drafts(vec![on_mr("thanks"), on_mr("nit: a typo"), on_mr("must fix: it leaks")]);
+        let listed: Vec<usize> = review.conversations(&Place::Mr).into_iter().flat_map(|c| c.drafts).collect();
+        assert_eq!(listed, [2, 1, 0]);
     }
 
     #[test]

@@ -3,7 +3,7 @@ use super::body::{Fences, Replaced, body_pieces};
 use super::{Look, Piece, lay_out};
 use crate::forge::{Me, Note, ThreadId};
 use crate::people::Person;
-use crate::review::{Anchor, Conversation, Place, Review, Side, Spot, Thread, off_diff_label};
+use crate::review::{Anchor, Conversation, Level, Levelled, Place, Review, Side, Spot, Thread, off_diff_label};
 use crate::tui::app::{Entry, EntryKind, Open, ReviewInputs};
 use crate::tui::images::Thumbs;
 use crate::tui::prose::{Drawn, Late};
@@ -110,32 +110,31 @@ fn inline_stops(review: &Review, place: &Place, look: Look<'_>) -> Drawn<Vec<Sto
     Drawn { rows: stops, late }
 }
 
-/// A folded thread on one row: its state, who started it, the first line they wrote, how many notes follow, and
+/// A folded thread on one row: its state, who started it, its level, the first line they wrote, how many notes follow, and
 /// a `◇` while replies of mine wait in it.
 fn summary(thread: &Thread, drafts: usize, look: Look<'_>) -> Line<'static> {
     let Look { theme, width, .. } = look;
-    let faded = Style::default().fg(theme.faded);
+    let separator = || Span::styled(SEPARATOR, Style::default().fg(theme.faded));
     let first = thread.first();
-    let author = author_span(first, thread, look);
+    let Levelled { level, text } = Levelled::parse(&first.body);
     let replies = match thread.notes.len().saturating_sub(1) {
         0 => String::new(),
         1 => " · 1 reply".to_owned(),
         n => format!(" · {n} replies"),
     };
     let waiting = if drafts > 0 { " ◇" } else { "" };
-    let words = first.body.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
-    let state = status(thread, thread.notes.len(), theme);
-    let taken = state.width() + author.width() + replies.width() + waiting.width() + 2 * SEPARATOR.width();
-    let mut spans = state.spans;
-    spans.extend([
-        Span::styled(SEPARATOR, faded),
-        author,
-        Span::styled(SEPARATOR, faded),
-        Span::raw(vtui::text::truncate(words, width.saturating_sub(taken))),
-        Span::styled(replies, faded),
+    let words = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
+    let mut row = status(thread, thread.notes.len(), theme);
+    row.extend([separator(), author_span(first, thread, look)]);
+    row.extend(level_spans(level, theme));
+    row.push_span(separator());
+    let room = width.saturating_sub(row.width() + replies.width() + waiting.width());
+    row.extend([
+        Span::raw(vtui::text::truncate(words, room)),
+        Span::styled(replies, Style::default().fg(theme.faded)),
         Span::styled(waiting, Style::default().fg(theme.accent)),
     ]);
-    Line::from(spans)
+    row
 }
 
 /// A thread, or my new draft, as the pane shows it: status, the notes `entries` stop on, my replies; each line
@@ -212,16 +211,25 @@ fn status(thread: &Thread, shown: usize, theme: Theme) -> Line<'static> {
     Line::from(Span::styled(text, Style::default().fg(colour)))
 }
 
-/// My draft: `you · draft ◇`, `unsaved` in danger until the forge holds it.
+/// ` · must fix` after who wrote a comment, in the colour of its level; nothing for a comment without one.
+pub(in crate::tui) fn level_spans(level: Option<Level>, theme: Theme) -> impl Iterator<Item = Span<'static>> {
+    let spans = |level: Level| {
+        [Span::styled(SEPARATOR, Style::default().fg(theme.faded)), Span::styled(level.name(), Style::default().fg(theme.level(level)))]
+    };
+    level.map(spans).into_iter().flatten()
+}
+
+/// My draft: `you · draft ◇ · must fix`, `unsaved` in danger until the forge holds it.
 fn draft_lines(draft: &crate::review::Draft, replaced: &Replaced, look: Look<'_>) -> Drawn<Vec<Piece>> {
     let theme = look.theme;
     let (state, colour) = if draft.id.is_none() { ("unsaved", theme.danger) } else { ("draft", theme.muted) };
-    let head = Piece::Text(Line::from(vec![
+    let Levelled { level, text } = Levelled::parse(&draft.body);
+    let author = [
         Span::styled("you", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
         Span::styled(format!(" · {state} ◇"), Style::default().fg(colour)),
-    ]));
-    let body =
-        body_pieces(&draft.body, &Fences::Coloured { replaced, link_base: look.link_base }, look.me, look.deadline, look.width, theme);
+    ];
+    let head = Piece::Text(author.into_iter().chain(level_spans(level, theme)).collect());
+    let body = body_pieces(text, &Fences::Coloured { replaced, link_base: look.link_base }, look.me, look.deadline, look.width, theme);
     Drawn { rows: std::iter::once(head).chain(body.rows).collect(), late: body.late }
 }
 
@@ -247,9 +255,10 @@ pub(in crate::tui) fn shown_ages(review: &Review, today: DateTime<Utc>) -> Vec<S
 fn note_lines(note: &Note, thread: &Thread, replaced: &Replaced, look: Look<'_>) -> Drawn<Vec<Piece>> {
     let Look { theme, today, ascii, width, link_base, deadline, .. } = look;
     let age = note_age(note, today);
-    let head =
-        Piece::Text(Line::from(vec![author_span(note, thread, look), Span::styled(format!(" · {age}"), Style::default().fg(theme.muted))]));
-    let body = body_pieces(&note.body, &Fences::Coloured { replaced, link_base }, look.me, deadline, width, theme);
+    let Levelled { level, text } = Levelled::parse(&note.body);
+    let author = [author_span(note, thread, look), Span::styled(format!(" · {age}"), Style::default().fg(theme.muted))];
+    let head = Piece::Text(author.into_iter().chain(level_spans(level, theme)).collect());
+    let body = body_pieces(text, &Fences::Coloured { replaced, link_base }, look.me, deadline, width, theme);
     let reactions = (!note.reactions.is_empty()).then(|| Piece::Text(reactions_line(&note.reactions, theme, ascii)));
     Drawn { rows: std::iter::once(head).chain(body.rows).chain(reactions).collect(), late: body.late }
 }

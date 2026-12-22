@@ -9,6 +9,9 @@ Each entry says what changed, then where, then how to use it.
 
 ### New
 
+- **Comments carry a level: must fix, should fix or nit.**
+  In the diff, the threads and the list of `P`, on drafts and published comments; `K` gives one to each finding.
+  Start a comment with `must fix:`, `should fix:` or `nit:`; `P` lists the most serious first, and `!` marks a line with a must fix.
 - **Open a merged or closed MR to read its diff and comments.**
   In `:go`, on GitLab and GitHub: its header says `merged` or `closed`, you can still comment, and approving and merging are off.
   Type `:go !42` for any MR of your checkout's project, or paste a link: `:go https://gitlab.com/acme/widgets/-/merge_requests/42`.

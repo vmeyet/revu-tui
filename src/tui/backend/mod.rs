@@ -351,7 +351,9 @@ pub(super) mod tests {
                 .expect(2)
                 .mount(&server)
                 .await;
-            let findings = serde_json::json!({"summary": "One risky line.", "findings": [{"path": "a.rs", "line": 1, "body": "Why b?"}]});
+            let findings = serde_json::json!({"summary": "One risky line.", "findings": [
+                {"path": "a.rs", "line": 1, "level": "should_fix", "body": "Why b?"},
+            ]});
             let (backend, _) = reviewing(&server, dir.path(), &findings);
             assert_eq!(backend.quick_review(mr()).await.unwrap(), Incoming::QuickReviewed { key: mr().key, drafts: 2 });
             let posted: Vec<serde_json::Value> = server
@@ -363,7 +365,7 @@ pub(super) mod tests {
                 .map(|request| serde_json::from_slice(&request.body).unwrap())
                 .collect();
             assert_eq!(posted[0]["note"], "One risky line.");
-            assert_eq!((posted[1]["note"].as_str(), posted[1]["position"]["new_line"].as_u64()), (Some("Why b?"), Some(1)));
+            assert_eq!((posted[1]["note"].as_str(), posted[1]["position"]["new_line"].as_u64()), (Some("**Should fix:** Why b?"), Some(1)));
         }
 
         #[tokio::test]

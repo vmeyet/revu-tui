@@ -6,7 +6,7 @@ use super::{Draft, Review};
 use crate::diff::Line;
 use crate::forge::{LineRef, Position};
 
-/// Every draft of `review`, each under the place it sits on with the lines it covers quoted, after a line that says
+/// Every draft of `review`, the most serious first, each under the place it sits on with the lines it covers quoted, after a line that says
 /// what they are.
 pub(crate) fn drafts_message(review: &Review) -> String {
     let count = review.drafts.len();
@@ -18,7 +18,7 @@ pub(crate) fn drafts_message(review: &Review) -> String {
         review.mr.target_branch,
         if count == 1 { "" } else { "s" },
     );
-    let sections = review.drafts.iter().map(|draft| section(review, draft));
+    let sections = review.drafts_by_level().into_iter().map(|(_, draft)| section(review, draft));
     let message: Vec<String> = std::iter::once(intro).chain(sections).collect();
     format!("{}\n", message.join("\n\n"))
 }
@@ -108,6 +108,13 @@ mod tests {
             ),
             "{message}"
         );
+    }
+
+    #[test]
+    fn the_most_serious_drafts_come_first() {
+        let on_branch = |body: &str| Draft::new(crate::review::Destination::Mr, body);
+        let message = drafts_message(&review().with_drafts(vec![on_branch("**Nit:** a typo"), on_branch("**Must fix:** it leaks")]));
+        assert!(message.find("**Must fix:** it leaks") < message.find("**Nit:** a typo"), "{message}");
     }
 
     #[test]

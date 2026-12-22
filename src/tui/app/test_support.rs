@@ -243,6 +243,7 @@ pub(super) fn cover_with_threads(count: usize) -> App {
             place: format!("apps/backend/src/domain/integration/slack/useCases/sync/syncSlackUsers.ts:{}", 10 + i),
             short_place: format!("syncSlackUsers.ts:{}", 10 + i),
             author: crate::forge::User { id: 2, username: "nina".into(), name: "Nina".into() },
+            level: None,
             first_words: "should this retry on timeout, the provider says keys are safe to reuse".into(),
             replies: i,
         })

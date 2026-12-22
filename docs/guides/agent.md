@@ -65,8 +65,10 @@ Nothing reaches the forge before you publish.
 2. The row shows `✎` while it runs; the toast says `5 drafts on !42` when it ends.
 3. Read the MR: the drafts are there.
 
+Each finding starts with its [level](review-and-publish.md#say-how-serious-a-comment-is): `must fix`, `should fix` or `nit`.
 The first draft sits on the MR: a summary, then each finding whose line is not in the diff.
-At most 20 findings become drafts, each cut at 2 000 characters; the draft on the MR says how many more were left out.
+At most 20 findings are kept, the most serious ones, each cut at 2 000 characters.
+The draft on the MR says how many more were left out.
 
 An MR that already holds drafts is refused: publish or delete them first, so a second run never doubles them.
 `P` waits until the review ends, so no draft is published before you read it.

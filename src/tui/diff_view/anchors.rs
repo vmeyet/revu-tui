@@ -1,6 +1,6 @@
 //! The anchor column: the mark a line carries and the range comment the pane is on.
 use super::ANCHOR_W;
-use crate::review::{Mark, Marker, Markers, Place, Review, Row, Side};
+use crate::review::{Level, Mark, Marker, Markers, Place, Review, Row, Side};
 use crate::tui::app::{ConversationList, EntryKind};
 use crate::tui::theme::Theme;
 use ratatui::style::Style;
@@ -53,7 +53,8 @@ pub(super) fn range_spans<'a>(theme: Theme) -> Vec<Span<'a>> {
     vec![Span::styled("│", Style::default().fg(theme.accent)), Span::raw(" ")]
 }
 
-/// The anchor column: the most pressing mark of the line, then how many conversations it holds when more than one.
+/// The anchor column: the most pressing mark of the line, then a `!` when one of its conversations is a must fix, else
+/// how many it holds when more than one.
 pub(super) fn anchor_spans<'a>(marker: Option<Marker>, theme: Theme) -> Vec<Span<'a>> {
     let Some(marker) = marker else { return vec![Span::raw(" ".repeat(ANCHOR_W))] };
     let (glyph, colour) = match marker.mark {
@@ -62,12 +63,13 @@ pub(super) fn anchor_spans<'a>(marker: Option<Marker>, theme: Theme) -> Vec<Span
         Mark::Draft => ("◇", theme.accent),
         Mark::Resolved => ("✓", theme.faded),
     };
-    let count = match marker.count {
-        0 | 1 => " ".to_owned(),
-        n @ 2..=9 => n.to_string(),
-        _ => "+".to_owned(),
+    let (beside, beside_colour) = match (marker.level, marker.count) {
+        (Some(level @ Level::MustFix), _) => ("!".to_owned(), theme.level(level)),
+        (_, 0 | 1) => (" ".to_owned(), colour),
+        (_, n @ 2..=9) => (n.to_string(), colour),
+        _ => ("+".to_owned(), colour),
     };
-    vec![Span::styled(glyph, Style::default().fg(colour)), Span::styled(count, Style::default().fg(colour))]
+    vec![Span::styled(glyph, Style::default().fg(colour)), Span::styled(beside, Style::default().fg(beside_colour))]
 }
 
 #[cfg(test)]

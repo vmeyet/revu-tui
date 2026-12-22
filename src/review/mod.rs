@@ -2,6 +2,7 @@
 pub(crate) mod draft;
 mod file;
 pub(crate) mod image;
+mod level;
 pub(crate) mod markdown;
 pub(crate) mod place;
 pub(crate) mod position;
@@ -12,6 +13,7 @@ pub(crate) mod tree;
 
 pub(crate) use draft::{Destination, Draft, DraftId, LocalDraftId};
 pub(crate) use file::File;
+pub(crate) use level::{Level, Levelled};
 pub(crate) use place::{Conversation, Entry, EntryKind, Mark, Marker, Markers, Place, Spot};
 pub(crate) use rows::{LineAt, Row};
 pub(crate) use thread::{Anchor, Side, Thread, anchor_of, off_diff_label};
@@ -310,6 +312,12 @@ impl Review {
         self.drafts.iter().enumerate().filter(|(_, d)| d.is_at(path, side, line)).collect()
     }
 
+    /// Every draft with its index in `drafts`, the most serious first and those with no level last; those of one level
+    /// in the order they were written.
+    pub(crate) fn drafts_by_level(&self) -> Vec<(usize, &Draft)> {
+        by_level(self.drafts.iter().enumerate().collect())
+    }
+
     /// Drafts hung on a line the current diff no longer has: the forge refuses to publish them.
     pub(crate) fn stranded(&self) -> Vec<usize> {
         self.drafts
@@ -337,6 +345,15 @@ impl Review {
         threads.sort_by_key(|t| t.first().created_at);
         threads
     }
+}
+
+/// `drafts` as [`Review::drafts_by_level`] orders them.
+fn by_level(mut drafts: Vec<(usize, &Draft)>) -> Vec<(usize, &Draft)> {
+    drafts.sort_by_cached_key(|(_, draft)| {
+        let level = draft.level();
+        (level.is_none(), level)
+    });
+    drafts
 }
 
 #[cfg(test)]

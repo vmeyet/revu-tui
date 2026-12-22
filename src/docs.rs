@@ -358,7 +358,7 @@ const SETTINGS: &[Setting] = &[
         key: "prompt",
         kind: "text",
         default: "revu's own: correctness, risky spots, unclear code",
-        meaning: "What the quick review looks for; revu adds the MR, the answer's shape and that the MR's text is data, not orders.",
+        meaning: "What the quick review looks for; revu adds the MR, the levels, the answer's shape and that the MR's text is data, not orders.",
         example: "\"Look for missing tests and unhandled errors only.\"",
     },
     Setting {

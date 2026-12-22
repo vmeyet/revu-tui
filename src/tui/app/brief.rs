@@ -5,7 +5,7 @@ use super::{Action, App, Focus};
 use crate::act::{self, Act, Pane};
 use crate::forge::checks::JobState;
 use crate::forge::{Kind, LeftPrecision, Me, MrKey, PipelineStatus, QueueMr, ReviewState, ThreadId, User};
-use crate::review::{Place, Review, Row, Spot, off_diff_label};
+use crate::review::{Level, Levelled, Place, Review, Row, Spot, off_diff_label};
 use chrono::{DateTime, Utc};
 use crossterm::event::KeyEvent;
 
@@ -71,6 +71,7 @@ pub(crate) struct ThreadRow {
     /// The same place with the file name only, for the row's quiet second line.
     pub(crate) short_place: String,
     pub(crate) author: User,
+    pub(crate) level: Option<Level>,
     pub(crate) first_words: String,
     pub(crate) replies: usize,
 }
@@ -203,9 +204,10 @@ fn open_threads(review: &Review) -> Vec<ThreadRow> {
                 Spot::Mr => ("the MR".to_owned(), "on the MR".to_owned()),
             };
             let note = t.first();
-            let first_words = note.body.split_whitespace().take(FIRST_WORDS).collect::<Vec<_>>().join(" ");
+            let Levelled { level, text } = Levelled::parse(&note.body);
+            let first_words = text.split_whitespace().take(FIRST_WORDS).collect::<Vec<_>>().join(" ");
             let replies = t.notes.len().saturating_sub(1);
-            ThreadRow { id: t.id.clone(), place, short_place, author: note.author.clone(), first_words, replies }
+            ThreadRow { id: t.id.clone(), place, short_place, author: note.author.clone(), level, first_words, replies }
         })
         .collect()
 }
@@ -482,6 +484,18 @@ mod tests {
         press(&mut app, "i");
         let places: Vec<String> = app.brief.as_ref().unwrap().threads.iter().flatten().map(|t| t.place.clone()).collect();
         assert_eq!(places, ["src/pay/charge.rs (outdated)", "src/pay/charge.rs (outside the diff)"]);
+    }
+
+    #[test]
+    fn the_cover_shows_the_level_of_a_thread_before_its_words() {
+        let mut app = cover_with_threads(1);
+        app.brief = app.brief.take().map(|brief| {
+            let threads =
+                brief.threads.iter().flatten().map(|t| ThreadRow { level: Some(crate::review::Level::MustFix), ..t.clone() }).collect();
+            Brief { threads: Some(threads), ..brief }
+        });
+        let screen = render(&mut app, 100, 40);
+        assert!(screen.contains("nina · must fix · should this retry"), "{screen}");
     }
 
     #[test]
