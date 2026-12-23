@@ -7,15 +7,20 @@ revu shows your plans and your stacked MRs as tracks, and says who moves next on
 Press `-` in the queue or in a diff, or type `:tracks`.
 All tracks opens on the track of the MR you were on.
 
-Each track shows a block per step, with its MR under it.
+Each track shows a block per step, with its letter or its MR under it.
 
 | Block | The step |
 |---|---|
+| Green `███` | Is merged |
 | Amber `▒▒▒` | Waits on you |
 | Accent colour `▒▒▒` | Waits on someone else, or on a pipeline |
-| Faded `░░░` | Waits for the step below to merge |
+| Blue `░░░` | Can start: nobody did, and all it needs is merged |
+| Faded `░░░` | Waits for another step to merge |
+| Red `░░░` | Is blocked by something no step holds |
 
-`WAITS ON YOU` lists your steps under the tracks, the most pressing first.
+A small `▪` is work to do before the track, and `+2` counts its follow-ups.
+
+`WAITS ON YOU` lists your steps under the tracks, the most pressing first, then `CAN START` the ones to hand out.
 The status row says why.
 
 | Key | Does |
@@ -24,6 +29,7 @@ The status row says why.
 | `enter` | Open the MR of the row: on a track, the step that waits on you first, else the first open one |
 | `esc` | Back where you came from; from a diff opened here, back to the same row |
 | `o` `y` | Open that MR in the browser, copy its link |
+| `y` on a step that can start | Copy its brief, to paste to whoever builds it |
 | `r` | Refresh |
 
 A click picks a row, a second click opens it, and the wheel moves the cursor.
@@ -50,6 +56,7 @@ revu reads it in the checkout, from the default branch as you last fetched it, a
 It shows when an open MR belongs to it.
 It shows too when you committed to it in the last 30 days and it has steps left.
 It shows on the list of its project only: with `--all`, revu does not see every open MR, so it cannot say what is left.
+`[tracks] plans` in the [config](../reference/config.md) names another folder.
 
 ## Write a plan
 

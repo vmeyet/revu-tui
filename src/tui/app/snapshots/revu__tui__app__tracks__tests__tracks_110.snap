@@ -4,14 +4,14 @@ expression: "render(&mut app, 110, 28)"
 ---
 ╭ Tracks · acme/widgets · 4 on you ──────────────────────────────────────────────────────────────────────────╮
 │                                                                                                            │
-│   export a report of any size                         ▒▒▒▒ ░░░░ ▒▒▒▒ ▒▒▒▒                          4 steps │
-│   nina · 2d                                           !411 !412 !413 !414                         3 on you │
+│   export a report of any size                     ▒▒▒▒ ░░░░ ▒▒▒▒ ▒▒▒▒                              4 steps │
+│   nina · 2d                                       !411 !412 !413 !414                             3 on you │
 │                                                                                                            │
-│ ▎ 請 求 書  upload keeps the 日 本 語  file name of every … ▒▒▒ ▒▒▒                                      2 steps │
-│ ▎ omar · 1d                                           !71 !72                                     1 on you │
+│ ▎ 請 求 書  upload keeps the 日 本 語  file name of ev… ▒▒▒ ▒▒▒                                          2 steps │
+│ ▎ omar · 1d                                       !71 !72                                         1 on you │
 │                                                                                                            │
-│   sync the calendar, part                             ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒ … 4 more       9 steps │
-│   lea · 6d                                            !1521 !1522 !1523 !1524 !1525                        │
+│   sync the calendar, part                         ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒ … 4 more           9 steps │
+│   lea · 6d                                        !1521 !1522 !1523 !1524 !1525                            │
 │                                                                                                            │
 │   ── WAITS ON YOU · 4 ──────────────────────────────────────────────────────────────────────────────────── │
 │   merge          !411 export a report of any size                   export a report of… frees 3       2d M │

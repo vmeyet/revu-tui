@@ -601,6 +601,8 @@ pub(crate) enum Incoming {
         key: MrKey,
         spot: Spot,
     },
+    /// The plan files of the checkout, read again beside each queue.
+    Plans(Box<crate::track::Plans>),
     /// How far each started MR went, for the queue.
     Progress(HashMap<MrKey, crate::review::Progress>),
     Discussions {

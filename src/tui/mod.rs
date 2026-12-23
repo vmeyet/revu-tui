@@ -167,6 +167,7 @@ impl Session {
             notifier: notifier(),
             clipboard: clipboard(),
             checkout,
+            plans: ctx.config.tracks.plans.clone(),
             jev: jev(&ctx.config.ai),
             host_origin: ctx.host_origin,
             other_space,

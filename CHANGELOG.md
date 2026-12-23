@@ -17,7 +17,10 @@ Each entry says what changed, then where, then how to use it.
   Run `revu tracks`, with `--all` for every project or `--json` for a script.
 - **`revu tracks` reads your plan files: which steps are merged, which can start, and what each one waits for.**
   In a checkout: every Markdown file of `docs/plans` with checkboxes under `## Steps`, on the default branch.
-  Write `Plan: docs/plans/export.md#C` in an MR's description to join its step.
+  Write `Plan: docs/plans/export.md#C` in an MR's description to join its step, and set `[tracks] plans` for another folder.
+- **All tracks shows your plans too: how far each went, what it is for, and what can start.**
+  On the page `-` opens, in the project of your checkout: a green block is merged, a blue one can start.
+  Press `y` on a step under `CAN START` to copy its brief for whoever builds it.
 
 ### Fixed
 

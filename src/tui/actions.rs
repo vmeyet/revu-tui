@@ -1,6 +1,6 @@
 //! The action runner: each action the app asks for runs in its own task and answers through `Incoming`.
 use super::app::{self, Action, Failure, Incoming, Post};
-use super::backend::{Backend, MrState, read_cache, run_blocking};
+use super::backend::{Backend, MrState, PlanReader, read_cache, run_blocking};
 use crate::blocking;
 use crate::cache::Cache;
 use crate::forge::{Forge, MrKey, Sections};
@@ -13,6 +13,14 @@ async fn send_progress(backend: &Backend, sections: Sections, send: &impl Fn(Inc
     let (progress, sections) = run_blocking(&backend.saves, move |saves| (saves.progress(&sections), sections)).await.ok()?;
     send(Incoming::Progress(progress));
     Some(sections)
+}
+
+/// In a task of its own: a slow git never holds a queue back.
+async fn send_plans(plans: PlanReader, tx: mpsc::UnboundedSender<Incoming>) {
+    let Some(plans) = plans.read().await else { return };
+    if tx.send(Incoming::Plans(Box::new(plans))).is_err() {
+        tracing::debug!("the plans landed after the loop ended");
+    }
 }
 
 /// Every action runs in its own task and answers through `Incoming`; the loop never awaits the network.
@@ -39,6 +47,7 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                 if let Some(cached) = read_cache(&backend.queues, move |queues| queues.cached(wanted)).await.filter(|_| from_cache) {
                     send(cached);
                 }
+                tokio::spawn(send_plans(backend.plans.clone(), tx.clone()));
                 match backend.queues.load(scope).await {
                     Ok((answer, follow)) => {
                         let shown = match &answer {
