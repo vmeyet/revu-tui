@@ -335,6 +335,10 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                 };
                 send(Incoming::OtherSpace(rows));
             }
+            Action::FindFinished(ask) => {
+                let answer = backend.homes.find_finished(&ask).await;
+                send(Incoming::FinishedFound { ask, answer });
+            }
             Action::Compose { .. } => unreachable!("the loop runs the editor itself"),
         }
     });

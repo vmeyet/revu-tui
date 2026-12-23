@@ -21,7 +21,7 @@ pub(crate) use model::{
     ReactionChange, Readiness, Refs, ReviewKind, Sha, Side, Standing, Suggestion, SuggestionId, SuggestionSpan, ThreadId, Title, User,
     Where, approvals_in_words, tally, toggled,
 };
-pub(crate) use queue::{Fetched, MrHead, Queue, QueueMr, ReviewState, ReviewerState, Sections, Size, SizeAt, WorktreeRow};
+pub(crate) use queue::{Fetched, FoundMr, MrHead, Queue, QueueMr, ReviewState, ReviewerState, Sections, Size, SizeAt, WorktreeRow};
 
 use crate::auth::Credentials;
 use crate::config::Config;
@@ -289,6 +289,15 @@ impl Forge {
         match self {
             Forge::GitLab(client) => client.mentions().await,
             Forge::GitHub(_) | Forge::Local(_) => Ok(vec![]),
+        }
+    }
+
+    /// The merged and closed MRs of `project` whose title holds `words`, at most [`MOST_FOUND`] of a kind, in no order.
+    pub(crate) async fn finished_titled(&self, project: &ProjectPath, words: &str) -> Result<Vec<FoundMr>> {
+        match self {
+            Forge::GitLab(client) => client.finished_titled(project, words).await,
+            Forge::GitHub(client) => client.finished_titled(project, words).await,
+            Forge::Local(_) => Ok(vec![]),
         }
     }
 

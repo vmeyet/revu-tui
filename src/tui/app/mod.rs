@@ -11,6 +11,7 @@ mod file_lines;
 mod file_reference;
 mod filter;
 mod finished;
+mod finished_search;
 mod follow;
 mod inbox;
 mod incoming;
@@ -77,6 +78,7 @@ pub(crate) use brief::{Brief, ThreadRow};
 pub(crate) use commit_diff::OneCommit;
 pub(crate) use commits::{Commits, Listed};
 pub(crate) use feedback::Toast;
+pub(crate) use finished_search::{FinishedAnswer, FinishedAsk, FinishedStatus};
 pub(crate) use inbox::{Spot, progress_bar};
 pub(crate) use input::{Legend, SAVE_KEYS};
 pub(crate) use kept::{Kept, ReviewInputs};
@@ -383,6 +385,8 @@ pub(crate) enum Action {
     },
     /// The palette opened on MRs: what the other space holds, to list it too.
     FindOtherSpace,
+    /// Typing in the palette rested: what the forge holds that the queue does not.
+    FindFinished(FinishedAsk),
     /// Run by the event loop itself, never a background task: the editor takes the terminal.
     Compose {
         input: Input,
@@ -603,6 +607,10 @@ pub(crate) enum Incoming {
     Done(String),
     /// The MRs of the other space, for the palette; `None` when it lists none.
     OtherSpace(Option<OtherRows>),
+    FinishedFound {
+        ask: FinishedAsk,
+        answer: FinishedAnswer,
+    },
     /// A file read whole at commit `sha`, split into lines, for the context around its hunks.
     File {
         key: MrKey,
