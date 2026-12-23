@@ -24,7 +24,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use crate::act::Act;
-    use crate::forge::{Approvals, MergeVerdict, MrState};
+    use crate::forge::{Approvals, Mention, MentionId, MergeVerdict, MrState};
     use crate::tui::app::test_support::*;
 
     fn merged() -> App {
@@ -177,6 +177,16 @@ mod tests {
         open.key = MrKey::new("acme/widgets", 7);
         open.review = review().with_mr(Mr { state: MrState::Merged, number: 7, ..mr() });
         assert!(matches!(press(&mut app, "y").as_slice(), [Action::Apply { key, .. }] if *key == mr_key()));
+    }
+
+    #[test]
+    fn a_reopened_mr_takes_a_suggestion_though_my_mention_still_says_closed() {
+        let mut app = with_suggestion("```suggestion:-0+0\nx\n```", json!([{"id": 77, "applied": false, "appliable": true}]));
+        let mr = sections().all().find(|mr| mr.key() == mr_key()).unwrap().clone();
+        let mentions = vec![Mention { id: MentionId(1), mr, state: MrState::Closed, note: None }];
+        app.sections = Some(Sections { mentions, ..sections() });
+        press(&mut app, "S");
+        assert!(matches!(press(&mut app, "y").as_slice(), [Action::Apply { .. }]), "{}", toast(&app));
     }
 
     #[test]
