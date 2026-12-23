@@ -142,9 +142,10 @@ impl App {
     }
 
     /// The box comes back with the text left unsent when nothing else is being written on that MR; not under the tracks,
-    /// which hide it: the text waits there for the box to open again.
+    /// which hide it, nor with another MR about to take its place: the text waits there for the box to open again.
     pub(super) fn reopen_input(&mut self, key: &MrKey, input: Input) {
-        if self.input.is_none() && !self.tracks_hide_the_diff() && self.open.as_ref().is_some_and(|o| &o.key == key) {
+        let shows = !self.tracks_hide_the_diff() && self.still_loading().is_none();
+        if self.input.is_none() && shows && self.open.as_ref().is_some_and(|o| &o.key == key) {
             self.open_input(input, "");
         }
     }

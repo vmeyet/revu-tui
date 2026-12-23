@@ -160,6 +160,30 @@ mod tests {
     }
 
     #[test]
+    fn a_comment_the_forge_refused_opens_no_box_while_another_mr_loads() {
+        let mut app = loading_over_another_diff();
+        app.offer_again(&mr_of(HIDDEN), Input::Reply { thread: "aaaa".into() }, "why?".into());
+        assert!(app.input.is_none() && app.is_unsent(&Input::Reply { thread: "aaaa".into() }));
+    }
+
+    #[test]
+    fn enter_on_the_cover_of_the_open_mr_calls_the_other_one_off() {
+        let mut app = loading_over_another_diff();
+        app.focus = Focus::Queue;
+        press(&mut app, "i");
+        app.handle_key(code(KeyCode::Enter));
+        app.apply(opened(mr_of(ASKED)));
+        assert_eq!((app.shown_key(), app.focus), (Some(&mr_of(HIDDEN)), Focus::Review));
+    }
+
+    #[test]
+    fn the_drafts_of_a_worktree_are_not_sent_while_another_one_loads() {
+        let mut app = local_app();
+        app.opening = Some(MrKey { number: local_key().number + 1, ..local_key() });
+        assert_eq!((run_line(&mut app, "send"), toast(&app)), (vec![], "the worktree is still loading"));
+    }
+
+    #[test]
     fn once_it_shows_the_keys_act_on_it() {
         let mut app = loading_from_a_track();
         app.apply(opened(mr_of(ASKED)));

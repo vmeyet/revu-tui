@@ -56,7 +56,7 @@ impl App {
         Some(target)
     }
 
-    /// With why I may not change it.
+    /// The MR `:title` renames, and why I may not change it when that is so.
     fn title_target_under_cursor(&self) -> Option<(TitleTarget, Option<String>)> {
         let (key, title, readiness, refusal) = match self.mr_here()? {
             MrHere::Open(open) => (open.key.clone(), &open.review.mr.title, open.review.mr.readiness(), open.review.mr.change_refusal()),

@@ -196,8 +196,12 @@ impl App {
             return vec![];
         }
         let on_its_row = self.selected_mr().map(crate::forge::QueueMr::key) == self.open.as_ref().map(|open| open.key.clone());
+        if self.focus == Focus::Queue && self.reads_a_commit() && on_its_row {
+            self.stay_on_the_open_mr();
+            self.focus = Focus::Review;
+            return vec![];
+        }
         self.focus = match (self.focus, &self.open) {
-            (Focus::Queue, _) if self.reads_a_commit() && on_its_row => Focus::Review,
             (Focus::Queue, _) => return self.open_selected(),
             (Focus::Review, Some(open)) if open.side_open() => Focus::Side,
             (Focus::Side, _) => Focus::Side,
