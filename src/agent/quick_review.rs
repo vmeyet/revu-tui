@@ -77,7 +77,7 @@ impl Agent {
         let git_ref = kind.head_ref(number).context("a local diff has no MR for the agent to review")?;
         let (run, repo) = (self.run.as_ref(), self.checkout(&mr.fields.project)?);
         let dir = worktree::fresh(run, repo, &worktree::Head { number, git_ref: &git_ref, sha: &review.mr.refs.head })?;
-        let specs = spec::read_specs(run, repo, &review.mr.refs.head, issues, &review.mr.description);
+        let specs = spec::read_specs(run, repo, issues, &review.mr);
         let printed = run.output(&self.review_call(prompt(self.review.prompt.as_deref(), review, &specs), &schema(&specs), &dir));
         worktree::remove(run, repo, &dir).unwrap_or_else(|error| tracing::warn!("{error:#}: {} stays", dir.display()));
         let findings = findings(&printed?)?;

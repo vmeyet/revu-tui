@@ -19,6 +19,7 @@ mod http;
 mod keymap;
 pub mod log;
 mod mrref;
+mod named_files;
 mod notify;
 mod open;
 mod people;

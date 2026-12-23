@@ -113,7 +113,7 @@ prompt = "Look for missing tests and unhandled errors only."
 | Read | Which |
 |---|---|
 | Issues the MR closes | Those the forge lists, such as `Closes #7` in the description; the first 3 |
-| Plan and spec files | Markdown files of the repository the description names; the first 3 |
+| Plan and spec files | Markdown files of the repository the description names or links to; the first 3 |
 
 A file counts when its path holds the word `spec`, `specs`, `plan` or `plans`, like `docs/specs/refunds.md`.
 It is read as the MR's branch has it, and each text is cut at 20 000 characters.
