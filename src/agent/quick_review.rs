@@ -59,8 +59,20 @@ struct Finding {
     line: u32,
     #[serde(default)]
     side: WrittenSide,
+    #[serde(default = "level_when_unknown", deserialize_with = "known_level")]
     level: Level,
     body: String,
+}
+
+/// A finding the agent gave no level revu knows: neither raised to a must fix nor put away as a nit.
+fn level_when_unknown() -> Level {
+    Level::ShouldFix
+}
+
+/// The level written, or the one of a finding without: one bad level never loses the whole review.
+fn known_level<'de, D: serde::Deserializer<'de>>(written: D) -> Result<Level, D::Error> {
+    let written = serde_json::Value::deserialize(written)?;
+    Ok(Level::deserialize(written).unwrap_or_else(|_| level_when_unknown()))
 }
 
 /// A side as the schema spells it.
@@ -329,6 +341,22 @@ mod tests {
         let levels: Vec<Option<Level>> = drafts.iter().skip(1).map(Draft::level).collect();
         assert_eq!(levels.len(), MOST_FINDINGS);
         assert_eq!(levels[..3], [Some(Level::MustFix), Some(Level::ShouldFix), Some(Level::Nit)]);
+    }
+
+    #[test]
+    fn a_finding_with_no_known_level_is_a_should_fix_and_the_others_keep_theirs() {
+        let mut unrated = serde_json::json!({"path": "src/pay/charge.rs", "line": 12, "body": "Totals in cents?"});
+        let nit = serde_json::json!({"path": "src/pay/charge.rs", "line": 13, "level": "nit", "body": "Name it."});
+        let bodies = |unrated: &serde_json::Value| -> Vec<String> {
+            let (drafts, _) = reviewed(&serde_json::json!({"summary": "", "findings": [unrated, nit]}));
+            drafts.into_iter().map(|draft| draft.body).collect()
+        };
+        let expected = ["**Should fix:** Totals in cents?", "**Nit:** Name it."];
+        assert_eq!(bodies(&unrated), expected, "no level");
+        for level in [serde_json::json!("blocker"), serde_json::json!(null), serde_json::json!(1)] {
+            unrated["level"] = level;
+            assert_eq!(bodies(&unrated), expected, "{unrated}");
+        }
     }
 
     #[test]
