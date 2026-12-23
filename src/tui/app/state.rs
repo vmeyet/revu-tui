@@ -259,6 +259,8 @@ pub(crate) struct App {
     pub(super) finished_search: Option<super::finished_search::FinishedSearch>,
     /// The MR `e` offered a new title for, while the palette is open: `enter` sends it there, wherever the cursor went.
     pub(crate) title_target: Option<super::title::TitleTarget>,
+    /// The track `e` or `E` picked, as it stood then.
+    pub(super) edited_track: Option<Box<crate::track::Track>>,
     pub(crate) ground: Option<u32>,
     /// Jev ranks the queue and the files: on with `[ai.typesafe]` and a key, off after `:ai off` or a failure until `:ai on`.
     pub(crate) triage: bool,
@@ -399,6 +401,7 @@ impl App {
             palette_pick: None,
             palette_history: vec![],
             title_target: None,
+            edited_track: None,
             ground: settings.ground,
             triage_configured: settings.triage,
             triage: settings.triage,

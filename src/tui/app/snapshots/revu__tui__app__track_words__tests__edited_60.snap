@@ -1,0 +1,24 @@
+---
+source: src/tui/app/track_words.rs
+expression: "render(&mut app, 60, 20)"
+---
+╭ Tracks › Exports · 1 of 6 merged ────────────────────────╮
+│   │     ── STEPS · 6 ─────────────────────────────────── │
+│   ├─●   A  Export job                           merged   │
+│   │ │      the plan ticks it                             │
+│   │ ├─◐ B  stream the rows                      nobody   │
+│   │ │ │    !431 · nina · +180 −31 · 1d                   │
+│   │ ○ │ C  Progress bar                      can start   │
+│   │ │ │    no MR yet · frees D F +1                      │
+│ ▎ │ ◐─╯ D  Download link                  fix pipeline ✗ │
+│ ▎ │ │      !432 · nina · +180 −31 · 1d                   │
+╰──────────────────────────────────────────────────────────╯
+╭ D Download link ─────────────────────────────────────────╮
+│ Signed (D2).                                             │
+│                                                          │
+│ DECIDED                                                  │
+│ D2 Links die after 7 days. A mail leaks                  │
+│                                                          │
+╰──────────────────────────────────────────────────────────╯
+ ✓ description saved                                 ? help
+   open       refresh       copy       back       more

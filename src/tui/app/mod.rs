@@ -68,6 +68,7 @@ mod track_fixtures;
 mod track_memory;
 mod track_page;
 mod track_rows;
+mod track_words;
 mod tracks;
 mod trail;
 mod tree;
@@ -124,7 +125,7 @@ use crate::forge::{
 };
 use crate::review::{Draft, Review};
 pub(crate) use crate::review::{Entry, EntryKind};
-use crate::track::{Memory, Sighting};
+use crate::track::{Edit, Memory, Sighting};
 use chrono::{DateTime, Utc};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -175,6 +176,12 @@ pub(crate) enum Action {
     RememberTracks {
         scope: Option<ProjectPath>,
         sighting: Box<Sighting>,
+    },
+    /// Keep a field of a track of `scope` as the reader wrote it; `order` counts the changes made.
+    EditTrack {
+        scope: Option<ProjectPath>,
+        edit: Box<Edit>,
+        order: u64,
     },
     /// Paint from the cache at once, then fetch the MR, its diffs and its discussions.
     Open(MrKey),

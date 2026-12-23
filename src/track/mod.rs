@@ -10,12 +10,14 @@ mod record;
 pub(crate) mod stack;
 pub(crate) mod title;
 mod turn;
+mod words;
 
 pub(crate) use graph::{Graph, GraphRow};
 pub(crate) use plan::{Plan, PlanNotes, StepNotes};
 pub(crate) use planned::Plans;
 pub(crate) use record::{Memory, Records, Sighting, with_answers};
 pub(crate) use turn::{Move, Turn, Who};
+pub(crate) use words::{Edit, TrackField, TrackText};
 
 use crate::forge::{Hosts, Identities, MrKey, MrState, ProjectPath, QueueMr, Sections};
 use chrono::{DateTime, Utc};
@@ -201,6 +203,8 @@ impl OutlineStep {
 pub(crate) struct Track {
     pub(crate) id: TrackId,
     pub(crate) name: String,
+    /// One line: the reader's, else the goal of the plan.
+    pub(crate) description: Option<String>,
     pub(crate) project: ProjectPath,
     /// `None` for a stack.
     pub(crate) plan: Option<PlanNotes>,
@@ -258,7 +262,8 @@ pub(crate) fn from_queue(sections: &Sections, hosts: &Hosts, me: &Identities, pl
     let reader = Reader { me, to_review, knows_open: !sections.lacks_open };
     let planned = plans.map(|plans| planned::outlines(plans, &rows, &history, hosts)).unwrap_or(Planned { outlines: vec![], others: rows });
     let stacks = stack::outlines(&planned.others, &history, hosts);
-    let mut tracks: Vec<Track> = planned.outlines.into_iter().chain(stacks).map(|outline| Track::new(outline, &reader)).collect();
+    let tracks = planned.outlines.into_iter().chain(stacks).map(|outline| Track::new(outline, &reader)).collect();
+    let mut tracks = memory.reworded(tracks, plans);
     tracks.sort_by_cached_key(|track| {
         let first = track.waits_on_me().map(|waiting| waiting.place()).min();
         (track.is_finished(), first.is_none(), first, Reverse(track.steps.iter().flat_map(Step::every_mr).map(|mr| mr.updated_at).max()))
@@ -301,7 +306,8 @@ impl Track {
         };
         let frees: Vec<Vec<StepId>> = frees(&steps, &merged);
         let steps = steps.into_iter().zip(frees).map(|(step, frees)| Step::new(step, frees, &progress, reader)).collect();
-        Self { id, name, project, plan, steps }
+        let description = plan.as_ref().and_then(|plan| plan.goal.lines().next()).map(str::to_owned);
+        Self { id, name, description, project, plan, steps }
     }
 
     /// The steps the count of a track holds: neither what comes before it, nor beside, nor after.
@@ -364,7 +370,7 @@ impl Track {
         let titled = |title: &str, lines: Vec<String>| (!lines.is_empty()).then(|| format!("{title}\n{}", lines.join("\n")));
         let decided = notes.decisions.iter().map(|decision| format!("- {}. {}. {}", decision.id, decision.text, decision.why)).collect();
         let parts = [
-            Some(self.name.clone()),
+            Some(plan.name.clone()),
             Some(plan.goal.clone()),
             Some(format!("Step {}. {}\n{}", step.id, step.name, notes.text)),
             notes.done_when.as_ref().map(|done| format!("Done when: {done}")),

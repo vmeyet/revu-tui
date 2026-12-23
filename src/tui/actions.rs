@@ -102,6 +102,12 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                     send(failed(Failure::Local, &e));
                 }
             }
+            Action::EditTrack { scope, edit, order } => {
+                let saved = run_blocking(&backend.saves, move |saves| saves.edit_track(scope.as_ref(), &edit, order)).await;
+                if let Err(e) = saved.and_then(|written| written) {
+                    send(failed(Failure::Local, &e));
+                }
+            }
             Action::Open(key) => {
                 let _opening = backend.reviews.start_opening();
                 let wanted = key.clone();

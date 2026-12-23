@@ -1,0 +1,117 @@
+//! The name and the description the reader gave a track, which go over what its plan or its MRs say.
+use super::{Track, TrackId};
+use crate::forge::MrKey;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+const MOST_CHARS: usize = 300;
+
+/// What the reader wrote of a track: one clean line, never empty.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub(crate) struct TrackText(String);
+
+impl TrackText {
+    /// `None` when nothing is left of `raw`, which gives the track its own words back.
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        let words = crate::sanitize::text(raw).split_whitespace().collect::<Vec<_>>().join(" ");
+        (!words.is_empty()).then(|| Self(words.chars().take(MOST_CHARS).collect()))
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TrackField {
+    Name,
+    Description,
+}
+
+/// A field the reader did not write, or emptied, is `None`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Words {
+    #[serde(default, deserialize_with = "cleaned", skip_serializing_if = "Option::is_none")]
+    name: Option<TrackText>,
+    #[serde(default, deserialize_with = "cleaned", skip_serializing_if = "Option::is_none")]
+    description: Option<TrackText>,
+}
+
+/// Through `parse`, as anything may have written the file.
+fn cleaned<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<TrackText>, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?.and_then(|raw| TrackText::parse(&raw)))
+}
+
+impl Words {
+    pub(super) fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// `self`, and each field it lacks from `others`.
+    pub(super) fn or(self, others: &Self) -> Self {
+        Self { name: self.name.or_else(|| others.name.clone()), description: self.description.or_else(|| others.description.clone()) }
+    }
+
+    pub(super) fn with(self, field: TrackField, text: Option<TrackText>) -> Self {
+        match field {
+            TrackField::Name => Self { name: text, ..self },
+            TrackField::Description => Self { description: text, ..self },
+        }
+    }
+
+    pub(super) fn over(&self, track: Track) -> Track {
+        let written = |text: &Option<TrackText>| text.as_ref().map(|text| text.as_str().to_owned());
+        Track { name: written(&self.name).unwrap_or(track.name), description: written(&self.description).or(track.description), ..track }
+    }
+}
+
+/// A field of a track as the reader wrote it; an empty one gives the track its own words back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Edit {
+    pub(super) track: TrackId,
+    /// Its MRs, which find it should its id have changed since.
+    pub(super) members: BTreeSet<MrKey>,
+    pub(super) field: TrackField,
+    pub(super) text: Option<TrackText>,
+}
+
+impl Edit {
+    pub(crate) fn of_track(track: &Track, field: TrackField, text: Option<TrackText>) -> Self {
+        let members = track.steps.iter().flat_map(super::Step::every_mr).map(crate::forge::QueueMr::key).collect();
+        Self { track: track.id.clone(), members, field, text }
+    }
+
+    /// What it writes: a newer edit of the same one replaces it.
+    pub(crate) fn target(&self) -> String {
+        format!("{:?} {}", self.field, self.track.0)
+    }
+}
+
+impl Track {
+    pub(crate) fn text_of(&self, field: TrackField) -> &str {
+        match field {
+            TrackField::Name => &self.name,
+            TrackField::Description => self.description.as_deref().unwrap_or_default(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_reader_writes_becomes_one_clean_short_line() {
+        let text = |raw: &str| TrackText::parse(raw).map(|text| text.0);
+        assert_eq!(text("  Bulk\n\texport\u{202e}\u{1b} ").as_deref(), Some("Bulk export"));
+        assert_eq!(text(" \u{200b}\n"), None);
+        assert_eq!(text(&"é".repeat(400)).map(|text| text.chars().count()), Some(MOST_CHARS));
+    }
+
+    #[test]
+    fn words_read_from_a_file_are_cleaned_too() {
+        let words: Words = serde_json::from_str(r#"{"name": "Bulk\u001b\nexport", "description": ""}"#).unwrap();
+        assert_eq!(words, Words { name: TrackText::parse("Bulk export"), description: None });
+    }
+}

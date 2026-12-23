@@ -49,7 +49,7 @@ impl App {
         }
     }
 
-    fn change_memory(&mut self, change: impl FnOnce(Memory) -> Memory) {
+    pub(super) fn change_memory(&mut self, change: impl FnOnce(Memory) -> Memory) {
         self.tracks.memory = self.tracks.memory.take().map(|memory| Box::new(change(*memory)));
     }
 

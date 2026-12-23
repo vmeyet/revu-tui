@@ -163,7 +163,7 @@ impl Board<'_, '_> {
         let steps = with_needs(steps, &self.stacked_needs(plan, members));
         Outline {
             id: TrackId(format!("{project}:{}", plan.notes.path)),
-            name: plan.name.clone(),
+            name: plan.notes.name.clone(),
             project: project.clone(),
             steps: order::steps_after_needs(steps),
             plan: Some(plan.notes.clone()),

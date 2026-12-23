@@ -183,10 +183,9 @@ fn to_do(theme: Theme, track: &Track) -> Spans {
     }
 }
 
-/// The first line of the plan's goal, else the facts of its MRs.
+/// Its description, else the facts of its MRs.
 pub(super) fn about(app: &App, track: &Track) -> String {
-    let goal = track.plan.as_ref().and_then(|plan| plan.goal.lines().next());
-    goal.map_or_else(|| facts(app, track), str::to_owned)
+    track.description.clone().unwrap_or_else(|| facts(app, track))
 }
 
 /// `acme/widgets · nina · 2h`: the project on a list of every project, who writes the MRs, when one last changed.

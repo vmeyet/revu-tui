@@ -4,6 +4,7 @@
 //! suggestion and history.
 use crate::act::{self, Act, Verb};
 use crate::forge::{MrKey, Title};
+use crate::track::TrackField;
 use crate::tui::app::Space;
 use vtui::palette::typed::{Setting, TypedLine, Typing, unknown_verb};
 
@@ -107,6 +108,11 @@ pub(crate) enum Command {
     Send,
     /// `:title Count the widgets`: a new title for my MR under the cursor.
     Title(Title),
+    /// `:name Bulk export` and `:describe …`: the reader's words on the track under the cursor.
+    EditTrack {
+        field: TrackField,
+        text: String,
+    },
     /// `:local` and `:forge`: the other space, in the same screen.
     Switch(Space),
     Quit,
@@ -133,6 +139,8 @@ impl Command {
             Self::Target(_) => Act::TargetCommand,
             Self::Send => Act::SendCommand,
             Self::Title(_) => Act::TitleCommand,
+            Self::EditTrack { field: TrackField::Name, .. } => Act::NameCommand,
+            Self::EditTrack { field: TrackField::Description, .. } => Act::DescribeCommand,
             Self::Switch(Space::Local) => Act::LocalCommand,
             Self::Switch(Space::Forge) => Act::ForgeCommand,
             Self::Quit => Act::QuitCommand,
@@ -177,6 +185,8 @@ pub(crate) fn parse(line: &str) -> Result<Command, String> {
         "target" => Ok(Command::Target(rest.to_owned())),
         "send" => Ok(Command::Send),
         "title" => Title::parse(rest).map(Command::Title).ok_or_else(|| ":title needs the new title".into()),
+        "name" => Ok(Command::EditTrack { field: TrackField::Name, text: rest.to_owned() }),
+        "describe" => Ok(Command::EditTrack { field: TrackField::Description, text: rest.to_owned() }),
         "quit" | "q" | "exit" => Ok(Command::Quit),
         word => Space::from_word(word).map(Command::Switch).ok_or_else(|| unknown_verb(word, act::verbs().map(|verb| verb.word))),
     }
