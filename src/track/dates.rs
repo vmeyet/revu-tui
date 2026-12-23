@@ -1,11 +1,12 @@
 //! When a track was last worked on and when it finished, which say how long it shows and how long revu remembers it.
 use super::{Step, Track};
+use crate::forge::QueueMr;
 use chrono::{NaiveDate, TimeDelta};
 use serde::{Deserialize, Serialize};
 
 /// A finished track shows this long.
 const SHOWS_FINISHED: TimeDelta = TimeDelta::days(7);
-/// A track with no open MR shows this long at most after its last MR or edit, and a finished stack is remembered as long.
+/// A track with no MR in the queue shows this long at most after its last MR or edit, and a finished stack is remembered as long.
 const SHOWS_UNTOUCHED: TimeDelta = TimeDelta::days(30);
 /// Any other track is remembered this long after its last MR or edit. Longer than it shows: nobody may have read its queue lately,
 /// and a finished plan whose boxes are not ticked would show again as not started.
@@ -21,10 +22,12 @@ pub(super) struct Dates {
 }
 
 impl Dates {
-    /// What `track` as it is `today` says: an open MR touches it every day, a merged one the day it last changed.
-    pub(super) fn of_track(track: &Track, today: NaiveDate) -> Self {
-        let last_change = || track.steps.iter().flat_map(Step::every_mr).map(|mr| mr.updated_at.date_naive()).max();
-        let touched_on = if track.has_open_mr() { Some(today) } else { last_change() };
+    /// What `track` as it is `today` says: an MR the queue lists touches it every day, any other the day it last changed, as the
+    /// forge may never say what became of it.
+    pub(super) fn of_track(track: &Track, today: NaiveDate, is_listed: impl Fn(&QueueMr) -> bool) -> Self {
+        let mrs = || track.steps.iter().flat_map(Step::every_mr);
+        let last_change = || mrs().map(|mr| mr.updated_at.date_naive()).max();
+        let touched_on = if mrs().any(is_listed) { Some(today) } else { last_change() };
         Self { touched_on, finished_on: track.is_finished().then_some(today) }
     }
 

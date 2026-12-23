@@ -1,7 +1,8 @@
 //! The queue: every PR waiting on me in four searches, and which PRs are done.
 use crate::forge::github::wire::{self, Actor, CommitNode, MergeFacts, Nodes, QueuePr, Repository};
 use crate::forge::github::{Client, owner_and_name};
-use crate::forge::{Fetched, MrHead, MrKey, ProjectPath, Queue, QueueMr, Sha, Size, SizeAt, Where};
+use crate::forge::queue::{OpenPage, PageInfo};
+use crate::forge::{Fetched, MrHead, MrKey, OpenMrs, ProjectPath, Queue, QueueMr, Sha, Size, SizeAt, Where};
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -52,9 +53,12 @@ query Queue($requested: String!, $authored: String!, $assigned: String!, $review
 }";
 
 const OPEN: &str = r"
-query Open($owner: String!, $name: String!) {
+query Open($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
-    pullRequests(states: OPEN, first: 100, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { ...pr } }
+    pullRequests(states: OPEN, first: 100, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes { ...pr }
+    }
   }
 }";
 
@@ -150,7 +154,15 @@ struct OpenData {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct OpenRepository {
-    pull_requests: Nodes<Value>,
+    pull_requests: PrPage,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrPage {
+    #[serde(flatten)]
+    prs: Nodes<Value>,
+    page_info: PageInfo,
 }
 
 fn prs(nodes: Nodes<Value>) -> Result<Vec<QueueMr>> {
@@ -184,6 +196,7 @@ fn queue_from(data: QueueData, project: Option<&ProjectPath>, open: Vec<QueueMr>
         assigned: prs(data.assigned)?,
         open,
         lacks_open: false,
+        cuts_open: false,
     })
 }
 
@@ -198,7 +211,7 @@ impl Client {
             let (mine, merge_states) = tokio::join!(mine, merge_states);
             return Ok(Fetched { queue: with_merge_states(queue_from(mine?, None, vec![])?, &merge_states), missing: None });
         };
-        let (mine, open, merge_states) = tokio::join!(mine, self.open_prs(project), merge_states);
+        let (mine, open, merge_states) = tokio::join!(mine, OpenMrs::read(|after| self.open_page(project, after)), merge_states);
         Ok(Fetched::scoped(with_merge_states(queue_from(mine?, Some(project), vec![])?, &merge_states), project, open))
     }
 
@@ -219,11 +232,12 @@ impl Client {
         }
     }
 
-    async fn open_prs(&self, project: &ProjectPath) -> Result<Vec<QueueMr>> {
+    async fn open_page(&self, project: &ProjectPath, after: Option<String>) -> Result<OpenPage> {
         let (owner, name) = owner_and_name(project)?;
-        let open: OpenData = self.graphql(&format!("{OPEN}{PR_FIELDS}"), json!({"owner": owner, "name": name})).await?;
+        let open: OpenData = self.graphql(&format!("{OPEN}{PR_FIELDS}"), json!({"owner": owner, "name": name, "after": after})).await?;
         let repository = open.repository.with_context(|| format!("repository {project} not found, or not visible with this token"))?;
-        prs(repository.pull_requests)
+        let PrPage { prs: nodes, page_info } = repository.pull_requests;
+        Ok(OpenPage { mrs: prs(nodes)?, next: page_info.next() })
     }
 
     /// The size of each of `mrs`, all on this client's host, at the head GitHub holds now: one query, each
@@ -280,7 +294,7 @@ mod tests {
     use super::super::test_support::client;
     use super::*;
     use crate::forge::{self, MergeVerdict, ReviewState};
-    use wiremock::matchers::{body_string_contains, method, path};
+    use wiremock::matchers::{body_partial_json, body_string_contains, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     /// A queue straight from GraphQL answer bodies, for tests.
@@ -289,7 +303,7 @@ mod tests {
         let mine: QueueData = serde_json::from_str::<wire::Answer<QueueData>>(mine)?.into_data()?;
         let Some((body, project)) = open else { return Ok(with_merge_states(queue_from(mine, None, vec![])?, &merge_states)) };
         let open: OpenData = serde_json::from_str::<wire::Answer<OpenData>>(body)?.into_data()?;
-        queue_from(mine, Some(&project.into()), prs(open.repository.context("no repository")?.pull_requests)?)
+        queue_from(mine, Some(&project.into()), prs(open.repository.context("no repository")?.pull_requests.prs)?)
     }
 
     fn numbers(mrs: &[QueueMr]) -> Vec<u64> {
@@ -386,6 +400,25 @@ mod tests {
         assert_eq!(queue.open, [] as [QueueMr; 0]);
         let missing = missing.expect("the missing part is named");
         assert!(missing.starts_with("the open MRs of acme/widgets did not load"), "{missing}");
+    }
+
+    #[tokio::test]
+    async fn the_next_page_of_open_prs_is_asked_from_where_the_last_one_ended() {
+        let server = MockServer::start().await;
+        for (after, next) in [(None, Some("abc")), (Some("abc"), None)] {
+            let mut body: Value = serde_json::from_str(include_str!("../fixtures/open.json")).unwrap();
+            body["data"]["repository"]["pullRequests"]["pageInfo"] = json!({"hasNextPage": next.is_some(), "endCursor": next});
+            Mock::given(method("POST"))
+                .and(body_partial_json(json!({"variables": {"owner": "acme", "after": after}})))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let project = ProjectPath::from("acme/widgets");
+        let client = client(&server);
+        let open = OpenMrs::read(|after| client.open_page(&project, after)).await.unwrap();
+        assert_eq!((open.mrs.len() % 2, open.is_cut), (0, false));
     }
 
     #[tokio::test]

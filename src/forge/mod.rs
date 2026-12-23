@@ -21,7 +21,9 @@ pub(crate) use model::{
     ProjectId, ProjectPath, Reaction, ReactionChange, Readiness, Refs, ReviewKind, Sha, Side, Standing, Suggestion, SuggestionId,
     SuggestionSpan, ThreadId, Title, User, Where, approvals_in_words, tally, toggled,
 };
-pub(crate) use queue::{Fetched, FoundMr, MrHead, Queue, QueueMr, ReviewState, ReviewerState, Sections, Size, SizeAt, WorktreeRow};
+pub(crate) use queue::{
+    Fetched, FoundMr, MrHead, OpenMrs, Queue, QueueMr, ReviewState, ReviewerState, Sections, Size, SizeAt, WorktreeRow,
+};
 
 use crate::auth::Credentials;
 use crate::config::Config;

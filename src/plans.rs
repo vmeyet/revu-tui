@@ -5,7 +5,7 @@ use crate::cache::{Cache, keys};
 use crate::log::OrWarn as _;
 use crate::open::{Checkout, safe_path};
 use crate::track::{Plan, Plans};
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result, bail, ensure};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -13,8 +13,8 @@ use std::path::Path;
 use std::process::Stdio;
 use tokio::io::AsyncWriteExt as _;
 
-/// Where the default branch may be: `origin/HEAD` is missing from a repository that was not cloned.
-const DEFAULT_BRANCHES: [&str; 3] = ["refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master"];
+/// The default branch, and the only name to trust for it: anyone who may push can make a `master`.
+const DEFAULT_BRANCH: &str = "refs/remotes/origin/HEAD";
 /// A bigger file is no plan.
 const MOST_BYTES: usize = 256 * 1024;
 /// The files past this many bytes in all are not read.
@@ -63,20 +63,22 @@ impl PlanFile {
 struct Folder<'a> {
     root: &'a Path,
     path: &'a str,
-    branch: &'static str,
     /// git's id of the folder with everything in it.
     tree: String,
 }
 
 impl<'a> Folder<'a> {
     async fn find(root: &'a Path, path: &'a str) -> Result<Option<Self>> {
-        let asked: String = DEFAULT_BRANCHES.iter().map(|branch| format!("{branch}\n{branch}:{path}\n")).collect();
-        let answers =
-            String::from_utf8_lossy(&git(root, &["cat-file", "--batch-check=%(objecttype) %(objectname)"], &asked).await?).into_owned();
-        let lines: Vec<&str> = answers.lines().collect();
-        let first = DEFAULT_BRANCHES.into_iter().zip(lines.chunks(2)).find(|(_, answer)| answer[0].starts_with("commit "));
-        let tree = first.and_then(|(branch, answer)| Some((branch, answer.get(1)?.strip_prefix("tree ")?)));
-        Ok(tree.map(|(branch, tree)| Self { root, path, branch, tree: tree.to_owned() }))
+        let asked = format!("{DEFAULT_BRANCH}\n{DEFAULT_BRANCH}:{path}\n");
+        let answers = git(root, &["cat-file", "--batch-check=%(objecttype) %(objectname)"], &asked).await?;
+        let answers = String::from_utf8_lossy(&answers);
+        let mut answers = answers.lines();
+        ensure!(
+            answers.next().is_some_and(|branch| branch.starts_with("commit ")),
+            "git does not know the default branch of origin: run `git remote set-head origin --auto`"
+        );
+        let tree = answers.next().and_then(|folder| folder.strip_prefix("tree "));
+        Ok(tree.map(|tree| Self { root, path, tree: tree.to_owned() }))
     }
 
     /// From the cache under `key` while the folder did not change.
@@ -92,25 +94,33 @@ impl<'a> Folder<'a> {
             Ok(mine) => mine,
             Err(error) => {
                 tracing::warn!("no plan is known to be mine: {error:#}");
-                return self.read_files(HashMap::new()).await;
+                return Ok(self.read_files(HashMap::new()).await?.files);
             }
         };
-        let read = PlanFiles { version, files: self.read_files(mine).await? };
+        let FilesRead { files, not_fetched } = self.read_files(mine).await?;
+        if not_fetched > 0 {
+            tracing::warn!("{not_fetched} files of {} are not read: this partial clone has not fetched them", self.path);
+            return Ok(files);
+        }
+        let read = PlanFiles { version, files };
         let (cache, name, saved) = (cache.clone(), key.to_owned(), read.clone());
         blocking::run(move || cache.write(&name, &saved)).await.or_warn("caching the plans");
         Ok(read.files)
     }
 
     /// `mine` says when I last changed the files I did.
-    async fn read_files(&self, mine: HashMap<String, DateTime<Utc>>) -> Result<Vec<PlanFile>> {
+    async fn read_files(&self, mine: HashMap<String, DateTime<Utc>>) -> Result<FilesRead> {
         let listed = git(self.root, &["ls-tree", "-r", "-l", "-z", &self.tree], "").await?;
+        let listed = String::from_utf8_lossy(&listed);
+        let (fetched, not_fetched): (Vec<Blob>, Vec<Blob>) =
+            listed.split('\0').filter_map(Blob::listed).partition(|blob| blob.size.is_some());
         let mut left = MOST_BYTES_IN_ALL;
         let fits = |blob: &Blob| {
-            let rest = left.checked_sub(blob.size);
+            let rest = left.checked_sub(blob.size.unwrap_or_default());
             left = rest.unwrap_or_default();
             rest.is_some()
         };
-        let blobs: Vec<Blob> = String::from_utf8_lossy(&listed).split('\0').filter_map(Blob::listed).take_while(fits).collect();
+        let blobs: Vec<Blob> = fetched.into_iter().take_while(fits).collect();
         let ids: String = blobs.iter().map(|blob| format!("{}\n", blob.id)).collect();
         let printed = git(self.root, &["cat-file", "--batch"], &ids).await?;
         let folder = self.path.to_owned();
@@ -119,35 +129,45 @@ impl<'a> Folder<'a> {
             Plan::parse(&path, &text)?;
             Some(PlanFile { changed_by_me: mine.get(&path).copied(), path, text })
         };
-        blocking::run(move || Ok(blobs.into_iter().zip(texts_of(&printed)).filter_map(file).collect())).await
+        let files = blocking::run(move || Ok(blobs.into_iter().zip(texts_of(&printed)).filter_map(file).collect())).await?;
+        Ok(FilesRead { files, not_fetched: not_fetched.len() })
     }
 
     /// The files `author` committed to in the last `RECENT_DAYS`, and when they last did.
     async fn changed_by(&self, author: &Author, now: DateTime<Utc>) -> Result<HashMap<String, DateTime<Utc>>> {
         let since = format!("--since=@{}", (now - Duration::days(RECENT_DAYS)).timestamp());
         let args = ["-c", "core.quotepath=off", "log", &since, "--no-show-signature", "--no-color", "--no-renames", "--no-relative"];
-        let args = [&args[..], &["--name-only", "--format=@%ct %aN <%aE>", self.branch, "--", self.path]].concat();
+        let args = [&args[..], &["--name-only", "--format=@%ct %aN <%aE>", DEFAULT_BRANCH, "--", self.path]].concat();
         Ok(changed_by(author, &String::from_utf8_lossy(&git(self.root, &args, "").await?)))
     }
+}
+
+/// The plan files git has, and how many Markdown files a partial clone has yet to fetch: any may be a plan.
+struct FilesRead {
+    files: Vec<PlanFile>,
+    not_fetched: usize,
 }
 
 /// A Markdown file of the folder.
 struct Blob {
     id: String,
     path: String,
-    size: usize,
+    /// `None` for one a partial clone has not fetched.
+    size: Option<usize>,
 }
 
 impl Blob {
-    /// From `100644 blob <id> <size>\t<path>`. A symlink (`120000`), a big file and a path to distrust are left out.
+    /// From `100644 blob <id> <size>\t<path>`, where the size reads `BAD` for a file git has not fetched.
+    /// A symlink (`120000`), a big file and a path to distrust are left out.
     fn listed(line: &str) -> Option<Self> {
         let (about, path) = line.split_once('\t')?;
         let [mode, "blob", id, size] = about.split_whitespace().collect::<Vec<_>>()[..] else { return None };
         let is_markdown = Path::new(path).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
-        let size = size.parse().ok().filter(|&size| size <= MOST_BYTES)?;
+        let size: Option<usize> = size.parse().ok();
+        let is_small = size.is_none_or(|size| size <= MOST_BYTES);
         let is_plain = mode.starts_with("100");
         let is_safe = safe_path(path).is_ok() && !path.contains(char::REPLACEMENT_CHARACTER) && crate::sanitize::text(path) == path;
-        (is_markdown && is_plain && is_safe).then(|| Self { id: id.to_owned(), path: path.to_owned(), size })
+        (is_markdown && is_plain && is_small && is_safe).then(|| Self { id: id.to_owned(), path: path.to_owned(), size })
     }
 }
 
@@ -241,6 +261,7 @@ mod tests {
         repo.git(&["add", "-A"]);
         repo.commit("plans");
         repo.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        repo.git(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
     }
 
     fn with_plans(files: &[(&str, &str)]) -> Repo {
@@ -264,7 +285,7 @@ mod tests {
         let root = repo.path();
         let folder = Folder::find(&root, "docs/plans").await.unwrap().unwrap();
         let mine = folder.changed_by(&Author::here(&root).await, Utc::now()).await.unwrap();
-        folder.read_files(mine).await.unwrap()
+        folder.read_files(mine).await.unwrap().files
     }
 
     #[tokio::test]
@@ -313,6 +334,8 @@ mod tests {
     #[tokio::test]
     async fn a_repository_with_no_plans_folder_has_no_plan() {
         let repo = Repo::new();
+        repo.write("README.md", "acme");
+        pushed(&repo);
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(read_in(&repo, &Cache::in_dir(dir.path())).await.plans, []);
     }
@@ -339,14 +362,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_folder_main_deleted_does_not_come_back_from_an_old_master() {
-        let repo = with_plans(&[("docs/plans/a.md", PLAN)]);
+    async fn a_branch_is_not_the_default_one_for_being_named_main_or_master() {
+        let repo = with_plans(&[("docs/plans/pushed-by-anyone.md", PLAN)]);
         repo.git(&["update-ref", "refs/remotes/origin/master", "HEAD"]);
-        repo.git(&["rm", "-r", "-q", "docs/plans"]);
-        repo.write("kept.txt", "x");
-        pushed(&repo);
+        repo.git(&["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"]);
+        let (checkout, dir) = (Checkout { root: repo.path(), project: "acme/widgets".into() }, tempfile::tempdir().unwrap());
+        let failed = read(&checkout, "docs/plans", &Cache::in_dir(dir.path()), Utc::now()).await.unwrap_err();
+        assert!(failed.to_string().contains("git remote set-head origin --auto"), "{failed:#}");
+    }
+
+    #[tokio::test]
+    async fn a_plan_a_partial_clone_has_not_fetched_is_read_once_it_has() {
+        let upstream = with_plans(&[("docs/plans/a.md", PLAN)]);
+        upstream.git(&["config", "uploadpack.allowFilter", "true"]);
+        upstream.git(&["config", "uploadpack.allowAnySHA1InWant", "true"]);
+        upstream.git(&["branch", "-f", "main", "HEAD"]);
+        let clone = Repo::new();
+        clone.git(&["remote", "add", "origin", &format!("file://{}", upstream.path().display())]);
+        clone.git(&["fetch", "-q", "--filter=blob:none", "origin"]);
+        clone.git(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(read_in(&repo, &Cache::in_dir(dir.path())).await.plans, []);
+        let cache = Cache::in_dir(dir.path());
+        assert_eq!(read_in(&clone, &cache).await.plans.len(), 0);
+        clone.git(&["cat-file", "-p", "origin/main:docs/plans/a.md"]);
+        assert_eq!(read_in(&clone, &cache).await.plans.len(), 1);
     }
 
     #[test]

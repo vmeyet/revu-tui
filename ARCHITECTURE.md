@@ -89,7 +89,8 @@ Loading the queue:
 1. `Forge::queue` asks my own lists and, when scoped, the project's open MRs, in parallel; each row carries its head commit, and on both forges whether my MRs can merge comes from one more query.
    GitHub sizes each row as it lists it; GitLab counts lines with one Gitaly call per MR, one after another, so its lists ask none.
    `Forge::sizes` counts the rows still without one: every GitLab row, and on GitHub the rows read one by one (pins, the ready command's).
-2. Only my own lists can fail it: open MRs that do not load come back as `Fetched::missing`, and merge verdicts that take more than a few seconds are left out, so the row shows none.
+2. The open MRs are read a page of 100 after the other, `MOST_OPEN_PAGES` at most (`OpenMrs::read`): most projects need one call, and a list with some left out says so (`Queue::cuts_open`).
+   Only my own lists can fail it: open MRs that do not load come back as `Fetched::missing`, and merge verdicts that take more than a few seconds are left out, so the row shows none.
 3. `Queues::load` adds the other hosts, the pins and the ready command; each part that fails follows the queue as an `Incoming::Failed`.
    It asks `Forge::mentions` alongside, kept in `Sections::mentions`; a host that cannot answer is logged and gives none, and nothing of it is cached.
    `Queues::answer` gives each row without a size the one this session already knows for its head (`Queues::sizes`), else the one its host's cache keeps.
@@ -110,6 +111,8 @@ Building the tracks, `revu tracks` and the page:
    `track_store::read` gives the `Memory` of the tracks, and `Asker::ask` asks where the MRs of a track that left the queue stand: one call per project, and none while nothing left.
    Only the forge's answer says an MR merged or closed: an MR it did not answer for, and every MR of a queue with `Sections::lacks_open`, stays as the queue last listed it.
 2. `plans::read` asks git for the id of the `[tracks] plans` folder on `origin`'s default branch, as last fetched.
+   Only `origin/HEAD` names that branch, as anyone who may push can make a `master`; without it the plans fail with the command that sets it.
+   A file a partial clone has not fetched is left out, and the folder is then not cached.
    While that id and my git name are the ones in the cache, nothing else is read; else every Markdown file of the folder is, from git's objects and never from the disk, and cleaned with `sanitize::text`.
    `Plan::parse` never fails: a line it cannot use becomes a `Problem`, and a step with needs it cannot read is blocked.
 3. `track::from_queue` first gives the plans their MRs (`planned.rs`), of the checkout's project only.
@@ -120,16 +123,17 @@ Building the tracks, `revu tracks` and the page:
    A link through a branch with a `/` in its name does not say where the path starts, so `NamedFile::paths` gives each path it may be.
    An MR that names the plan and no step is `Beside`; the MRs a plan's MR builds on are `Before`, the others of its stack `Beside`.
    A plan with no MR, open or merged, is a track only while it has work left and I committed to its file in the last 30 days.
-   `Memory::without_past` leaves out what is too old to show: a track finished seven days ago, and one with no open MR and nothing new for 30 days, unless I changed its plan lately.
+   `Memory::without_past` leaves out what is too old to show: a track finished seven days ago, and one with no MR in the queue and nothing new for 30 days, unless I changed its plan lately.
+   An MR that left the queue and that the forge never answers for stays open and is asked again, but does not keep its track.
 4. The MRs left are grouped by stack: two or more are an `Outline`, a step per MR, base first.
 5. `Track::new` works out the rest from the outlines: the stage of each step, the steps it frees, where the plan and the forge disagree (`Drift`), and its `Turn`, who moves next and the fact that says so.
    READY and TO REVIEW decide which MRs wait for my review, so the "needs me" rules apply to tracks too.
    A step is merged when no MR of it is open and one merged, or the plan ticks it; the merged MRs come from the `Memory`.
    One that does a part of a step, `#A1` where the plan lists `A` or a number on a box inside it, does not end it: the step stays in review until the plan ticks it or an MR of the whole step merges.
-   One merged into the branch of an MR still open is not on `main` yet: its step stays in review and frees nothing (`merged_steps`).
+   One merged into the branch of an MR still open is not on `main` yet: its step stays in review and frees nothing (`merged_steps`), whatever track that MR is in, or none (`record::Branches`).
    A merged MR keeps the one it was built on (`History::built_on`), so a stack whose base merged stays one track under the same id.
    What it was built on is forgotten only when both MRs are open and the one above targets another branch.
-   When the project's open MRs did not load (`Sections::lacks_open`), no step can start.
+   When the queue may lack an open MR of the project (`Sections::has_every_open_mr`), no step can start.
    In a plan that writes no needs the order is unknown: only the first step nobody started may start, and only the prerequisites free others.
 6. `track::waits_on_me` lists the steps I move next: merge, review, fix or answer, mark ready; then the step that frees the most, then the one untouched for longest.
    `track::can_start` lists the steps nobody started whose needs are all merged; `Track::brief` is such a step as text for whoever builds it.

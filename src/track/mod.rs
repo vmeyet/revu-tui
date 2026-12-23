@@ -24,7 +24,7 @@ pub(crate) use words::{Edit, TrackField, TrackText};
 use crate::forge::{Hosts, Identities, MrKey, MrState, ProjectPath, QueueMr, Sections};
 use chrono::{DateTime, Utc};
 use planned::Planned;
-use record::Pool;
+use record::{Branches, Pool};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -220,6 +220,9 @@ pub(crate) struct Track {
     pub(crate) plan: Option<PlanNotes>,
     /// In dependency order: each step after the ones it needs.
     pub(crate) steps: Vec<Step>,
+    /// Every open MR was read, so a step with none is not started.
+    #[serde(skip)]
+    knows_open: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -244,8 +247,9 @@ pub(crate) struct Step {
 struct Reader<'a> {
     me: &'a Identities,
     to_review: HashSet<MrKey>,
-    /// Which MRs are open is known; else nobody can say that a step is not started.
+    /// The queue lists every open MR; else nobody can say that a step is not started.
     knows_open: bool,
+    branches: Branches<'a>,
 }
 
 /// A step that waits on me.
@@ -270,7 +274,7 @@ pub(crate) struct Startable<'a> {
 pub(crate) fn from_queue(sections: &Sections, hosts: &Hosts, me: &Identities, plans: Option<&Plans>, memory: &Memory) -> Vec<Track> {
     let Pool { rows, history } = Pool::new(sections, memory);
     let to_review = sections.ready.iter().chain(&sections.to_review).map(QueueMr::key).collect();
-    let reader = Reader { me, to_review, knows_open: !sections.lacks_open };
+    let reader = Reader { me, to_review, knows_open: sections.has_every_open_mr(), branches: Branches::new(&rows, &history) };
     let planned = plans.map(|plans| planned::outlines(plans, &rows, &history, hosts)).unwrap_or(Planned { outlines: vec![], others: rows });
     let stacks = stack::outlines(&planned.others, &history, hosts);
     let tracks = planned.outlines.into_iter().chain(stacks).map(|outline| Track::new(outline, &reader)).collect();
@@ -307,7 +311,7 @@ impl Waiting<'_> {
 impl Track {
     fn new(outline: Outline, reader: &Reader<'_>) -> Self {
         let Outline { id, name, project, steps, plan, has_needs } = outline;
-        let merged: HashSet<StepId> = merged_steps(&steps);
+        let merged: HashSet<StepId> = merged_steps(&steps, &reader.branches);
         let is_unstarted = |step: &&OutlineStep| step.role != Role::After && step.mrs.is_empty() && !merged.contains(&step.id);
         let progress = Progress {
             first_unstarted: steps.iter().find(is_unstarted).map(|step| step.id.clone()),
@@ -332,7 +336,7 @@ impl Track {
         };
         let steps = steps.into_iter().zip(frees).map(step).collect();
         let description = plan.as_ref().and_then(|plan| plan.goal.lines().next()).map(str::to_owned);
-        Self { id, name, description, project, plan, steps }
+        Self { id, name, description, project, plan, steps, knows_open: reader.knows_open }
     }
 
     /// The steps the count of a track holds: neither what comes before it, nor beside, nor after.
@@ -380,6 +384,7 @@ impl Track {
             (Stage::InReview, _) if step.open_mrs().next().is_none() => "it merged into a branch whose MR is still open".to_owned(),
             (Stage::Blocked, _) => step.blocked_by().unwrap_or_default().to_owned(),
             (_, []) if step.role == Role::After => "a follow-up, for when the track is done".to_owned(),
+            (_, []) if !self.knows_open => "revu did not read every open MR, so somebody may have started it".to_owned(),
             (_, []) => "the steps above it come first".to_owned(),
             (_, needs) => format!("it needs {}", join_ids(needs.iter().copied())),
         }
@@ -545,19 +550,11 @@ fn has_only_slices(mrs: &[Member]) -> bool {
 }
 
 /// The steps that are done. One merged in part, or into the branch of an MR still open, is not, unless the plan ticks it.
-fn merged_steps(steps: &[OutlineStep]) -> HashSet<StepId> {
-    let members = steps.iter().flat_map(|step| &step.mrs).filter(|member| !stack::is_long_lived(&member.mr));
-    let by_branch: HashMap<&str, &Member> = members.map(|member| (member.mr.source_branch.as_str(), member)).collect();
-    let is_in_an_open_one = |step: &OutlineStep| step.mrs.iter().any(|member| merged_into_an_open_mr(member, &by_branch));
+fn merged_steps(steps: &[OutlineStep], branches: &Branches<'_>) -> HashSet<StepId> {
+    let is_in_an_open_one = |step: &OutlineStep| step.mrs.iter().any(|member| branches.is_below_an_open_one(&member.mr));
     let is_done =
         |step: &&OutlineStep| step.has_no_open_work() && (step.is_ticked() || !(has_only_slices(&step.mrs) || is_in_an_open_one(step)));
     steps.iter().filter(is_done).map(|step| step.id.clone()).collect()
-}
-
-/// Whether the branch `member` targets, or the one that one's MR targets, is of an MR still open.
-fn merged_into_an_open_mr<'a>(member: &'a Member, by_branch: &HashMap<&str, &'a Member>) -> bool {
-    let below = |member: &&'a Member| by_branch.get(member.mr.target_branch.as_str()).copied();
-    std::iter::successors(Some(member), below).take(by_branch.len() + 1).any(Member::is_open)
 }
 
 /// For each step, the ones not `merged` that need it, straight or through another, in the order of `steps`.

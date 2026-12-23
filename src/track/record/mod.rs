@@ -1,9 +1,10 @@
 //! Which MRs each track has, kept in the cache: the queue lists only open MRs, so without this a merged one would drop out
 //! of its track and its step would not show as merged.
 use super::dates::Dates;
+use super::stack::is_long_lived;
 use super::words::{Edit, Words};
 use super::{Member, Plans, Track, TrackId};
-use crate::forge::{FoundMr, MrKey, MrState, QueueMr, Sections};
+use crate::forge::{FoundMr, MrKey, MrState, ProjectPath, QueueMr, Sections, Where};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -41,9 +42,9 @@ struct RecordedMr {
 pub(crate) struct Sighting {
     tracks: Vec<Record>,
     closed: BTreeSet<MrKey>,
-    /// The plans were read: a stack that holds an MR of a plan's record took it from that plan. Else the MRs of a plan only
-    /// show as a stack for want of it.
-    has_plans: bool,
+    /// The plans there are, once read: a stack that holds an MR of a plan's record then took it from that plan. Else the MRs of
+    /// a plan only show as a stack for want of it.
+    plans: Option<BTreeSet<TrackId>>,
     /// The MRs that no longer build on the one they did, both being open.
     unlinked: BTreeSet<MrKey>,
     seen_on: NaiveDate,
@@ -77,6 +78,11 @@ impl Record {
     }
 }
 
+/// Whether the plan `id` is none of `plans`: its file moved, or was deleted. Nobody knows until they are read.
+fn is_gone_plan(id: &TrackId, plans: Option<&BTreeSet<TrackId>>) -> bool {
+    plans.is_some_and(|plans| !plans.contains(id))
+}
+
 /// `members`, sorted by key, without the first ones past `MOST_MEMBERS`: in one project, the oldest.
 fn capped(members: Vec<RecordedMr>) -> Vec<RecordedMr> {
     let left_out = members.len().saturating_sub(MOST_MEMBERS);
@@ -98,7 +104,7 @@ impl Records {
     }
 
     fn with_tracks_of(self, sighting: &Sighting) -> Self {
-        let of_plan = |id: &TrackId| !sighting.has_plans && !id.is_stack();
+        let of_plan = |id: &TrackId| sighting.plans.is_none() && !id.is_stack();
         let planned: HashMap<&MrKey, &TrackId> =
             self.members().filter(|(id, _)| of_plan(id)).map(|(id, member)| (&member.mr, id)).collect();
         let built_on: HashMap<&MrKey, &MrKey> =
@@ -121,7 +127,8 @@ impl Records {
             members.entry(id.clone()).or_default().insert(member.mr.clone(), member);
         }
         let ids_seen: HashSet<&TrackId> = sighting.tracks.iter().map(|track| track.id_to_keep_under(&planned)).collect();
-        let words = self.words_after(&ids_seen, |mr| seen.get(mr).map(|(id, _)| *id));
+        let is_gone = |id: &TrackId| if id.is_stack() { !ids_seen.contains(id) } else { is_gone_plan(id, sighting.plans.as_ref()) };
+        let words = self.words_after(is_gone, |mr| seen.get(mr).map(|(id, _)| *id));
         let dates = self.dates_after(sighting, &planned);
         let record = |(id, mrs): (TrackId, BTreeMap<MrKey, RecordedMr>)| Record {
             members: capped(mrs.into_values().collect()),
@@ -133,18 +140,19 @@ impl Records {
     }
 
     /// The reader's words by track: a stack that is no more hands them to the track that has its MRs now, a plan or the same
-    /// stack on another base; both parts of one cut in two get them. `ids_seen` are the tracks there are now, and `id_now` the
-    /// one that has an MR.
+    /// stack on another base; both parts of one cut in two get them. A plan whose file moved hands them to the track with no
+    /// record yet, so never to another plan of the reader's. `id_now` is the track that has an MR.
     fn words_after<'a>(
         &'a self,
-        ids_seen: &HashSet<&TrackId>,
+        is_gone: impl Fn(&TrackId) -> bool,
         id_now: impl Fn(&MrKey) -> Option<&'a TrackId>,
     ) -> HashMap<&'a TrackId, Words> {
         let mut words: HashMap<&TrackId, Words> = self.0.iter().map(|record| (&record.id, record.words.clone())).collect();
         let heirs: BTreeSet<(&TrackId, &TrackId)> = self
             .members()
-            .filter(|(from, _)| from.is_stack() && !ids_seen.contains(from))
+            .filter(|(from, _)| is_gone(from))
             .filter_map(|(from, member)| Some((from, id_now(&member.mr).filter(|to| *to != from)?)))
+            .filter(|(from, to)| from.is_stack() || !words.contains_key(to))
             .collect();
         for (from, to) in &heirs {
             let own = words.remove(to).unwrap_or_default();
@@ -246,12 +254,15 @@ impl Memory {
     pub(super) fn reworded(&self, tracks: Vec<Track>, plans: Option<&Plans>) -> Vec<Track> {
         let by_id: HashMap<&TrackId, &Words> = self.records.0.iter().map(|record| (&record.id, &record.words)).collect();
         let shown: HashSet<&TrackId> = tracks.iter().map(|track| &track.id).collect();
-        let lends = |id: &TrackId| (id.is_stack() || plans.is_none()) && !shown.contains(id);
+        let plan_ids = plans.map(Plans::ids);
+        let is_moved = |id: &TrackId| !id.is_stack() && is_gone_plan(id, plan_ids.as_ref());
+        let lends = |id: &TrackId| (id.is_stack() || plans.is_none() || is_moved(id)) && !shown.contains(id);
         let lender_of: HashMap<&MrKey, &TrackId> =
             self.records.members().filter(|(id, _)| lends(id)).map(|(id, member)| (&member.mr, id)).collect();
         let words = |track: &Track| {
             let its_mrs = track.steps.iter().flat_map(super::Step::every_mr);
-            let lenders: BTreeSet<&TrackId> = its_mrs.filter_map(|mr| lender_of.get(&mr.key()).copied()).collect();
+            let may_lend = |id: &&TrackId| !is_moved(id) || !by_id.contains_key(&track.id);
+            let lenders: BTreeSet<&TrackId> = its_mrs.filter_map(|mr| lender_of.get(&mr.key()).copied()).filter(may_lend).collect();
             let own = by_id.get(&track.id).copied().cloned().unwrap_or_default();
             lenders.into_iter().filter_map(|id| by_id.get(id)).fold(own, |words, lent| words.or(lent))
         };
@@ -273,7 +284,9 @@ impl Memory {
     /// are not read, or once its file is gone.
     fn dates_of(&self, track: &Track, today: NaiveDate) -> Dates {
         let known = self.records.dates_under(&track.id);
-        known.or_finished(|| self.records.finish_of(track)).then_seen(Dates::of_track(track, today))
+        known
+            .or_finished(|| self.records.finish_of(track))
+            .then_seen(Dates::of_track(track, today, |mr| self.state_of(&mr.key()).is_none()))
     }
 
     /// What the forge answered on the MRs of `unlisted_to_ask`.
@@ -315,7 +328,7 @@ impl Memory {
         let sighting = Sighting {
             tracks: tracks.iter().map(|track| Record::of_track(track, self.dates_of(track, today))).filter(has_mrs).collect(),
             closed: self.unlisted.values().filter(|found| found.state == MrState::Closed).map(|found| found.mr.key()).collect(),
-            has_plans: plans.is_some(),
+            plans: plans.map(Plans::ids),
             unlinked: self.unlinked_in(sections),
             seen_on: today,
         };
@@ -357,6 +370,28 @@ fn keys_of(sections: &Sections) -> HashSet<MrKey> {
 pub(super) struct Pool<'a> {
     pub(super) rows: Vec<&'a QueueMr>,
     pub(super) history: History<'a>,
+}
+
+/// How many MRs merged one into the other are followed: a circle ends there.
+const MOST_MERGED_DOWN: usize = 100;
+
+/// The MR of each branch, in every project and track, so what merged into a branch still in review is known.
+pub(super) struct Branches<'a> {
+    by_source: HashMap<(&'a Where, &'a ProjectPath, &'a str), &'a QueueMr>,
+    history: &'a History<'a>,
+}
+
+impl<'a> Branches<'a> {
+    pub(super) fn new(rows: &[&'a QueueMr], history: &'a History<'a>) -> Self {
+        let of_mrs = rows.iter().filter(|mr| !is_long_lived(mr));
+        Self { by_source: of_mrs.map(|mr| ((&mr.host, &mr.project, mr.source_branch.as_str()), *mr)).collect(), history }
+    }
+
+    /// Whether the branch `mr` targets, or the one that branch's MR targets, is of an MR still open.
+    pub(super) fn is_below_an_open_one(&self, mr: &QueueMr) -> bool {
+        let targeted = |mr: &QueueMr| self.by_source.get(&(&mr.host, &mr.project, mr.target_branch.as_str())).copied();
+        std::iter::successors(targeted(mr), |mr| targeted(mr)).take(MOST_MERGED_DOWN).any(|mr| !self.history.is_merged(mr))
+    }
 }
 
 /// What the rows do not say of each other: the state of those the queue does not list, and what each was built on.

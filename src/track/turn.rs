@@ -192,6 +192,7 @@ mod tests {
     use super::*;
     use crate::forge::Identities;
     use crate::forge::rules::Place;
+    use crate::track::record::{Branches, History};
     use std::collections::HashSet;
 
     fn my_mr() -> QueueMr {
@@ -208,7 +209,9 @@ mod tests {
 
     fn turn(mr: &QueueMr, to_review: &[MrKey], below: Option<&StepId>) -> (Who, String) {
         let me = Identities::from("nina");
-        let reader = Reader { me: &me, to_review: to_review.iter().cloned().collect::<HashSet<_>>(), knows_open: true };
+        let history = History::default();
+        let to_review = to_review.iter().cloned().collect::<HashSet<_>>();
+        let reader = Reader { me: &me, to_review, knows_open: true, branches: Branches::new(&[], &history) };
         let turn = Turn::next(mr, &reader, below);
         (turn.who, turn.why)
     }

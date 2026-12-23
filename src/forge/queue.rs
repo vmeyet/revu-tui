@@ -26,6 +26,9 @@ pub(crate) struct Queue {
     /// `open` did not load, so what others work on is unknown.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) lacks_open: bool,
+    /// The project has more open MRs than `open` holds, so one it does not list may exist.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) cuts_open: bool,
 }
 
 /// One queue row: enough to draw it, badge it and open it.
@@ -152,14 +155,71 @@ pub(crate) struct Fetched {
 
 impl Fetched {
     /// `queue` scoped to `project`, with its open MRs when they loaded, else the reason they did not.
-    pub(crate) fn scoped(queue: Queue, project: &ProjectPath, open: anyhow::Result<Vec<QueueMr>>) -> Self {
+    pub(crate) fn scoped(queue: Queue, project: &ProjectPath, open: anyhow::Result<OpenMrs>) -> Self {
         let queue = Queue { project: Some(project.clone()), ..queue };
         match open {
-            Ok(open) => Self { queue: Queue { open, ..queue }, missing: None },
+            Ok(OpenMrs { mrs: open, is_cut: cuts_open }) => Self { queue: Queue { open, cuts_open, ..queue }, missing: None },
             Err(e) => {
                 Self { queue: Queue { lacks_open: true, ..queue }, missing: Some(format!("the open MRs of {project} did not load: {e:#}")) }
             }
         }
+    }
+}
+
+/// How many pages of 100 are read of a project's open MRs. Each waits for the one before, and the queue for them all.
+const MOST_OPEN_PAGES: usize = 3;
+
+/// The open MRs of a project, the last changed first.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct OpenMrs {
+    pub(crate) mrs: Vec<QueueMr>,
+    /// The project has more.
+    pub(crate) is_cut: bool,
+}
+
+/// One page of them, and the cursor of the next when there is one.
+#[derive(Debug)]
+pub(super) struct OpenPage {
+    pub(super) mrs: Vec<QueueMr>,
+    pub(super) next: Option<String>,
+}
+
+/// Where a page of a GraphQL list ends, which both forges spell alike.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct PageInfo {
+    has_next_page: bool,
+    #[serde(default)]
+    end_cursor: Option<String>,
+}
+
+impl PageInfo {
+    pub(super) fn next(&self) -> Option<String> {
+        self.end_cursor.clone().filter(|_| self.has_next_page)
+    }
+}
+
+impl OpenMrs {
+    /// The pages `ask` answers, each from the cursor it is given. One past the first that fails cuts the list there.
+    pub(super) async fn read<Page>(ask: impl Fn(Option<String>) -> Page) -> anyhow::Result<Self>
+    where
+        Page: Future<Output = anyhow::Result<OpenPage>>,
+    {
+        let OpenPage { mut mrs, mut next } = ask(None).await?;
+        for _ in 1..MOST_OPEN_PAGES {
+            let Some(cursor) = next else { break };
+            match ask(Some(cursor)).await {
+                Ok(page) => {
+                    mrs.extend(page.mrs);
+                    next = page.next;
+                }
+                Err(e) => {
+                    tracing::warn!("the queue goes with the {} open MRs read so far: {e:#}", mrs.len());
+                    return Ok(Self { mrs, is_cut: true });
+                }
+            }
+        }
+        Ok(Self { mrs, is_cut: next.is_some() })
     }
 }
 
@@ -204,6 +264,9 @@ pub(crate) struct Sections {
     /// The project's open MRs did not load, so what others work on is unknown.
     #[serde(skip)]
     pub(crate) lacks_open: bool,
+    /// The project has more open MRs than the sections list.
+    #[serde(skip)]
+    pub(crate) cuts_open: bool,
 }
 
 /// How long a mention on a merged or closed MR still shows: GitLab keeps it pending after the merge.
@@ -223,6 +286,7 @@ impl Sections {
             merged.done.extend(part.done);
             merged.other.extend(part.other);
             merged.lacks_open |= part.lacks_open;
+            merged.cuts_open |= part.cuts_open;
         }
         for section in [
             &mut merged.to_review,
@@ -241,6 +305,11 @@ impl Sections {
 }
 
 impl Sections {
+    /// Whether they list every open MR of the project, so one that is not there does not exist.
+    pub(crate) fn has_every_open_mr(&self) -> bool {
+        !self.lacks_open && !self.cuts_open
+    }
+
     /// Every row, section after section.
     pub(crate) fn all(&self) -> impl Iterator<Item = &QueueMr> {
         [&self.pinned, &self.to_review, &self.mine, &self.ready, &self.watching, &self.open, &self.drafts, &self.done, &self.other]
@@ -315,6 +384,7 @@ impl Sections {
             other: each(self.other),
             mentions: self.mentions,
             lacks_open: self.lacks_open,
+            cuts_open: self.cuts_open,
         }
     }
 
@@ -518,7 +588,17 @@ impl Queue {
         let (watching_drafts, watching): (Vec<_>, Vec<_>) = watching.into_iter().partition(|mr| mr.draft);
         let (open_drafts, open): (Vec<_>, Vec<_>) = open.into_iter().partition(|mr| mr.draft);
         let drafts = watching_drafts.into_iter().chain(open_drafts).collect();
-        Sections { to_review, mine, watching, open, drafts, done, lacks_open: self.lacks_open, ..Sections::default() }
+        Sections {
+            to_review,
+            mine,
+            watching,
+            open,
+            drafts,
+            done,
+            lacks_open: self.lacks_open,
+            cuts_open: self.cuts_open,
+            ..Sections::default()
+        }
     }
 }
 
@@ -749,5 +829,29 @@ mod tests {
         let saved = serde_json::to_value(&row).unwrap();
         assert_eq!(saved["pipeline"], "FAILED");
         assert_eq!(serde_json::from_value::<QueueMr>(saved).unwrap(), row);
+    }
+
+    /// A project of as many full pages as `pages`, whose page `fails` does not load: what is read of it, and how many MRs.
+    async fn read_pages(pages: usize, fails: Option<usize>) -> anyhow::Result<(usize, bool)> {
+        let mr = queue().authored[0].clone();
+        let ask = |after: Option<String>| {
+            let at: usize = after.map_or(0, |cursor| cursor.parse().unwrap());
+            let page = OpenPage { mrs: vec![mr.clone(); 100], next: (at + 1 < pages).then(|| (at + 1).to_string()) };
+            async move { if fails == Some(at) { Err(anyhow::anyhow!("no answer")) } else { Ok(page) } }
+        };
+        OpenMrs::read(ask).await.map(|open| (open.mrs.len(), open.is_cut))
+    }
+
+    #[tokio::test]
+    async fn the_open_mrs_are_read_page_after_page_up_to_a_few_and_say_when_some_are_left() {
+        assert_eq!(read_pages(1, None).await.unwrap(), (100, false));
+        assert_eq!(read_pages(MOST_OPEN_PAGES, None).await.unwrap(), (300, false));
+        assert_eq!(read_pages(MOST_OPEN_PAGES + 1, None).await.unwrap(), (300, true));
+    }
+
+    #[tokio::test]
+    async fn a_page_that_fails_cuts_the_list_there_and_a_first_one_that_fails_is_an_error() {
+        assert_eq!(read_pages(3, Some(1)).await.unwrap(), (100, true));
+        assert!(read_pages(3, Some(0)).await.is_err());
     }
 }

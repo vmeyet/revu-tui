@@ -1,15 +1,16 @@
 //! The queue in two calls, three when scoped to a project, all in parallel. Wire shapes stay
 //! private; callers get `Fetched`, its `Queue` and their `Sections`.
 //! GitLab refuses a query scoring over 250 (200 without a token). Its `queryComplexity` scored, in December 2026: the
-//! MRs asking me 169, with the fields the "needs me" rules read; mine 80, which skip them; a project's open MRs 114;
+//! MRs asking me 169, with the fields the "needs me" rules read; mine 80, which skip them; a page of a project's open MRs 114;
 //! whether GitLab would merge mine 21. Each call stays under the limit, one query for all would not.
 //! No list asks for sizes: GitLab counts an MR's changed lines with one Gitaly call per MR, one after
 //! another, so a list of a hundred takes minutes or gives up. `Client::sizes` counts a few MRs at a time apart.
 //! Whether GitLab would merge my MRs is worked out MR by MR too, so it comes from a query of its own, a few seconds at most.
 use super::Client;
+use crate::forge::queue::{OpenPage, PageInfo};
 use crate::forge::{
-    Fetched, FoundMr, MergeVerdict, MrHead, MrKey, PipelineStatus, ProjectPath, Queue, QueueMr, Readiness, ReviewState, ReviewerState, Sha,
-    Size, SizeAt, Where,
+    Fetched, FoundMr, MergeVerdict, MrHead, MrKey, OpenMrs, PipelineStatus, ProjectPath, Queue, QueueMr, Readiness, ReviewState,
+    ReviewerState, Sha, Size, SizeAt, Where,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
@@ -18,11 +19,12 @@ use serde::{Deserialize, Deserializer};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
+use tokio::time::Instant;
 
 const REQUESTED: &str = "reviewRequested: reviewRequestedMergeRequests(state: opened, first: 50, sort: UPDATED_DESC)";
 const ASSIGNED: &str = "assigned: assignedMergeRequests(state: opened, first: 50, sort: UPDATED_DESC)";
 const AUTHORED: &str = "authored: authoredMergeRequests(state: opened, first: 50, sort: UPDATED_DESC)";
-const OPEN: &str = "mergeRequests(state: opened, first: 100, sort: UPDATED_DESC)";
+const OPEN: &str = "mergeRequests(state: opened, first: 100, after: $after, sort: UPDATED_DESC)";
 
 const FIELDS: &str = "id iid diffHeadSha title description draft webUrl updatedAt createdAt
     sourceBranch targetBranch conflicts
@@ -68,10 +70,6 @@ fn mine_query(name: &str, lists: &[String]) -> String {
     format!("query {name} {{ currentUser {{ username {} }} }}", lists.join(" "))
 }
 
-fn open_query(name: &str, fields: &str) -> String {
-    format!("query {name}($project: ID!) {{ project(fullPath: $project) {{ {} }} }}", nodes(OPEN, fields))
-}
-
 fn asking_query() -> String {
     let fields = format!("{FIELDS} {RULES}");
     mine_query("Asking", &[nodes(REQUESTED, &fields), nodes(ASSIGNED, &fields)])
@@ -82,7 +80,8 @@ fn authored_query() -> String {
 }
 
 fn project_query() -> String {
-    open_query("Open", &format!("{FIELDS} {RULES}"))
+    let page = format!("{OPEN} {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {FIELDS} {RULES} }} }}");
+    format!("query Open($project: ID!, $after: String) {{ project(fullPath: $project) {{ {page} }} }}")
 }
 
 fn my_verdicts_query() -> String {
@@ -121,7 +120,7 @@ impl Client {
     /// Whether GitLab would merge each of my MRs, by MR; when it fails or takes longer than `patience`, it is logged
     /// and my rows stay `Unknown`.
     async fn verdicts(&self, patience: Duration) -> HashMap<MrKey, MergeVerdict> {
-        match within(patience, self.ask(my_verdicts_query(), None)).await {
+        match within(patience, self.ask(my_verdicts_query())).await {
             Ok(lists) => verdicts_of(lists).collect(),
             Err(e) => {
                 tracing::warn!("the queue goes without whether my MRs can merge: {e:#}");
@@ -132,14 +131,21 @@ impl Client {
 
     /// My lists, which the queue cannot do without, and the project's open MRs, which it can.
     async fn lists(&self, project: Option<&ProjectPath>, patience: Duration) -> Result<Fetched> {
-        let mine = async { tokio::try_join!(self.ask(asking_query(), None), self.ask(authored_query(), None)) };
+        let mine = async { tokio::try_join!(self.ask(asking_query()), self.ask(authored_query())) };
         let Some(path) = project else {
             let (asking, authored) = mine.await?;
             return Ok(Fetched { queue: queue_from(asking, authored)?, missing: None });
         };
-        let (mine, open) = tokio::join!(mine, within(patience, self.ask(project_query(), Some(path))));
+        let deadline = Instant::now() + patience;
+        let page = |after| within(deadline.saturating_duration_since(Instant::now()), self.open_page(path, after));
+        let (mine, open) = tokio::join!(mine, OpenMrs::read(page));
         let (asking, authored) = mine?;
-        Ok(Fetched::scoped(queue_from(asking, authored)?, path, open.and_then(|answer| open_mrs(answer, path))))
+        Ok(Fetched::scoped(queue_from(asking, authored)?, path, open))
+    }
+
+    async fn open_page(&self, path: &ProjectPath, after: Option<String>) -> Result<OpenPage> {
+        let body = json!({"query": project_query(), "variables": {"project": path, "after": after}});
+        open_page_of(self.http.post_json::<Answer<Lists<WireMr>>>(super::GRAPHQL, &body).await?.into_partial_data()?, path)
     }
 
     /// The size of each of `mrs`, all on this client's host, at the head GitLab holds now, in one query.
@@ -174,16 +180,9 @@ impl Client {
         nodes.map(|node| Ok(FoundMr { state: super::wire::mr_state(&node.state), mr: node.mr.try_into()? })).collect()
     }
 
-    /// One GraphQL query, about `project` when given; what GitLab answered is kept even when part of it failed.
-    async fn ask<T: DeserializeOwned + Send + 'static>(&self, query: String, project: Option<&ProjectPath>) -> Result<T> {
-        self.http.post_json::<Answer<T>>(super::GRAPHQL, &request(&query, project)).await?.into_partial_data()
-    }
-}
-
-fn request(query: &str, project: Option<&ProjectPath>) -> serde_json::Value {
-    match project {
-        Some(path) => json!({"query": query, "variables": {"project": path}}),
-        None => json!({"query": query}),
+    /// One GraphQL query about me; what GitLab answered is kept even when part of it failed.
+    async fn ask<T: DeserializeOwned + Send + 'static>(&self, query: String) -> Result<T> {
+        self.http.post_json::<Answer<T>>(super::GRAPHQL, &json!({"query": query})).await?.into_partial_data()
     }
 }
 
@@ -219,12 +218,14 @@ fn queue_from(asking: Lists<WireMr>, authored: Lists<WireMr>) -> Result<Queue> {
         assigned: convert(user.assigned)?,
         open: vec![],
         lacks_open: false,
+        cuts_open: false,
     })
 }
 
-fn open_mrs(answer: Lists<WireMr>, path: &ProjectPath) -> Result<Vec<QueueMr>> {
+fn open_page_of(answer: Lists<WireMr>, path: &ProjectPath) -> Result<OpenPage> {
     let found = answer.project.with_context(|| format!("project {path} not found, or not visible with this token"))?;
-    convert(found.merge_requests)
+    let next = found.merge_requests.page_info.as_ref().and_then(PageInfo::next);
+    Ok(OpenPage { mrs: convert(found.merge_requests)?, next })
 }
 
 fn judged(queue: Queue, verdicts: &HashMap<MrKey, MergeVerdict>) -> Queue {
@@ -256,7 +257,7 @@ pub(super) fn queue_from_json(body: &str, project: Option<&str>) -> Result<Queue
     let lists = || serde_json::from_str::<Answer<Lists<WireMr>>>(body)?.into_partial_data();
     let queue = queue_from(lists()?, lists()?)?;
     let queue = match project {
-        Some(path) => Queue { project: Some(path.into()), open: open_mrs(lists()?, &path.into())?, ..queue },
+        Some(path) => Queue { project: Some(path.into()), open: open_page_of(lists()?, &path.into())?.mrs, ..queue },
         None => queue,
     };
     let sized = serde_json::from_str::<Answer<Lists<WireSized>>>(body)?.into_partial_data()?;
@@ -398,15 +399,18 @@ struct WireUser<N> {
 }
 
 #[derive(Deserialize)]
-#[serde(bound(deserialize = "T: Deserialize<'de>"))]
+#[serde(rename_all = "camelCase", bound(deserialize = "T: Deserialize<'de>"))]
 struct Connection<T> {
     #[serde(deserialize_with = "present")]
     nodes: Vec<T>,
+    /// Only where the query asks for it.
+    #[serde(default)]
+    page_info: Option<PageInfo>,
 }
 
 impl<T> Default for Connection<T> {
     fn default() -> Self {
-        Self { nodes: vec![] }
+        Self { nodes: vec![], page_info: None }
     }
 }
 
@@ -562,7 +566,10 @@ mod tests {
     async fn answer(server: &MockServer, query: String, project: Option<&ProjectPath>, answer: ResponseTemplate) {
         Mock::given(method("POST"))
             .and(path("/api/graphql"))
-            .and(body_partial_json(request(&query, project)))
+            .and(body_partial_json(match project {
+                Some(path) => json!({"query": query, "variables": {"project": path}}),
+                None => json!({"query": query}),
+            }))
             .respond_with(answer)
             .mount(server)
             .await;
@@ -737,6 +744,37 @@ mod tests {
         assert_eq!((queue.project.as_ref().map(ProjectPath::as_str), missing), (Some("acme/widgets"), None));
         assert_eq!(iids(&queue.open), [42, 50, 51]);
         assert_eq!(queue.open[1].description, "Adds the refund flow.");
+    }
+
+    /// The page of open MRs from the cursor `after`.
+    async fn answer_page(server: &MockServer, after: Option<&str>, next: Option<&str>, delay: Duration) {
+        let mut body: serde_json::Value = serde_json::from_str(SCOPED).unwrap();
+        body["data"]["project"]["mergeRequests"]["pageInfo"] = json!({"hasNextPage": next.is_some(), "endCursor": next});
+        Mock::given(body_partial_json(json!({"query": project_query(), "variables": {"after": after}})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body).set_delay(delay))
+            .expect(1)
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn the_next_page_of_open_mrs_is_asked_from_where_the_last_one_ended() {
+        let server = MockServer::start().await;
+        answer_page(&server, None, Some("abc"), Duration::ZERO).await;
+        answer_page(&server, Some("abc"), None, Duration::ZERO).await;
+        mount_mine(&server, FIXTURE).await;
+        let queue = client(&server).queue(Some(&"acme/widgets".into())).await.unwrap().queue;
+        assert_eq!((iids(&queue.open), queue.cuts_open), (vec![42, 50, 51, 42, 50, 51], false));
+    }
+
+    #[tokio::test]
+    async fn a_next_page_that_comes_too_late_leaves_the_pages_before_it() {
+        let server = MockServer::start().await;
+        answer_page(&server, None, Some("abc"), Duration::ZERO).await;
+        answer_page(&server, Some("abc"), None, LATE).await;
+        mount_mine(&server, FIXTURE).await;
+        let Fetched { queue, missing } = client(&server).queue_within(Some(&"acme/widgets".into()), QUICK).await.unwrap();
+        assert_eq!((iids(&queue.open), queue.cuts_open, missing), (vec![42, 50, 51], true, None));
     }
 
     #[tokio::test]
