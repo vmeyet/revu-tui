@@ -184,13 +184,22 @@ revu reads the plan as you last fetched it, so a box ticked since shows after a 
 
 The first of these that fits decides:
 
-1. The description names the plan and the step: `Plan: docs/plans/export.md#C`, or `Step C of` followed by a link to the plan.
+1. The description links the step, in one of the forms below.
 2. The step writes the MR: `!42`, or a link to it.
 3. The branch ends with the plan and the step: `feat/export-c`.
 
-A line that starts with `Plan:` decides alone; without one, the step and the plan must be on the same line.
-`Step C2` counts for step `C` when the plan has no step `C2`.
-An MR may name several steps, such as `Steps B and C`, and starts each of them; a range such as `B-D` is not read.
+| In the description | Where |
+|---|---|
+| `Plan: docs/plans/export.md#C`, or `#B, C` for two steps | At the start of a line: such a line decides alone, and what follows the steps is not read |
+| `docs/plans/export.md#C`, or `Step C of docs/plans/export.md` | The first sentence of the description, with nothing else in it |
+
+A link to the plan on the forge does as well as its path.
+Any other wording, such as `Depends on docs/plans/export.md#B`, puts the MR on no step, and so does a range such as `#B-D`.
+Prefer the `Plan:` line: it works anywhere in the description.
+After several steps, put `:` or `;` before any other word, else only the first one counts.
+`#C2` is a part of step `C` when the plan has no step `C2`.
+An MR written on a box inside the step does a part of it too.
+Such a step is merged once the plan ticks it, or once an MR of the whole step merges.
 An MR that names the plan and no step is marked `beside`, and so is one stacked on an MR of the track.
 An MR below one of the track is marked `before`.
 Neither counts in `2 of 6 merged`.

@@ -25,7 +25,11 @@ pub(crate) struct Stack<'a> {
 const LONG_LIVED: [&str; 6] = ["main", "master", "develop", "dev", "staging", "production"];
 
 pub(super) fn is_long_lived(mr: &QueueMr) -> bool {
-    LONG_LIVED.contains(&mr.source_branch.as_str())
+    is_long_lived_branch(&mr.source_branch)
+}
+
+pub(crate) fn is_long_lived_branch(name: &str) -> bool {
+    LONG_LIVED.contains(&name)
 }
 
 /// Every stack of `rows` as a track to be: a step per MR, which needs the MR it targets.
@@ -52,6 +56,7 @@ fn outline(stack: &Stack<'_>, parents_by_key: &HashMap<MrKey, MrKey>, history: &
             mr: (*mr).clone(),
             state: history.state_of(mr),
             matched_by: MatchedBy::Stack,
+            is_slice: false,
             builds_on: below.map(|low| low.key()),
             waits_for: needed.iter().cloned().collect(),
         };

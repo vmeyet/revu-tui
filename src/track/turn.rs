@@ -81,12 +81,13 @@ impl Turn {
         Self { who, why, mr: mr.key(), since: mr.updated_at }
     }
 
-    /// My moves first, the most pressing first.
-    pub(super) fn rank(&self) -> (bool, u8) {
-        match self.who {
-            Who::Me { act } => (false, act.rank()),
-            _ => (true, 0),
-        }
+    pub(super) fn is_mine(&self) -> bool {
+        matches!(self.who, Who::Me { .. })
+    }
+
+    /// The most pressing of my moves first.
+    pub(super) fn rank(&self) -> u8 {
+        if let Who::Me { act } = self.who { act.rank() } else { 0 }
     }
 }
 

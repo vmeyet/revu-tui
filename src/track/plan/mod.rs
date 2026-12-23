@@ -57,6 +57,8 @@ pub(super) struct PlanStep {
     pub(super) needs: Vec<StepId>,
     /// The MRs its text writes.
     pub(super) mrs: Vec<WrittenMr>,
+    /// The MRs written on a box inside it: each does a part of the step.
+    pub(super) slice_mrs: Vec<WrittenMr>,
     pub(super) notes: StepNotes,
 }
 
@@ -146,6 +148,11 @@ impl Plan {
         named.or_else(|| self.steps.iter().position(|step| step.id.0.eq_ignore_ascii_case(id)))
     }
 
+    /// Whether `id` names a part of a step rather than the step: `A1` where the plan lists `A`.
+    pub(super) fn is_slice(&self, id: &str) -> bool {
+        self.step_named(id).is_some_and(|at| !self.steps[at].id.0.eq_ignore_ascii_case(id))
+    }
+
     pub(super) fn has_step(&self, id: &str) -> bool {
         self.steps.iter().any(|step| step.id.0 == id)
     }
@@ -156,9 +163,10 @@ impl Plan {
     }
 }
 
-/// The lines of `text` its readers see: a comment, such as the example of an MR template, is left out.
+/// The lines of `text` that say something of its MR: a comment, such as the example of an MR template, and a block of code
+/// are left out.
 pub(super) fn seen_lines(text: &str) -> impl Iterator<Item = &str> {
-    lines::numbered(text).into_iter().map(|line| line.text)
+    lines::numbered(text).into_iter().filter(|line| !line.is_code).map(|line| line.text)
 }
 
 fn slug_of(path: &str) -> &str {
@@ -254,7 +262,8 @@ fn with_needs(listed: &[LetteredStep], decisions: &[Decision], problems: &mut Ve
             done_when: said.done_when,
         };
         let needs = needs.into_iter().map(|at| StepId(unique[at].id.clone())).collect();
-        PlanStep { id: StepId(step.id.clone()), name: step.head.name.clone(), role: step.role, needs, mrs: said.mrs, notes }
+        let (id, name) = (StepId(step.id.clone()), step.head.name.clone());
+        PlanStep { id, name, role: step.role, needs, mrs: said.mrs, slice_mrs: said.slice_mrs, notes }
     });
     (steps.collect(), has_needs)
 }
@@ -389,11 +398,23 @@ mod tests {
     }
 
     #[test]
-    fn a_step_writes_its_mr_in_a_slice_or_between_marks() {
-        for text in ["\n  - [x] A1 the reader !42", "**!42**", "`!42`", "<https://gitlab.com/acme/widgets/-/merge_requests/42>"] {
+    fn a_step_writes_its_mr_between_marks_and_that_of_a_slice_apart() {
+        for under in [" !42", "\n    - !42", "\n\n    Done in !42", "\n    Done when: it reads. !42"] {
+            let sliced = &plan(&format!("- [ ] **A. One.**\n  - [x] A1 the reader{under}\n\n  Then !43.")).steps[0];
+            assert_eq!((sliced.mrs.len(), sliced.slice_mrs.len()), (1, 1), "{under}");
+        }
+        for text in ["**!42**", "`!42`", "<https://gitlab.com/acme/widgets/-/merge_requests/42>"] {
             assert_eq!(plan(&format!("- [ ] **A. One.** {text}")).steps[0].mrs.len(), 1, "{text}");
         }
         assert_eq!(plan("- [ ] **A. One.** Blocked by !42.").steps[0].mrs, []);
+    }
+
+    #[test]
+    fn an_arrow_further_down_closes_no_comment_a_sentence_names() {
+        for (name, after) in [("Drop <!-- in titles.", "\n```mermaid\nA --> B\n```\n"), ("Drop <!-- now", "- [ ] **C. csv --> xlsx.**")] {
+            let steps = plan(&format!("- [ ] **A. One.** {name}\n- [ ] **B. Two.**\n{after}")).steps;
+            assert_eq!(steps.iter().take(2).map(|step| step.id.0.as_str()).collect::<Vec<_>>(), ["A", "B"], "{name}");
+        }
     }
 
     #[test]

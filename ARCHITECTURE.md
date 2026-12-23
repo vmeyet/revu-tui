@@ -25,7 +25,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `sanitize.rs` | Forge text made safe to show: every string of a forge's JSON answer and error body, cleaned with mrk's `sanitize` as the transport decodes it; code shown for review keeps its hidden characters as markers (`code`, `markers`, `unmarked`), and a suggestion revu sends gets them back (`outgoing`) |
 | `forge/queue.rs`, `rules.rs`, `checks.rs`, `budget.rs`, `image.rs` | The queue and its sections, the "needs me" rules, CI runs, the rate limit, pictures in notes |
 | `forge/identity.rs` | `Me`, my username on one host, compared without case, and `Identities`, one per host of the queue |
-| `track/` | Tracks, pure and derived from the queue and the plans: `mod.rs` holds the model (`Track`, `Step`) and `Outline`, what a source says a track is made of; `plan/` reads a plan file (`lines.rs` cuts it, `step.rs` reads one step); `planned.rs` joins plans with the open MRs; `stack.rs` finds one author's stacked MRs, for the queue's stack rows and as the other source of tracks; `order.rs` puts steps after the ones they need; `graph.rs` lays them out in lanes, section by section; `turn.rs` says who moves an MR next and why; `record/` holds the `Memory` of which MRs each track has, so a merged one stays in it, `words.rs` the name and description the reader gives one, and `dates.rs` the days that say how long it is remembered; `title.rs` names an MR and a stack |
+| `track/` | Tracks, pure and derived from the queue and the plans: `mod.rs` holds the model (`Track`, `Step`) and `Outline`, what a source says a track is made of; `plan/` reads a plan file (`lines.rs` cuts it, `step.rs` reads one step); `links.rs` reads which steps of a plan a description links, and `planned.rs` joins plans with the open MRs; `stack.rs` finds one author's stacked MRs, for the queue's stack rows and as the other source of tracks; `order.rs` puts steps after the ones they need; `graph.rs` lays them out in lanes, section by section; `turn.rs` says who moves an MR next and why; `record/` holds the `Memory` of which MRs each track has, so a merged one stays in it, `words.rs` the name and description the reader gives one, and `dates.rs` the days that say how long it is remembered; `title.rs` names an MR and a stack |
 | `plans.rs` | The plan files of the checkout, read with `git` from the default branch of `origin` and kept in the cache by the id of their folder |
 | `named_files.rs` | The Markdown files an MR's description names, by path or by link: the specs of a quick review and the plan of an MR |
 | `review/` | `Review`: the value the TUI edits; `file.rs` (hunks and syntax colours), `rows.rs` (the pane in reading order), folds, drafts, where threads hang; `level.rs`, how serious a comment is, read from and written as the words it starts with; `markdown.rs`, the drafts as one message for an agent session |
@@ -114,8 +114,10 @@ Building the tracks, `revu tracks` and the page:
    `Plan::parse` never fails: a line it cannot use becomes a `Problem`, and a step with needs it cannot read is blocked.
 3. `track::from_queue` first gives the plans their MRs (`planned.rs`), of the checkout's project only.
    Plans join a queue scoped to that project and no other (`Plans::is_told_by`): a queue of every project lacks the MRs that do not concern me.
-   Anyone writes a description, so what is read of it is bounded: `MOST_NAMED` plans and steps, and no path past `MOST_PATH_BYTES`.
-   The step is the one the description names (`plan.md#C`, or `Step C` on the line that names the plan), else the one that writes the MR's number, else the one the branch ends with.
+   Anyone writes a description, so what is read of it is bounded: `MOST_LINKS` links, and no path past `MOST_PATH_BYTES`.
+   The step is the one the description links in one of a few fixed forms (`PlanLinks`: a line `Plan: plan.md#C`, or a first sentence that is only `plan.md#C` or `Step C of plan.md`), else the one that writes the MR's number, else the one the branch ends with.
+   Prose is never read for a step, as a wrong one marks work as started or merged: `Depends on plan.md#A` only names the plan.
+   A link through a branch with a `/` in its name does not say where the path starts, so `NamedFile::paths` gives each path it may be.
    An MR that names the plan and no step is `Beside`; the MRs a plan's MR builds on are `Before`, the others of its stack `Beside`.
    A plan with no MR, open or merged, is a track only while it has work left and I committed to its file in the last 30 days.
    `Memory::without_past` leaves out what is too old to show: a track finished seven days ago, and one with no open MR and nothing new for 30 days, unless I changed its plan lately.
@@ -123,6 +125,7 @@ Building the tracks, `revu tracks` and the page:
 5. `Track::new` works out the rest from the outlines: the stage of each step, the steps it frees, where the plan and the forge disagree (`Drift`), and its `Turn`, who moves next and the fact that says so.
    READY and TO REVIEW decide which MRs wait for my review, so the "needs me" rules apply to tracks too.
    A step is merged when no MR of it is open and one merged, or the plan ticks it; the merged MRs come from the `Memory`.
+   One that does a part of a step, `#A1` where the plan lists `A` or a number on a box inside it, does not end it: the step stays in review until the plan ticks it or an MR of the whole step merges.
    One merged into the branch of an MR still open is not on `main` yet: its step stays in review and frees nothing (`merged_steps`).
    A merged MR keeps the one it was built on (`History::built_on`), so a stack whose base merged stays one track under the same id.
    What it was built on is forgotten only when both MRs are open and the one above targets another branch.
