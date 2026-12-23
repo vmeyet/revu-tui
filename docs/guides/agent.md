@@ -98,8 +98,10 @@ prompt = "Look for missing tests and unhandled errors only."
 
 A file counts when its path holds the word `spec`, `specs`, `plan` or `plans`, like `docs/specs/refunds.md`.
 It is read as the MR's branch has it, and each text is cut at 20 000 characters.
+When the agent did not get a text or the diff whole, the draft on the MR says `Read in part`.
 
 What is missing, extra or different becomes a draft on its line.
+Such a draft has no level, so `P` lists it after the levelled ones.
 The rest is listed in the draft on the MR:
 
 ```text
@@ -112,6 +114,9 @@ The rest is listed in the draft on the MR:
 
 An MR with no such issue or file is reviewed without that part.
 Left out: confidential issues and those of another project, as your comments land where other people read.
+On GitLab, issues are also left out when more people see the project's MRs than its issues.
+That is a public project with **Issues** set to **Only project members**, for example.
+When the forge fails to give an issue, the review goes on and the toast says `not every issue it closes could be read`.
 Issues of an outside tracker like Jira are not read either.
 
 ## Change the session

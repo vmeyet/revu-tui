@@ -21,14 +21,16 @@ impl App {
         vec![Action::QuickReview(Box::new(mr))]
     }
 
-    /// The drafts are on the forge: an open MR reads them again, so they show.
-    pub(super) fn quick_reviewed(&mut self, key: &MrKey, drafts: usize) -> Vec<Action> {
+    /// The drafts are on the forge: an open MR reads them again, so they show. Unread issues are told here and not in a
+    /// draft: the readers of the MR may not know of them.
+    pub(super) fn quick_reviewed(&mut self, key: &MrKey, drafts: usize, some_issues_unread: bool) -> Vec<Action> {
         self.quick_reviews.remove(key);
         let reference = self.hosts.reference(key);
+        let unread = if some_issues_unread { " · not every issue it closes could be read" } else { "" };
         if drafts == 0 {
-            self.toast(format!("the agent found nothing to say on {reference}"));
+            self.toast(format!("the agent found nothing to say on {reference}{unread}"));
         } else {
-            self.toast(format!("{drafts} draft{} on {reference}", if drafts == 1 { "" } else { "s" }));
+            self.toast(format!("{drafts} draft{} on {reference}{unread}", if drafts == 1 { "" } else { "s" }));
         }
         self.read_drafts_again(key)
     }
@@ -102,10 +104,17 @@ mod tests {
         let mut app = with_review();
         app.agent = true;
         press(&mut app, "K");
-        app.apply(Incoming::QuickReviewed { key: mr_key(), drafts: 5 });
+        app.apply(Incoming::QuickReviewed { key: mr_key(), drafts: 5, some_issues_unread: false });
         assert_eq!(toast(&app), "5 drafts on !42");
         assert!(!app.is_quick_reviewing(&mr_key()));
         assert!(app.take_actions().iter().any(|action| matches!(action, Action::RefreshMr(key) if *key == mr_key())));
+    }
+
+    #[test]
+    fn the_end_of_a_review_says_when_an_issue_the_mr_closes_was_not_read() {
+        let mut app = with_review();
+        app.apply(Incoming::QuickReviewed { key: mr_key(), drafts: 1, some_issues_unread: true });
+        assert_eq!(toast(&app), "1 draft on !42 · not every issue it closes could be read");
     }
 
     #[test]
@@ -114,7 +123,7 @@ mod tests {
         app.agent = true;
         press(&mut app, "K");
         assert_eq!(app.publish_blocked(&mr_key()), Some("the agent is still writing its drafts · publish once its review ends"));
-        app.apply(Incoming::QuickReviewed { key: mr_key(), drafts: 2 });
+        app.apply(Incoming::QuickReviewed { key: mr_key(), drafts: 2, some_issues_unread: false });
         assert_eq!(app.publish_blocked(&mr_key()), None);
     }
 

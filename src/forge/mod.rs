@@ -15,11 +15,11 @@ pub(crate) mod rules;
 pub(crate) use budget::RateLimit;
 pub(crate) use identity::{Identities, Me, Renamed};
 pub(crate) use model::{
-    Applicable, Approval, ApprovalChange, Approvals, AutoMerge, Commit, CommitMessage, Deployment, DiffFile, Discussion, Draft, Emoji,
-    FileKind, HeldDraftId, Host, Issue, LeftPrecision, LineRef, Mention, MentionId, MergeMethod, MergePlan, MergeVerdict, MergeableNow, Mr,
-    MrKey, MrState, NewDraft, Note, NoteId, NoteKind, NoteLines, ONLY_MINE, Pipeline, PipelineStatus, Position, ProjectId, ProjectPath,
-    Reaction, ReactionChange, Readiness, Refs, ReviewKind, Sha, Side, Standing, Suggestion, SuggestionId, SuggestionSpan, ThreadId, Title,
-    User, Where, approvals_in_words, tally, toggled,
+    Applicable, Approval, ApprovalChange, Approvals, AutoMerge, ClosingIssues, Commit, CommitMessage, Deployment, DiffFile, Discussion,
+    Draft, Emoji, FileKind, HeldDraftId, Host, Issue, LeftPrecision, LineRef, Mention, MentionId, MergeMethod, MergePlan, MergeVerdict,
+    MergeableNow, Mr, MrKey, MrState, NewDraft, Note, NoteId, NoteKind, NoteLines, ONLY_MINE, Pipeline, PipelineStatus, Position,
+    ProjectId, ProjectPath, Reaction, ReactionChange, Readiness, Refs, ReviewKind, Sha, Side, Standing, Suggestion, SuggestionId,
+    SuggestionSpan, ThreadId, Title, User, Where, approvals_in_words, tally, toggled,
 };
 pub(crate) use queue::{Fetched, MrHead, Queue, QueueMr, ReviewState, ReviewerState, Sections, Size, SizeAt, WorktreeRow};
 
@@ -403,11 +403,11 @@ impl Forge {
     }
 
     /// The issues merging the MR closes, as its forge's own tracker holds them.
-    pub(crate) async fn closing_issues(&self, key: &MrKey) -> Result<Vec<Issue>> {
+    pub(crate) async fn closing_issues(&self, key: &MrKey) -> Result<ClosingIssues> {
         match self {
-            Forge::GitLab(client) => client.closing_issues(key).await,
+            Forge::GitLab(client) => Ok(ClosingIssues { readable: client.closing_issues(key).await?, some_unread: false }),
             Forge::GitHub(client) => client.closing_issues(key).await,
-            Forge::Local(_) => Ok(vec![]),
+            Forge::Local(_) => Ok(ClosingIssues::default()),
         }
     }
 

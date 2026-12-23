@@ -173,8 +173,8 @@ impl App {
             Incoming::SessionReady(handoff) => self.handoff = Some(handoff),
             Incoming::SessionStates(states) => self.session_states = states,
             Incoming::DraftsSent { key, drafts, outcome } => self.apply_drafts_sent(&key, &drafts, outcome),
-            Incoming::QuickReviewed { key, drafts } => {
-                let follow = self.quick_reviewed(&key, drafts);
+            Incoming::QuickReviewed { key, drafts, some_issues_unread } => {
+                let follow = self.quick_reviewed(&key, drafts, some_issues_unread);
                 self.composed.extend(follow);
             }
             Incoming::SessionLeft { said, outcome } => self.apply_session_left(&said, outcome),

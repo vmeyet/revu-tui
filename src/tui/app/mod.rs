@@ -739,10 +739,11 @@ pub(crate) enum Incoming {
         drafts: Vec<HeldDraftId>,
         outcome: crate::agent::Outcome,
     },
-    /// The quick review of `key` wrote this many drafts.
+    /// The quick review of `key` wrote this many drafts, with or without every issue the MR closes.
     QuickReviewed {
         key: MrKey,
         drafts: usize,
+        some_issues_unread: bool,
     },
     /// What the session of each queue row is doing; a row left out has none, or none the agent says.
     SessionStates(HashMap<MrKey, crate::agent::SessionState>),

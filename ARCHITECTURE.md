@@ -19,7 +19,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `forge/github/graphql/` | GitHub's GraphQL calls, one file per concern: `queue.rs`, `pr.rs` (one PR, readiness, reactions, auto-merge), `issues.rs` (the issues it closes), `threads.rs` (read page after page), `drafts.rs` (the pending review and replies) |
 | `forge/gitlab/award.rs`, `upload.rs`, `todo.rs`, `merge.rs`, `forge/github/attachment.rs` | GitLab reactions (award emoji), pictures GitLab notes hold as uploads, mentions read from and marked done in the to-do list, the merge, its auto-merge and GitLab's verdict on it, pictures in GitHub comments |
 | `forge/gitlab/commits.rs`, `forge/github/commits.rs` | `Forge::commits`: the commits of an MR, every page of them, turned oldest first whatever order the forge lists them in; `Forge::commit_diff`: what one commit changed against its first parent, every page of its files, read as the MR's own diff is |
-| `forge/gitlab/issues.rs`, `forge/github/graphql/issues.rs` | `Forge::closing_issues`: the issues merging an MR closes, which the quick review reads as its spec; confidential ones and those of another project or an outside tracker are left out, as what a review says of them lands on the MR |
+| `forge/gitlab/issues.rs`, `forge/github/graphql/issues.rs` | `Forge::closing_issues`: the issues merging an MR closes, which the quick review reads as its spec; what a review says of them lands on the MR, so one is left out unless every reader of the MR may read it: on GitLab only with `confidential: false` and a project whose access levels show its issues to at least as many people as its MRs (`Audience`), a missing field leaving it out; on both, never one of another project or an outside tracker; `ClosingIssues` says when the forge failed to give some |
 | `forge/http.rs`, `http.rs` | The shared transport: the token goes to one host (and GitHub's web host for attachments), no redirects, TLS on rustls and ring |
 | `sanitize.rs` | Forge text made safe to show: every string of a forge's JSON answer and error body, cleaned with mrk's `sanitize` as the transport decodes it; code shown for review keeps its hidden characters as markers (`code`, `markers`, `unmarked`), and a suggestion revu sends gets them back (`outgoing`) |
 | `forge/queue.rs`, `rules.rs`, `checks.rs`, `budget.rs`, `image.rs` | The queue and its sections, the "needs me" rules, CI runs, the rate limit, pictures in notes |
@@ -108,13 +108,14 @@ Handling a key:
 A quick review, `K`:
 
 1. `App::start_quick_review` sends `Action::QuickReview` for the MR under the cursor, unless one runs for it (`App::quick_reviews`, which the queue row shows as `✎`).
-2. `Backend::quick_review` refuses an MR that holds drafts, so a second run never doubles them; then it reads the MR, its diff and the issues it closes (`Forge::closing_issues`; a failure is logged and the review goes on without them).
+2. `Backend::quick_review` refuses an MR that holds drafts, so a second run never doubles them; then it reads the MR, its diff and the issues it closes (`Forge::closing_issues`; after a failure the review goes on without them, and the toast at the end says so, never a draft).
 3. `Agent::quick_review` runs `claude -p` on the blocking pool, in a new detached worktree at the commit its diff was read at, fetched from the ref the forge keeps the MR's head under (`forge::Kind::head_ref`), so a fork's branch too (`worktree::fresh`: a `.review+<number>` folder no branch can name, symlinks off, removed after), with `Read`, `Grep` and `Glob` only, `dontAsk`, `--safe-mode`, the user's settings alone and no MCP server; the MR reaches it on stdin, fenced as data.
    `spec::read_specs` adds what the MR was supposed to do, each text cut at `SPEC_CHARS` and fenced the same way: those issues, and the plan or spec files its description names.
    Such a file is read by git from the commit under review (`worktree::file_at`), never from the disk, so no path and no symlink in a description leads out of the repository; its text is cleaned with `sanitize::text`.
    Only then does the answer's shape hold `gaps`, each naming one of these specs.
 4. Its JSON is decoded through `sanitize::json`; the 20 most serious findings are kept, each becomes a draft on its line (`review::position::for_anchor`) that starts with its level (`Level::prefixed_to`), should fix when the agent named none revu knows, and the summary and the findings off the diff one draft on the MR.
-   Gaps go the same way (`spec::Comparison`): on their line, else in the draft on the MR under `Against the spec`.
+   Gaps go the same way (`spec::Comparison`), with no level: on their line, else in the draft on the MR under `Against the spec`; one that names no spec that was sent is dropped.
+   That part says what was read in part, and gives no verdict when the agent did not answer on it.
 5. `Drafts::save` writes each draft; nothing publishes. `Incoming::QuickReviewed` toasts the count and reads the open MR again.
 
 Sending a worktree's drafts, `P` or `:send` on `revu local`:

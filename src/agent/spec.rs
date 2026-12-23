@@ -23,7 +23,7 @@ const AROUND_A_PATH: &str = "()[]<>{}\"'`*,;:#|?";
 
 /// What the agent is told to do with specs, when there are some.
 pub(super) const INSTRUCTIONS: &str = "Each `<spec>` block below, before the MR, says what the MR was supposed to do: an issue it closes, \
-or a plan or spec file. Compare the MR with it and put each gap in `gaps`, not in `findings` and with no `level`: \
+or a plan or spec file. Compare the MR with it and put each gap in `gaps`, with no `level`, and not in `findings`: \
 `missing` for what the spec asks and the MR does not do, `extra` for what the MR does and the spec does not ask, \
 `different` for what the MR does another way than the spec says. \
 A gap's `source` is the `Source` of its spec, and its `at` is the line of the diff that shows it, left out when none does. \
@@ -36,13 +36,16 @@ pub(super) struct Spec {
     /// How a comment names it: `acme/widgets#7`, or a path between backticks, so no `@` in it notifies anyone.
     source: String,
     text: String,
+    is_cut: bool,
 }
 
 impl Spec {
     /// `text` cut past `SPEC_CHARS`, saying so.
     fn new(source: String, text: &str) -> Self {
-        let cut = if text.chars().count() > SPEC_CHARS { "\n[the spec is cut here: say nothing of what may follow]" } else { "" };
-        Self { source, text: shortened(text.trim(), SPEC_CHARS) + cut }
+        let text = text.trim();
+        let is_cut = text.chars().count() > SPEC_CHARS;
+        let cut = if is_cut { "\n[the spec is cut here: say nothing of what may follow]" } else { "" };
+        Self { source, text: shortened(text, SPEC_CHARS) + cut, is_cut }
     }
 
     fn from_issue(issue: &Issue) -> Self {
@@ -139,6 +142,21 @@ impl Gap {
     }
 }
 
+/// How much of the diff the agent was handed.
+#[derive(Clone, Copy)]
+pub(super) enum DiffShown {
+    Whole,
+    InPart,
+}
+
+/// The `gaps` that name one of `specs`; none when the agent did not answer: it left them out, or all name something else.
+fn gaps_against(specs: &[Spec], gaps: Option<Vec<Gap>>) -> Option<Vec<Gap>> {
+    let gaps = gaps?;
+    let found_none = gaps.is_empty();
+    let known: Vec<Gap> = gaps.into_iter().filter(|gap| sources(specs).contains(&gap.source.as_str())).collect();
+    (found_none || !known.is_empty()).then_some(known)
+}
+
 /// How the MR stands against its specs, as the reader's drafts.
 pub(super) struct Comparison {
     /// One per gap whose line the diff has.
@@ -148,9 +166,21 @@ pub(super) struct Comparison {
 }
 
 impl Comparison {
-    /// `position_of` finds the line of a gap in the diff.
-    pub(super) fn new(specs: &[Spec], gaps: &[Gap], position_of: impl Fn(&NamedLine) -> Option<Position>) -> Self {
+    /// `gaps` is the agent's answer, if it gave one; `position_of` finds the line of a gap in the diff.
+    pub(super) fn new(
+        specs: &[Spec],
+        gaps: Option<Vec<Gap>>,
+        diff: DiffShown,
+        position_of: impl Fn(&NamedLine) -> Option<Position>,
+    ) -> Self {
         let (mut on_lines, mut listed) = (vec![], vec![]);
+        if specs.is_empty() {
+            return Self { on_lines, summary: None };
+        }
+        let heading = format!("**Against the spec** ({})", sources(specs).join(", "));
+        let Some(gaps) = gaps_against(specs, gaps) else {
+            return Self { on_lines, summary: Some(format!("{heading}: the agent did not answer on it.")) };
+        };
         for gap in gaps.iter().take(MOST_GAPS) {
             match gap.at.as_ref().and_then(&position_of) {
                 Some(position) => on_lines.push(Draft::on(position, gap.comment())),
@@ -158,21 +188,30 @@ impl Comparison {
             }
         }
         let left_out = gaps.len().saturating_sub(MOST_GAPS);
-        let summary = (!specs.is_empty()).then(|| summary(specs, &listed, on_lines.len(), left_out));
-        Self { on_lines, summary }
+        let read_in_part = read_in_part(specs, diff);
+        let verdict = match (gaps.is_empty(), &read_in_part) {
+            (true, None) => format!("{heading}: no gap found."),
+            (true, Some(_)) => format!("{heading}: no gap found in what was read."),
+            (false, _) => heading,
+        };
+        let counted = [count_of(on_lines.len(), "on the lines of the diff"), count_of(left_out, "left out")];
+        let elsewhere = counted.into_iter().flatten().collect::<Vec<_>>().join(" ");
+        let parts = [verdict, listed.join("\n"), elsewhere, read_in_part.unwrap_or_default()];
+        let summary = parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
+        Self { on_lines, summary: Some(summary) }
     }
 }
 
-/// `**Against the spec** (acme/widgets#7)`, then the gaps `listed` there and how many are elsewhere.
-fn summary(specs: &[Spec], listed: &[String], on_line_count: usize, left_out: usize) -> String {
-    let heading = format!("**Against the spec** ({})", sources(specs).join(", "));
-    let counted = |count: usize, place: &str| (count > 0).then(|| format!("{count} gap{} {place}.", if count == 1 { "" } else { "s" }));
-    let elsewhere: Vec<String> =
-        [counted(on_line_count, "on the lines of the diff"), counted(left_out, "left out")].into_iter().flatten().collect();
-    if listed.is_empty() && elsewhere.is_empty() {
-        return format!("{heading}: no gap found.");
-    }
-    [heading, listed.join("\n"), elsewhere.join(" ")].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n")
+/// `2 gaps left out.`; none for no gap.
+fn count_of(gaps: usize, place: &str) -> Option<String> {
+    (gaps > 0).then(|| format!("{gaps} gap{} {place}.", if gaps == 1 { "" } else { "s" }))
+}
+
+/// `Read in part: acme/widgets#7, the diff.`; none when the agent was handed all of it.
+fn read_in_part(specs: &[Spec], diff: DiffShown) -> Option<String> {
+    let mut cut: Vec<&str> = specs.iter().filter(|spec| spec.is_cut).map(|spec| spec.source.as_str()).collect();
+    cut.extend(matches!(diff, DiffShown::InPart).then_some("the diff"));
+    (!cut.is_empty()).then(|| format!("Read in part: {}.", cut.join(", ")))
 }
 
 #[cfg(test)]
@@ -194,10 +233,14 @@ pub(super) mod tests {
 
     /// How `found` compares with the issue, in a diff that only has line 12.
     fn compared(found: Value) -> Comparison {
-        let gaps: Vec<Gap> = serde_json::from_value(found).unwrap();
+        compared_with(&issue(), found, DiffShown::Whole)
+    }
+
+    fn compared_with(issue: &Issue, found: Value, diff: DiffShown) -> Comparison {
+        let gaps: Option<Vec<Gap>> = serde_json::from_value(found).unwrap();
         let on_line = Draft::at(Anchor { path: "a.rs".into(), side: Side::New, line: 12 }, "");
         let position_of = |named: &NamedLine| on_line.position().filter(|_| named.line == 12).cloned();
-        Comparison::new(&[Spec::from_issue(&issue())], &gaps, position_of)
+        Comparison::new(&[Spec::from_issue(issue)], gaps, diff, position_of)
     }
 
     #[test]
@@ -289,6 +332,44 @@ pub(super) mod tests {
     #[test]
     fn a_spec_the_mr_follows_says_so() {
         assert_eq!(compared(json!([])).summary.as_deref(), Some("**Against the spec** (acme/widgets#7): no gap found."));
+    }
+
+    #[test]
+    fn no_gap_in_a_cut_spec_or_diff_is_said_of_what_was_read_only() {
+        let long = Issue { description: "x".repeat(2 * SPEC_CHARS), ..issue() };
+        for (issue, diff, cut) in [
+            (&long, DiffShown::Whole, "acme/widgets#7"),
+            (&issue(), DiffShown::InPart, "the diff"),
+            (&long, DiffShown::InPart, "acme/widgets#7, the diff"),
+        ] {
+            let wanted = format!("**Against the spec** (acme/widgets#7): no gap found in what was read.\n\nRead in part: {cut}.");
+            assert_eq!(compared_with(issue, json!([]), diff).summary, Some(wanted));
+        }
+    }
+
+    #[test]
+    fn gaps_found_in_a_cut_diff_say_it_was_read_in_part() {
+        let gap = json!([{"kind": "missing", "source": "acme/widgets#7", "body": "a test."}]);
+        let summary = compared_with(&issue(), gap, DiffShown::InPart).summary.unwrap();
+        assert!(summary.ends_with("a test.\n\nRead in part: the diff."), "{summary}");
+    }
+
+    #[test]
+    fn a_gap_of_a_text_that_was_not_sent_is_dropped() {
+        let found = compared(json!([
+            {"kind": "missing", "source": "acme/shop#3", "body": "a secret.", "at": {"path": "a.rs", "line": 12}},
+            {"kind": "missing", "source": "acme/widgets#7", "body": "the audit log."},
+        ]));
+        assert_eq!(found.on_lines, []);
+        assert_eq!(found.summary.as_deref(), Some("**Against the spec** (acme/widgets#7)\n\n- Missing (acme/widgets#7): the audit log."));
+    }
+
+    #[test]
+    fn an_answer_with_no_gap_of_a_sent_spec_gives_no_verdict() {
+        for found in [Value::Null, json!([{"kind": "missing", "source": "acme/shop#3", "body": "a secret."}])] {
+            let summary = compared(found).summary;
+            assert_eq!(summary.as_deref(), Some("**Against the spec** (acme/widgets#7): the agent did not answer on it."));
+        }
     }
 
     #[test]
