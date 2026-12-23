@@ -5,7 +5,7 @@ use super::queue_view::{BAR_W, author_of, bar, scope_name, settle, slot, stale_m
 use super::theme::Theme;
 use super::ui::{draw_empty, fade, short_age};
 use crate::forge::QueueMr;
-use crate::track::{Track, Waiting};
+use crate::track::{Step, Track, Waiting};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -163,7 +163,7 @@ fn on_me(theme: Theme, track: &Track) -> Spans {
 
 /// `acme/widgets · nina · 2h`: the project on a list of every project, who writes the MRs, when one last changed.
 fn facts(app: &App, track: &Track) -> String {
-    let mrs = || track.steps.iter().flat_map(|step| &step.mrs);
+    let mrs = || track.steps.iter().flat_map(Step::open_mrs);
     let project = app.scope().is_none().then(|| track.project.to_string());
     let author = mrs().next().map(|mr| author_of(app, mr));
     let changed = mrs().max_by_key(|mr| mr.updated_at).map(|mr| age(app, mr));
@@ -231,7 +231,7 @@ fn waiting_line(app: &App, waiting: &Waiting<'_>, columns: &Columns, selected: b
         left.push(Span::styled(column(&track.name, track_w), Style::default().fg(theme.muted)));
         left.push(Span::styled(column(&frees(step.frees.len()), columns.frees), faded));
     }
-    let Some(mr) = step.mrs.iter().find(|mr| mr.key() == turn.mr) else { return Line::from(left) };
+    let Some(mr) = step.open_mrs().find(|mr| mr.key() == turn.mr) else { return Line::from(left) };
     let marks = Marks::for_row(app, mr);
     let badge = slot(app, marks.badge.or(marks.approval));
     let meta = truncate(&meta(app, mr, width), columns.meta.saturating_sub(3));

@@ -35,7 +35,7 @@ pub(crate) enum StepMark {
     Merged,
     Me,
     Others,
-    /// For a step below it.
+    /// For a step it needs.
     Waits,
     Blocked,
 }
@@ -117,7 +117,7 @@ impl Tracks {
     }
 
     fn select_track_of(&mut self, key: &MrKey) {
-        let holds = |track: &&Track| track.steps.iter().flat_map(|step| &step.mrs).any(|mr| mr.key() == *key);
+        let holds = |track: &&Track| track.steps.iter().flat_map(Step::open_mrs).any(|mr| mr.key() == *key);
         if let Some(track) = self.all.iter().find(holds) {
             self.cursor = Some(RowId::Track(track.id.clone()));
         }
@@ -142,7 +142,7 @@ impl Tracks {
     fn renamed_row(&self, before: &[Track]) -> Option<RowId> {
         let cursor = self.cursor.as_ref()?;
         let (RowId::Track(id) | RowId::Waiting(id, _)) = cursor;
-        let keys = |track: &Track| track.steps.iter().flat_map(|step| &step.mrs).map(QueueMr::key).collect::<HashSet<_>>();
+        let keys = |track: &Track| track.steps.iter().flat_map(Step::open_mrs).map(QueueMr::key).collect::<HashSet<_>>();
         let known = keys(before.iter().find(|track| track.id == *id)?);
         let track = self.all.iter().find(|track| !keys(track).is_disjoint(&known))?.id.clone();
         Some(match cursor {
@@ -153,7 +153,7 @@ impl Tracks {
 
     /// The sizes counted since the queue landed; no row moves, as nothing else of a track reads them.
     pub(super) fn take_sizes(&mut self, sizes: &[SizeAt]) {
-        for mr in self.all.iter_mut().flat_map(|track| &mut track.steps).flat_map(|step| &mut step.mrs) {
+        for mr in self.all.iter_mut().flat_map(|track| &mut track.steps).flat_map(|step| &mut step.mrs).map(|member| &mut member.mr) {
             mr.size = mr.size.or_else(|| mr.awaiting_size().and_then(|head| SizeAt::find(sizes, &head)));
         }
     }
@@ -163,7 +163,7 @@ impl Tracks {
         let rows = self.rows();
         let step = rows.get(self.selected_in(&rows))?.step()?;
         let turn = step.turn.as_ref()?;
-        Some((step.mrs.iter().find(|mr| mr.key() == turn.mr)?, &turn.why))
+        Some((step.open_mrs().find(|mr| mr.key() == turn.mr)?, &turn.why))
     }
 }
 

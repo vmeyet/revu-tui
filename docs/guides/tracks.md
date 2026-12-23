@@ -1,6 +1,6 @@
 # See what waits on you, track by track
 
-revu groups stacked MRs into tracks and says who moves next on each.
+revu shows your plans and your stacked MRs as tracks, and says who moves next on each step.
 
 ## On screen
 
@@ -38,17 +38,18 @@ revu tracks --cached   # the last queue revu read, with no network
 
 ## What makes a track
 
-A track is a stack of open MRs, or a plan file of the repository.
+A track is a plan file of the repository, or a stack of open MRs.
 revu reads the same queue as `revu list`, so an MR the queue does not hold is in no track.
-An MR that merges `main`, `master`, `develop`, `dev`, `staging` or `production` elsewhere is in no track either.
+An MR that merges `main`, `master`, `develop`, `dev`, `staging` or `production` elsewhere is in no stack.
 
 A **stack** is two or more open MRs by one author, where each targets the branch of the one below.
 Each MR is a step, and the base comes first.
 
 A **plan** is a Markdown file of `docs/plans`, at any depth, with checkboxes under `## Steps`.
 revu reads it in the checkout, from the default branch as you last fetched it, and never writes it.
-`revu tracks` prints it when you committed to it in the last 30 days and it has steps left.
-It prints it on the list of its own project, not with `--all`.
+It shows when an open MR belongs to it.
+It shows too when you committed to it in the last 30 days and it has steps left.
+It shows on the list of its project only: with `--all`, revu does not see every open MR, so it cannot say what is left.
 
 ## Write a plan
 
@@ -83,15 +84,29 @@ Only `## Steps` is required, and a box with no letter goes by its place in the l
 
 | You write | revu reads |
 |---|---|
-| `- [x]` | The step is merged |
+| `- [x]` | The step is merged, unless an MR of it is still open |
 | `Needs A, B` or `Depends on A` | The steps to merge first |
 | `Blocked by ...` | Steps to merge first, or something no step holds |
 | `Done when: ...`, `(D1)` | What ends the step, and the decision it follows |
 | `## Prerequisites` | Boxes to do before the steps, marked `before` |
 | `## Follow-ups` | Boxes to do after them, marked `after` |
 
-A plan counts its own steps, `1 of 4 merged`, and lists the ones left, each after the steps it needs.
-`TO CHECK` lists the lines revu could not use in a plan.
+`TO CHECK` lists what revu could not use in a plan, and the steps ticked while their MR is still open.
+
+## Link an MR to its step
+
+The first of these that fits decides:
+
+1. The description names the plan and the step: `Plan: docs/plans/export.md#C`, or `Step C of` followed by a link to the plan.
+2. The step writes the MR: `!42`, or a link to it.
+3. The branch ends with the plan and the step: `feat/export-c`.
+
+A line that starts with `Plan:` decides alone; without one, the step and the plan must be on the same line.
+`Step C2` counts for step `C` when the plan has no step `C2`.
+An MR may name several steps, such as `Steps B and C`, and starts each of them; a range such as `B-D` is not read.
+An MR that names the plan and no step is marked `beside`, and so is one stacked on an MR of the track.
+An MR below one of the track is marked `before`.
+Neither counts in `2 of 6 merged`.
 
 ## What waits on you
 
@@ -121,7 +136,7 @@ Each track lists its steps with who moves next and why.
 | A username | That reviewer, or the author of the MR |
 | `!41` | The step below, which merges first |
 | `pipeline` | A pipeline that still runs |
-| `not merged` | The steps it needs, or nothing revu knows of: the plan does not tick it |
+| `not merged` | The steps it needs, or nothing revu knows of: no MR of it is open and the plan does not tick it |
 | `blocked` | What the plan says after `Blocked by` |
 | `nobody` | Nobody revu can name, for example an MR that needs an approval with no reviewer left: the reason says more |
 

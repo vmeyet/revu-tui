@@ -4,7 +4,7 @@ use crate::ctx::Ctx;
 use crate::forge::ProjectPath;
 use crate::open::Checkout;
 use crate::render::{self, Cell, Style, Theme, cell, right};
-use crate::track::{self, Plans, Problem, Role, Stage, Step, StepId, Track, TrackId, Turn, Waiting, Who};
+use crate::track::{self, Plans, Role, Stage, Step, StepId, Track, TrackId, Turn, Waiting, Who};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -79,17 +79,14 @@ fn text(tracks: &[Track], project: Option<&ProjectPath>, theme: Theme, now: Date
     format!("{scope}{}{blocks}{}", titled("WAITS ON YOU", waiting), titled("TO CHECK", to_check))
 }
 
-/// The lines of the plan of `track` revu could not use.
+/// Where the plan of `track` disagrees with the forge, then the lines of it revu could not use.
 fn rows_to_check(track: &Track) -> Vec<Vec<Cell>> {
     let Some(plan) = &track.plan else { return vec![] };
-    let row = |problem: &Problem| {
-        vec![
-            cell(format!("  {}:{}", plan.path, problem.line), Style::Accent),
-            cell(problem.what.clone(), Style::Warn),
-            cell(render::truncate(&track.name, NAME_W), Style::Dim),
-        ]
+    let row = |at: String, what: &str| {
+        vec![cell(format!("  {at}"), Style::Accent), cell(what, Style::Warn), cell(render::truncate(&track.name, NAME_W), Style::Dim)]
     };
-    plan.problems.iter().map(row).collect()
+    let drifts = track.steps.iter().filter_map(|step| Some(row(step.id.to_string(), step.drift?.words())));
+    drifts.chain(plan.problems.iter().map(|problem| row(format!("{}:{}", plan.path, problem.line), &problem.what))).collect()
 }
 
 fn waiting_row(waiting: &Waiting<'_>, now: DateTime<Utc>) -> Vec<Cell> {
@@ -142,6 +139,7 @@ fn role_word(role: Role) -> &'static str {
     match role {
         Role::Main => "",
         Role::Before => "before",
+        Role::Beside => "beside",
         Role::After => "after",
     }
 }
@@ -213,28 +211,36 @@ mod tests {
         assert_eq!(freed, ["frees 4 steps", "frees !3 !4 !5", "frees !4 !5", "frees !5", ""]);
     }
 
-    /// The bulk export plan, changed by me lately.
+    /// The bulk export plan with two MRs: one of its steps, open though it is ticked, and one that names no step.
     fn planned() -> Vec<Track> {
-        let plan = track::Plan::parse("docs/plans/bulk-export-plan.md", include_str!("../track/fixtures/bulk-export-plan.md")).unwrap();
-        let plans = Plans { project: "acme/widgets".into(), plans: vec![plan.with_my_change(true)] };
-        track::from_queue(&Sections::default(), &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), Some(&plans))
+        let saying = |title: &str, description: &str, mr: QueueMr| QueueMr { title: title.into(), description: description.into(), ..mr };
+        let path = "docs/plans/bulk-export-plan.md";
+        let sections = Sections {
+            mine: vec![
+                saying("feat: own an export", &format!("Plan: {path}#A"), mr(81, "nina", "export-job", "main")),
+                saying("docs: say how exports work", path, mr(82, "nina", "export-docs", "main")),
+            ],
+            ..Sections::default()
+        };
+        let plan = track::Plan::parse(path, include_str!("../track/fixtures/bulk-export-plan.md")).unwrap();
+        let plans = Plans { project: "acme/widgets".into(), plans: vec![plan] };
+        track::from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), Some(&plans))
     }
 
     #[test]
-    fn a_plan_prints_how_far_it_went_and_its_steps_left() {
+    fn a_plan_prints_its_steps_left_and_what_to_check() {
         insta::assert_snapshot!(text(&planned(), Some(&"acme/widgets".into()), Theme::plain(), now()));
     }
 
     #[test]
-    fn json_gives_what_the_plan_says_of_each_step() {
+    fn json_gives_what_the_plan_says_of_each_step_and_why_an_mr_is_in_it() {
         let tracks = planned();
-        let track = serde_json::to_value(page(&tracks)).unwrap()["tracks"][0].clone();
-        assert_eq!(
-            (&track["id"], &track["plan"]["path"]),
-            (&"acme/widgets:docs/plans/bulk-export-plan.md".into(), &"docs/plans/bulk-export-plan.md".into())
-        );
-        let a = &track["steps"][1];
-        assert_eq!((&a["id"], &a["stage"], &a["notes"]["is_ticked"]), (&"A".into(), &"merged".into(), &true.into()));
+        let page = serde_json::to_value(page(&tracks)).unwrap();
+        let track = &page["tracks"][0];
+        assert_eq!(track["plan"]["path"], "docs/plans/bulk-export-plan.md");
+        let a = track["steps"].as_array().unwrap().iter().find(|step| step["id"] == "A").unwrap();
+        assert_eq!((&a["drift"], &a["notes"]["is_ticked"]), (&"ticked_with_open_mr".into(), &true.into()));
+        assert_eq!((&a["mrs"][0]["number"], &a["mrs"][0]["matched_by"]), (&81.into(), &"description".into()));
     }
 
     #[test]

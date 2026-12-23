@@ -1,6 +1,6 @@
 //! Stacked MRs: one author's MRs that build on each other, each targeting the branch of the one
 //! below. The queue shows such a chain as one row that unfolds, base first, and it is a track of its own.
-use super::{Outline, OutlineStep, Role, StepId, TrackId, title};
+use super::{MatchedBy, Member, Outline, OutlineStep, StepId, TrackId, title};
 use crate::forge::{Hosts, QueueMr};
 use std::collections::HashMap;
 
@@ -19,30 +19,33 @@ pub(crate) struct Stack<'a> {
     pub(crate) mrs: Vec<&'a QueueMr>,
 }
 
-/// Branches that outlive an MR: MRs that share one as their target do not build on the MR that merges it.
+/// Branches that outlive an MR: MRs that share one as their target do not build on the MR that merges it, so that MR is
+/// in no stack.
 const LONG_LIVED: [&str; 6] = ["main", "master", "develop", "dev", "staging", "production"];
+
+pub(super) fn is_long_lived(mr: &QueueMr) -> bool {
+    LONG_LIVED.contains(&mr.source_branch.as_str())
+}
 
 /// Every stack of `rows` as a track to be: a step per MR, which needs the MR it targets.
 pub(super) fn outlines(rows: &[&QueueMr], hosts: &Hosts) -> Vec<Outline> {
-    let rows: Vec<&QueueMr> = rows.iter().copied().filter(|mr| !LONG_LIVED.contains(&mr.source_branch.as_str())).collect();
+    let rows: Vec<&QueueMr> = rows.iter().copied().filter(|mr| !is_long_lived(mr)).collect();
     let stacks = group(&rows).into_iter().filter_map(|item| if let Item::Stack(stack) = item { Some(stack) } else { None });
     stacks.filter_map(|stack| outline(&stack, hosts)).collect()
 }
 
 fn outline(stack: &Stack<'_>, hosts: &Hosts) -> Option<Outline> {
     let project = stack.mrs.first()?.project.clone();
-    let id = |mr: &QueueMr| StepId(hosts.reference(&mr.key()));
+    let id = |mr: &QueueMr| StepId::of_mr(mr, hosts);
     let below = |at: usize| stack.mrs[..at].iter().find(|low| low.source_branch == stack.mrs[at].target_branch);
-    let step = |(at, mr): (usize, &&QueueMr)| OutlineStep {
-        id: id(mr),
-        name: title::conventional(&mr.title).text.to_owned(),
-        role: Role::Main,
-        needs: below(at).map(|low| id(low)).into_iter().collect(),
-        mrs: vec![(*mr).clone()],
-        notes: None,
+    let step = |(at, mr): (usize, &&QueueMr)| {
+        let below = below(at).map(|low| id(low));
+        let member = Member { mr: (*mr).clone(), matched_by: MatchedBy::Stack, waits_for: below.iter().cloned().collect() };
+        OutlineStep::of_mr(id(mr), member, below)
     };
     let steps = stack.mrs.iter().enumerate().map(step).collect();
-    Some(Outline { name: title::of_stack(&stack.mrs).text, project, steps, id: TrackId(stack.id.clone()), plan: None })
+    let name = title::of_stack(&stack.mrs).text;
+    Some(Outline { name, project, steps, id: TrackId(stack.id.clone()), plan: None })
 }
 
 /// `mrs` with every chain folded into one item, at the place its first member held. A chain only
@@ -69,7 +72,7 @@ pub(crate) fn group<'a>(mrs: &[&'a QueueMr]) -> Vec<Item<'a>> {
 }
 
 /// For each MR, the MR whose branch it targets: same author, same project and host.
-fn parents(mrs: &[&QueueMr]) -> Vec<Option<usize>> {
+pub(super) fn parents(mrs: &[&QueueMr]) -> Vec<Option<usize>> {
     let by_source: HashMap<_, usize> =
         mrs.iter().enumerate().map(|(i, mr)| ((&mr.host, &mr.project, &mr.author, &mr.source_branch), i)).collect();
     let parent = |mr: &QueueMr| by_source.get(&(&mr.host, &mr.project, &mr.author, &mr.target_branch)).copied();
