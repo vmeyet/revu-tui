@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 
 /// Posts a public comment, on a line when `--at` names one.
 pub async fn run(ctx: &Ctx, args: CommentArgs) -> Result<()> {
-    let key = target::resolve(&ctx.forge, Some(&args.mr)).await?;
+    let key = target::resolve(ctx, Some(&args.mr)).await?;
     let body = args.text.join(" ");
     let position = match args.at.as_deref() {
         Some(at) => Some(anchor(&ctx.forge, &key, at).await?),

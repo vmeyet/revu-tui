@@ -6,7 +6,7 @@ use anyhow::{Result, bail};
 
 /// Approves the MR while it is open, or takes the approval back with `--undo`.
 pub async fn run(ctx: &Ctx, args: ApproveArgs) -> Result<()> {
-    let key = target::resolve(&ctx.forge, args.mr.as_deref()).await?;
+    let key = target::resolve(ctx, args.mr.as_deref()).await?;
     let (change, verb) = if args.undo { (ApprovalChange::Unapprove, "unapproved") } else { (ApprovalChange::Approve, "approved") };
     let name = ctx.forge.kind().reference(key.number);
     if let Some(reason) = ctx.forge.mr(&key).await?.state.finished_reason() {

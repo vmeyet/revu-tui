@@ -5,7 +5,7 @@ use anyhow::Result;
 
 /// Publishes every held draft as one review.
 pub async fn run(ctx: &Ctx, args: RefArgs) -> Result<()> {
-    let key = target::resolve(&ctx.forge, args.mr.as_deref()).await?;
+    let key = target::resolve(ctx, args.mr.as_deref()).await?;
     let name = ctx.forge.kind().reference(key.number);
     let drafts = ctx.forge.drafts(&key).await?;
     if drafts.is_empty() {

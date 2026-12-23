@@ -25,6 +25,7 @@ Find your problem in the left column, then apply the fix.
 | `no token for gitlab.com` | Run `revu login --from-glab`, or set `GITLAB_TOKEN` |
 | `no token for gitlab.acme.dev` | Run `revu login gitlab.acme.dev`, or set `GITLAB_TOKEN` and `GITLAB_HOST=gitlab.acme.dev` |
 | `no token for github.com` | Run `revu login --from-gh github.com`, or set `GITHUB_TOKEN` (`GH_TOKEN` works too) |
+| `this checkout is on git.acme.dev and revu asks gitlab.com` | Name the MR in full, as `group/project!42`; or drop `--host` and `GITLAB_HOST`, or pass `--host git.acme.dev`, as the message says |
 | `token rejected` at login | The token expired or lacks a scope: GitLab needs `api`, GitHub needs `repo` |
 | My config seems ignored | It moved to `~/.config/revu/config.toml`; revu moves an old one there once |
 | revu stops at start with a config error | Fix the key the message names: its value is wrong, or it looks like a secret |

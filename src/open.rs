@@ -206,8 +206,8 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
     printed_text(Command::new("git").arg("-C").arg(dir).args(args).output().ok()?)
 }
 
-/// What a successful git command printed, trimmed; nothing when it failed or printed nothing.
-fn printed_text(output: std::process::Output) -> Option<String> {
+/// What a successful command printed, trimmed; nothing when it failed or printed nothing.
+pub(crate) fn printed_text(output: std::process::Output) -> Option<String> {
     let text = String::from_utf8(output.stdout).ok()?.trim().to_owned();
     (output.status.success() && !text.is_empty()).then_some(text)
 }

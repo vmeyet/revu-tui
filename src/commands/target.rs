@@ -1,16 +1,20 @@
-use crate::forge::{Forge, MrKey};
+use crate::auth::PickedHost;
+use crate::ctx::Ctx;
+use crate::forge::MrKey;
 use crate::mrref::{MrLink, MrRef, ProjectRef, Target};
 use anyhow::{Context, Result, ensure};
 
 /// The MR whatever the user typed names: a reference, a URL, or the open MR of the current branch.
-/// A URL of another host is refused: its number may name another MR on this one.
-pub(crate) async fn resolve(forge: &Forge, arg: Option<&str>) -> Result<MrKey> {
+/// A URL of another host is refused, and so is the checkout of another one: their MR may be another one on this host.
+pub(crate) async fn resolve(ctx: &Ctx, arg: Option<&str>) -> Result<MrKey> {
+    let forge = &ctx.forge;
     if let Some(link) = arg.and_then(MrLink::parse) {
         let (host, asked) = (link.host.as_str(), forge.host());
         ensure!(host.eq_ignore_ascii_case(asked), "this link is on {host} and revu asks {asked}: pass --host {host}");
     }
     let cwd = std::env::current_dir()?;
-    match Target::from_arg(arg, &cwd)? {
+    let asked = PickedHost { name: ctx.credentials.host.clone(), origin: ctx.host_origin };
+    match Target::from_arg(arg, &cwd, &asked)? {
         Target::Mr(MrRef { project: ProjectRef::Id(id), number }) => Ok(MrKey::new(forge.project_path(id).await?, number)),
         Target::Mr(MrRef { project: ProjectRef::Path(path), number }) => Ok(MrKey::new(path, number)),
         Target::Branch { project, branch } => {
@@ -23,12 +27,13 @@ pub(crate) async fn resolve(forge: &Forge, arg: Option<&str>) -> Result<MrKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::Credentials;
-    use crate::forge::Kind;
+    use crate::auth::{Credentials, HostOrigin};
+    use crate::commands::show::tests::ctx;
+    use crate::forge::{Forge, Kind};
 
     async fn on_gitlab(link: &str) -> Result<MrKey> {
         let forge = Forge::connect(Kind::GitLab, &Credentials { host: "gitlab.com".into(), token: "glpat-xxxx".into() }).unwrap();
-        resolve(&forge, Some(link)).await
+        resolve(&ctx(forge, HostOrigin::Named), Some(link)).await
     }
 
     #[tokio::test]

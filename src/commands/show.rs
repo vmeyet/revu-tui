@@ -13,7 +13,7 @@ const BODY_W: usize = 80;
 
 /// Prints the MR header, its files and its unresolved threads.
 pub async fn run(ctx: &Ctx, args: RefArgs) -> Result<()> {
-    let key = target::resolve(&ctx.forge, args.mr.as_deref()).await?;
+    let key = target::resolve(ctx, args.mr.as_deref()).await?;
     let (mr, diffs, discussions) = fetch(ctx, &key).await?;
     if ctx.json {
         return crate::ctx::emit(&Shown { files: diffs.iter().map(FileStat::from).collect(), mr: &mr, discussions: &discussions });

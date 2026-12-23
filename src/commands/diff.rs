@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 
 /// Prints the coloured diff, through the pager on a terminal, or its files, hunks and lines under `--json`.
 pub async fn run(ctx: &Ctx, args: RefArgs) -> Result<()> {
-    let key = target::resolve(&ctx.forge, args.mr.as_deref()).await?;
+    let key = target::resolve(ctx, args.mr.as_deref()).await?;
     let (mr, diffs, _) = super::show::fetch(ctx, &key).await?;
     match Answer::new(ctx, &mr, &diffs) {
         Answer::Json(json) => crate::ctx::emit(&json),
