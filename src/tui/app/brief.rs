@@ -5,7 +5,7 @@ use super::{Action, App, Focus};
 use crate::act::{self, Act, Pane};
 use crate::forge::checks::JobState;
 use crate::forge::{Kind, LeftPrecision, Me, MrKey, PipelineStatus, QueueMr, ReviewState, ThreadId, User};
-use crate::review::{Place, Review, Row, Spot};
+use crate::review::{Place, Review, Row, Spot, off_diff_label};
 use chrono::{DateTime, Utc};
 use crossterm::event::KeyEvent;
 
@@ -64,7 +64,7 @@ pub(crate) struct ReviewLine {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ThreadRow {
     pub(crate) id: ThreadId,
-    /// `path:line`, `path (outdated)` or `the MR`: the whole place, shown while the row is selected.
+    /// `path:line`, `path (outside the diff)`, `path (outdated)` or `the MR`: the whole place, shown while the row is selected.
     pub(crate) place: String,
     /// The same place with the file name only, for the row's quiet second line.
     pub(crate) short_place: String,
@@ -175,14 +175,14 @@ fn unnamed(username: &str) -> User {
     User { id: 0, username: username.to_owned(), name: String::new() }
 }
 
-/// Unresolved threads: those on whole files and lines first in file order, then outdated ones, then the MR's own.
+/// Unresolved threads: those on whole files and lines first in file order, then those off the diff, then the MR's own.
 fn open_threads(review: &Review) -> Vec<ThreadRow> {
     let path = |file: usize| review.files[file].new_path.clone();
     let mut threads: Vec<&crate::review::Thread> = review.threads.iter().filter(|t| t.unresolved()).collect();
     threads.sort_by_cached_key(|t| match t.spot() {
         Spot::File(file) => (0, path(file), 0),
         Spot::Line(a) => (0, a.path, a.line),
-        Spot::Outdated(a) => (1, a.path, a.line),
+        Spot::OffDiff(a, _) => (1, a.path, a.line),
         Spot::Mr => (2, String::new(), 0),
     });
     threads
@@ -191,7 +191,10 @@ fn open_threads(review: &Review) -> Vec<ThreadRow> {
             let name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
             let (place, short_place) = match t.spot() {
                 Spot::File(file) => (path(file), name(&path(file))),
-                Spot::Outdated(a) => (format!("{} (outdated)", a.path), format!("{} (outdated)", name(&a.path))),
+                Spot::OffDiff(a, lines) => {
+                    let label = off_diff_label(lines);
+                    (format!("{} ({label})", a.path), format!("{} ({label})", name(&a.path)))
+                }
                 Spot::Line(a) => (format!("{}:{}", a.path, a.line), format!("{}:{}", name(&a.path), a.line)),
                 Spot::Mr => ("the MR".to_owned(), "on the MR".to_owned()),
             };
@@ -290,9 +293,9 @@ impl App {
             return vec![];
         };
         let Some(file) = open.review.file_of(&anchor) else { return vec![] };
-        if thread.outdated {
+        if thread.off_diff.is_some() {
             self.update_open(|open| open.jump_to_file_row(file));
-            self.open_pane(Place::Outdated { file });
+            self.open_pane(Place::OffDiff { file });
             return vec![];
         }
         let path = open.review.files[file].new_path.clone();
@@ -458,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cover_lists_a_thread_on_a_whole_file_before_the_outdated_ones_and_enter_opens_it_on_the_file_row() {
+    fn the_cover_lists_a_thread_on_a_whole_file_before_those_off_the_diff_and_enter_opens_it_on_the_file_row() {
         let mut app = with_opened(crate::review::tests::review_with_file_thread("src/pay/charge.rs"));
         press(&mut app, "i");
         let places: Vec<String> = app.brief.as_ref().unwrap().threads.iter().flatten().map(|t| t.place.clone()).collect();
@@ -467,6 +470,14 @@ mod tests {
         let open = app.open.as_ref().unwrap();
         assert_eq!(open.pane.as_ref().map(|p| p.place.clone()), Some(Place::File { file: 0 }));
         assert!(matches!(open.row(), Some(Row::File { index: 0, .. })));
+    }
+
+    #[test]
+    fn the_cover_says_which_threads_are_outside_the_diff_and_which_are_outdated() {
+        let mut app = with_opened(crate::review::tests::review_with_both_off_the_diff());
+        press(&mut app, "i");
+        let places: Vec<String> = app.brief.as_ref().unwrap().threads.iter().flatten().map(|t| t.place.clone()).collect();
+        assert_eq!(places, ["src/pay/charge.rs (outdated)", "src/pay/charge.rs (outside the diff)"]);
     }
 
     #[test]
@@ -479,7 +490,11 @@ mod tests {
         assert!(!render(&mut app, 120, 40).contains("FILES"));
         app.handle_key(code(KeyCode::Enter));
         let open = app.open.as_ref().unwrap();
-        assert_eq!(open.pane.as_ref().map(|p| p.place.clone()), Some(Place::Outdated { file: 0 }), "the outdated thread opens in the pane");
+        assert_eq!(
+            open.pane.as_ref().map(|p| p.place.clone()),
+            Some(Place::OffDiff { file: 0 }),
+            "the thread off the diff opens in the pane"
+        );
         assert_eq!(app.focus, Focus::Side);
     }
 
@@ -547,7 +562,7 @@ mod tests {
             let mut app = with_opened(with_threads_outdated(renamed()));
             app.show_thread(&id.into());
             let open = app.open.as_ref().unwrap();
-            assert_eq!(open.pane.as_ref().map(|pane| &pane.place), Some(&Place::Outdated { file: 0 }), "{id}");
+            assert_eq!(open.pane.as_ref().map(|pane| &pane.place), Some(&Place::OffDiff { file: 0 }), "{id}");
             assert!(matches!(open.row(), Some(Row::File { index: 0, .. })), "{id}");
         }
     }

@@ -15,7 +15,7 @@ It takes every form `revu show` takes, `acme/widgets!42` or an MR URL too; quote
 | File and hunk headers | Stay at the top of the column while you scroll |
 | The diff | A centred column, 70 % of the screen and 120 columns at least; the whole screen when `D` shows it side by side |
 | The threads of a line | In the diff, under their line: one row each, `enter` unfolds them |
-| The thread pane | Under the diff in the same column, behind a faded rule with its title, no frame; for the MR's own threads, a file's own and outdated ones and the list of every thread |
+| The thread pane | Under the diff in the same column, behind a faded rule with its title, no frame; for the MR's own threads, a file's own, those outside the diff or outdated and the list of every thread |
 | Notifications | Held until you leave zen |
 
 ## Move between MRs
@@ -58,7 +58,8 @@ Side by side, `D`, keeps the threads of a line in the pane.
 ## The thread pane
 
 `enter` or `→` on the row of the MR's own threads opens them in the pane.
-On a file row, `enter` or `→` opens the threads on the whole file; then `→` opens its outdated threads, `enter` folds it.
+On a file row, `enter` or `→` opens the threads on the whole file.
+Then `→` opens its threads outside the diff and its outdated ones, and `enter` folds it.
 `T` opens every thread.
 `q`, `x` or `esc` close it.
 It opens under the diff, which keeps your line in view.

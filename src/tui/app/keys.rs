@@ -175,11 +175,11 @@ impl App {
 
     /// From the queue, right opens the selected MR, as `enter` does, so the diff always matches the row. One commit
     /// of that MR being read stays: right only moves the keys back to it, where `enter` asks for the MR's own diff.
-    /// In the diff, a marked line or file (or a file's outdated threads) opens the pane on it, unless the pane
+    /// In the diff, a marked line or file (or a file's threads off the diff) opens the pane on it, unless the pane
     /// lists every thread: the reader goes back to the list, which `enter` on the line would replace.
     fn focus_right(&mut self) -> Vec<Action> {
         let keeps_list = self.open.as_ref().is_some_and(super::Open::lists_every_thread);
-        if self.focus == Focus::Review && !keeps_list && (self.open_pane_here() || self.open_outdated_here()) {
+        if self.focus == Focus::Review && !keeps_list && (self.open_pane_here() || self.open_off_diff_here()) {
             return vec![];
         }
         let on_its_row = self.selected_mr().map(crate::forge::QueueMr::key) == self.open.as_ref().map(|open| open.key.clone());
@@ -598,7 +598,7 @@ mod tests {
         press(&mut app, "l");
         assert_eq!(app.focus, Focus::Review);
         press(&mut app, "l");
-        assert_eq!(app.focus, Focus::Side, "the file row opens its outdated threads");
+        assert_eq!(app.focus, Focus::Side, "the file row opens its threads off the diff");
         app.handle_key(code(KeyCode::Esc));
         assert_eq!(app.focus, Focus::Review, "esc closes the pane first");
         app.handle_key(code(KeyCode::Esc));

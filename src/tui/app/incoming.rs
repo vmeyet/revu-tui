@@ -82,6 +82,9 @@ impl App {
                     let fresh = open.review.clone().with_discussions(discussions);
                     let moved = !std::sync::Arc::ptr_eq(&fresh.threads, &open.review.threads);
                     self.news = news(&open.review, &fresh).or(self.news.take());
+                    if fresh.shows_a_push_since(&open.review) {
+                        self.poll.mr_due = Some(self.now);
+                    }
                     self.open = Some(if moved { open.with_review(fresh) } else { open });
                     self.offline = None;
                     self.schedule_discussions();
@@ -425,6 +428,27 @@ mod tests {
         assert_eq!((app.offline, &app.poll), (None, &poll));
         app.apply(Incoming::Failed { what: Failure::Poll { key: mr_key() }, message: "offline".into() });
         assert!(app.offline.is_some());
+    }
+
+    /// The threads of the fixture review, their positions moved to `head`.
+    fn discussions_at(head: &str) -> Vec<Discussion> {
+        let mut discussions = discussions();
+        for position in discussions.iter_mut().flat_map(|d| &mut d.notes).filter_map(|note| note.position.as_mut()) {
+            position.refs.head = head.into();
+        }
+        discussions
+    }
+
+    #[test]
+    fn threads_on_a_head_never_seen_ask_for_the_mr_at_once_and_only_the_first_time() {
+        let mut app = with_review();
+        let polls = |app: &mut App| app.tick().iter().any(|action| matches!(action, Action::PollMr { .. }));
+        app.apply(Incoming::Discussions { key: mr_key(), discussions: discussions_at("bbbb") });
+        assert!(!polls(&mut app), "the diff is at that head");
+        app.apply(Incoming::Discussions { key: mr_key(), discussions: discussions_at("cccc") });
+        assert!(polls(&mut app), "a push moved the threads before the MR was read again");
+        app.apply(Incoming::Discussions { key: mr_key(), discussions: discussions_at("cccc") });
+        assert!(!polls(&mut app));
     }
 
     #[test]

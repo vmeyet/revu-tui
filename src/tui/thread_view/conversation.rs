@@ -3,7 +3,7 @@ use super::body::{Fences, Replaced, body_pieces};
 use super::{Look, Piece, lay_out};
 use crate::forge::{Me, Note, ThreadId};
 use crate::people::Person;
-use crate::review::{Anchor, Conversation, Place, Review, Side, Spot, Thread};
+use crate::review::{Anchor, Conversation, Place, Review, Side, Spot, Thread, off_diff_label};
 use crate::tui::app::{Entry, EntryKind, Open, ReviewInputs};
 use crate::tui::images::Thumbs;
 use crate::tui::prose::{Drawn, Late};
@@ -175,13 +175,13 @@ pub(super) fn conversation_lines(
     parts.into_iter().collect()
 }
 
-/// Where a conversation hangs, over it in the list of every conversation: `path:line`, then the
+/// Where a conversation hangs, over it in a list of several lines: `path:line`, then the
 /// code of that line, faded, so the reader keeps the context.
 pub(super) fn heading(review: &Review, conversation: &Conversation, look: Look<'_>) -> Vec<Line<'static>> {
     let (place, code) = match review.spot(conversation) {
         Spot::Mr => ("on the MR".to_owned(), None),
         Spot::File(file) => (review.files[file].new_path.clone(), None),
-        Spot::Outdated(anchor) => (format!("{} · outdated", line_name(&anchor)), None),
+        Spot::OffDiff(anchor, lines) => (format!("{} · {}", line_name(&anchor), off_diff_label(lines)), None),
         Spot::Line(anchor) => (line_name(&anchor), review.line_text(&anchor)),
     };
     let place = Line::from(Span::styled(place, Style::default().fg(look.theme.muted)));

@@ -290,7 +290,7 @@ fn place_of_position(review: &Review, position: &Position) -> Option<Place> {
     Some(Place::Line { file, new: position.line.new, old: position.line.old })
 }
 
-/// Where a thread lives in the pane: its line, its whole file, the file's outdated threads, or the MR.
+/// Where a thread lives in the pane: its line, its whole file, the file's threads off the diff, or the MR.
 fn place_of_thread(review: &Review, id: &ThreadId) -> Place {
     let Some(thread) = review.thread(id) else { return Place::Mr };
     if let Some(file) = thread.file {
@@ -298,10 +298,10 @@ fn place_of_thread(review: &Review, id: &ThreadId) -> Place {
     }
     let Some(anchor) = &thread.anchor else { return Place::Mr };
     let Some(file) = review.file_of(anchor) else { return Place::Mr };
-    match (thread.outdated, anchor.side) {
-        (true, _) => Place::Outdated { file },
-        (false, crate::review::Side::New) => Place::Line { file, new: Some(anchor.line), old: None },
-        (false, crate::review::Side::Old) => Place::Line { file, new: None, old: Some(anchor.line) },
+    match (thread.off_diff, anchor.side) {
+        (Some(_), _) => Place::OffDiff { file },
+        (None, crate::review::Side::New) => Place::Line { file, new: Some(anchor.line), old: None },
+        (None, crate::review::Side::Old) => Place::Line { file, new: None, old: Some(anchor.line) },
     }
 }
 
@@ -524,7 +524,7 @@ mod tests {
 
     /// The path of the file `place` is in.
     fn path_of<'r>(review: &'r Review, place: &Place) -> Option<&'r str> {
-        let (Place::Line { file, .. } | Place::Outdated { file }) = place else { return None };
+        let (Place::Line { file, .. } | Place::OffDiff { file }) = place else { return None };
         Some(&review.files[*file].new_path)
     }
 

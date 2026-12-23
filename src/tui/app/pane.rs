@@ -100,10 +100,15 @@ impl Open {
         self.pane.as_ref().is_some_and(|pane| pane.place == Place::All)
     }
 
-    /// `place` is a whole file whose threads, or outdated ones, the pane already shows.
+    /// The pane lists conversations of several lines, so each one says its own.
+    pub(crate) fn lists_many_lines(&self) -> bool {
+        self.pane.as_ref().is_some_and(|pane| matches!(pane.place, Place::All | Place::OffDiff { .. }))
+    }
+
+    /// `place` is a whole file whose threads, or those off the diff, the pane already shows.
     fn pane_on_file(&self, place: &Place) -> bool {
         let Place::File { file } = place else { return false };
-        self.pane.as_ref().is_some_and(|pane| matches!(pane.place, Place::File { file: f } | Place::Outdated { file: f } if f == *file))
+        self.pane.as_ref().is_some_and(|pane| matches!(pane.place, Place::File { file: f } | Place::OffDiff { file: f } if f == *file))
     }
 
     pub(super) fn with_pane(self, pane: Option<Pane>) -> Self {
@@ -141,7 +146,7 @@ impl App {
     }
 
     /// `enter` or `l` on a marked line, the header with conversations on the MR, or a file's row with threads on the
-    /// whole file; once the pane shows that file, the row's own keys act again: `enter` folds, `l` the outdated threads.
+    /// whole file; once the pane shows that file, the row's own keys act again: `enter` folds, `l` the threads off the diff.
     pub(super) fn open_pane_here(&mut self) -> bool {
         let Some(open) = &self.open else { return false };
         let Some(row) = open.row().filter(|row| open.is_marked(row)).cloned() else { return false };
@@ -158,14 +163,14 @@ impl App {
         stop_of(&on_row.or_else(|| open.pane_view())?)
     }
 
-    /// `l` on a file row with outdated threads opens them.
-    pub(super) fn open_outdated_here(&mut self) -> bool {
+    /// `l` on a file row with threads off the diff opens them.
+    pub(super) fn open_off_diff_here(&mut self) -> bool {
         let Some(open) = &self.open else { return false };
         let Some(Row::File { index, .. }) = open.row() else { return false };
-        if open.review.outdated(*index).is_empty() {
+        if open.review.off_diff(*index).is_empty() {
             return false;
         }
-        self.open_pane(Place::Outdated { file: *index });
+        self.open_pane(Place::OffDiff { file: *index });
         true
     }
 
@@ -424,12 +429,12 @@ fn next_marked(open: &Open, toward: Toward) -> Option<Row> {
 }
 
 /// The row showing where a conversation hangs, among the rows the review shows with every fold open:
-/// the header for the MR, the file row for the whole file or an outdated line.
+/// the header for the MR, the file row for the whole file or a line off the diff.
 fn row_of(review: &Review, spot: Spot) -> Option<Row> {
     match spot {
         Spot::Mr => Some(Row::Header),
         Spot::File(index) => Some(Row::File { index, open: true }),
-        Spot::Outdated(anchor) => review.file_of(&anchor).map(|index| Row::File { index, open: true }),
+        Spot::OffDiff(anchor, _) => review.file_of(&anchor).map(|index| Row::File { index, open: true }),
         Spot::Line(anchor) => {
             review.clone().with_fold(crate::diff::fold::FoldState::default()).rows().into_iter().find(|row| review.row_holds(row, &anchor))
         }
@@ -505,12 +510,12 @@ mod tests {
     }
 
     #[test]
-    fn l_on_a_file_opens_its_outdated_threads_and_the_header_its_mr_threads() {
+    fn l_on_a_file_opens_its_threads_off_the_diff_and_the_header_its_mr_threads() {
         let mut app = with_review();
         assert!(matches!(app.open.as_ref().unwrap().row(), Some(Row::File { index: 0, .. })));
         press(&mut app, "l");
         let open = app.open.as_ref().unwrap();
-        assert_eq!(open.pane.as_ref().map(|p| &p.place), Some(&Place::Outdated { file: 0 }));
+        assert_eq!(open.pane.as_ref().map(|p| &p.place), Some(&Place::OffDiff { file: 0 }));
         assert_eq!(open.focused_thread(), Some("9f2c0aa1d4e5b6c7".into()));
         press(&mut app, "x");
         assert_eq!(app.open.as_ref().unwrap().pane, None);
@@ -518,6 +523,25 @@ mod tests {
         assert_eq!(app.open.as_ref().unwrap().row(), Some(&Row::Header), "the header holds the thread on the MR");
         app.handle_key(code(KeyCode::Enter));
         assert_eq!(app.open.as_ref().unwrap().pane.as_ref().map(|p| &p.place), Some(&Place::Mr));
+    }
+
+    #[test]
+    fn l_on_a_file_opens_its_threads_outside_the_diff_with_its_outdated_ones_each_saying_which_it_is() {
+        let mut app = with_opened(crate::review::tests::review_with_both_off_the_diff());
+        press(&mut app, "l");
+        assert_eq!(listed_place(&app), Some(Place::OffDiff { file: 0 }));
+        let screen = render(&mut app, 160, 40);
+        for shown in ["charge.rs · outside the diff · 2 threads", "charge.rs:57 · outdated", "charge.rs:90 · outside the diff"] {
+            assert!(screen.contains(shown), "{shown}:\n{screen}");
+        }
+    }
+
+    #[test]
+    fn the_pane_reads_outdated_when_every_thread_it_lists_is() {
+        let mut app = with_review();
+        press(&mut app, "l");
+        let screen = render(&mut app, 160, 40);
+        assert!(screen.contains("charge.rs · outdated · 1 thread"), "{screen}");
     }
 
     fn with_file_thread(path: &str) -> App {
@@ -536,15 +560,15 @@ mod tests {
     }
 
     #[test]
-    fn once_the_pane_shows_the_whole_file_l_opens_its_outdated_threads_and_enter_folds_it() {
+    fn once_the_pane_shows_the_whole_file_l_opens_its_threads_off_the_diff_and_enter_folds_it() {
         let mut app = with_file_thread("src/pay/charge.rs");
         press(&mut app, "l");
         press(&mut app, "h");
         press(&mut app, "l");
-        assert_eq!(listed_place(&app), Some(Place::Outdated { file: 0 }));
+        assert_eq!(listed_place(&app), Some(Place::OffDiff { file: 0 }));
         press(&mut app, "h");
         app.handle_key(code(KeyCode::Enter));
-        assert_eq!(listed_place(&app), Some(Place::Outdated { file: 0 }), "the pane keeps the outdated threads");
+        assert_eq!(listed_place(&app), Some(Place::OffDiff { file: 0 }), "the pane keeps the threads off the diff");
         assert!(matches!(app.open.as_ref().unwrap().row(), Some(Row::File { index: 0, open: false })), "enter folded the file");
     }
 
@@ -753,7 +777,7 @@ mod tests {
         let mut app = with_review();
         press(&mut app, "T");
         walk_to_thread(&mut app, Toward::Next);
-        assert_eq!(focused_thread(&app).as_deref(), Some("9f2c0aa1d4e5b6c7"), "the outdated thread, still open");
+        assert_eq!(focused_thread(&app).as_deref(), Some("9f2c0aa1d4e5b6c7"), "the thread off the diff, still open");
         walk_to_thread(&mut app, Toward::Next);
         assert_eq!(focused_thread(&app).as_deref(), Some("c0ffee00c0ffee00"), "the resolved one last");
         walk_to_thread(&mut app, Toward::Previous);
@@ -763,7 +787,7 @@ mod tests {
         let mut actions = press(&mut app, "r");
         actions.extend(type_text(&mut app, "agreed"));
         let [Action::SaveDraft { draft, .. }] = actions.as_slice() else { panic!("{actions:?}") };
-        assert_eq!(draft.reply_to(), Some(&"c0ffee00c0ffee00".into()), "resolving moved the outdated thread down");
+        assert_eq!(draft.reply_to(), Some(&"c0ffee00c0ffee00".into()), "resolving moved the thread off the diff down");
         assert_eq!(listed_place(&app), Some(Place::All));
     }
 
@@ -796,7 +820,7 @@ mod tests {
         assert_eq!((listed_place(&app), app.focus), (Some(Place::All), Focus::Side));
         walk_to_thread(&mut app, Toward::Previous);
         app.handle_key(code(KeyCode::Enter));
-        assert_eq!(app.open.as_ref().unwrap().row(), Some(&Row::File { index: 0, open: true }), "an outdated thread goes to its file");
+        assert_eq!(app.open.as_ref().unwrap().row(), Some(&Row::File { index: 0, open: true }), "a thread off the diff goes to its file");
         press(&mut app, "g");
         app.handle_key(code(KeyCode::Enter));
         assert_eq!(app.open.as_ref().unwrap().row(), Some(&Row::Header), "the MR's own thread goes to the header");

@@ -8,9 +8,9 @@ use super::images::Thumbs;
 use super::prose::{Deadline, Late};
 use super::theme::Theme;
 use super::ui::{rule_pane, side_pane};
-use crate::forge::Me;
+use crate::forge::{Me, NoteLines};
 use crate::review::image::Image;
-use crate::review::{Place, Review};
+use crate::review::{Place, Review, Thread, off_diff_label};
 use chrono::{DateTime, Utc};
 use conversation::{conversation_lines, heading};
 use mrk::link::LinkBase;
@@ -264,7 +264,7 @@ fn lay_out_pane(app: &App, width: usize) -> Option<Laid> {
         if index > 0 {
             lines.push((None, Piece::Text(Line::from(Span::styled("─".repeat(width), Style::default().fg(theme.border))))));
         }
-        if open.lists_every_thread() {
+        if open.lists_many_lines() {
             let first = entries.iter().find(|e| e.conversation == index).copied();
             lines.extend(heading(&open.review, conversation, look).into_iter().map(|line| (first, Piece::Text(line))));
         }
@@ -466,7 +466,7 @@ fn with_reference(reference: Option<String>, title: &str) -> String {
     }
 }
 
-/// `charge.rs:57 · 2 threads`, `charge.rs:-13` for the old side, `on the MR`, `charge.rs` for the whole file, `charge.rs · outdated`,
+/// `charge.rs:57 · 2 threads`, `charge.rs:-13` for the old side, `on the MR`, `charge.rs` for the whole file, `charge.rs · outside the diff`,
 /// `the whole MR · mine · 3 of 12 threads`; `↑ line 57` when the cursor moved to a line without conversations.
 fn title(review: &Review, pane: &Pane, count: usize, here: bool) -> String {
     let name = |file: usize| {
@@ -487,7 +487,7 @@ fn title(review: &Review, pane: &Pane, count: usize, here: bool) -> String {
         Place::Line { file, .. } => (name(*file), None),
         Place::Mr => ("on the MR".to_owned(), None),
         Place::File { file } => (name(*file), None),
-        Place::Outdated { file } => (format!("{} · outdated", name(*file)), None),
+        Place::OffDiff { file } => (format!("{} · {}", name(*file), off_diff_label(outdated_if_all_are(&review.off_diff(*file)))), None),
         Place::All => ("the whole MR".to_owned(), None),
     };
     let head = if count == 0 && pane.only_with.is_none() { head } else { format!("{head} · {threads}") };
@@ -495,6 +495,11 @@ fn title(review: &Review, pane: &Pane, count: usize, here: bool) -> String {
         (false, Some(line)) => format!("{head} · ↑ line {line}"),
         _ => head,
     }
+}
+
+/// What `threads` off the diff have in common: outdated only when every one is, as each says its own over its notes.
+fn outdated_if_all_are(threads: &[&Thread]) -> NoteLines {
+    if threads.iter().all(|t| t.off_diff == Some(NoteLines::Outdated)) { NoteLines::Outdated } else { NoteLines::Current }
 }
 
 /// How notes read: the palette, today for ages, who "you" is, emoji or their plain words, how people read, and
