@@ -330,11 +330,10 @@ fn draw_filter(f: &mut Frame<'_>, app: &App, area: Rect) {
 const PICKER_LABEL: &str = " react ";
 
 fn picker_hint(prompt: &Prompt) -> &'static str {
-    match (&prompt.search, prompt.more) {
-        (Some(_), _) if prompt.choices.is_empty() => "  no emoji by that name · esc",
-        (Some(_), _) => "  ← → enter · esc",
-        (None, true) => "  1-8 or h l enter · / any emoji · esc",
-        (None, false) => "  1-8 or h l enter · esc",
+    match &prompt.search {
+        Some(_) if prompt.choices.is_empty() => "  no emoji by that name · esc",
+        Some(_) => "  ← → enter · esc",
+        None => "  type to search · ← → enter · esc",
     }
 }
 

@@ -2,5 +2,5 @@
 source: src/tui/app/react.rs
 expression: "picker_rows(&mut app, width, 30)"
 ---
- react   1 +1   2 -1   3 :D   4 :/   5 <3   6 \o/
-         7 rocket   8 eyes
+ react   +1   -1   :D   :/   <3   \o/   rocket
+         eyes

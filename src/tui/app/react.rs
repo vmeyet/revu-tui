@@ -1,12 +1,13 @@
 //! `+` in the thread pane, or on a diff line with a thread: react to a note with one of the eight reactions
-//! both forges share, or on GitLab with any emoji found by name after `/`. The count moves at once;
+//! both forges share, or on GitLab with any emoji. Typing searches them by name. The count moves at once;
 //! a refusal puts it back. The reactions I give most on the host lead the row.
 use super::{Action, App, EntryKind, Failure, MrKey};
 use crate::forge::{Emoji, Note, ReactionChange, ThreadId};
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::collections::HashSet;
 
 /// The picker open on note `note` of thread `thread`, `selected` the reaction `enter` gives.
-/// The choices are `row`, or with a `search` (GitLab only) the emoji whose name matches it.
+/// The choices are `row`, or with a `search` the emoji whose name matches it, among those the forge takes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Pick {
     pub(crate) thread: ThreadId,
@@ -39,14 +40,25 @@ impl Pick {
     fn choices(&self) -> &[Emoji] {
         self.search.as_ref().map_or(&self.row, |s| &s.found)
     }
+
+    fn moved_to(&self, selected: usize) -> Self {
+        Self { selected, ..self.clone() }
+    }
+
+    fn with_search(&self, search: Option<Search>) -> Self {
+        Self { selected: 0, search, ..self.clone() }
+    }
 }
 
 impl Search {
-    /// Equally good matches keep the order they are listed in, so my most used come first among them.
-    fn ranked(query: String, most_used: &[Emoji]) -> Self {
-        let rest = Emoji::ALL.into_iter().chain(Emoji::others()).filter(|e| !most_used.contains(e));
-        let names = most_used.iter().copied().chain(rest).map(|e| (e.gitlab().to_owned(), e));
-        let found = vtui::fuzzy::rank(&query, names).into_iter().map(|(_, e)| e).collect();
+    /// An emoji named exactly `query` comes first, and equally good matches keep the order of `candidates`.
+    /// One listed or matched twice comes once.
+    fn ranked(query: String, candidates: impl Iterator<Item = Emoji>) -> Self {
+        let names = candidates.flat_map(|e| e.search_names().map(move |name| (name, (name, e))));
+        let mut ranked = vtui::fuzzy::rank(&query, names);
+        ranked.sort_by_key(|(_, (name, _))| !name.eq_ignore_ascii_case(&query));
+        let mut seen = HashSet::new();
+        let found = ranked.into_iter().map(|(_, (_, e))| e).filter(|e| seen.insert(*e)).collect();
         Self { query, found }
     }
 }
@@ -98,30 +110,40 @@ impl App {
         self.open.as_ref().is_some_and(|o| self.hosts.kind_of(&o.key).any_emoji())
     }
 
+    /// The emoji the open MR's forge takes that match `query`, my most used first among equal matches.
+    fn search_emoji(&self, query: String) -> Search {
+        let others = self.any_emoji().then(Emoji::others).into_iter().flatten();
+        Search::ranked(query, self.most_used().into_iter().chain(Emoji::ALL).chain(others))
+    }
+
     pub(super) fn handle_react_key(&mut self, key: KeyEvent) -> Vec<Action> {
         let Some(pick) = self.react.take() else { return vec![] };
+        if key.code == KeyCode::Enter {
+            let chosen = pick.choices().get(pick.selected).copied();
+            return chosen.map(|emoji| self.toggle_reaction(&pick, emoji)).unwrap_or_default();
+        }
+        self.react = self.pick_after(&pick, key);
+        vec![]
+    }
+
+    /// The picker once `key` moved in it, searched or closed it; any other key leaves it as it is.
+    fn pick_after(&self, pick: &Pick, key: KeyEvent) -> Option<Pick> {
         let last = pick.choices().len().saturating_sub(1);
-        let moved = |selected: usize| Some(Pick { selected, ..pick.clone() });
-        let find = |query: String| Search::ranked(query, &self.most_used());
-        let (next, chosen) = match (key.code, &pick.search) {
-            (KeyCode::Enter, _) => (None, pick.choices().get(pick.selected).copied()),
-            (KeyCode::Right, _) | (KeyCode::Char('l'), None) => (moved((pick.selected + 1).min(last)), None),
-            (KeyCode::Left, _) | (KeyCode::Char('h'), None) => (moved(pick.selected.saturating_sub(1)), None),
-            (KeyCode::Char(c @ '1'..='8'), None) => (None, pick.row.get(c as usize - '1' as usize).copied()),
-            (KeyCode::Char('/'), None) if self.any_emoji() => {
-                (Some(Pick { selected: 0, search: Some(find(String::new())), ..pick.clone() }), None)
-            }
-            (KeyCode::Backspace, Some(search)) => {
-                let shorter = search.query.char_indices().next_back().map(|(end, _)| find(search.query[..end].to_owned()));
-                (Some(Pick { selected: 0, search: shorter, ..pick.clone() }), None)
-            }
-            (KeyCode::Char(c), Some(search)) => {
-                (Some(Pick { selected: 0, search: Some(find(format!("{}{c}", search.query))), ..pick.clone() }), None)
-            }
-            _ => (None, None),
-        };
-        self.react = next;
-        chosen.map(|emoji| self.toggle_reaction(&pick, emoji)).unwrap_or_default()
+        let is_typing = !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let typed = pick.search.as_ref().map_or("", |s| &s.query);
+        let searching = |query: String| pick.with_search(Some(self.search_emoji(query)));
+        Some(match (key.code, &pick.search) {
+            (KeyCode::Esc, _) => return None,
+            (KeyCode::Right, _) => pick.moved_to((pick.selected + 1).min(last)),
+            (KeyCode::Left, _) => pick.moved_to(pick.selected.saturating_sub(1)),
+            (KeyCode::Backspace, Some(_)) => match typed.char_indices().next_back() {
+                Some((end, _)) => searching(typed[..end].to_owned()),
+                None => pick.with_search(None),
+            },
+            (KeyCode::Char('/'), None) if is_typing => searching(String::new()),
+            (KeyCode::Char(c), _) if is_typing => searching(format!("{typed}{c}")),
+            _ => pick.clone(),
+        })
     }
 
     /// Mine on or off, shown at once, then asked of the forge; one given is counted.
@@ -157,29 +179,27 @@ impl App {
         let note: Option<&Note> = self.open.as_ref()?.review.thread(&pick.thread).and_then(|t| t.notes.get(pick.note));
         let mine = |emoji: Emoji| note.is_some_and(|n| n.reactions.iter().any(|r| r.emoji == emoji && r.mine));
         let first = pick.selected - pick.selected % PAGE;
-        let label = |i: usize, emoji: Emoji| {
-            let face = if self.ascii { emoji.text() } else { emoji.glyph() };
+        let label = |emoji: Emoji| {
+            if self.ascii {
+                return emoji.text().to_owned();
+            }
             match &pick.search {
-                None => format!("{} {face}", i + 1),
-                Some(_) if self.ascii => face.to_owned(),
-                Some(_) => format!("{face} {}", emoji.gitlab()),
+                None => emoji.glyph().to_owned(),
+                Some(_) => format!("{} {}", emoji.glyph(), emoji.gitlab()),
             }
         };
         let choices = pick.choices().iter().enumerate().skip(first).take(PAGE);
         Some(Prompt {
             search: pick.search.as_ref().map(|s| s.query.clone()),
-            more: self.any_emoji(),
-            choices: choices.map(|(i, &emoji)| (label(i, emoji), mine(emoji), i == pick.selected)).collect(),
+            choices: choices.map(|(i, &emoji)| (label(emoji), mine(emoji), i == pick.selected)).collect(),
         })
     }
 }
 
 /// What the status line shows while the picker is open.
 pub(crate) struct Prompt {
-    /// The name typed so far, once `/` started a search.
+    /// The name typed so far, once a search started.
     pub(crate) search: Option<String>,
-    /// Whether `/` searches every emoji: the forge takes any.
-    pub(crate) more: bool,
     /// Each choice's label, whether it is mine, and whether it is selected.
     pub(crate) choices: Vec<(String, bool, bool)>,
 }
@@ -213,6 +233,28 @@ mod tests {
 
     fn reactions_of(app: &App) -> Vec<crate::forge::Reaction> {
         app.open.as_ref().unwrap().review.thread(&"5ugg".into()).unwrap().notes[0].reactions.clone()
+    }
+
+    fn on_github() -> App {
+        let mut app = with_reactions();
+        app.hosts = crate::forge::Hosts::one("gitlab.com", Kind::GitHub);
+        app
+    }
+
+    /// Opens the picker, types `query` and gives the first match.
+    fn give(app: &mut App, query: &str) -> Vec<Action> {
+        type_text(app, &format!("+{query}"))
+    }
+
+    /// What the open picker's search holds, `None` on the row.
+    fn query(app: &App) -> Option<&str> {
+        app.react.as_ref().unwrap().search.as_ref().map(|s| s.query.as_str())
+    }
+
+    /// The first match for `query` typed in the picker.
+    fn first_match(app: &mut App, query: &str) -> Option<Emoji> {
+        press(app, &format!("+{query}"));
+        app.react.take().unwrap().choices().first().copied()
     }
 
     fn hundred() -> Emoji {
@@ -273,8 +315,7 @@ mod tests {
 
     #[test]
     fn on_github_only_the_eight_lead() {
-        let mut app = with_reactions();
-        app.hosts = crate::forge::Hosts::one("gitlab.com", Kind::GitHub);
+        let mut app = on_github();
         app.reactions = given(&[hundred(), hundred(), Emoji::Eyes]);
         let row = row_on_plus(&mut app);
         assert_eq!(row[0], Emoji::Eyes);
@@ -298,12 +339,12 @@ mod tests {
     #[test]
     fn a_reaction_is_counted_when_given_not_when_taken_off() {
         let mut app = with_reactions();
-        let given = press(&mut app, "+3");
+        let given = give(&mut app, "laugh");
         assert!(
             matches!(given.as_slice(), [Action::React { change: ReactionChange::Add, .. }, Action::CountReaction { host, emoji: Emoji::Laugh }] if host == "gitlab.com")
         );
         assert_eq!(app.reactions.most_used("gitlab.com"), [Emoji::Laugh]);
-        let taken = press(&mut app, "+1");
+        let taken = give(&mut app, "laugh");
         assert!(matches!(taken.as_slice(), [Action::React { emoji: Emoji::Laugh, change: ReactionChange::Remove, .. }]), "{taken:?}");
         assert_eq!(app.reactions, History::default().with("gitlab.com", Emoji::Laugh));
     }
@@ -327,6 +368,15 @@ mod tests {
     }
 
     #[test]
+    fn a_better_match_comes_before_my_most_used() {
+        let mut app = with_reactions();
+        app.reactions = given(&[hundred()]);
+        assert_eq!(first_match(&mut app, "rocket"), Some(Emoji::Rocket));
+        app.reactions = given(&[Emoji::ThumbsDown]);
+        assert_eq!(first_match(&mut app, "thumbsup"), Some(Emoji::ThumbsUp));
+    }
+
+    #[test]
     fn the_picker_row_with_history() {
         let mut app = with_reactions();
         app.reactions = given(&[hundred(), Emoji::Eyes, hundred(), Emoji::Rocket]);
@@ -336,20 +386,18 @@ mod tests {
     }
 
     #[test]
-    fn plus_opens_the_picker_and_a_digit_toggles_my_reaction_at_once() {
+    fn plus_opens_the_picker_and_enter_toggles_my_reaction_at_once() {
         let mut app = with_reactions();
         let screen = render(&mut app, 150, 24);
         assert!(screen.contains("👍") && screen.contains(" 2"), "the count shows under the note:\n{screen}");
         assert_eq!(press(&mut app, "+"), vec![]);
         assert!(render(&mut app, 150, 24).contains("react"), "the picker takes the status line");
-        let actions = press(&mut app, "7");
+        let actions = type_text(&mut app, "rocket");
         let [Action::React { emoji, change, note, .. }, _] = actions.as_slice() else { panic!("{actions:?}") };
         assert_eq!((*emoji, *change, note.node.as_deref()), (Emoji::Rocket, ReactionChange::Add, Some("gid://gitlab/DiffNote/1")));
         assert!(reactions_of(&app).contains(&crate::forge::Reaction { emoji: Emoji::Rocket, count: 1, mine: true }));
         assert!(app.react.is_none(), "one pick closes the picker");
-        press(&mut app, "+");
-        assert!(app.react.is_some(), "the picker opens again");
-        let actions = press(&mut app, "2");
+        let actions = give(&mut app, "thumbsup");
         let [Action::React { emoji, change, .. }] = actions.as_slice() else { panic!("{actions:?}") };
         assert_eq!((*emoji, *change), (Emoji::ThumbsUp, ReactionChange::Remove), "a pick of my own reaction takes it off");
         assert_eq!(reactions_of(&app)[0], crate::forge::Reaction { emoji: Emoji::ThumbsUp, count: 1, mine: false });
@@ -362,7 +410,7 @@ mod tests {
         assert_eq!(app.react.as_ref().map(|p| (p.thread.as_str(), p.note)), Some(("5ugg", 0)), "the line's first note");
         assert_eq!(app.focus, Focus::Review, "the diff keeps the focus");
         assert!(render(&mut app, 150, 24).contains("react"), "zen shows the picker");
-        let actions = press(&mut app, "7");
+        let actions = type_text(&mut app, "rocket");
         assert!(matches!(actions.as_slice(), [Action::React { emoji: Emoji::Rocket, change: ReactionChange::Add, .. }, _]), "{actions:?}");
         let mut open = app.open.clone().unwrap();
         open.selected = open.rows.iter().position(|r| matches!(r, Row::Line { .. }) && !open.is_marked(r)).unwrap();
@@ -372,43 +420,123 @@ mod tests {
     }
 
     #[test]
-    fn on_gitlab_slash_searches_every_emoji_by_name() {
+    fn typing_searches_at_once_and_enter_gives_the_match() {
         let mut app = with_reactions();
-        press(&mut app, "+");
-        assert!(render(&mut app, 150, 24).contains("/ any emoji"), "the picker says it can search");
-        press(&mut app, "/100");
+        press(&mut app, "+100");
         let screen = render(&mut app, 150, 24);
         assert!(screen.contains("/100▏") && screen.contains("💯"), "{screen}");
         let actions = app.handle_key(code(KeyCode::Enter));
         let [Action::React { emoji, change, .. }, _] = actions.as_slice() else { panic!("{actions:?}") };
         assert_eq!((emoji.gitlab(), *change), ("100", ReactionChange::Add));
         assert!(reactions_of(&app).iter().any(|r| r.emoji.glyph() == "💯" && r.mine), "the count moves at once");
-        press(&mut app, "+");
-        press(&mut app, "/r");
-        app.handle_key(code(KeyCode::Backspace));
-        assert_eq!(app.react.as_ref().unwrap().search.as_ref().map(|s| s.query.as_str()), Some(""));
-        app.handle_key(code(KeyCode::Backspace));
-        assert_eq!(app.react.as_ref().unwrap().search, None, "an empty search goes back to the eight");
-        press(&mut app, "zzz");
-        assert!(app.react.is_none(), "outside a search, other keys close the picker");
     }
 
     #[test]
-    fn on_github_the_picker_keeps_the_eight() {
-        let mut app = with_reactions();
-        app.hosts = crate::forge::Hosts::one("gitlab.com", Kind::GitHub);
-        press(&mut app, "+");
-        assert!(!render(&mut app, 150, 24).contains("any emoji"));
-        press(&mut app, "/");
-        assert!(app.react.is_none(), "no search: the key closes the picker");
+    fn letters_digits_and_signs_all_start_the_search_on_both_forges() {
+        for mut app in [with_reactions(), on_github()] {
+            for c in ['h', 'l', '1', '8', '+', '-', 'T'] {
+                press(&mut app, &format!("+{c}"));
+                assert_eq!(query(&app), Some(c.to_string().as_str()));
+                app.react = None;
+            }
+        }
     }
 
     #[test]
-    fn the_picker_moves_with_h_and_l_and_esc_closes_it_without_a_change() {
+    fn plus_one_and_minus_one_find_the_thumbs_on_both_forges() {
+        for mut app in [with_reactions(), on_github()] {
+            assert_eq!(first_match(&mut app, "+1"), Some(Emoji::ThumbsUp));
+            assert_eq!(first_match(&mut app, "-1"), Some(Emoji::ThumbsDown));
+        }
+    }
+
+    #[test]
+    fn each_name_of_the_eight_finds_it_first_on_both_forges() {
+        for mut app in [with_reactions(), on_github()] {
+            for emoji in Emoji::ALL {
+                for name in emoji.search_names() {
+                    assert_eq!(first_match(&mut app, name), Some(emoji), "{name}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_exact_name_comes_before_a_longer_one() {
+        let mut app = with_reactions();
+        for name in ["fire", "ok", "Fire"] {
+            assert_eq!(first_match(&mut app, name), Emoji::from_gitlab(&name.to_lowercase()), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_emoji_is_found_by_any_of_its_short_codes() {
+        let mut app = with_reactions();
+        for name in ["poop", "punch"] {
+            assert_eq!(first_match(&mut app, name), Emoji::from_gitlab(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn slash_opens_an_empty_search_then_is_typed_like_any_character() {
+        for mut app in [with_reactions(), on_github()] {
+            press(&mut app, "+/");
+            assert_eq!(query(&app), Some(""));
+            press(&mut app, "r/");
+            assert_eq!(query(&app), Some("r/"));
+        }
+    }
+
+    #[test]
+    fn backspace_empties_the_search_then_goes_back_to_the_row() {
+        let mut app = with_reactions();
+        press(&mut app, "+r");
+        app.handle_key(code(KeyCode::Backspace));
+        assert_eq!(query(&app), Some(""));
+        app.handle_key(code(KeyCode::Backspace));
+        assert_eq!(query(&app), None);
+    }
+
+    #[test]
+    fn ctrl_and_alt_keys_do_not_type() {
         let mut app = with_reactions();
         press(&mut app, "+");
-        press(&mut app, "lll");
-        assert_eq!(app.react.as_ref().unwrap().selected, 3);
+        press_keys(&mut app, &[ctrl('k'), alt(KeyCode::Char('r')), alt(KeyCode::Char('/'))]);
+        assert_eq!(query(&app), None);
+        press(&mut app, "ro");
+        press_keys(&mut app, &[ctrl('k'), alt(KeyCode::Char('r'))]);
+        assert_eq!(query(&app), Some("ro"));
+    }
+
+    #[test]
+    fn on_github_a_search_finds_only_among_the_eight() {
+        let mut app = on_github();
+        press(&mut app, "+/");
+        assert_eq!(app.react.take().unwrap().choices(), Emoji::ALL);
+        assert_eq!(first_match(&mut app, "hooray"), Some(Emoji::Hooray));
+        assert_eq!(first_match(&mut app, "100"), None);
+    }
+
+    #[test]
+    fn enter_with_no_match_gives_nothing() {
+        assert_eq!(give(&mut on_github(), "100"), vec![]);
+    }
+
+    #[test]
+    fn a_match_comes_once_however_many_of_its_names_match() {
+        let mut app = with_reactions();
+        app.reactions = given(&[Emoji::Rocket]);
+        press(&mut app, "+rocket");
+        let choices = app.react.as_ref().unwrap().choices().to_vec();
+        assert_eq!(choices.iter().filter(|e| **e == Emoji::Rocket).count(), 1);
+    }
+
+    #[test]
+    fn the_arrows_move_and_esc_closes_without_a_change() {
+        let mut app = with_reactions();
+        press(&mut app, "+");
+        press_keys(&mut app, &[code(KeyCode::Right), code(KeyCode::Right), code(KeyCode::Right), code(KeyCode::Left)]);
+        assert_eq!(app.react.as_ref().unwrap().selected, 2);
         assert_eq!(app.handle_key(code(KeyCode::Esc)), vec![]);
         assert!(app.react.is_none());
         assert_eq!(reactions_of(&app), vec![crate::forge::Reaction { emoji: Emoji::ThumbsUp, count: 2, mine: true }]);
@@ -417,8 +545,7 @@ mod tests {
     #[test]
     fn a_refused_reaction_puts_the_count_back() {
         let mut app = with_reactions();
-        press(&mut app, "+");
-        press(&mut app, "6");
+        give(&mut app, "tada");
         assert_eq!(reactions_of(&app).len(), 2);
         app.apply(Incoming::Failed {
             what: react_failure("5ugg".into(), 0, Emoji::Hooray, ReactionChange::Add),
@@ -437,15 +564,17 @@ mod tests {
     }
 
     fn shows_every_choice(rows: &str) -> bool {
-        Emoji::ALL.iter().enumerate().all(|(i, emoji)| rows.contains(&format!("{} {}", i + 1, emoji.glyph())))
+        Emoji::ALL.iter().all(|emoji| rows.contains(emoji.glyph()))
     }
 
     #[test]
     fn snapshot_the_picker_on_small_screens() {
         for (width, ascii, search) in [
+            (40, false, ""),
             (50, false, ""),
             (60, false, ""),
             (80, false, ""),
+            (40, true, ""),
             (50, true, ""),
             (50, false, "/"),
             (60, false, "/"),
@@ -465,22 +594,12 @@ mod tests {
     fn the_key_hint_goes_before_the_choices_wrap() {
         let mut app = with_reactions();
         press(&mut app, "+");
-        assert!(picker_rows(&mut app, 150, 24).contains("esc"), "a wide screen keeps the hint");
+        assert!(picker_rows(&mut app, 150, 24).contains("type to search · ← → enter · esc"), "a wide screen keeps the hint");
         let rows = picker_rows(&mut app, 80, 24);
         assert_eq!(rows.lines().count(), 1, "{rows}");
         assert!(shows_every_choice(&rows) && !rows.contains("esc"), "{rows}");
-        let rows = picker_rows(&mut app, 50, 24);
+        let rows = picker_rows(&mut app, 40, 24);
         assert!(rows.lines().count() > 1 && !rows.contains("esc"), "{rows}");
-    }
-
-    #[test]
-    fn wrapped_every_choice_shows_and_its_digit_picks_it() {
-        let mut app = with_reactions();
-        press(&mut app, "+");
-        let rows = picker_rows(&mut app, 50, 30);
-        assert!(shows_every_choice(&rows), "{rows}");
-        let actions = press(&mut app, "8");
-        assert!(matches!(actions.as_slice(), [Action::React { emoji: Emoji::Eyes, change: ReactionChange::Add, .. }, _]), "{actions:?}");
     }
 
     fn on_a_thread_row() -> App {
@@ -516,9 +635,9 @@ mod tests {
         for (place, mut app, height) in places {
             press(&mut app, "+");
             assert!(app.react.is_some(), "{place}: the picker opens");
-            let screen = render(&mut app, 50, height);
+            let screen = render(&mut app, 40, height);
             assert_eq!(screen.lines().count(), usize::from(height), "{place}: the bottom row is the picker's");
-            assert!(shows_every_choice(&picker_rows(&mut app, 50, height)), "{place}:\n{screen}");
+            assert!(shows_every_choice(&picker_rows(&mut app, 40, height)), "{place}:\n{screen}");
             assert!(!app.shows_taps(), "{place}: the tap bar hides");
         }
     }
