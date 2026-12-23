@@ -50,6 +50,14 @@ pub(crate) enum Target {
     Session(Option<usize>),
 }
 
+/// What a row of the palette stands for, whichever its mode lists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PaletteRow {
+    Target(Target),
+    /// A command, by its word.
+    Command(&'static str),
+}
+
 /// One row of the palette's list: what it shows, and where `enter` goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Candidate {

@@ -188,7 +188,7 @@ impl App {
     pub(super) fn ask_target(&mut self) {
         let mut palette = Palette::new(Mode::Commands, self.palette_history.clone());
         "target ".chars().for_each(|c| palette.type_char(c));
-        self.palette = Some(palette);
+        self.show_palette(palette);
     }
 
     /// `B` and `I` answer for every worktree; the open one's diff comes back whole, the only way to see the change.

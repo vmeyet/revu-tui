@@ -43,7 +43,7 @@ fn list_lines(app: &App, palette: &Palette, room: usize, rows: usize) -> Vec<Lin
         .collect();
     let beside_a_note = rows.saturating_sub(1);
     let last_seen = (palette.selected + 1).max(beside_a_note);
-    let more = (picks.len() > rows && last_seen < picks.len())
+    let more = (rows > 1 && picks.len() > rows && last_seen < picks.len())
         .then(|| Line::styled(format!("  ↓ {} more", picks.len() - last_seen), Style::default().fg(theme.muted)));
     let shown = if more.is_some() { beside_a_note } else { rows };
     let above = (palette.selected + 1).saturating_sub(shown);

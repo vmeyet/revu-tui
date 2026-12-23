@@ -250,6 +250,8 @@ pub(crate) struct App {
     /// The key list, open.
     pub(crate) help: Option<vtui::help::Help>,
     pub(crate) palette: Option<crate::tui::palette::Palette>,
+    /// The row the reader moved the palette's highlight to, which it follows when an answer moves the rows.
+    pub(super) palette_pick: Option<crate::tui::palette::PaletteRow>,
     pub(crate) palette_history: Vec<String>,
     /// The MR `e` offered a new title for, while the palette is open: `enter` sends it there, wherever the cursor went.
     pub(crate) title_target: Option<super::title::TitleTarget>,
@@ -388,6 +390,7 @@ impl App {
             composed: vec![],
             help: None,
             palette: None,
+            palette_pick: None,
             palette_history: vec![],
             title_target: None,
             ground: settings.ground,

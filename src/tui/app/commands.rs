@@ -4,7 +4,7 @@ use crate::agent::Choice;
 use crate::forge::{MrKey, ProjectPath, QueueMr, Where};
 use crate::mrref::{self, MrLink};
 use crate::query::Query;
-use crate::tui::palette::{self, Candidate, Command, Mode, Palette, Slot, Target};
+use crate::tui::palette::{self, Candidate, Command, Mode, Palette, PaletteRow, Slot, Target};
 use crate::tui::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use vtui::fuzzy;
@@ -17,7 +17,7 @@ const OTHER_SPACE_SLOTS: usize = 3;
 impl App {
     /// `ctrl-k` and `⌘k` open it on MRs, `:` and `⌘⇧k` on commands.
     pub(super) fn open_palette(&mut self, mode: Mode) {
-        self.palette = Some(Palette::new(mode, self.palette_history.clone()));
+        self.show_palette(Palette::new(mode, self.palette_history.clone()));
     }
 
     pub(super) fn handle_palette_key(&mut self, key: KeyEvent) -> Vec<Action> {
@@ -53,7 +53,7 @@ impl App {
             KeyCode::Up | KeyCode::BackTab => palette.move_by(-1, self.palette_candidates(&palette).len()),
             _ => palette.press(key),
         }
-        self.palette = Some(palette);
+        self.show_palette(palette);
         vec![]
     }
 
@@ -64,16 +64,19 @@ impl App {
         let Some(mut palette) = self.palette.take() else { return };
         if !palette.walking_history() {
             let delta = if toward == Toward::Next { 1 } else { -1 };
-            palette.move_by(delta, self.listed_rows(&palette));
+            palette.move_by(delta, self.listed_rows(&palette).len());
         }
-        self.palette = Some(palette);
+        self.show_palette(palette);
     }
 
     /// The rows the palette lists: the commands while one is being named, none while its arguments are typed.
-    fn listed_rows(&self, palette: &Palette) -> usize {
+    fn listed_rows(&self, palette: &Palette) -> Vec<PaletteRow> {
         match palette.mode {
-            Mode::Commands if palette.naming_command() => palette::verbs_for(palette.input(), |act| self.offers_command(act)).len(),
-            _ => self.palette_candidates(palette).len(),
+            Mode::Commands if palette.naming_command() => palette::verbs_for(palette.input(), |act| self.offers_command(act))
+                .into_iter()
+                .map(|verb| PaletteRow::Command(verb.word))
+                .collect(),
+            _ => self.palette_candidates(palette).into_iter().map(|candidate| PaletteRow::Target(candidate.target)).collect(),
         }
     }
 
@@ -99,7 +102,7 @@ impl App {
                 palette.set_input(verb);
                 if palette::parse(verb).is_err() {
                     palette.type_char(' ');
-                    self.palette = Some(palette);
+                    self.show_palette(palette);
                     return vec![];
                 }
             }
@@ -149,18 +152,18 @@ impl App {
         }
     }
 
-    /// The row the reader moved the highlight to; `None` while it rests on the first, the best match.
-    pub(super) fn picked_in_the_palette(&self) -> Option<Target> {
-        let palette = self.palette.as_ref().filter(|palette| palette.selected > 0)?;
-        self.palette_candidates(palette).into_iter().nth(palette.selected).map(|row| row.target)
+    /// Shows `palette` after a key, the wheel or a paste, and remembers the row the reader moved the highlight to;
+    /// none while it rests on the first, the best match.
+    pub(super) fn show_palette(&mut self, palette: Palette) {
+        let moved = palette.selected > 0;
+        self.palette_pick = moved.then(|| self.listed_rows(&palette).into_iter().nth(palette.selected)).flatten();
+        self.palette = Some(palette);
     }
 
-    /// The highlight goes back on `picked` once an answer moved the rows, or on the last row at most when that one left.
-    pub(super) fn pick_again(&mut self, picked: Option<Target>) {
-        let Some((palette, picked)) = self.palette.as_ref().zip(picked) else { return };
-        let rows = self.palette_candidates(palette);
-        let last = palette.selected.min(rows.len().saturating_sub(1));
-        let row = rows.iter().position(|row| row.target == picked).unwrap_or(last);
+    /// Once an answer moved the rows, the highlight goes back on the one the reader picked, or on the best match when it left.
+    pub(super) fn pick_again(&mut self) {
+        let Some((palette, picked)) = self.palette.as_ref().zip(self.palette_pick.as_ref()) else { return };
+        let row = self.listed_rows(palette).iter().position(|row| row == picked).unwrap_or_default();
         if let Some(palette) = &mut self.palette {
             palette.selected = row;
         }
@@ -341,7 +344,7 @@ impl App {
 mod tests {
     use crate::forge::Where;
     use crate::tui::app::test_support::*;
-    use crate::tui::palette::{Mode, Palette};
+    use crate::tui::palette::{Mode, Palette, PaletteRow};
 
     fn run_line(app: &mut App, line: &str) -> Vec<Action> {
         press(app, ":");
@@ -717,11 +720,58 @@ mod tests {
     }
 
     #[test]
-    fn the_highlight_goes_to_the_last_row_when_its_own_leaves_the_queue() {
-        let mut app = finding_zyx_among(&[1, 2]);
+    fn the_highlight_follows_its_mr_down_again_from_the_first_row() {
+        let mut app = finding_zyx_among(&[2, 3]);
         app.handle_key(code(KeyCode::Down));
-        let mut app = with_zyx_queue(app, &[1]);
+        let mut app = with_zyx_queue(with_zyx_queue(app, &[3]), &[1, 3]);
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), opened(3));
+    }
+
+    #[test]
+    fn the_highlight_goes_to_the_best_match_when_its_own_mr_leaves_the_queue() {
+        let mut app = finding_zyx_among(&[1, 2, 3]);
+        press_keys(&mut app, &[code(KeyCode::Down); 2]);
+        let mut app = with_zyx_queue(app, &[1, 2]);
         assert_eq!(app.handle_key(code(KeyCode::Enter)), opened(1));
+    }
+
+    #[test]
+    fn typing_after_a_pick_puts_the_highlight_back_on_the_best_match() {
+        let mut app = finding_zyx_among(&[2, 3]);
+        press_keys(&mut app, &[code(KeyCode::Down), code(KeyCode::Backspace)]);
+        let mut app = with_zyx_queue(app, &[1, 2, 3]);
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), opened(1));
+    }
+
+    #[test]
+    fn pasting_after_a_pick_puts_the_highlight_back_on_the_best_match() {
+        let mut app = with_zyx_queue(scoped_app(), &[2, 3]);
+        press_keys(&mut app, &[ctrl_k(), code(KeyCode::Down)]);
+        app.handle_paste("zyx");
+        let mut app = with_zyx_queue(app, &[1, 2, 3]);
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), opened(1));
+    }
+
+    #[test]
+    fn the_highlight_follows_its_command_when_an_answer_offers_another_above_it() {
+        let review_with = |can_approve| {
+            let mut review = review();
+            Arc::make_mut(&mut review.mr).approvals.user_can_approve = can_approve;
+            Incoming::Review { key: mr_key(), review: Box::new(review), cached: None }
+        };
+        let highlighted = |app: &App| {
+            let palette = app.palette.as_ref().unwrap();
+            app.listed_rows(palette).into_iter().nth(palette.selected)
+        };
+        let mut app = with_review();
+        app.apply(review_with(false));
+        press(&mut app, ":");
+        while highlighted(&app) != Some(PaletteRow::Command("publish")) {
+            app.handle_key(code(KeyCode::Down));
+        }
+        app.apply(review_with(true));
+        assert!(app.listed_rows(app.palette.as_ref().unwrap()).contains(&PaletteRow::Command("approve")));
+        assert_eq!(highlighted(&app), Some(PaletteRow::Command("publish")));
     }
 
     #[test]
@@ -729,6 +779,12 @@ mod tests {
         let numbers: Vec<u64> = (901..=910).collect();
         let screen = render(&mut finding_zyx_among(&numbers), 120, 13);
         assert!(screen.contains("!906 zyx") && !screen.contains("!907 zyx") && screen.contains("↓ 4 more"), "{screen}");
+    }
+
+    #[test]
+    fn a_list_of_one_row_shows_the_highlighted_mr() {
+        let screen = render(&mut finding_zyx_among(&[901, 902]), 120, 7);
+        assert!(screen.contains("!901 zyx") && !screen.contains("more"), "{screen}");
     }
 
     #[test]

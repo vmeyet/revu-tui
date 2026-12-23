@@ -12,8 +12,9 @@ impl App {
             Receiver::Compose => self.buffer.paste(text),
             Receiver::Share => self.paste_share_note(text),
             Receiver::Palette => {
-                if let Some(palette) = &mut self.palette {
+                if let Some(mut palette) = self.palette.take() {
                     palette.type_str(text);
+                    self.show_palette(palette);
                 }
             }
             Receiver::Filter => {

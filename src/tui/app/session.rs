@@ -375,6 +375,15 @@ mod tests {
     }
 
     #[test]
+    fn another_list_of_sessions_opens_on_its_first_row() {
+        let mut app = picking();
+        app.handle_key(code(KeyCode::Down));
+        let SessionPick { subject, sessions } = app.session_pick.clone().unwrap();
+        app.apply(Incoming::SessionPick { subject: Box::new(subject), sessions });
+        assert_eq!(app.palette.unwrap().selected, 0);
+    }
+
+    #[test]
     fn enter_on_the_first_row_starts_a_new_session_and_on_another_opens_that_one() {
         let mut app = picking();
         let actions = app.handle_key(code(KeyCode::Enter));
