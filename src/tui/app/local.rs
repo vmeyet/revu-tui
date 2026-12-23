@@ -54,13 +54,34 @@ impl App {
         self.refusal_in(self.focus, act)
     }
 
-    /// Why the forge would refuse `act` pressed in `pane`, on the MR that key acts on: the queue's row, else the open MR.
+    /// Why `act` pressed in `pane` is refused, on the MR that key acts on: the queue's row, else the open MR, once it is
+    /// the one on screen.
     pub(crate) fn refusal_in(&self, pane: Focus, act: Act) -> Option<String> {
+        self.no_mr_to_act_on(pane, act).or_else(|| self.forge_refusal(pane, act))
+    }
+
+    fn no_mr_to_act_on(&self, pane: Focus, act: Act) -> Option<String> {
+        let on_the_open_diff = reads_the_open_diff(act);
+        if on_the_open_diff && self.hides_the_diff(pane) {
+            return Some("open the MR first".to_owned());
+        }
+        let on_the_shown_mr = matches!(pane, Focus::Review | Focus::Side) && act.row().reach.needs_the_mr();
+        self.still_loading().filter(|_| on_the_open_diff || on_the_shown_mr)
+    }
+
+    /// Whether `pane` has the screen to itself, so an open MR under it may be any other than the row under the cursor.
+    /// The diff of `revu local` follows the cursor.
+    fn hides_the_diff(&self, pane: Focus) -> bool {
+        match pane {
+            Focus::Tracks => !self.tracks.is_beside_the_diff(),
+            Focus::Queue => self.layout.is_compact() && !self.is_local(),
+            Focus::Review | Focus::Side => false,
+        }
+    }
+
+    fn forge_refusal(&self, pane: Focus, act: Act) -> Option<String> {
         match act {
             Act::Merge => self.merge_refusal(pane).map(|reason| format!("cannot merge: {reason}")),
-            _ if pane == Focus::Tracks && !self.tracks.is_beside_the_diff() && reads_the_open_diff(act) => {
-                Some("open the MR first".to_owned())
-            }
             Act::Approve | Act::ApproveCommand => self.approval_refusal(),
             Act::NameCommand | Act::DescribeCommand => self.track_edit_refusal(),
             _ => None,

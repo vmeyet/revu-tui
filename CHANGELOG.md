@@ -45,6 +45,12 @@ Each entry says what changed, then where, then how to use it.
   In `revu list --cached` and the queue as revu starts: an MR of another host no longer shows as one of the host revu runs on.
 - **The queue shows again when you go back to it with the right pane open.**
   On a screen of 120 to 149 columns, with `h` from the diff: the keys went to a queue that was not on screen.
+- **A key pressed while a diff loads no longer acts on another MR.**
+  In the diff, with `K`, `Y`, `a`, `A`, `M`, `:title`, `:copy` or a comment: it says `!42 is still loading` instead.
+- **`:approve` and `:publish` no longer act on an MR the queue hides.**
+  On a screen that shows one page at a time: they ask you to open the MR first.
+- **`enter` on the cover of an MR opens that MR, even when the queue moved under it.**
+  On the page `i` opens in the queue.
 - **`[m` right after `]m` shows the MR you came from again.**
   In the diff: with the next MR still loading, revu went on to it.
 

@@ -1,0 +1,186 @@
+//! The MR the keys and the commands act on: the one place that says which, so none of them reaches for a row that is
+//! not on screen.
+use super::{App, Focus, Open};
+use crate::forge::QueueMr;
+
+#[derive(Debug)]
+pub(super) enum MrHere<'a> {
+    /// The queue's row under the cursor, or the MR of the track's step under it.
+    Row(&'a QueueMr),
+    /// The one whose diff has the keys.
+    Open(&'a Open),
+}
+
+impl App {
+    /// `None` with no MR under the keys, and in the diff while another MR is on its way to it.
+    pub(super) fn mr_here(&self) -> Option<MrHere<'_>> {
+        match self.focus {
+            Focus::Queue => self.selected_mr().map(MrHere::Row),
+            Focus::Tracks => self.tracks.next_mr().map(MrHere::Row),
+            Focus::Review | Focus::Side => self.open.as_ref().filter(|_| self.still_loading().is_none()).map(MrHere::Open),
+        }
+    }
+
+    /// `!42 is still loading`, while the diff shows another MR than the one asked for, or none.
+    pub(super) fn still_loading(&self) -> Option<String> {
+        let asked = self.opening.as_ref().filter(|asked| self.open.as_ref().is_none_or(|open| open.key != **asked))?;
+        let name = if asked.is_local() { "the worktree".to_owned() } else { self.hosts.reference(asked) };
+        Some(format!("{name} is still loading"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::act::{ROWS, Row as ActRow};
+    use crate::tui::app::test_support::*;
+    use crate::tui::app::track_fixtures::*;
+
+    /// My own MR, so nothing but the rule keeps the keys off it.
+    const HIDDEN: u64 = 411;
+    const ASKED: u64 = 1521;
+
+    fn mr_of(number: u64) -> MrKey {
+        MrKey::new("acme/widgets", number)
+    }
+
+    /// Three stacks in the queue, mine unfolded and the cursor on its !411, with an agent and a place to share to.
+    fn on_the_row_of_hidden() -> App {
+        let mut app = scoped_app();
+        (app.agent, app.share_targets) = (true, vec![share_target(None)]);
+        app.apply(queue_answer(Some("acme/widgets"), three_tracks(), false));
+        app.select_in_queue(&mr_of(HIDDEN));
+        press(&mut app, "zo");
+        app.select_in_queue(&mr_of(HIDDEN));
+        while app.selected_mr().is_none() {
+            app.handle_key(code(KeyCode::Down));
+        }
+        assert_eq!(app.selected_mr().map(|mr| mr.number), Some(HIDDEN));
+        app
+    }
+
+    /// The diff of !1521 asked for from the page of its track.
+    fn loading_from_a_track() -> App {
+        let mut app = on_the_row_of_hidden();
+        render(&mut app, 170, 40);
+        app.tracks.open_on_mr(&mr_of(ASKED));
+        app.go_in(trail::Zoom::Track);
+        app.handle_key(code(KeyCode::Enter));
+        app.select_in_queue(&mr_of(HIDDEN));
+        app
+    }
+
+    /// The diff of !1521 asked for by its number, with the queue out of sight.
+    fn loading_from_the_queue() -> App {
+        let mut app = on_the_row_of_hidden();
+        render(&mut app, 60, 40);
+        app.open_key(mr_of(ASKED));
+        app
+    }
+
+    /// The diff of !411 on screen, the one of !1521 on its way to it.
+    fn loading_over_another_diff() -> App {
+        let mut app = on_the_row_of_hidden();
+        app.open_key(mr_of(HIDDEN));
+        app.apply(opened(mr_of(HIDDEN)));
+        app.take_actions();
+        on_line(&mut app);
+        app.open_key(mr_of(ASKED));
+        app
+    }
+
+    fn while_loading() -> [App; 3] {
+        let apps = [loading_from_a_track(), loading_from_the_queue(), loading_over_another_diff()];
+        for app in &apps {
+            assert_eq!((app.focus, app.opening.clone()), (Focus::Review, Some(mr_of(ASKED))));
+        }
+        apps
+    }
+
+    fn run_line(app: &mut App, line: &str) -> Vec<Action> {
+        press(app, &format!(":{line}"));
+        app.handle_key(code(KeyCode::Enter))
+    }
+
+    /// Nothing is asked for on an MR, and nothing waits for one more key to do it.
+    fn assert_untouched(app: &App, actions: &[Action], pressed: &str) {
+        let told = format!("{actions:?}");
+        assert!(!told.contains(&format!("number: {HIDDEN}")) && !told.contains(&format!("merge_requests/{HIDDEN}")), "{pressed}: {told}");
+        let asks = app.sharing.is_some() || app.title_target.is_some() || app.confirm.is_some();
+        let writes = app.input.is_some() || app.publish.is_some() || app.brief.is_some() || app.react.is_some();
+        assert!(!asks && !writes, "{pressed} opens a box on an MR");
+    }
+
+    #[test]
+    fn no_key_and_no_command_reaches_the_row_of_the_hidden_queue_while_a_diff_loads() {
+        let keys = |row: &'static ActRow| row.keys.iter().map(|key| (*key, crate::keymap::parse(key).unwrap()));
+        for (name, sequence) in ROWS.iter().flat_map(keys) {
+            for mut app in [loading_from_a_track(), loading_from_the_queue()] {
+                let sequence: Vec<KeyEvent> = sequence.iter().map(|key| key.event()).collect();
+                let actions = press_keys(&mut app, &sequence);
+                assert_untouched(&app, &actions, name);
+            }
+        }
+        for verb in crate::act::verbs() {
+            for mut app in [loading_from_a_track(), loading_from_the_queue()] {
+                let actions = run_line(&mut app, &format!("{} Count the widgets", verb.word));
+                assert_untouched(&app, &actions, verb.word);
+                let actions = run_line(&mut app, verb.word);
+                assert_untouched(&app, &actions, verb.word);
+            }
+        }
+    }
+
+    #[test]
+    fn what_acts_on_the_mr_says_it_is_still_loading() {
+        for key in ["K", "Y", "a", "A", "M", "H", "P", "R", "c", "s", "E", "+", "o", "y", "i", "p", "m"] {
+            for mut app in while_loading() {
+                let actions = press(&mut app, key);
+                assert_untouched(&app, &actions, key);
+                assert_eq!((actions, toast(&app)), (vec![], "!1521 is still loading"), "{key}");
+            }
+        }
+        for line in ["title Count the widgets", "copy", "approve", "publish", "share", "session", "session pick", "review", "threads"] {
+            for mut app in while_loading() {
+                let actions = run_line(&mut app, line);
+                assert_untouched(&app, &actions, line);
+                assert_eq!((actions, toast(&app)), (vec![], "!1521 is still loading"), ":{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_thread_of_the_diff_on_screen_takes_no_reply_while_another_one_loads() {
+        for key in ["r", "R", "S", "+", "o"] {
+            let mut app = on_the_mr_thread();
+            app.opening = Some(mr_of(ASKED));
+            assert_eq!((press(&mut app, key), app.input.is_some(), toast(&app)), (vec![], false, "!1521 is still loading"), "{key}");
+        }
+    }
+
+    #[test]
+    fn once_it_shows_the_keys_act_on_it() {
+        let mut app = loading_from_a_track();
+        app.apply(opened(mr_of(ASKED)));
+        app.take_actions();
+        assert!(matches!(press(&mut app, "K").as_slice(), [Action::QuickReview(mr)] if mr.key == mr_of(ASKED)));
+    }
+
+    #[test]
+    fn on_a_phone_a_command_leaves_the_diff_under_the_queue_alone() {
+        for line in ["approve", "publish"] {
+            let mut app = with_saved_draft();
+            phone(&mut app);
+            app.focus = Focus::Queue;
+            assert_eq!((run_line(&mut app, line), toast(&app)), (vec![], "open the MR first"), ":{line}");
+            assert!(app.publish.is_none());
+        }
+    }
+
+    #[test]
+    fn enter_on_a_cover_opens_its_mr_when_the_queue_moved_under_it() {
+        let mut app = on_the_row_of_hidden();
+        press(&mut app, "i");
+        app.queue_selected += 1;
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![Action::Open(mr_of(HIDDEN))]);
+    }
+}

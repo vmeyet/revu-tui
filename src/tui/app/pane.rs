@@ -312,6 +312,10 @@ impl App {
     /// The keys that act on the thread, note or draft under the cursor, in the pane or on a thread row of the diff.
     pub(super) fn handle_thread_key(&mut self, key: KeyEvent) -> Option<Vec<Action>> {
         let act = act::act_in(act::Pane::ThreadRow, key)?;
+        if let Some(reason) = self.still_loading() {
+            self.warn(reason);
+            return Some(vec![]);
+        }
         self.did(act);
         let actions = match act {
             Act::OpenLink => self.link_or_toast().map(|url| vec![Action::OpenUrl(url)]).unwrap_or_default(),

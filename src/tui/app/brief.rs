@@ -263,7 +263,7 @@ impl App {
         self.brief = None;
         self.back_on_the_mr();
         if self.open.as_ref().is_none_or(|o| o.key != brief.key) {
-            return self.open_selected();
+            return self.open_mr(brief.key.clone());
         }
         self.focus = Focus::Review;
         match brief.selected_thread() {
