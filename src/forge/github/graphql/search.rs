@@ -26,17 +26,18 @@ impl From<FinishedPr> for FoundMr {
     }
 }
 
-/// The search for `words` in the titles of `project`'s PRs.
+/// The search for `words` in titles: `project`'s PRs, or with none those I took part in.
 /// Every word is quoted, so `repo:` or `-label:` typed by the reader is text to find and never widens the search.
-fn title_search(project: &ProjectPath, words: &str) -> String {
+fn title_search(project: Option<&ProjectPath>, words: &str) -> String {
+    let scope = project.map_or_else(|| "involves:@me".to_owned(), |project| format!("repo:{project}"));
     let plain = words.replace(['"', '\\'], " ");
     let quoted: Vec<String> = plain.split_whitespace().map(|word| format!("\"{word}\"")).collect();
-    format!("is:pr is:closed in:title sort:updated-desc repo:{project} {}", quoted.join(" "))
+    format!("is:pr is:closed in:title sort:updated-desc {scope} {}", quoted.join(" "))
 }
 
 impl Client {
-    /// The merged and closed PRs of `project` whose title holds `words`.
-    pub(crate) async fn finished_titled(&self, project: &ProjectPath, words: &str) -> Result<Vec<FoundMr>> {
+    /// The merged and closed PRs of `project` whose title holds `words`; with none, those I took part in anywhere.
+    pub(crate) async fn finished_titled(&self, project: Option<&ProjectPath>, words: &str) -> Result<Vec<FoundMr>> {
         if !words.contains(char::is_alphanumeric) {
             return Ok(vec![]);
         }
@@ -60,15 +61,20 @@ mod tests {
     #[test]
     fn a_project_is_searched_by_title_newest_first() {
         assert_eq!(
-            title_search(&"acme/widgets".into(), "count widgets"),
+            title_search(Some(&"acme/widgets".into()), "count widgets"),
             r#"is:pr is:closed in:title sort:updated-desc repo:acme/widgets "count" "widgets""#
         );
     }
 
     #[test]
+    fn every_project_is_searched_among_the_prs_i_took_part_in() {
+        assert_eq!(title_search(None, "count"), r#"is:pr is:closed in:title sort:updated-desc involves:@me "count""#);
+    }
+
+    #[test]
     fn a_search_term_typed_by_the_reader_is_text_to_find() {
         assert!(
-            title_search(&"acme/widgets".into(), r#"repo:other/thing -author:nina a" is:open \"#)
+            title_search(None, r#"repo:other/thing -author:nina a" is:open \"#)
                 .ends_with(r#""repo:other/thing" "-author:nina" "a" "is:open""#)
         );
     }
@@ -76,7 +82,7 @@ mod tests {
     #[tokio::test]
     async fn a_text_without_a_word_asks_nothing() {
         let server = MockServer::start().await;
-        assert_eq!(client(&server).finished_titled(&"acme/widgets".into(), r"--- \\").await.unwrap(), []);
+        assert_eq!(client(&server).finished_titled(None, r"--- \\").await.unwrap(), []);
         assert_eq!(server.received_requests().await.unwrap_or_default().len(), 0);
     }
 
@@ -92,14 +98,14 @@ mod tests {
         };
         Mock::given(method("POST"))
             .and(path("/graphql"))
-            .and(body_partial_json(json!({"variables": {"search": title_search(&"acme/widgets".into(), "count")}})))
+            .and(body_partial_json(json!({"variables": {"search": title_search(None, "count")}})))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_body_json(json!({"data": {"finished": {"nodes": [pr(42, "MERGED"), Value::Null, pr(43, "CLOSED")]}}})),
             )
             .mount(&server)
             .await;
-        let found = client(&server).finished_titled(&"acme/widgets".into(), "count").await.unwrap();
+        let found = client(&server).finished_titled(None, "count").await.unwrap();
         let read: Vec<(u64, MrState)> = found.iter().map(|f| (f.mr.number, f.state)).collect();
         assert_eq!(read, [(42, MrState::Merged), (43, MrState::Closed)]);
     }

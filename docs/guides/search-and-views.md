@@ -32,11 +32,16 @@ The line has a cursor, and what you type goes in where it is.
 The queue lists open MRs, so the search also asks the forge.
 Type three characters and stop for a moment.
 Merged and closed MRs then show below the queue's matches, the ones changed last first.
-At most 10 show, those with the typed words in their title.
+
+| You type | Finds |
+|---|---|
+| `count widgets` | Finished MRs with those words in their title, at most 10 |
+| `!42` | That MR of your checkout's project, open or finished |
 
 Each says `(merged)` or `(closed)`, and `enter` opens it.
-The search covers the project of the queue, so it does not run while `*` shows every project.
-Other terms, like `@nina`, narrow the newest ones the forge found, 20 merged and closed on GitHub and 20 of each on GitLab.
+The search covers the project of the queue, or with `*` the MRs you took part in, on every host.
+On GitLab these are the ones you wrote, are assigned to or review.
+Other terms, like `@nina`, only narrow the newest ones the forge found: 20 on GitHub, 20 of each kind and list on GitLab.
 GitLab gives no size nor pipeline in this search, so `size:` keeps none of them there.
 GitHub finds whole words only, so `widget` does not find `widgets`.
 The line under the list says when the search runs, finds nothing or fails.

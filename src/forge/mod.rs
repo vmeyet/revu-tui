@@ -292,8 +292,9 @@ impl Forge {
         }
     }
 
-    /// The merged and closed MRs of `project` whose title holds `words`, at most [`MOST_FOUND`] of a kind, in no order.
-    pub(crate) async fn finished_titled(&self, project: &ProjectPath, words: &str) -> Result<Vec<FoundMr>> {
+    /// The merged and closed MRs of `project` whose title holds `words`, at most [`MOST_FOUND`] of a kind; with none,
+    /// those of every project I took part in. In no order, and one may come twice.
+    pub(crate) async fn finished_titled(&self, project: Option<&ProjectPath>, words: &str) -> Result<Vec<FoundMr>> {
         match self {
             Forge::GitLab(client) => client.finished_titled(project, words).await,
             Forge::GitHub(client) => client.finished_titled(project, words).await,

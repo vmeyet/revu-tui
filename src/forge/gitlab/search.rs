@@ -10,6 +10,9 @@ use anyhow::{Context, Result};
 use futures_util::future::try_join_all;
 use serde::Deserialize;
 
+/// The lists every project's search reads: gitlab.com gives up on a title search over all of them.
+const MY_LISTS: [&str; 3] = ["created_by_me", "assigned_to_me", "reviews_for_me"];
+
 #[derive(Deserialize)]
 struct Hit {
     references: References,
@@ -32,11 +35,15 @@ impl Hit {
 }
 
 impl Client {
-    /// The merged and closed MRs of `project` whose title holds `words`.
-    pub(crate) async fn finished_titled(&self, project: &ProjectPath, words: &str) -> Result<Vec<FoundMr>> {
-        let list = format!("{}/merge_requests", project_path(project));
+    /// The merged and closed MRs of `project` whose title holds `words`; with none, those of my lists in every project.
+    /// An MR on two of my lists comes twice.
+    pub(crate) async fn finished_titled(&self, project: Option<&ProjectPath>, words: &str) -> Result<Vec<FoundMr>> {
+        let lists = match project {
+            Some(project) => vec![format!("{}/merge_requests?", project_path(project))],
+            None => MY_LISTS.iter().map(|scope| format!("merge_requests?scope={scope}&")).collect(),
+        };
         let search = format!("search={}&in=title&order_by=updated_at&sort=desc&per_page={MOST_FOUND}", encode_segment(words));
-        let paths = ["merged", "closed"].map(|state| format!("{list}?state={state}&{search}")).into_iter();
+        let paths = lists.iter().flat_map(|list| ["merged", "closed"].map(|state| format!("{list}state={state}&{search}")));
         let asks = paths.map(|path| async move { self.http.get::<Vec<Hit>>(&path).await });
         try_join_all(asks).await?.into_iter().flatten().map(Hit::into_found).collect()
     }
@@ -76,7 +83,26 @@ mod tests {
                 .mount(&server)
                 .await;
         }
-        let found = client(&server).finished_titled(&"acme/widgets".into(), "count & round").await.unwrap();
+        let found = client(&server).finished_titled(Some(&"acme/widgets".into()), "count & round").await.unwrap();
         assert_eq!(read(&found), [("acme/widgets".into(), 42, MrState::Merged), ("acme/widgets".into(), 43, MrState::Closed)]);
+    }
+
+    #[tokio::test]
+    async fn every_project_is_searched_through_my_own_lists() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET")).respond_with(ResponseTemplate::new(200).set_body_json([0; 0])).mount(&server).await;
+        for (scope, project) in [("created_by_me", "acme/widgets"), ("assigned_to_me", "acme/billing"), ("reviews_for_me", "acme/tools")] {
+            Mock::given(method("GET"))
+                .and(path("/api/v4/merge_requests"))
+                .and(query_param("scope", scope))
+                .and(query_param("state", "merged"))
+                .respond_with(ResponseTemplate::new(200).set_body_json([hit(project, 42, "merged")]))
+                .with_priority(1)
+                .mount(&server)
+                .await;
+        }
+        let found = client(&server).finished_titled(None, "count").await.unwrap();
+        let projects: Vec<&str> = found.iter().map(|f| f.mr.project.as_str()).collect();
+        assert_eq!(projects, ["acme/widgets", "acme/billing", "acme/tools"]);
     }
 }

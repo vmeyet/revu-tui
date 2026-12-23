@@ -1,7 +1,7 @@
 //! The merged and closed MRs the palette finds: the queue holds none, so the forge is asked once typing pauses, and
 //! they show below the queue's matches.
 use super::{Action, App};
-use crate::forge::{FoundMr, ProjectPath, QueueMr};
+use crate::forge::{FoundMr, MrKey, ProjectPath, QueueMr};
 use crate::query::Query;
 use crate::tui::palette::{Candidate, Mode, Palette, Target};
 use std::time::{Duration, Instant};
@@ -15,11 +15,13 @@ const FEWEST_TYPED: usize = 3;
 /// How many of them the palette lists.
 const MOST_SHOWN: usize = 10;
 
-/// What the palette asks the forge: the merged and closed MRs of `project` with `words` in their title.
+/// What the palette asks the forge.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct FinishedAsk {
-    pub(crate) project: ProjectPath,
-    pub(crate) words: String,
+pub(crate) enum FinishedAsk {
+    /// The merged and closed MRs with `words` in their title, of `scope` or else of every project.
+    Titled { scope: Option<ProjectPath>, words: String },
+    /// These MRs the queue does not hold, whatever their state.
+    Numbered(Vec<MrKey>),
 }
 
 /// What the forge answered.
@@ -66,13 +68,21 @@ impl App {
         self.finished_search = current.or_else(|| Some(FinishedSearch { ask: wanted?, step: Step::Due(self.now + PAUSE) }));
     }
 
-    /// What `palette` needs from the forge for the words typed; nothing while the queue shows every project.
+    /// What `palette` needs from the forge: MRs by number when it holds one, else by the words of a title.
     fn finished_ask(&self, palette: &Palette) -> Option<FinishedAsk> {
-        if self.is_local() || palette.mode != Mode::Mrs {
+        let typed = palette.input().trim();
+        if self.is_local() || palette.mode != Mode::Mrs || typed.chars().count() < FEWEST_TYPED {
             return None;
         }
-        let words = Query::lenient(palette.input()).words.join(" ");
-        (words.chars().count() >= FEWEST_TYPED).then_some(FinishedAsk { project: self.scope()?, words })
+        let query = Query::lenient(typed);
+        if !query.numbers.is_empty() {
+            let project = self.project.as_ref()?;
+            let keys = query.numbers.iter().map(|number| MrKey::new(project.clone(), *number));
+            let unlisted: Vec<MrKey> = keys.filter(|key| self.queue_mr(key).is_none()).collect();
+            return (!unlisted.is_empty()).then_some(FinishedAsk::Numbered(unlisted));
+        }
+        let words = query.words.join(" ");
+        (words.chars().count() >= FEWEST_TYPED).then(|| FinishedAsk::Titled { scope: self.scope(), words })
     }
 
     /// Asks once the typing rested, and waits longer while the forge has few requests left.
@@ -100,7 +110,7 @@ impl App {
     }
 
     fn finished_candidate(&self, FoundMr { mr, state }: &FoundMr) -> Candidate {
-        let detail = format!("({}) {}", state.word(), mr.author);
+        let detail = if state.is_finished() { format!("({}) {}", state.word(), mr.author) } else { mr.author.clone() };
         Candidate { label: self.row_label(mr), detail, target: Target::Mr(mr.key()) }
     }
 
@@ -162,7 +172,7 @@ mod tests {
     }
 
     fn titled(words: &str) -> FinishedAsk {
-        FinishedAsk { project: "acme/widgets".into(), words: words.into() }
+        FinishedAsk::Titled { scope: Some("acme/widgets".into()), words: words.into() }
     }
 
     fn found(number: u64, title: &str, state: MrState) -> FoundMr {
@@ -199,8 +209,8 @@ mod tests {
     }
 
     #[test]
-    fn two_characters_a_number_and_a_command_ask_nothing() {
-        for typed in ["zy", "!999", ">publish"] {
+    fn two_characters_a_number_the_queue_holds_and_a_command_ask_nothing() {
+        for typed in ["zy", &format!("!{}", first_queued().number), ">publish"] {
             assert_eq!(asks_after_the_pause(&mut typing(typed)), vec![], "{typed}");
         }
     }
@@ -224,8 +234,20 @@ mod tests {
     }
 
     #[test]
-    fn the_queue_of_every_project_asks_nothing() {
-        assert_eq!(asks_after_the_pause(&mut typing_in(with_queue(), "zyx")), vec![]);
+    fn every_project_is_asked_when_the_queue_shows_them_all() {
+        let mut app = typing_in(with_queue(), "zyx");
+        assert_eq!(asks_after_the_pause(&mut app), vec![FinishedAsk::Titled { scope: None, words: "zyx".into() }]);
+    }
+
+    #[test]
+    fn a_number_the_queue_does_not_hold_is_asked_by_itself() {
+        assert_eq!(asks_after_the_pause(&mut typing("!999")), vec![FinishedAsk::Numbered(vec![MrKey::new("acme/widgets", 999)])]);
+    }
+
+    #[test]
+    fn a_number_outside_a_checkout_asks_nothing() {
+        let mut app = typing_in(with_queue(), "!999");
+        assert_eq!(asks_after_the_pause(&mut app), vec![]);
     }
 
     #[test]
@@ -242,6 +264,11 @@ mod tests {
         let below = ["!901 Count the widgets (merged) omar".to_owned(), "!902 Round them (closed) omar".to_owned()];
         assert_ne!(of_the_queue, [] as [String; 0]);
         assert_eq!(rows(&app), [of_the_queue, below.to_vec()].concat());
+    }
+
+    #[test]
+    fn an_open_mr_found_by_its_number_has_no_word() {
+        assert_eq!(rows(&answered("!901", vec![found(901, "Count the widgets", MrState::Open)])), ["!901 Count the widgets omar"]);
     }
 
     #[test]
