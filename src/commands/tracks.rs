@@ -8,7 +8,7 @@ use crate::render::{self, Cell, Style, Theme, cell, right};
 use crate::track::{self, Memory, Plans, Role, Stage, Startable, Step, StepId, Track, TrackId, Turn, Waiting, Who};
 use crate::track_store::{self, Asker};
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
 
 const NAME_W: usize = 48;
@@ -60,16 +60,18 @@ impl<'a> From<Startable<'a>> for StartableJson<'a> {
 /// Prints the tracks of the checkout's plans and of the queue `revu list` reads, what waits on me first.
 pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
     let listed = list::read_queue(ctx, &args).await?;
-    let plans = plans_here(ctx, Utc::now()).await.filter(|plans| plans.is_told_by(ctx.project.as_ref()));
+    let now = Utc::now();
+    let plans = plans_here(ctx, now).await.filter(|plans| plans.is_told_by(ctx.project.as_ref()));
     let memory = track_memory(ctx, &args, &listed).await;
     let tracks = track::from_queue(&listed.sections, &listed.hosts(ctx), &listed.me, plans.as_ref(), &memory);
     if !args.cached {
-        remember(ctx, &memory, &tracks, &listed.sections, plans.as_ref());
+        remember(ctx, &memory, &tracks, &listed.sections, plans.as_ref(), now.date_naive());
     }
+    let tracks = memory.without_past(tracks, plans.as_ref(), now.date_naive());
     if ctx.json {
         return crate::ctx::emit(&page(&tracks));
     }
-    print!("{}", text(&tracks, ctx.project.as_ref(), Theme::detect(), Utc::now()));
+    print!("{}", text(&tracks, ctx.project.as_ref(), Theme::detect(), now));
     Ok(())
 }
 
@@ -90,8 +92,8 @@ async fn track_memory(ctx: &Ctx, args: &ListArgs, listed: &ListedQueue) -> Memor
     memory.with_found(found)
 }
 
-fn remember(ctx: &Ctx, memory: &Memory, tracks: &[Track], sections: &Sections, plans: Option<&Plans>) {
-    let Some(sighting) = memory.new_sighting(tracks, sections, plans) else { return };
+fn remember(ctx: &Ctx, memory: &Memory, tracks: &[Track], sections: &Sections, plans: Option<&Plans>, today: NaiveDate) {
+    let Some(sighting) = memory.new_sighting(tracks, sections, plans, today) else { return };
     track_store::save(&ctx.cache, ctx.project.as_ref(), &sighting).or_warn("remembering the tracks");
 }
 

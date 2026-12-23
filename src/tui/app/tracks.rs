@@ -281,10 +281,17 @@ impl App {
         let nothing = Memory::default();
         let memory = self.tracks.memory.as_deref().unwrap_or(&nothing);
         let tracks = sections.map(|sections| track::from_queue(sections, &self.hosts, &self.me, plans, memory)).unwrap_or_default();
-        self.tracks.replace(tracks);
-        self.remember_tracks();
+        self.remember_tracks(&tracks);
+        self.tracks.replace(self.tracks_to_show(tracks));
         if self.focus == Focus::Tracks {
             self.tracks.rest_cursor();
+        }
+    }
+
+    fn tracks_to_show(&self, tracks: Vec<Track>) -> Vec<Track> {
+        match &self.tracks.memory {
+            Some(memory) => memory.without_past(tracks, self.plans_told(), self.today.date_naive()),
+            None => tracks,
         }
     }
 

@@ -44,3 +44,8 @@ pub(crate) fn plan_track(text: &str) -> Track {
     let plans = Plans { project: "acme/widgets".into(), plans: vec![plan] };
     from_queue(&Sections::default(), &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), Some(&plans), &Memory::default()).remove(0)
 }
+
+/// Every test's day, the one the MRs of `mr` were last changed on.
+pub(crate) fn today() -> chrono::NaiveDate {
+    mr(1, "nina", "a", "main").updated_at.date_naive()
+}

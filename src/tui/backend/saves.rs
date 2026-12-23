@@ -247,7 +247,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (desktop, phone) = (Saves::new(homes_in(dir.path()).into()), Saves::new(homes_in(dir.path()).into()));
         let track = crate::track::fixture::plan_track("## Steps\n- [ ] **A. Job.**\n");
-        let edit = |field, text| Edit::of_track(&track, field, TrackText::parse(text));
+        let edit = |field, text| Edit::of_track(&track, field, TrackText::parse(text), crate::track::fixture::today());
         desktop.edit_track(None, &edit(TrackField::Name, "new"), 2).unwrap();
         desktop.edit_track(None, &edit(TrackField::Name, "old"), 1).unwrap();
         phone.edit_track(None, &edit(TrackField::Description, "for finance"), 1).unwrap();

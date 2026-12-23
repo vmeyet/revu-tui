@@ -154,7 +154,7 @@ flowchart LR
 
 The cache keeps each MR's diff and threads, the size of each MR in the queue, and the MRs of each track.
 Once a day revu drops what it keeps for merged or closed MRs, and for MRs you have not opened in 30 days.
-The merged MRs of your tracks stay.
+The tracks go too: a finished stack after seven days, any track 180 days after its last MR or edit.
 `revu local` keeps what you read of each worktree, its viewed files, folds and cursor, and the agent session of each branch.
 It also keeps your drafts on each worktree.
 `revu logout` wipes it too.
