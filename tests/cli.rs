@@ -217,3 +217,77 @@ fn a_config_written_for_a_newer_revu_warns_once_and_the_command_runs() {
     revu().env("XDG_CONFIG_HOME", config.path()).arg("usage").assert().success().stderr(warned);
     revu().env("XDG_CONFIG_HOME", config.path()).arg("--version").assert().success().stderr("");
 }
+
+/// A checkout of `acme/widgets` on git.acme.test.
+fn checkout_elsewhere() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for args in [&["init", "-q", "-b", "feat/checkout"][..], &["remote", "add", "origin", "https://git.acme.test/acme/widgets.git"]] {
+        assert!(std::process::Command::new("git").current_dir(dir.path()).args(args).status().unwrap().success());
+    }
+    dir
+}
+
+/// A host that hangs up on whoever connects, and notes it first.
+struct HangingUp {
+    name: String,
+    calls: std::sync::mpsc::Receiver<()>,
+}
+
+impl HangingUp {
+    fn start() -> Self {
+        let listener = std::net::TcpListener::bind("localhost:0").unwrap();
+        let name = format!("localhost:{}", listener.local_addr().unwrap().port());
+        let (noted, calls) = std::sync::mpsc::channel();
+        std::thread::spawn(move || listener.incoming().try_for_each(|_call| noted.send(())));
+        Self { name, calls }
+    }
+
+    fn was_called(&self) -> bool {
+        self.calls.try_recv().is_ok()
+    }
+}
+
+#[test]
+fn a_bare_number_in_a_checkout_of_another_host_is_refused_by_every_command_and_nothing_is_sent() {
+    let (dir, host) = (checkout_elsewhere(), HangingUp::start());
+    let config = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(config.path().join("revu")).unwrap();
+    std::fs::write(config.path().join("revu/config.toml"), "[share]\ncommand = \"true\"\n").unwrap();
+    let named = predicate::str::contains(format!("this checkout is on git.acme.test and revu asks {}", host.name));
+    for command in [
+        &["42"][..],
+        &["show", "42"],
+        &["diff", "!42"],
+        &["comment", "42", "looks good"],
+        &["approve", "42"],
+        &["approve"],
+        &["merge", "42", "--yes"],
+        &["ready", "#42"],
+        &["publish"],
+        &["share", "42"],
+    ] {
+        let mut run = revu();
+        run.env("XDG_CONFIG_HOME", config.path()).env("GITLAB_TOKEN", "glpat-xxxx");
+        run.args(["--host", &host.name]).args(command).current_dir(dir.path());
+        run.assert().failure().stderr(named.clone().and(predicate::str::contains("group/project!42")));
+        assert!(!host.was_called(), "{command:?}");
+    }
+}
+
+#[test]
+fn a_bare_number_is_refused_when_gitlab_host_names_another_host_than_the_checkout() {
+    let (dir, host) = (checkout_elsewhere(), HangingUp::start());
+    let mut run = revu();
+    run.args(["approve", "42"]).current_dir(dir.path()).env("GITLAB_HOST", &host.name).env("GITLAB_TOKEN", "glpat-xxxx");
+    run.assert().failure().stderr(predicate::str::contains("drop --host and GITLAB_HOST"));
+    assert!(!host.was_called());
+}
+
+#[test]
+fn an_mr_named_in_full_is_asked_to_the_named_host_from_a_checkout_of_another() {
+    let (dir, host) = (checkout_elsewhere(), HangingUp::start());
+    let mut run = revu();
+    run.args(["--host", &host.name, "show", "acme/widgets!42"]).current_dir(dir.path()).env("GITLAB_TOKEN", "glpat-xxxx");
+    run.assert().failure().stderr(predicate::str::contains("this checkout is on").not());
+    assert!(host.was_called());
+}

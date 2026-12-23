@@ -8,7 +8,7 @@ use anyhow::{Result, bail};
 /// Prints the message, asks unless `--yes`, then pipes it to the target's command.
 pub async fn run(ctx: &Ctx, args: ShareArgs) -> Result<()> {
     let target = pick(&share::targets(&ctx.config.share), args.target.as_deref())?;
-    let key = target::resolve(&ctx.forge, args.mr.as_deref()).await?;
+    let key = target::resolve(ctx, args.mr.as_deref()).await?;
     let mr = ctx.forge.mr(&key).await?;
     let fields = Fields::from_mr(&mr, ctx.forge.kind());
     let message = share::render(&target.template, &fields, args.note.as_deref().unwrap_or(""));

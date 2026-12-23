@@ -30,6 +30,10 @@ Every other host uses the token `revu login` stored for it.
 With several hosts in one queue, each row shows its host.
 
 `--host <host>` asks another host for one run: `revu --host gitlab.com 'acme/widgets!42'` from a github.com checkout.
+Name the MR in full there, or by its link.
+`42`, `!42` or no argument mean the project of your checkout, so revu refuses them on another host than your checkout's.
+An SSH alias of `~/.ssh/config` counts there as the host it stands for, and `ssh.github.com` or `altssh.gitlab.com` as the forge itself.
+Any other SSH host with a name of its own, like `gitlab-ssh.acme.dev` for `gitlab.acme.dev`, counts as another host: name the MR in full.
 An MR the host does not have, or that your token cannot see there, fails naming the host that was asked.
 `--all` or `*` shows every project, even inside a checkout.
 

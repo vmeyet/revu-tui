@@ -6,7 +6,7 @@ use anyhow::{Result, bail};
 
 /// Marks my own MR ready for review, or a draft again with `--undo`.
 pub async fn run(ctx: &Ctx, args: ReadyArgs) -> Result<()> {
-    let key = target::resolve(&ctx.forge, args.mr.as_deref()).await?;
+    let key = target::resolve(ctx, args.mr.as_deref()).await?;
     let mr = ctx.forge.mr(&key).await?;
     let name = ctx.forge.kind().reference(key.number);
     if let Some(reason) = mr.change_refusal() {
