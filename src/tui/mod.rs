@@ -22,6 +22,7 @@ mod table;
 mod taps_view;
 mod theme;
 mod thread_view;
+mod track_view;
 mod tracks_view;
 mod tree_view;
 mod ui;

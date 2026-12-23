@@ -1,13 +1,17 @@
 //! The legend of the marks the `?` help shows under the keys: those the queue's rows keep right now, or those of the tracks.
 //! The status row explains the marks of the row under the cursor (`ui::draw_status`, from `Marks::under_cursor`).
 use super::{App, Focus};
-use crate::tui::marks::{Glyph, SLOTS, Slot};
+use crate::tui::marks::{self, Glyph, SLOTS, STEP_MARKS, Slot};
 
 impl App {
     /// The marks the `?` help explains, in the order a row draws them; none over a diff.
     pub(crate) fn legend(&self) -> Vec<Glyph> {
         let shown: fn(&Self, Slot) -> bool = match self.focus {
             Focus::Queue => Self::shows_slot,
+            Focus::Tracks if self.tracks.shows_one() => {
+                let marks = [Slot::Approval, Slot::Badge].into_iter().flat_map(Slot::glyphs);
+                return marks.chain(STEP_MARKS.map(marks::dot)).collect();
+            }
             Focus::Tracks => |_, slot| matches!(slot, Slot::Step | Slot::Approval | Slot::Badge),
             Focus::Review | Focus::Side => return vec![],
         };

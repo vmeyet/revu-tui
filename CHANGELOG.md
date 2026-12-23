@@ -11,7 +11,10 @@ Each entry says what changed, then where, then how to use it.
 
 - **See all your tracks on one page, each step coloured by who moves it, and what waits on you.**
   In the queue and the diff, on GitLab and GitHub: a track is two or more stacked MRs of one author.
-  Press `-` to go up to the track of the MR, or type `:tracks`; `enter` opens the MR to act on, and `esc` goes back.
+  Type `:tracks`, or press `-` until you are there; `enter` goes in, and `esc` goes back the way you came.
+- **See one track as a graph: which step waits for which, and who moves each one.**
+  In the queue and the diff, on GitLab and GitHub: a stack or a plan, with the work before it and its follow-ups.
+  Press `-` to go up from an MR to its track, on its step, then `enter` on another step to open its diff.
 - **`revu tracks` shows your stacked MRs as tracks, and what waits on you first.**
   On the command line, on GitLab and GitHub: two or more MRs of one author that build on each other make a track.
   Run `revu tracks`, with `--all` for every project or `--json` for a script.
@@ -19,7 +22,7 @@ Each entry says what changed, then where, then how to use it.
   In a checkout: every Markdown file of `docs/plans` with checkboxes under `## Steps`, on the default branch.
   Write `Plan: docs/plans/export.md#C` in an MR's description to join its step, and set `[tracks] plans` for another folder.
 - **All tracks shows your plans too: how far each went, what it is for, and what can start.**
-  On the page `-` opens, in the project of your checkout: a green block is merged, a blue one can start.
+  On the page `:tracks` opens, in the project of your checkout: a green block is merged, a blue one can start.
   Press `y` on a step under `CAN START` to copy its brief for whoever builds it.
 
 ### Fixed

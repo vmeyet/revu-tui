@@ -65,6 +65,7 @@ mod timing;
 mod title;
 #[cfg(test)]
 mod track_fixtures;
+mod track_page;
 mod tracks;
 mod trail;
 mod tree;
@@ -104,6 +105,8 @@ pub(crate) use state::{App, Drawn, Settings};
 pub(crate) use sticky::{MIN_HEIGHT as STICKY_MIN_HEIGHT, StickyRows, scroll_after_jump, settle as settle_with_sticky, sticky_rows};
 pub(crate) use switch::{OtherRows, Space, Switch};
 pub(crate) use taps::{Tap, TapSpot};
+pub(crate) use track_page::TrackPage;
+use tracks::Level;
 pub(crate) use tracks::{StepMark, TrackRow, Tracks};
 pub(crate) use tree::Tree;
 pub(crate) use triage::Mark;
@@ -127,7 +130,7 @@ use std::time::Duration;
 pub(crate) enum Focus {
     #[default]
     Queue,
-    /// All tracks: a page of its own, which hides every pane.
+    /// All tracks, or one of them: a page of its own, which hides every pane.
     Tracks,
     Review,
     Side,

@@ -27,9 +27,9 @@ const QUEUE: [Tap; 5] = [
     MORE,
 ];
 const TRACKS: [Tap; 5] = [
-    tap("open", "enter", "open the MR to act on"),
+    tap("open", "enter", "open the track, or the MR of the step"),
     tap("refresh", "r", "refresh"),
-    tap("copy", "y", "copy the MR's link"),
+    tap("copy", "y", "copy the MR's link, or the step's brief"),
     tap("back", "esc", "back where you came from"),
     MORE,
 ];

@@ -16,7 +16,7 @@ A key like `]n` is two keys in a row: `]`, then `n`.
 | `h` `l` | pane to the left, to the right |
 | `enter` | open, or toggle the fold or the thread |
 | `esc` `x` | close the pane, back to the queue |
-| `-` | up: all tracks, on the track of the MR |
+| `-` | up: the track of the MR, then all tracks |
 | `tab` `S-tab` | next, previous file |
 | `]c` `[c` | next, previous hunk |
 | `]n` `[n` | next, previous open conversation |

@@ -1,5 +1,6 @@
 //! How long opening and idling on a large MR take, in a release build: `cargo test --release -- --ignored timing --nocapture`.
 use super::test_support::*;
+use crate::track::{Plan, Plans};
 use std::time::Instant;
 
 const FILES: usize = 300;
@@ -100,6 +101,62 @@ fn with_pane() -> App {
     press(&mut app, "T");
     draw(&mut app);
     app
+}
+
+/// 50 plans of 100 steps, each step on the two before it, and 500 open MRs on them.
+fn large_tracks() -> (Sections, Plans) {
+    let path = |plan: usize| format!("docs/plans/part{plan}.md");
+    let steps: String = (1..=100)
+        .map(|step| match step {
+            1 | 2 => format!("- [ ] **S{step}. Step {step}.**\n"),
+            _ => format!("- [ ] **S{step}. Step {step}.** Needs S{}, S{}.\n", step - 1, step - 2),
+        })
+        .collect();
+    let plans = (0..50).map(|plan| Plan::parse(&path(plan), &format!("## Steps\n{steps}")).unwrap()).collect();
+    let mr = |at: u64| QueueMr {
+        description: format!("Plan: {}#S{}", path(at as usize % 50), at / 50 + 1),
+        ..crate::track::fixture::mr(at + 1, "nina", &format!("part-{at}"), "main")
+    };
+    (Sections { mine: (0..500).map(mr).collect(), ..Sections::default() }, Plans { project: "acme/widgets".into(), plans })
+}
+
+fn on_large_track() -> App {
+    let (sections, plans) = large_tracks();
+    let mut app = scoped_app();
+    app.apply(queue_answer(Some("acme/widgets"), sections, false));
+    app.apply(Incoming::Plans(Box::new(plans)));
+    app.show_all_tracks();
+    app.handle_key(code(KeyCode::Enter));
+    draw(&mut app);
+    app
+}
+
+#[test]
+#[ignore = "a timing, run on demand in release"]
+fn timing_of_tracks() {
+    let rebuild = median_ms(on_large_track, App::rebuild_tracks);
+    let graph = median_ms(on_large_track, |app| {
+        app.tracks.page().unwrap().0.graph();
+    });
+    let frame = median_ms(on_large_track, draw);
+    let steps = median_ms(on_large_track, |app| {
+        for _ in 0..100 {
+            press(app, "j");
+            draw(app);
+        }
+    }) / 100.0;
+    let all = median_ms(
+        || {
+            let mut app = on_large_track();
+            app.show_all_tracks();
+            app
+        },
+        draw,
+    );
+    println!("50 plans of 100 steps and 500 MRs built again: {rebuild:.1} ms");
+    println!("the graph of 100 steps laid out: {graph:.3} ms");
+    println!("a frame of one track: {frame:.2} ms, a step down and its frame: {steps:.2} ms");
+    println!("a frame of all tracks: {all:.2} ms");
 }
 
 #[test]

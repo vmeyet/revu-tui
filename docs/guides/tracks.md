@@ -4,8 +4,11 @@ revu shows your plans and your stacked MRs as tracks, and says who moves next on
 
 ## On screen
 
-Press `-` in the queue or in a diff, or type `:tracks`.
-All tracks opens on the track of the MR you were on.
+Press `-` in the queue or in a diff: revu opens the track of the MR you were on, on its step.
+Press `-` again for all tracks, or type `:tracks` from anywhere.
+An MR in no track goes straight to all tracks.
+
+### All tracks
 
 Each track shows a block per step, with its letter or its MR under it.
 
@@ -26,13 +29,46 @@ The status row says why.
 | Key | Does |
 |---|---|
 | `j` `k` `g` `G` | Move |
-| `enter` | Open the MR of the row: on a track, the step that waits on you first, else the first open one |
-| `esc` | Back where you came from; from a diff opened here, back to the same row |
-| `o` `y` | Open that MR in the browser, copy its link |
+| `enter` on a track | Open the track on the first step that waits on you, or on the step you left if it is the last track you opened |
+| `enter` on a step | Open its MR when it waits on you, or its track when it can start |
+| `esc` | Back where you came from, one stop at a time |
+| `o` `y` | Open the MR in the browser, copy its link: on a track, the one that waits on you first, else its first open one |
 | `y` on a step that can start | Copy its brief, to paste to whoever builds it |
 | `r` | Refresh |
 
 A click picks a row, a second click opens it, and the wheel moves the cursor.
+
+### One track
+
+The steps show as a graph, as `git log --graph` shows commits: a lane goes from a step to each one that needs it.
+A need listed in a later section draws no lane.
+
+```
+  ── STEPS · 4 ─────────────────────────
+  ●   A Export job                merged
+  │     the plan ticks it
+  ├─◐ B Stream the rows            merge
+  │ │   !420 · nina · +180 −31 · 1d
+  ○ │ C Progress bar           can start
+  │ │   no MR yet · frees D
+  ○─╯ D Download link          waits B C
+        no MR yet
+```
+
+`●` is merged, `◐` has an open MR, `○` has none, and `×` is blocked, each in the colour of its block.
+At the right edge is who moves the step next, or your move.
+`BEFORE` is the work the track starts from, `BESIDE` the MRs no step asks for, and `AFTER` the follow-ups.
+`TO CHECK` is what revu could not use in the plan, and where the plan and the forge disagree.
+
+| Key | Does |
+|---|---|
+| `j` `k` `g` `G` | Move from step to step |
+| `enter` | Open the diff of the step's MR, the one that waits on you first when it has several |
+| `esc` | Back where you came from, one stop at a time |
+| `-` | All tracks |
+| `o` `y` | Open that MR in the browser, copy its link |
+| `y` on a step with no MR | Copy its brief |
+| `r` | Refresh |
 
 ## On the command line
 
@@ -100,6 +136,7 @@ Only `## Steps` is required, and a box with no letter goes by its place in the l
 
 A plan with no `Needs` says no order, so only the first step nobody started can start.
 `TO CHECK` lists what revu could not use in a plan, and the steps ticked while their MR is still open.
+It ends the page of the track, and `revu tracks`.
 
 ## Link an MR to its step
 

@@ -1,5 +1,6 @@
 //! Invented queue rows the track tests share.
-use crate::forge::{MergeVerdict, QueueMr, Where};
+use crate::forge::{Hosts, Kind, MergeVerdict, QueueMr, Sections, Where};
+use crate::track::{Plan, Plans, Track, from_queue};
 use chrono::{Duration, TimeZone, Utc};
 
 /// An open MR nobody was asked to review, created `number` hours into September.
@@ -35,4 +36,11 @@ pub(crate) fn mr(number: u64, author: &str, source: &str, target: &str) -> Queue
         reason: None,
         worktree: None,
     }
+}
+
+/// The one track of a plan of mine with no MR.
+pub(crate) fn plan_track(text: &str) -> Track {
+    let plan = Plan::parse("docs/plans/x.md", text).unwrap().with_my_change(true);
+    let plans = Plans { project: "acme/widgets".into(), plans: vec![plan] };
+    from_queue(&Sections::default(), &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), Some(&plans)).remove(0)
 }

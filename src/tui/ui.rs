@@ -96,9 +96,13 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App) {
     }
 }
 
-/// All tracks, over every pane.
+/// All tracks or the one opened, over every pane.
 fn draw_tracks(f: &mut Frame<'_>, app: &mut App, main: Rect) {
-    super::tracks_view::draw(f, app, main);
+    if app.tracks.shows_one() {
+        super::track_view::draw(f, app, main);
+    } else {
+        super::tracks_view::draw(f, app, main);
+    }
     if app.modal() {
         fade(f, main, app.theme, app.theme.faded);
     }

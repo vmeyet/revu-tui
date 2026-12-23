@@ -64,7 +64,7 @@ On `revu local`, on a worktree's row.
 
 ## Track step
 
-On All tracks, `-`: a block per step of a track, its MR under it.
+On All tracks and on a track's page, `-`: a block per step, in the colour its dot has in the graph.
 
 | Mark | Means |
 |---|---|

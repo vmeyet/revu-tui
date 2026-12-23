@@ -58,6 +58,10 @@ pub(crate) enum Slot {
     Step,
 }
 
+/// Every look of a step.
+pub(crate) const STEP_MARKS: [StepMark; 6] =
+    [StepMark::Merged, StepMark::Me, StepMark::Others, StepMark::CanStart, StepMark::Waits, StepMark::Blocked];
+
 pub(crate) const SLOTS: [Slot; 7] = [Slot::Session, Slot::Jev, Slot::Mention, Slot::Approval, Slot::Badge, Slot::Uncommitted, Slot::Step];
 
 impl Slot {
@@ -72,9 +76,7 @@ impl Slot {
             Self::Approval => vec![MERGEABLE, APPROVED],
             Self::Badge => [Badge::Failed, Badge::Running, Badge::Activity, Badge::Draft].map(badge).to_vec(),
             Self::Uncommitted => vec![UNCOMMITTED],
-            Self::Step => [StepMark::Merged, StepMark::Me, StepMark::Others, StepMark::CanStart, StepMark::Waits, StepMark::Blocked]
-                .map(step)
-                .to_vec(),
+            Self::Step => STEP_MARKS.map(step).to_vec(),
         }
     }
 
@@ -102,7 +104,7 @@ impl Slot {
             Self::Approval => "On every MR row.",
             Self::Badge => "On every MR row, the most pressing one alone.",
             Self::Uncommitted => "On `revu local`, on a worktree's row.",
-            Self::Step => "On All tracks, `-`: a block per step of a track, its MR under it.",
+            Self::Step => "On All tracks and on a track's page, `-`: a block per step, in the colour its dot has in the graph.",
         }
     }
 }
@@ -212,6 +214,17 @@ pub(crate) fn step(mark: StepMark) -> Glyph {
         StepMark::Waits => still("░", |t| t.faded, "another step merges first"),
         StepMark::Blocked => still("░", |t| t.danger, "something no step holds blocks the step"),
     }
+}
+
+/// The step as a dot of its track's graph, in the colour `step` gives it.
+pub(crate) fn dot(mark: StepMark) -> Glyph {
+    let symbol = match mark {
+        StepMark::Merged => "●",
+        StepMark::Me | StepMark::Others => "◐",
+        StepMark::CanStart | StepMark::Waits => "○",
+        StepMark::Blocked => "×",
+    };
+    Glyph { symbol, ..step(mark) }
 }
 
 const fn still(symbol: &'static str, colour: fn(&Theme) -> Color, means: &'static str) -> Glyph {

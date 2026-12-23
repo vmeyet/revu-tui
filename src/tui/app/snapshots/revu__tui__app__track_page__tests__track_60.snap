@@ -1,0 +1,44 @@
+---
+source: src/tui/app/track_page.rs
+expression: "render(&mut on_step(\"B\"), 60, 40)"
+---
+╭ Tracks › Bulk export · 1 of 6 merged ────────────────────╮
+│   ── BEFORE · 1 ──────────────────────────────────────── │
+│   ○     p1 Bigger disk for the workers       can start   │
+│   │        no MR yet · frees 6 steps                     │
+│   │     ── STEPS · 6 ─────────────────────────────────── │
+│   ├─●   A  Export job                           merged   │
+│   │ │      the plan ticks it                             │
+│ ▎ │ ├─◐ B  stream the rows                       merge M │
+│ ▎ │ │ │    !420 · nina · +180 −31 · 1d                   │
+│   │ ○ │ C  Progress bar                      can start   │
+│   │ │ │    no MR yet · frees D F +1                      │
+│   │ ○─╯ D  Download link                     waits B C   │
+│   │ │      no MR yet · frees F +1                        │
+│   × │   E  Bigger cluster                      blocked   │
+│     │      the quota request                             │
+│   ×─┤   F  Mail when it is ready               blocked   │
+│     │      Q7, which is no step of the plan              │
+│     │   ── AFTER · 2 ─────────────────────────────────── │
+│     ○   +1 Drop the old export                 waits D   │
+│            no MR yet                                     │
+│   ●     X  Tell support                         merged   │
+│            the plan ticks it                             │
+│                                                          │
+│   ── TO CHECK · 1 ────────────────────────────────────── │
+│   ≠ line 35: F needs Q7, which is no step of the plan    │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+╰──────────────────────────────────────────────────────────╯
+ gitlab.com · nina · !420: it can merge              ? help
+   open       refresh       copy       back       more

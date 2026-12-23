@@ -46,7 +46,8 @@ MRs by one author that build on each other fold into one stack row.
 ### Track
 
 A body of work cut in steps: a plan file with `## Steps`, or a stack of MRs by one author.
-Press `-` to [see them all](guides/tracks.md), with who moves next on each step; `revu tracks` prints them.
+Press `-` to [go up](guides/tracks.md) from an MR to its track, then to all of them.
+Each step says who moves next; `revu tracks` prints them.
 
 ### Draft
 
