@@ -30,13 +30,13 @@ struct WaitingJson<'a> {
     step: &'a StepId,
     #[serde(flatten)]
     turn: &'a Turn,
-    frees: &'a [StepId],
+    frees: Vec<&'a StepId>,
 }
 
 impl<'a> From<Waiting<'a>> for WaitingJson<'a> {
     fn from(waiting: Waiting<'a>) -> Self {
         let Waiting { track, step, turn, .. } = waiting;
-        Self { track: &track.id, step: &step.id, turn, frees: &step.frees }
+        Self { track: &track.id, step: &step.id, turn, frees: track.freed_by(step) }
     }
 }
 
@@ -45,7 +45,7 @@ impl<'a> From<Waiting<'a>> for WaitingJson<'a> {
 struct StartableJson<'a> {
     track: &'a TrackId,
     step: &'a StepId,
-    frees: &'a [StepId],
+    frees: Vec<&'a StepId>,
     /// What to tell whoever builds it.
     brief: Option<String>,
 }
@@ -53,7 +53,7 @@ struct StartableJson<'a> {
 impl<'a> From<Startable<'a>> for StartableJson<'a> {
     fn from(startable: Startable<'a>) -> Self {
         let Startable { track, step } = startable;
-        Self { track: &track.id, step: &step.id, frees: &step.frees, brief: track.brief(step) }
+        Self { track: &track.id, step: &step.id, frees: track.freed_by(step), brief: track.brief(step) }
     }
 }
 
@@ -150,7 +150,7 @@ fn startable_row(startable: &Startable<'_>) -> Vec<Cell> {
         cell(format!("  {}", step.id), Style::Accent),
         cell(render::truncate(&step.name, NAME_W), Style::Plain),
         cell(render::truncate(&track.name, NAME_W), Style::Dim),
-        cell(step.frees_words(), Style::Plain),
+        cell(track.frees_words(step), Style::Plain),
     ]
 }
 
@@ -171,7 +171,7 @@ fn waiting_row(waiting: &Waiting<'_>, now: DateTime<Utc>) -> Vec<Cell> {
         cell(step.id.to_string(), Style::Accent),
         cell(render::truncate(&step.name, NAME_W), Style::Plain),
         cell(render::truncate(&track.name, NAME_W), Style::Dim),
-        cell(step.frees_words(), Style::Plain),
+        cell(track.frees_words(step), Style::Plain),
         right(render::age(turn.since, now), Style::Dim),
     ]
 }
@@ -274,7 +274,7 @@ mod tests {
         let above = |number: u64| mr(number, "nina", &format!("pdf-{number}"), &format!("pdf-{}", number - 1));
         let sections = Sections { mine: (1..=5).map(above).collect(), ..Sections::default() };
         let tracks = track::from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), None, &Memory::default());
-        let freed: Vec<String> = tracks[0].steps.iter().map(Step::frees_words).collect();
+        let freed: Vec<String> = tracks[0].steps.iter().map(|step| tracks[0].frees_words(step)).collect();
         assert_eq!(freed, ["frees 4 steps", "frees !3 !4 !5", "frees !4 !5", "frees !5", ""]);
     }
 

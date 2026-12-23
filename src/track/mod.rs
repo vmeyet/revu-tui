@@ -25,7 +25,7 @@ use crate::forge::{Hosts, Identities, MrKey, MrState, ProjectPath, QueueMr, Sect
 use chrono::{DateTime, Utc};
 use planned::Planned;
 use record::{Branches, Pool};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
@@ -219,6 +219,7 @@ pub(crate) struct Track {
     /// `None` for a stack.
     pub(crate) plan: Option<PlanNotes>,
     /// In dependency order: each step after the ones it needs.
+    #[serde(serialize_with = "with_steps_freed")]
     pub(crate) steps: Vec<Step>,
     /// Every open MR was read, so a step with none is not started.
     #[serde(skip)]
@@ -233,8 +234,9 @@ pub(crate) struct Step {
     pub(crate) stage: Stage,
     /// The steps it builds on directly.
     pub(crate) needs: Vec<StepId>,
-    /// The steps left that wait on it, near or far.
-    pub(crate) frees: Vec<StepId>,
+    /// How many steps left wait on it, near or far: `Track::freed_by` lists them, in the JSON too.
+    #[serde(skip)]
+    pub(crate) frees: usize,
     /// Who moves next, on the MR that waits on me first; `None` when no MR waits on anyone.
     pub(crate) turn: Option<Turn>,
     pub(crate) drift: Option<Drift>,
@@ -297,14 +299,14 @@ pub(crate) fn waits_on_me(tracks: &[Track]) -> Vec<Waiting<'_>> {
 pub(crate) fn can_start(tracks: &[Track]) -> Vec<Startable<'_>> {
     let steps = tracks.iter().flat_map(|track| track.steps.iter().map(move |step| Startable { track, step }));
     let mut startable: Vec<Startable<'_>> = steps.filter(|startable| startable.step.stage == Stage::CanStart).collect();
-    startable.sort_by_key(|startable| Reverse(startable.step.frees.len()));
+    startable.sort_by_key(|startable| Reverse(startable.step.frees));
     startable
 }
 
 impl Waiting<'_> {
     /// Lowest first: the most pressing move, then the step that frees the most, then the one untouched for longest.
     fn place(&self) -> (u8, Reverse<usize>, DateTime<Utc>) {
-        (self.act.rank(), Reverse(self.step.frees.len()), self.turn.since)
+        (self.act.rank(), Reverse(self.step.frees), self.turn.since)
     }
 }
 
@@ -319,13 +321,13 @@ impl Track {
             merged: &merged,
             knows_open: reader.knows_open,
         };
-        let frees: Vec<Vec<StepId>> = frees(&steps, &merged);
+        let frees = freed_counts(&steps, &merged);
         let mut on_me: HashSet<MrKey> = HashSet::new();
         let mut to_come: HashMap<MrKey, usize> = HashMap::new();
         for mr in steps.iter().flat_map(OutlineStep::open_mrs) {
             *to_come.entry(mr.key()).or_default() += 1;
         }
-        let step = |(step, frees): (OutlineStep, Vec<StepId>)| {
+        let step = |(step, frees): (OutlineStep, usize)| {
             for mr in step.open_mrs() {
                 to_come.entry(mr.key()).and_modify(|steps| *steps -= 1);
             }
@@ -342,6 +344,20 @@ impl Track {
     /// The steps the count of a track holds: neither what comes before it, nor beside, nor after.
     pub(crate) fn main_steps(&self) -> impl Iterator<Item = &Step> {
         self.steps.iter().filter(|step| step.role == Role::Main)
+    }
+
+    /// The steps left that wait on `step`, near or far, in the order of the track.
+    pub(crate) fn freed_by<'a>(&'a self, step: &'a Step) -> Vec<&'a StepId> {
+        freed_by(&self.steps, step)
+    }
+
+    /// `frees D F`, only counted when they are many; empty when none waits on `step`.
+    pub(crate) fn frees_words(&self, step: &Step) -> String {
+        match step.frees {
+            0 => String::new(),
+            1..=MOST_FREED => format!("frees {}", join_ids(self.freed_by(step))),
+            many => format!("frees {many} steps"),
+        }
     }
 
     /// Nothing is left but its follow-ups.
@@ -457,7 +473,7 @@ impl Step {
     /// An MR that waits on me and that no other step can show (`is_elsewhere`) goes first.
     fn new(
         outline: OutlineStep,
-        frees: Vec<StepId>,
+        frees: usize,
         progress: &Progress<'_>,
         reader: &Reader<'_>,
         is_elsewhere: impl Fn(&MrKey) -> bool,
@@ -501,15 +517,6 @@ impl Step {
         match &self.turn {
             Some(turn) => self.open_mrs().find(|mr| mr.key() == turn.mr),
             None => self.every_mr().max_by_key(|mr| mr.updated_at),
-        }
-    }
-
-    /// `frees D F`, only counted when they are many; empty when none waits on it.
-    pub(crate) fn frees_words(&self) -> String {
-        match self.frees.len() {
-            0 => String::new(),
-            1..=MOST_FREED => format!("frees {}", join_ids(&self.frees)),
-            many => format!("frees {many} steps"),
         }
     }
 }
@@ -557,21 +564,41 @@ fn merged_steps(steps: &[OutlineStep], branches: &Branches<'_>) -> HashSet<StepI
     steps.iter().filter(is_done).map(|step| step.id.clone()).collect()
 }
 
-/// For each step, the ones not `merged` that need it, straight or through another, in the order of `steps`.
-fn frees(steps: &[OutlineStep], merged: &HashSet<StepId>) -> Vec<Vec<StepId>> {
-    let places: HashMap<&StepId, usize> = steps.iter().enumerate().map(|(at, step)| (&step.id, at)).collect();
-    let needs: Vec<Vec<usize>> =
-        steps.iter().map(|step| step.needs.iter().filter_map(|need| places.get(need).copied()).collect()).collect();
-    let freed_by = |at: usize| -> Vec<StepId> {
-        let mut is_held = vec![false; steps.len()];
-        is_held[at] = true;
-        for later in at + 1..steps.len() {
-            is_held[later] = needs[later].iter().any(|&need| is_held[need]);
+/// The steps left among `steps`, in dependency order, that wait on `step`.
+fn freed_by<'a>(steps: &'a [Step], step: &'a Step) -> Vec<&'a StepId> {
+    let (mut held, mut left) = (HashSet::from([&step.id]), vec![]);
+    for later in steps.iter().skip_while(|other| other.id != step.id).skip(1) {
+        if later.needs.iter().any(|need| held.contains(need)) {
+            held.insert(&later.id);
+            left.extend((later.stage != Stage::Merged).then_some(&later.id));
         }
-        let held = (at + 1..steps.len()).filter(|&later| is_held[later] && !merged.contains(&steps[later].id));
-        held.map(|later| steps[later].id.clone()).collect()
-    };
-    (0..steps.len()).map(freed_by).collect()
+    }
+    left
+}
+
+/// Each step with the names of the ones it frees, which only the JSON holds for all.
+fn with_steps_freed<S: Serializer>(steps: &[Step], serializer: S) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct Freeing<'a> {
+        #[serde(flatten)]
+        step: &'a Step,
+        frees: Vec<&'a StepId>,
+    }
+    serializer.collect_seq(steps.iter().map(|step| Freeing { step, frees: freed_by(steps, step) }))
+}
+
+/// For each step, how many not `merged` need it, straight or through another: a set of bits per step, filled from the last one.
+fn freed_counts(steps: &[OutlineStep], merged: &HashSet<StepId>) -> Vec<usize> {
+    let places: HashMap<&StepId, usize> = steps.iter().enumerate().map(|(at, step)| (&step.id, at)).collect();
+    let mut freed = vec![vec![0_u64; steps.len().div_ceil(64)]; steps.len()];
+    for (at, step) in steps.iter().enumerate().rev() {
+        let mut with_it = freed[at].clone();
+        with_it[at / 64] |= u64::from(!merged.contains(&step.id)) << (at % 64);
+        for need in step.needs.iter().filter_map(|need| places.get(need).copied()).filter(|&need| need < at) {
+            freed[need].iter_mut().zip(&with_it).for_each(|(bits, more)| *bits |= more);
+        }
+    }
+    freed.iter().map(|bits| bits.iter().map(|bits| bits.count_ones() as usize).sum()).collect()
 }
 
 #[cfg(test)]
@@ -595,8 +622,8 @@ mod tests {
 
     /// Each step as `!3 needs !1, frees !4`.
     fn graph(track: &Track) -> Vec<String> {
-        let ids = |ids: &[StepId]| ids.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ");
-        track.steps.iter().map(|step| format!("{} needs {}, frees {}", step.id, ids(&step.needs), ids(&step.frees))).collect()
+        let line = |step: &Step| format!("{} needs {}, frees {}", step.id, join_ids(&step.needs), join_ids(track.freed_by(step)));
+        track.steps.iter().map(line).collect()
     }
 
     fn moves(tracks: &[Track]) -> Vec<(Move, String)> {

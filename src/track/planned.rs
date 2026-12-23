@@ -74,7 +74,8 @@ pub(super) fn outlines<'a>(plans: &Plans, rows: &[&'a QueueMr], history: &Histor
             members[place.plan].push(row);
         }
     }
-    let board = Board { rows, history, below: &below, places: &places, hosts, plans: &plans.plans };
+    let merged_into = merged_into(rows, &places, history);
+    let board = Board { rows, history, below: &below, places: &places, hosts, plans: &plans.plans, merged_into };
     let tracked = plans
         .plans
         .iter()
@@ -132,6 +133,21 @@ struct Board<'b, 'a> {
     places: &'b [Option<Place>],
     hosts: &'b Hosts,
     plans: &'b [Plan],
+    merged_into: MergedInto<'b>,
+}
+
+/// The whole steps merged into each branch: its name, then the plan and the step by their places.
+type MergedInto<'b> = HashSet<(&'b str, usize, usize)>;
+
+fn merged_into<'b>(rows: &'b [&QueueMr], places: &[Option<Place>], history: &History<'_>) -> MergedInto<'b> {
+    let merged = rows.iter().zip(places).filter(|(mr, _)| history.is_merged(mr));
+    let steps = merged.filter_map(|(mr, place)| match place {
+        Some(Place { plan, seat: Seat::Steps(claims), .. }) => Some((mr.target_branch.as_str(), *plan, claims)),
+        _ => None,
+    });
+    let whole =
+        steps.flat_map(|(branch, plan, claims)| claims.iter().filter(|claim| !claim.is_slice).map(move |claim| (branch, plan, claim.step)));
+    whole.collect()
 }
 
 impl Board<'_, '_> {
@@ -185,22 +201,14 @@ impl Board<'_, '_> {
             Seat::Steps(claims) => claims.iter().map(|claim| &self.plans[place.plan].steps[claim.step]).collect(),
             Seat::Own(_) => vec![],
         };
-        let is_left = |need: &&StepId| own.iter().all(|step| step.id != **need) && !self.has_merged_into(row, place.plan, need);
+        let branch = self.rows[row].source_branch.as_str();
+        let steps = &self.plans[place.plan].steps;
+        let has_merged = |need: &StepId| {
+            steps.iter().position(|step| step.id == *need).is_some_and(|step| self.merged_into.contains(&(branch, place.plan, step)))
+        };
+        let is_left = |need: &&StepId| own.iter().all(|step| step.id != **need) && !has_merged(need);
         let needs = own.iter().flat_map(|step| &step.needs).filter(is_left);
         self.targeted(row, place).into_iter().chain(needs.cloned()).collect()
-    }
-
-    /// Whether an MR of the whole step `id` merged into the branch of the MR at `row`.
-    fn has_merged_into(&self, row: usize, plan: usize, id: &StepId) -> bool {
-        let is_of_step = |place: &Place| match &place.seat {
-            Seat::Steps(claims) => {
-                place.plan == plan && claims.iter().any(|claim| !claim.is_slice && self.plans[plan].steps[claim.step].id == *id)
-            }
-            Seat::Own(_) => false,
-        };
-        self.rows.iter().zip(self.places).any(|(mr, place)| {
-            mr.target_branch == self.rows[row].source_branch && self.history.is_merged(mr) && place.as_ref().is_some_and(is_of_step)
-        })
     }
 
     /// The open MR that the one at `row` targets, by the name the reader finds it under.
@@ -447,9 +455,27 @@ mod tests {
         let found = tracks(&fork(), vec![]);
         let expected = [("A", Stage::Merged), ("B", Stage::CanStart), ("C", Stage::CanStart), ("D", Stage::Waits)];
         assert_eq!(stages(&found[0]), expected.map(|(id, stage)| (id.to_owned(), stage)));
-        let startable: Vec<_> =
-            can_start(&found).iter().map(|startable| (startable.step.id.0.clone(), startable.step.frees.len())).collect();
+        let startable: Vec<_> = can_start(&found).iter().map(|startable| (startable.step.id.0.clone(), startable.step.frees)).collect();
         assert_eq!(startable, [("B".to_owned(), 1), ("C".to_owned(), 1)]);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn a_step_counts_the_steps_it_frees_as_it_lists_them(
+            steps in proptest::collection::vec((proptest::bool::ANY, proptest::collection::vec(0_usize..90, 0..4)), 1..90),
+        ) {
+            let needs = |needs: &[usize]| needs.iter().filter(|&&need| need < steps.len()).map(|need| format!("A{need}")).collect::<Vec<_>>();
+            let line = |(at, (is_ticked, needed)): (usize, &(bool, Vec<usize>))| {
+                let (tick, needs) = (if *is_ticked { "x" } else { " " }, needs(needed).join(", "));
+                format!("- [{tick}] **A{at}. a.** {}\n", if needs.is_empty() { String::new() } else { format!("Needs {needs}.") })
+            };
+            let text: String = steps.iter().enumerate().map(line).collect();
+            for track in tracks(&plans(&text), vec![]) {
+                for step in &track.steps {
+                    proptest::prop_assert_eq!(step.frees, track.freed_by(step).len());
+                }
+            }
+        }
     }
 
     #[test]
@@ -457,7 +483,7 @@ mod tests {
         let found = tracks(&plans("- [x] One\n- [ ] Two\n- [ ] Three\n\n## Follow-ups\n\n- [ ] Later\n"), vec![]);
         let expected = [("1", Stage::Merged), ("2", Stage::CanStart), ("3", Stage::Waits), ("+1", Stage::Waits)];
         assert_eq!(stages(&found[0]), expected.map(|(id, stage)| (id.to_owned(), stage)));
-        assert!(found[0].steps.iter().all(|step| step.frees.is_empty()));
+        assert!(found[0].steps.iter().all(|step| step.frees == 0));
     }
 
     #[test]
