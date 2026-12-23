@@ -84,7 +84,7 @@ impl App {
     /// What is under the cursor: the queue's row, or the open MR or worktree.
     fn session_subject(&self) -> Option<Subject> {
         match (self.focus, &self.open) {
-            (Focus::Queue, _) | (_, None) => self.selected_mr().map(|row| self.subject_of(row)),
+            (Focus::Queue | Focus::Tracks, _) | (_, None) => self.listed_mr().map(|row| self.subject_of(row)),
             (_, Some(open)) if open.key.is_local() => self.queue_mr(&open.key).map(|row| self.subject_of(row)),
             (_, Some(open)) => {
                 let mr = &open.review.mr;
@@ -140,7 +140,7 @@ impl App {
     }
 
     pub(super) fn offer_sessions(&mut self, subject: Subject, sessions: Vec<Session>) {
-        self.session_pick = Some(SessionPick { subject, sessions });
+        self.session_pick = Some(Box::new(SessionPick { subject, sessions }));
         self.open_palette(Mode::Sessions);
     }
 
@@ -378,7 +378,7 @@ mod tests {
     fn another_list_of_sessions_opens_on_its_first_row() {
         let mut app = picking();
         app.handle_key(code(KeyCode::Down));
-        let SessionPick { subject, sessions } = app.session_pick.clone().unwrap();
+        let SessionPick { subject, sessions } = *app.session_pick.clone().unwrap();
         app.apply(Incoming::SessionPick { subject: Box::new(subject), sessions });
         assert_eq!(app.palette.unwrap().selected, 0);
     }

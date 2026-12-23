@@ -108,6 +108,7 @@ impl App {
             () if self.layout.zen => "zen",
             () => match focus {
                 Focus::Queue => "queue",
+                Focus::Tracks => "tracks",
                 Focus::Review => "diff",
                 Focus::Side => "pane",
             },

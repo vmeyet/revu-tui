@@ -1,15 +1,17 @@
-//! The legend of the queue's marks the `?` help shows under the keys: only from the queue, and only the slots its rows
-//! keep right now. The status row explains the marks of the row under the cursor (`ui::draw_status`, from `Marks::under_cursor`).
+//! The legend of the marks the `?` help shows under the keys: those the queue's rows keep right now, or those of the tracks.
+//! The status row explains the marks of the row under the cursor (`ui::draw_status`, from `Marks::under_cursor`).
 use super::{App, Focus};
 use crate::tui::marks::{Glyph, SLOTS, Slot};
 
 impl App {
-    /// The marks the `?` help explains, in the order a row draws them; none away from the queue.
+    /// The marks the `?` help explains, in the order a row draws them; none over a diff.
     pub(crate) fn legend(&self) -> Vec<Glyph> {
-        if self.focus != Focus::Queue {
-            return vec![];
-        }
-        SLOTS.into_iter().filter(|slot| self.shows_slot(*slot)).flat_map(Slot::glyphs).collect()
+        let shown: fn(&Self, Slot) -> bool = match self.focus {
+            Focus::Queue => Self::shows_slot,
+            Focus::Tracks => |_, slot| matches!(slot, Slot::Step | Slot::Approval | Slot::Badge),
+            Focus::Review | Focus::Side => return vec![],
+        };
+        SLOTS.into_iter().filter(|slot| shown(self, *slot)).flat_map(Slot::glyphs).collect()
     }
 
     /// Whether the queue's rows keep `slot` now, the rows and the legend alike: worktree rows hold only a session and uncommitted work.
@@ -21,6 +23,7 @@ impl App {
             Slot::Mention => forge && self.shows_mentions(),
             Slot::Approval | Slot::Badge => forge,
             Slot::Uncommitted => !forge,
+            Slot::Step => false,
         }
     }
 }

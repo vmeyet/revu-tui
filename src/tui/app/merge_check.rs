@@ -278,6 +278,9 @@ impl App {
         if self.focus == Focus::Queue {
             return self.selected_mr().map(QueueMr::key).map(MergeTarget::Row);
         }
+        if self.focus == Focus::Tracks {
+            return None;
+        }
         let open = self.open.as_ref().filter(|open| open.select_from.is_none() && !self.reads_a_commit())?;
         let leaving = self.opening.as_ref().is_some_and(|opening| *opening != open.key);
         (!leaving).then(|| MergeTarget::Open { key: open.key.clone(), head: open.review.mr.refs.head.clone() })

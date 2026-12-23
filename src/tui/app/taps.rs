@@ -26,12 +26,19 @@ const QUEUE: [Tap; 5] = [
     tap("copy", "y", "copy the MR's link"),
     MORE,
 ];
+const TRACKS: [Tap; 5] = [
+    tap("open", "enter", "open the MR to act on"),
+    tap("refresh", "r", "refresh"),
+    tap("copy", "y", "copy the MR's link"),
+    tap("back", "esc", "back where you came from"),
+    MORE,
+];
 const DIFF: [Tap; 6] = [
     tap("file", "tab", "next file"),
     tap("thread", "]n", "next open thread"),
     tap("viewed", "m", "file viewed, on to the next one"),
     tap("comment", "c", "comment on the line"),
-    tap("back", "h", "back to the queue"),
+    tap("back", "h", "back to the queue or the tracks"),
     MORE,
 ];
 const THREAD: [Tap; 6] = [
@@ -49,6 +56,7 @@ const PANE: [Tap; 2] = [tap("back", "h", "back to the diff"), MORE];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
     Queue,
+    Tracks,
     Diff,
     Thread,
     Pane,
@@ -58,6 +66,7 @@ impl Page {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Queue => "queue",
+            Self::Tracks => "tracks",
             Self::Diff => "diff",
             Self::Thread => "thread",
             Self::Pane => "pane",
@@ -67,6 +76,7 @@ impl Page {
     pub(crate) fn taps(self) -> &'static [Tap] {
         match self {
             Self::Queue => &QUEUE,
+            Self::Tracks => &TRACKS,
             Self::Diff => &DIFF,
             Self::Thread => &THREAD,
             Self::Pane => &PANE,
@@ -86,6 +96,7 @@ impl App {
         let threads_pane = self.open.as_ref().is_some_and(Open::shows_threads);
         match self.focus {
             Focus::Queue => Page::Queue,
+            Focus::Tracks => Page::Tracks,
             Focus::Review if self.on_thread_row() => Page::Thread,
             Focus::Review => Page::Diff,
             Focus::Side if threads_pane => Page::Thread,
@@ -132,7 +143,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::{DIFF, PANE, Page, QUEUE, THREAD, Tap};
+    use super::{DIFF, PANE, Page, QUEUE, THREAD, TRACKS, Tap};
     use crate::tui::app::test_support::*;
 
     /// The narrowest phone the bar is fitted for.
@@ -168,7 +179,7 @@ mod tests {
 
     #[test]
     fn every_label_presses_keys_that_parse_and_every_bar_fits_a_small_phone() {
-        for taps in [&QUEUE[..], &DIFF, &THREAD, &PANE] {
+        for taps in [&QUEUE[..], &TRACKS, &DIFF, &THREAD, &PANE] {
             let width: usize = taps.iter().map(|tap| tap.label.len() + 2).sum();
             assert!(width <= usize::from(SMALL_PHONE), "{width} columns: {taps:?}");
             for Tap { label, keys, .. } in taps {

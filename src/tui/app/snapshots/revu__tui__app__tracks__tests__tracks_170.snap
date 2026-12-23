@@ -1,0 +1,32 @@
+---
+source: src/tui/app/tracks.rs
+expression: "render(&mut app, 170, 28)"
+---
+╭ Tracks · acme/widgets · 4 on you ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                                                                                        │
+│   export a report of any size                                                                      ▒▒▒▒ ░░░░ ▒▒▒▒ ▒▒▒▒                                         4 steps │
+│   nina · 2d                                                                                        !411 !412 !413 !414                                        3 on you │
+│                                                                                                                                                                        │
+│ ▎ 請 求 書  upload keeps the 日 本 語  file name of every invoice sent                                   ▒▒▒ ▒▒▒                                                     2 steps │
+│ ▎ omar · 1d                                                                                        !71 !72                                                    1 on you │
+│                                                                                                                                                                        │
+│   sync the calendar, part                                                                          ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒       9 steps │
+│   lea · 6d                                                                                         !1521 !1522 !1523 !1524 !1525 !1526 !1527 !1528 !1529               │
+│                                                                                                                                                                        │
+│   ── WAITS ON YOU · 4 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│   merge          !411 export a report of any size                             export a report of any size   frees 3                             +180 −31 · nina · 2d M │
+│   review         !72  retry the 請 求 書  upload when the network drops in the … 請 求 書  upload keeps the 日 本 …                                     +180 −31 · omar · 1d   │
+│   fix pipeline   !414 export to CSV                                           export a report of any size                                       +180 −31 · nina · 2d ✗ │
+│   mark ready     !413 send the export by mail                                 export a report of any size   frees 1                             +180 −31 · nina · 2d D │
+│                                                                                                                                                                        │
+│                                                                                                                                                                        │
+│                                                                                                                                                                        │
+│                                                                                                                                                                        │
+│                                                                                                                                                                        │
+│                                                                                                                                                                        │
+│                                                                                                                                                                        │
+│                                                                                                                                                                        │
+│                                                                                                                                                                        │
+│                                                                                                                                                                        │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ gitlab.com · nina · !72: omar waits for your review                                                                                                               ? help

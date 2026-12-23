@@ -33,7 +33,7 @@ impl App {
     /// Which diff a key pressed in `pane` acts on: an MR's on the queue, whose rows are MRs whatever shows beside it.
     pub(crate) fn diff_kind_in(&self, pane: Focus) -> DiffKind {
         match self.open_diff() {
-            DiffKind::Commit if pane == Focus::Queue => DiffKind::Mr,
+            DiffKind::Commit if matches!(pane, Focus::Queue | Focus::Tracks) => DiffKind::Mr,
             open => open,
         }
     }
@@ -58,6 +58,7 @@ impl App {
     pub(crate) fn refusal_in(&self, pane: Focus, act: Act) -> Option<String> {
         match act {
             Act::Merge => self.merge_refusal(pane).map(|reason| format!("cannot merge: {reason}")),
+            _ if pane == Focus::Tracks && reads_the_open_diff(act) => Some("open the MR first".to_owned()),
             Act::Approve | Act::ApproveCommand => self.approval_refusal(),
             _ => None,
         }
@@ -82,6 +83,7 @@ impl App {
     pub(super) fn out_of_reach(&self, key: KeyEvent) -> Option<Act> {
         let pane = match self.focus {
             Focus::Queue => Pane::Queue,
+            Focus::Tracks => Pane::Tracks,
             Focus::Review => Pane::Diff,
             Focus::Side => Pane::Threads,
         };
@@ -104,6 +106,7 @@ impl App {
     pub(super) fn after_input(&mut self, actions: Vec<Action>) -> Vec<Action> {
         self.terminal_focused = true;
         self.follow_finished_search();
+        self.forget_route_on_the_queue();
         let sent = self.sending(actions);
         [sent, self.follow_the_row()].concat()
     }
@@ -122,7 +125,7 @@ impl App {
             return vec![];
         }
         let Some(key) = self.selected_mr().map(crate::forge::QueueMr::key) else { return vec![] };
-        if self.shown_worktree() == Some(&key) {
+        if self.shown_key() == Some(&key) {
             return vec![];
         }
         self.opening = Some(key.clone());
@@ -142,8 +145,8 @@ impl App {
         self.back_off();
     }
 
-    /// The worktree being opened, else the open one.
-    fn shown_worktree(&self) -> Option<&super::MrKey> {
+    /// The MR or the worktree being opened, else the open one.
+    pub(super) fn shown_key(&self) -> Option<&super::MrKey> {
         self.opening.as_ref().or(self.open.as_ref().map(|open| &open.key))
     }
 
@@ -160,7 +163,7 @@ impl App {
         let header = self.queue_rows().iter().position(|row| matches!(row, QueueRow::Section { name, .. } if Some(*name) == folded_header));
         if let Some(header) = header {
             self.queue_selected = header;
-        } else if let Some(key) = self.shown_worktree().filter(|key| key.is_local()).cloned() {
+        } else if let Some(key) = self.shown_key().filter(|key| key.is_local()).cloned() {
             self.select_in_queue(&key);
         }
     }
@@ -168,7 +171,7 @@ impl App {
     /// The worktree that shows is in no list any more, a folded section being still a list.
     pub(super) fn shown_worktree_left(&self) -> bool {
         let listed = |key: &&super::MrKey| self.sections.iter().flat_map(crate::forge::Sections::all).any(|mr| mr.key() == **key);
-        self.shown_worktree().is_some_and(|key| !listed(&key))
+        self.shown_key().is_some_and(|key| !listed(&key))
     }
 
     /// A look found the head still there but the merge base gone elsewhere: the files on screen no longer match.
@@ -203,6 +206,11 @@ impl App {
         }
         vec![Action::ChangeLocal { key, change }]
     }
+}
+
+/// Whether `act` works on the diff on screen, which the tracks hide.
+fn reads_the_open_diff(act: Act) -> bool {
+    matches!(act, Act::Approve | Act::ApproveCommand | Act::PublishCommand | Act::ThreadsCommand | Act::CommitsCommand | Act::ViewCommand)
 }
 
 #[cfg(test)]
@@ -783,7 +791,7 @@ mod tests {
         app.apply(Incoming::Review { key, review: Box::new(review()), cached: None });
         for _ in 0..4 {
             press(&mut app, "s");
-            assert_eq!(app.selected_mr().map(QueueMr::key).as_ref(), app.shown_worktree());
+            assert_eq!(app.selected_mr().map(QueueMr::key).as_ref(), app.shown_key());
         }
     }
 

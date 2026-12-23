@@ -96,7 +96,9 @@ impl App {
     }
 
     fn palette_enter(&mut self, mut palette: Palette) -> Vec<Action> {
-        if palette.naming_command() {
+        let typed_out_of_reach =
+            palette.selected == 0 && palette::parse(palette.input()).is_ok_and(|command| !self.offers_command(command.act()));
+        if palette.naming_command() && !typed_out_of_reach {
             let picked = palette::verbs_for(palette.input(), |act| self.offers_command(act)).get(palette.selected).map(|verb| verb.word);
             if let Some(verb) = picked {
                 palette.set_input(verb);
@@ -240,6 +242,7 @@ impl App {
                 vec![]
             }
             Command::Commits => self.toggle_commits(),
+            Command::Tracks => self.show_all_tracks(),
             Command::Set { key, value } => self.set(&key, &value),
             Command::View(argument) => self.view_command(&argument),
             Command::AiOff => {
@@ -326,7 +329,7 @@ impl App {
     fn link_here(&self) -> Option<String> {
         match (&self.open, self.focus) {
             (Some(open), Focus::Review | Focus::Side) => Some(open.line_url(self.hosts.kind_of(&open.key))),
-            _ => self.selected_mr().map(|mr| mr.web_url.clone()),
+            _ => self.listed_mr().map(|mr| mr.web_url.clone()),
         }
     }
 

@@ -1,6 +1,6 @@
 //! The `?` overlay: the keys of the focused pane, or every key after a second `?`, grouped by task in the order a
-//! review goes. In the compact layout the first `?` lists the keys of the tap bar alone. From the queue, the legend
-//! of its marks follows the keys. vtui draws it.
+//! review goes. In the compact layout the first `?` lists the keys of the tap bar alone. From the queue and the
+//! tracks, the legend of their marks follows the keys. vtui draws it.
 use super::app::{App, Focus};
 use super::marks::Glyph;
 use super::theme::Theme;
@@ -18,12 +18,12 @@ pub(crate) const GROUPS: [Group; 6] = [Group::Move, Group::Queue, Group::View, G
 /// The panes whose first `?` shows the group.
 fn panes(group: Group) -> &'static [Focus] {
     match group {
-        Group::Move => &[Focus::Queue, Focus::Review],
+        Group::Move => &[Focus::Queue, Focus::Tracks, Focus::Review],
         Group::Queue => &[Focus::Queue],
         Group::View => &[Focus::Review],
         Group::Comment => &[Focus::Review, Focus::Side],
         Group::Thread => &[Focus::Side],
-        Group::App => &[Focus::Queue, Focus::Review, Focus::Side],
+        Group::App => &[Focus::Queue, Focus::Tracks, Focus::Review, Focus::Side],
         Group::Jump | Group::Commands => &[],
     }
 }
@@ -146,6 +146,7 @@ mod tests {
     fn a_pane_lists_its_own_groups_and_every_key_lists_them_all() {
         let titles = |every_key, focus| groups(every_key, focus).map(Group::title).collect::<Vec<_>>();
         assert_eq!(titles(false, Focus::Queue), ["move", "queue", "search & app"]);
+        assert_eq!(titles(false, Focus::Tracks), ["move", "search & app"]);
         assert_eq!(titles(false, Focus::Review), ["move", "view", "comment & publish", "search & app"]);
         assert_eq!(titles(false, Focus::Side), ["comment & publish", "thread pane", "search & app"]);
         assert_eq!(titles(true, Focus::Side), GROUPS.map(Group::title));
