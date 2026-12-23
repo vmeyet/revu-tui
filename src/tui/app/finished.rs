@@ -1,5 +1,6 @@
 //! An MR merged or closed, open on screen: it still takes comments, replies and reactions, and nothing that settles it.
 use super::App;
+use crate::forge::{MrKey, MrState};
 
 impl App {
     pub(super) fn is_finished(&self) -> bool {
@@ -9,6 +10,14 @@ impl App {
     /// Why the open MR takes nothing but comments and reactions: `this MR is merged`; `None` while it is open.
     pub(crate) fn finished_reason(&self) -> Option<String> {
         self.open.as_ref()?.review.mr.state.finished_reason()
+    }
+
+    /// `finished_reason` for the MR `key`, as the open review or my mention of it last said; asked again right before a
+    /// write, since the MR may finish while the reader types or answers a question.
+    pub(super) fn finished_reason_of(&self, key: &MrKey) -> Option<String> {
+        let open = self.open.as_ref().filter(|open| open.key == *key).map(|open| open.review.mr.state);
+        let mentioned = self.mentions().iter().find(|mention| mention.mr.key() == *key).map(|mention| mention.state);
+        open.into_iter().chain(mentioned).find_map(MrState::finished_reason)
     }
 }
 
@@ -158,6 +167,38 @@ mod tests {
         app.apply(Incoming::Mr { key: mr_key(), mr: Box::new(Mr { state: MrState::Merged, ..mr() }) });
         assert_eq!(press(&mut app, "y"), vec![]);
         assert_eq!(toast(&app), "not applied: this MR is merged");
+    }
+
+    #[test]
+    fn a_suggestion_confirmed_once_another_finished_mr_opened_goes_to_its_own_mr() {
+        let mut app = with_suggestion("```suggestion:-0+0\nx\n```", json!([{"id": 77, "applied": false, "appliable": true}]));
+        press(&mut app, "S");
+        let open = app.open.as_mut().unwrap();
+        open.key = MrKey::new("acme/widgets", 7);
+        open.review = review().with_mr(Mr { state: MrState::Merged, number: 7, ..mr() });
+        assert!(matches!(press(&mut app, "y").as_slice(), [Action::Apply { key, .. }] if *key == mr_key()));
+    }
+
+    #[test]
+    fn a_title_typed_while_the_mr_merged_is_not_sent() {
+        let mut app = with_mr(approved_and_mine);
+        press(&mut app, ":title Count");
+        app.apply(Incoming::Mr { key: mr_key(), mr: Box::new(approved_and_mine(Mr { state: MrState::Merged, ..mr() })) });
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![]);
+        assert!(toast(&app).ends_with("this MR is merged"), "{}", toast(&app));
+    }
+
+    #[test]
+    fn a_title_offered_by_e_before_the_mr_merged_is_not_sent() {
+        let mut app = with_mr(approved_and_mine);
+        app.focus = Focus::Queue;
+        app.me = "omar".into();
+        press(&mut app, "e");
+        assert!(app.palette.is_some());
+        app.apply(Incoming::Mr { key: mr_key(), mr: Box::new(Mr { state: MrState::Merged, ..mr() }) });
+        press(&mut app, " again");
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![]);
+        assert_eq!(toast(&app), "cannot change !42: this MR is merged");
     }
 
     #[test]

@@ -197,7 +197,7 @@ Switching space, `:local`, `:forge` and the palette:
 
 Opening a merged or closed MR:
 
-1. `:go` (`App::resolve` in `tui/app/commands.rs`) takes a bare number from the queue, else from the checkout's project; the forge answers whether it is there.
+1. `:go` (`App::resolve` in `tui/app/commands.rs`) takes a bare number from the checkout's project, or from the queue outside one; the forge answers whether it is there.
 2. A link is read by `mrref::MrLink`, and `Hosts::where_is` gives the host it names: one revu holds no token of is refused there, so no request leaves.
 3. `MrState::finished_reason` is the one place that says such an MR takes no approval, merge, title, readiness or suggestion: the keys, the help, the publish box, `revu approve` and `revu merge` all ask it.
    Comments, replies, resolving and reactions ask the forge as on any MR, and its refusal shows.

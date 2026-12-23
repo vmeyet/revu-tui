@@ -11,7 +11,7 @@ pub(crate) struct MentionAim {
 }
 
 impl App {
-    fn mentions(&self) -> &[Mention] {
+    pub(super) fn mentions(&self) -> &[Mention] {
         self.sections.as_ref().map_or(&[], |sections| &sections.mentions)
     }
 
