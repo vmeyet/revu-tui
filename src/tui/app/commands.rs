@@ -149,6 +149,23 @@ impl App {
         }
     }
 
+    /// The row the reader moved the highlight to; `None` while it rests on the first, the best match.
+    pub(super) fn picked_in_the_palette(&self) -> Option<Target> {
+        let palette = self.palette.as_ref().filter(|palette| palette.selected > 0)?;
+        self.palette_candidates(palette).into_iter().nth(palette.selected).map(|row| row.target)
+    }
+
+    /// The highlight goes back on `picked` once an answer moved the rows, or on the last row at most when that one left.
+    pub(super) fn pick_again(&mut self, picked: Option<Target>) {
+        let Some((palette, picked)) = self.palette.as_ref().zip(picked) else { return };
+        let rows = self.palette_candidates(palette);
+        let last = palette.selected.min(rows.len().saturating_sub(1));
+        let row = rows.iter().position(|row| row.target == picked).unwrap_or(last);
+        if let Some(palette) = &mut self.palette {
+            palette.selected = row;
+        }
+    }
+
     /// This space's MRs, then the other space's, each marked with the word that switches to it. Typed words rank both
     /// together; on an empty line a few of the other space's keep their place below a long queue.
     fn mr_candidates(&self, typed: &str) -> Vec<Candidate> {
@@ -663,5 +680,63 @@ mod tests {
         app.handle_key(code(KeyCode::Esc));
         press(&mut app, ":");
         assert_eq!(app.palette.as_ref().map(|p| p.mode), Some(Mode::Commands), "`:` keeps its muscle memory");
+    }
+
+    /// The palette on `zyx`, over a queue whose open MRs are `numbers`, all of that title.
+    fn finding_zyx_among(numbers: &[u64]) -> App {
+        let mut app = with_zyx_queue(scoped_app(), numbers);
+        app.handle_key(ctrl_k());
+        press(&mut app, "zyx");
+        app
+    }
+
+    fn with_zyx_queue(mut app: App, numbers: &[u64]) -> App {
+        let first = scoped_sections().all().next().unwrap().clone();
+        let zyx = |number: &u64| QueueMr { number: *number, title: "zyx".into(), ..first.clone() };
+        let sections = Sections { open: numbers.iter().map(zyx).collect(), ..scoped_sections() };
+        app.apply(queue_answer(Some("acme/widgets"), sections, false));
+        app
+    }
+
+    fn opened(number: u64) -> Vec<Action> {
+        vec![Action::Open(MrKey::new("acme/widgets", number))]
+    }
+
+    #[test]
+    fn the_highlight_follows_its_mr_when_the_queue_grows_above_it() {
+        let mut app = finding_zyx_among(&[2, 3]);
+        app.handle_key(code(KeyCode::Down));
+        let mut app = with_zyx_queue(app, &[1, 2, 3]);
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), opened(3));
+    }
+
+    #[test]
+    fn the_highlight_nobody_moved_goes_to_the_best_match_of_a_queue_that_lands_late() {
+        let mut app = with_zyx_queue(finding_zyx_among(&[2, 3]), &[1, 2, 3]);
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), opened(1));
+    }
+
+    #[test]
+    fn the_highlight_goes_to_the_last_row_when_its_own_leaves_the_queue() {
+        let mut app = finding_zyx_among(&[1, 2]);
+        app.handle_key(code(KeyCode::Down));
+        let mut app = with_zyx_queue(app, &[1]);
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), opened(1));
+    }
+
+    #[test]
+    fn a_short_screen_says_how_many_mrs_are_below() {
+        let numbers: Vec<u64> = (901..=910).collect();
+        let screen = render(&mut finding_zyx_among(&numbers), 120, 13);
+        assert!(screen.contains("!906 zyx") && !screen.contains("!907 zyx") && screen.contains("↓ 4 more"), "{screen}");
+    }
+
+    #[test]
+    fn a_short_screen_scrolls_to_the_highlighted_mr() {
+        let numbers: Vec<u64> = (901..=910).collect();
+        let mut app = finding_zyx_among(&numbers);
+        press_keys(&mut app, &[code(KeyCode::Down); 9]);
+        let screen = render(&mut app, 120, 13);
+        assert!(screen.contains("!910 zyx") && !screen.contains("more"), "{screen}");
     }
 }

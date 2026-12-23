@@ -16,7 +16,9 @@ impl App {
         }
         self.apply_to_the_commit_diff(&incoming);
         let answered = self.merge_write_answered(&incoming);
+        let picked = self.picked_in_the_palette();
         self.on_the_mr(|app| app.apply_to_the_open(incoming));
+        self.pick_again(picked);
         if let Some(answered) = answered {
             self.resume_merge_check(answered);
         }

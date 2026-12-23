@@ -152,11 +152,7 @@ impl Pr {
             number: self.number,
             title: self.title,
             description: self.body.unwrap_or_default(),
-            state: match self.state.as_str() {
-                "OPEN" => forge::MrState::Open,
-                "MERGED" => forge::MrState::Merged,
-                _ => forge::MrState::Closed,
-            },
+            state: wire::pr_state(&self.state),
             draft: self.is_draft,
             mine: author.username == me,
             uncommitted: 0,

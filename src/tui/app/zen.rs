@@ -114,7 +114,7 @@ impl App {
     }
 
     pub(super) fn queue_mr(&self, key: &MrKey) -> Option<&crate::forge::QueueMr> {
-        self.sections.as_ref()?.all().find(|mr| mr.key() == *key)
+        self.sections.as_ref()?.all().find(|mr| mr.number == key.number && mr.project == key.project && mr.host == key.host)
     }
 }
 

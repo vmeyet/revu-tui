@@ -19,7 +19,7 @@ use crate::ai::typesafe::TypeSafe;
 use crate::auth::HostOrigin;
 use crate::blocking;
 use crate::cache::Cache;
-use crate::forge::{Forge, MrKey};
+use crate::forge::{Forge, MrKey, ProjectPath, Where};
 use crate::log::OrWarn as _;
 use crate::review::Draft;
 use ai::Ai;
@@ -59,6 +59,12 @@ impl Homes {
     /// The cache of `key`'s host, to read from: a host revu cannot reach has nothing cached here.
     fn cache_to_read(&self, key: &MrKey) -> Option<&Cache> {
         self.cache_of(key).ok()
+    }
+
+    /// The hosts a queue of `scope` asks: the main one, and with no scope every other I am logged in to.
+    fn forges_for(&self, scope: Option<&ProjectPath>) -> impl Iterator<Item = (Where, &Forge)> {
+        let others = if scope.is_none() { self.others.as_slice() } else { &[] };
+        std::iter::once((Where::Main, &self.forge)).chain(others.iter().map(|home| (Where::Other(home.host.clone()), &home.forge)))
     }
 
     fn home_of(&self, key: &MrKey) -> Result<Option<&crate::ctx::Home>> {
@@ -291,7 +297,7 @@ pub(super) mod tests {
     async fn opening_an_mr_of_a_host_with_no_login_says_so_and_never_asks_the_main_host() {
         let (server, dir) = (wiremock::MockServer::start().await, tempfile::tempdir().unwrap());
         let backend = backend(homes_on(&server, dir.path()), HostOrigin::Checkout);
-        let key = MrKey { host: crate::forge::Where::Other("gone.acme.test".into()), ..MrKey::new("acme/widgets", 42) };
+        let key = MrKey { host: Where::Other("gone.acme.test".into()), ..MrKey::new("acme/widgets", 42) };
         assert_eq!(open_failure(&backend, key).await, "not logged in to gone.acme.test: run `revu login gone.acme.test`");
         assert_eq!(server.received_requests().await.unwrap_or_default().len(), 0);
     }
@@ -302,7 +308,7 @@ pub(super) mod tests {
         let Homes { forge, cache, .. } = homes_on(&server, &dir.path().join("other"));
         let other = crate::ctx::Home { host: "gl.acme.test".into(), forge, cache };
         let backend = backend(Homes { others: vec![other], ..homes_in(&dir.path().join("main")) }, HostOrigin::Checkout);
-        let key = MrKey { host: crate::forge::Where::Other("gl.acme.test".into()), ..MrKey::new("acme/widgets", 42) };
+        let key = MrKey { host: Where::Other("gl.acme.test".into()), ..MrKey::new("acme/widgets", 42) };
         assert_eq!(open_failure(&backend, key).await, "acme/widgets!42 was not found on 127.0.0.1, or this token cannot see it");
     }
 
