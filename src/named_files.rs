@@ -5,6 +5,8 @@ use std::path::Path;
 
 /// What stands around a path or a link in Markdown, besides spaces.
 const AROUND: &str = "()[]<>{}\"'`*,;|";
+/// No file of a repository worth naming has a longer path, and the text comes from anyone.
+const MOST_PATH_BYTES: usize = 256;
 /// The end of a project's address in the link of one of its MRs, and what follows that address in the link of a file.
 const PAGES: [(&str, &str); 2] = [("/-/merge_requests/", "/-/blob/"), ("/pull/", "/blob/")];
 
@@ -20,7 +22,8 @@ impl<'a> NamedFile<'a> {
         let (path, part) = word.split_once('#').map_or((word, None), |(path, part)| (path, Some(part)));
         let path = path.split('?').next().unwrap_or(path).trim_end_matches('.').trim_start_matches("./");
         let is_markdown = Path::new(path).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
-        (is_markdown && safe_path(path).is_ok()).then_some(Self { path, part: part.map(|part| part.trim_end_matches(['.', '?', '!'])) })
+        (is_markdown && path.len() <= MOST_PATH_BYTES && safe_path(path).is_ok())
+            .then_some(Self { path, part: part.map(|part| part.trim_end_matches(['.', '?', '!'])) })
     }
 }
 
@@ -29,10 +32,11 @@ impl<'a> NamedFile<'a> {
 pub(crate) fn markdown_files_in<'a>(text: &'a str, mr_url: &str) -> impl Iterator<Item = NamedFile<'a>> {
     let blobs = PAGES.iter().find_map(|(mr, file)| Some(format!("{}{file}", mr_url.split_once(mr)?.0)));
     let words = text.split(|c: char| c.is_whitespace() || AROUND.contains(c));
-    words.flat_map(move |word| {
+    words.filter_map(move |word| {
         let linked = blobs.as_deref().and_then(|blobs| word.strip_prefix(blobs)?.split_once('/'));
-        let as_written = if is_url(word) { "" } else { word };
-        as_written.split(':').chain(linked.map(|(_, path)| path.trim_end_matches(':'))).filter_map(NamedFile::new)
+        let linked = linked.and_then(|(_, path)| NamedFile::new(path.trim_end_matches(':')));
+        let as_written = if is_url(word) { None } else { word.split(':').find(|part| part.contains(['/', '.'])) };
+        linked.or_else(|| NamedFile::new(as_written?))
     })
 }
 
@@ -62,8 +66,13 @@ mod tests {
     }
 
     #[test]
+    fn a_path_no_repository_would_have_names_nothing() {
+        assert_eq!(named(&format!("{}plans/a.md", "a/".repeat(MOST_PATH_BYTES)), MR), [] as [&str; 0]);
+    }
+
+    #[test]
     fn a_link_to_another_project_or_out_of_the_repository_names_nothing() {
-        let text = "https://gitlab.com/acme/gadgets/-/blob/main/plans/a.md https://acme.test/plans/b.md \
+        let text = "https://gitlab.com/acme/gadgets/-/blob/main/plans/a.md https://acme.test/plans/b.md acme/gadgets:plans/f.md \
                     https://gitlab.com/acme/widgets/-/blob/main/../../plans/c.md ../plans/d.md /etc/plans/e.md";
         assert_eq!(named(text, MR), [] as [&str; 0]);
     }
