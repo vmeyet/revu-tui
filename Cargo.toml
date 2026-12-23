@@ -6,7 +6,7 @@ rust-version = "1.92"
 description = "Review GitLab merge requests and GitHub pull requests from your terminal: a TUI plus scriptable commands."
 license = "MIT"
 repository = "https://github.com/vmeyet/revu-tui"
-homepage = "https://github.com/vmeyet/revu-tui"
+homepage = "https://vmeyet.github.io/projects/revu-tui/"
 readme = "README.md"
 
 [[bin]]
