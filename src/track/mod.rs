@@ -6,6 +6,7 @@ mod graph;
 mod order;
 mod plan;
 mod planned;
+mod record;
 pub(crate) mod stack;
 pub(crate) mod title;
 mod turn;
@@ -13,12 +14,14 @@ mod turn;
 pub(crate) use graph::{Graph, GraphRow};
 pub(crate) use plan::{Plan, PlanNotes, StepNotes};
 pub(crate) use planned::Plans;
+pub(crate) use record::{Memory, Records, Sighting, with_answers};
 pub(crate) use turn::{Move, Turn, Who};
 
-use crate::forge::{Hosts, Identities, MrKey, ProjectPath, QueueMr, Sections};
+use crate::forge::{Hosts, Identities, MrKey, MrState, ProjectPath, QueueMr, Sections};
 use chrono::{DateTime, Utc};
 use planned::Planned;
-use serde::Serialize;
+use record::Pool;
+use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
@@ -26,9 +29,16 @@ use std::collections::{HashMap, HashSet};
 const MOST_FREED: usize = 3;
 
 /// Which track, whatever its place on screen: the key of a stack's base MR, or a plan's project and path.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct TrackId(String);
+
+impl TrackId {
+    /// Of a stack, whose id ends with the number of an MR; the path of a plan ends with `.md`.
+    fn is_stack(&self) -> bool {
+        self.0.rsplit_once('!').is_some_and(|(_, number)| !number.is_empty() && number.bytes().all(|digit| digit.is_ascii_digit()))
+    }
+}
 
 /// Which step of its track, as the reader is told: `C` as its plan letters it, or its MR, `!42`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
@@ -65,8 +75,9 @@ pub(crate) enum Role {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Stage {
-    /// The plan ticks it and no MR of it is open: the queue does not hold merged MRs.
+    /// No MR of it is open, and one is merged or the plan ticks it.
     Merged,
+    /// An MR of it is open and not a draft, or it merged into the branch of an MR still open.
     InReview,
     Draft,
     /// Nobody opened an MR, and every step it needs is merged.
@@ -82,12 +93,14 @@ pub(crate) enum Stage {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Drift {
     TickedWithOpenMr,
+    MergedNotTicked,
 }
 
 impl Drift {
     pub(crate) fn words(self) -> &'static str {
         match self {
             Drift::TickedWithOpenMr => "ticked in the plan, its MR is still open",
+            Drift::MergedNotTicked => "its MR is merged, the plan does not tick it yet",
         }
     }
 }
@@ -122,10 +135,20 @@ impl MatchedBy {
 pub(crate) struct Member {
     #[serde(flatten)]
     pub(crate) mr: QueueMr,
+    pub(crate) state: MrState,
     pub(crate) matched_by: MatchedBy,
+    /// The MR of the track it builds on, which stays known once that one merged.
+    #[serde(skip)]
+    builds_on: Option<MrKey>,
     /// What must merge before it, merged or not: the open MR it targets, then the steps that its own steps need.
     #[serde(skip)]
-    pub(crate) waits_for: Vec<StepId>,
+    waits_for: Vec<StepId>,
+}
+
+impl Member {
+    pub(crate) fn is_open(&self) -> bool {
+        self.state == MrState::Open
+    }
 }
 
 /// A track as its source gives it, before anything is worked out.
@@ -156,8 +179,21 @@ impl OutlineStep {
         Self { id, name, role: Role::Main, needs: below.into_iter().collect(), mrs: vec![member], notes: None }
     }
 
-    fn is_merged(&self) -> bool {
-        self.mrs.is_empty() && self.notes.as_ref().is_some_and(|notes| notes.is_ticked)
+    /// It is ticked or has merged MRs, and no open one.
+    fn has_no_open_work(&self) -> bool {
+        !self.mrs.iter().any(Member::is_open) && (!self.mrs.is_empty() || self.is_ticked())
+    }
+
+    fn is_ticked(&self) -> bool {
+        self.notes.as_ref().is_some_and(|notes| notes.is_ticked)
+    }
+
+    fn drift(&self, stage: Stage) -> Option<Drift> {
+        match self.is_ticked() {
+            true if self.mrs.iter().any(Member::is_open) => Some(Drift::TickedWithOpenMr),
+            false if self.notes.is_some() && stage == Stage::Merged => Some(Drift::MergedNotTicked),
+            _ => None,
+        }
     }
 }
 
@@ -214,18 +250,18 @@ pub(crate) struct Startable<'a> {
     pub(crate) step: &'a Step,
 }
 
-/// The tracks of the queue and of `plans`: the ones that wait on me in the order of `waits_on_me`, then the last changed first.
-pub(crate) fn from_queue(sections: &Sections, hosts: &Hosts, me: &Identities, plans: Option<&Plans>) -> Vec<Track> {
-    let mut seen = HashSet::new();
-    let rows: Vec<&QueueMr> = sections.all().filter(|mr| seen.insert(mr.key())).collect();
+/// The tracks of the queue and of `plans`, with the MRs that left the queue as `memory` holds them: the ones that wait on me in the order of
+/// `waits_on_me`, then the last changed first, and the finished ones at the end.
+pub(crate) fn from_queue(sections: &Sections, hosts: &Hosts, me: &Identities, plans: Option<&Plans>, memory: &Memory) -> Vec<Track> {
+    let Pool { rows, history } = Pool::new(sections, memory);
     let to_review = sections.ready.iter().chain(&sections.to_review).map(QueueMr::key).collect();
     let reader = Reader { me, to_review, knows_open: !sections.lacks_open };
-    let planned = plans.map(|plans| planned::outlines(plans, &rows, hosts)).unwrap_or(Planned { outlines: vec![], others: rows });
-    let stacks = stack::outlines(&planned.others, hosts);
+    let planned = plans.map(|plans| planned::outlines(plans, &rows, &history, hosts)).unwrap_or(Planned { outlines: vec![], others: rows });
+    let stacks = stack::outlines(&planned.others, &history, hosts);
     let mut tracks: Vec<Track> = planned.outlines.into_iter().chain(stacks).map(|outline| Track::new(outline, &reader)).collect();
     tracks.sort_by_cached_key(|track| {
         let first = track.waits_on_me().map(|waiting| waiting.place()).min();
-        (first.is_none(), first, Reverse(track.steps.iter().flat_map(Step::updated).max()))
+        (track.is_finished(), first.is_none(), first, Reverse(track.steps.iter().flat_map(Step::every_mr).map(|mr| mr.updated_at).max()))
     });
     tracks
 }
@@ -255,7 +291,7 @@ impl Waiting<'_> {
 impl Track {
     fn new(outline: Outline, reader: &Reader<'_>) -> Self {
         let Outline { id, name, project, steps, plan, has_needs } = outline;
-        let merged: HashSet<StepId> = steps.iter().filter(|step| step.is_merged()).map(|step| step.id.clone()).collect();
+        let merged: HashSet<StepId> = merged_steps(&steps);
         let is_unstarted = |step: &&OutlineStep| step.role != Role::After && step.mrs.is_empty() && !merged.contains(&step.id);
         let progress = Progress {
             first_unstarted: steps.iter().find(is_unstarted).map(|step| step.id.clone()),
@@ -273,12 +309,18 @@ impl Track {
         self.steps.iter().filter(|step| step.role == Role::Main)
     }
 
-    /// `2 of 6 merged`; a stack holds no merged step, so it only counts them: `3 steps`.
+    /// Nothing is left but its follow-ups.
+    fn is_finished(&self) -> bool {
+        let is_left = |step: &Step| matches!(step.role, Role::Main | Role::Before) && step.stage != Stage::Merged;
+        !self.steps.iter().any(|step| is_left(step) || step.open_mrs().next().is_some())
+    }
+
+    /// `2 of 6 merged`; `3 steps` for a stack none of which merged yet.
     pub(crate) fn progress(&self) -> String {
         let steps = self.main_steps().count();
-        match self.plan {
-            Some(_) => format!("{} of {steps} merged", self.main_steps().filter(|step| step.stage == Stage::Merged).count()),
-            None => format!("{steps} step{}", if steps == 1 { "" } else { "s" }),
+        match (&self.plan, self.main_steps().filter(|step| step.stage == Stage::Merged).count()) {
+            (None, 0) => format!("{steps} step{}", if steps == 1 { "" } else { "s" }),
+            (_, merged) => format!("{merged} of {steps} merged"),
         }
     }
 
@@ -294,8 +336,10 @@ impl Track {
             return turn.why.clone();
         }
         match (step.stage, self.open_needs(step).as_slice()) {
-            (Stage::Merged, _) => "the plan ticks it".to_owned(),
+            (Stage::Merged, _) if step.mrs.is_empty() => "the plan ticks it".to_owned(),
+            (Stage::Merged, _) => "nothing is left to do on it".to_owned(),
             (Stage::CanStart, _) => "nobody started it".to_owned(),
+            (Stage::InReview, _) if step.open_mrs().next().is_none() => "it merged into a branch whose MR is still open".to_owned(),
             (Stage::Blocked, _) => step.blocked_by().unwrap_or_default().to_owned(),
             (_, []) if step.role == Role::After => "a follow-up, for when the track is done".to_owned(),
             (_, []) => "the steps above it come first".to_owned(),
@@ -347,7 +391,7 @@ impl Track {
 
     /// The step `was` is now: the one that has an MR of it, as another plan may use its id, else the one of its id.
     pub(crate) fn step_now(&self, was: &Step) -> Option<&Step> {
-        let has_its_mr = |step: &&Step| was.open_mrs().any(|mr| step.has_mr(&mr.key()));
+        let has_its_mr = |step: &&Step| was.every_mr().any(|mr| step.has_mr(&mr.key()));
         let of_its_id = self.steps.iter().find(|step| step.id == was.id);
         of_its_id.filter(has_its_mr).or_else(|| self.steps.iter().find(has_its_mr)).or(of_its_id)
     }
@@ -369,13 +413,13 @@ impl Track {
 impl Step {
     fn new(outline: OutlineStep, frees: Vec<StepId>, progress: &Progress<'_>, reader: &Reader<'_>) -> Self {
         let stage = progress.stage_of(&outline);
+        let drift = outline.drift(stage);
         let OutlineStep { id, name, role, needs, mrs, notes } = outline;
         let turn = mrs
             .iter()
+            .filter(|member| member.is_open())
             .map(|member| Turn::next(&member.mr, reader, member.waits_for.iter().find(|id| !progress.merged.contains(id))))
             .min_by_key(Turn::rank);
-        let is_ticked = notes.as_ref().is_some_and(|notes| notes.is_ticked);
-        let drift = (is_ticked && !mrs.is_empty()).then_some(Drift::TickedWithOpenMr);
         Self { id, name, role, stage, needs, frees, turn, drift, notes, mrs }
     }
 
@@ -385,6 +429,11 @@ impl Step {
     }
 
     pub(crate) fn open_mrs(&self) -> impl Iterator<Item = &QueueMr> {
+        self.mrs.iter().filter(|member| member.is_open()).map(|member| &member.mr)
+    }
+
+    /// Its MRs, the merged ones too.
+    pub(crate) fn every_mr(&self) -> impl Iterator<Item = &QueueMr> {
         self.mrs.iter().map(|member| &member.mr)
     }
 
@@ -394,13 +443,15 @@ impl Step {
     }
 
     pub(crate) fn has_mr(&self, key: &MrKey) -> bool {
-        self.open_mrs().any(|mr| mr.key() == *key)
+        self.every_mr().any(|mr| mr.key() == *key)
     }
 
-    /// The MR to act on: the one that waits on me first where the step has several.
+    /// The MR to act on: the one that waits on me first where the step has several, else the last one merged.
     pub(crate) fn next_mr(&self) -> Option<&QueueMr> {
-        let turn = self.turn.as_ref()?;
-        self.open_mrs().find(|mr| mr.key() == turn.mr)
+        match &self.turn {
+            Some(turn) => self.open_mrs().find(|mr| mr.key() == turn.mr),
+            None => self.every_mr().max_by_key(|mr| mr.updated_at),
+        }
     }
 
     /// `frees D F`, only counted when they are many; empty when none waits on it.
@@ -410,10 +461,6 @@ impl Step {
             1..=MOST_FREED => format!("frees {}", join_ids(&self.frees)),
             many => format!("frees {many} steps"),
         }
-    }
-
-    fn updated(&self) -> impl Iterator<Item = DateTime<Utc>> {
-        self.open_mrs().map(|mr| mr.updated_at)
     }
 }
 
@@ -436,7 +483,7 @@ impl Progress<'_> {
         let is_next = self.has_needs || self.first_unstarted.as_ref() == Some(&step.id);
         match () {
             () if self.merged.contains(&step.id) => Stage::Merged,
-            () if step.mrs.iter().any(|member| !member.mr.draft) => Stage::InReview,
+            () if step.has_no_open_work() || step.mrs.iter().any(|member| member.is_open() && !member.mr.draft) => Stage::InReview,
             () if !step.mrs.is_empty() => Stage::Draft,
             () if step.notes.as_ref().is_some_and(|notes| notes.blocked_by.is_some()) => Stage::Blocked,
             () if self.knows_open && step.role != Role::After && is_next && step.needs.iter().all(|need| self.merged.contains(need)) => {
@@ -445,6 +492,21 @@ impl Progress<'_> {
             () => Stage::Waits,
         }
     }
+}
+
+/// The steps that are done. One merged into the branch of an MR still open is not, unless the plan ticks it.
+fn merged_steps(steps: &[OutlineStep]) -> HashSet<StepId> {
+    let members = steps.iter().flat_map(|step| &step.mrs).filter(|member| !stack::is_long_lived(&member.mr));
+    let by_branch: HashMap<&str, &Member> = members.map(|member| (member.mr.source_branch.as_str(), member)).collect();
+    let is_in_an_open_one = |step: &OutlineStep| step.mrs.iter().any(|member| merged_into_an_open_mr(member, &by_branch));
+    let is_done = |step: &&OutlineStep| step.has_no_open_work() && (step.is_ticked() || !is_in_an_open_one(step));
+    steps.iter().filter(is_done).map(|step| step.id.clone()).collect()
+}
+
+/// Whether the branch `member` targets, or the one that one's MR targets, is of an MR still open.
+fn merged_into_an_open_mr<'a>(member: &'a Member, by_branch: &HashMap<&str, &'a Member>) -> bool {
+    let below = |member: &&'a Member| by_branch.get(member.mr.target_branch.as_str()).copied();
+    std::iter::successors(Some(member), below).take(by_branch.len() + 1).any(Member::is_open)
 }
 
 /// For each step, the ones not `merged` that need it, straight or through another, in the order of `steps`.
@@ -480,7 +542,7 @@ mod tests {
     }
 
     fn tracks(sections: &Sections) -> Vec<Track> {
-        from_queue(sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), None)
+        from_queue(sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), None, &Memory::default())
     }
 
     /// Each step as `!3 needs !1, frees !4`.
@@ -535,7 +597,7 @@ mod tests {
     #[test]
     fn a_step_on_github_goes_by_its_number_sign() {
         let sections = mine(vec![mr(1, "nina", "a", "main"), mr(2, "nina", "b", "a")]);
-        let found = from_queue(&sections, &Hosts::one("github.com", Kind::GitHub), &"nina".into(), None);
+        let found = from_queue(&sections, &Hosts::one("github.com", Kind::GitHub), &"nina".into(), None, &Memory::default());
         assert_eq!(graph(&found[0]), ["#1 needs , frees #2", "#2 needs #1, frees "]);
     }
 
@@ -544,7 +606,7 @@ mod tests {
         let there = |mr: QueueMr| QueueMr { host: Where::Other("github.com".into()), author: "nina-gh".into(), ..mr };
         let sections = mine(vec![there(mergeable(mr(1, "", "a", "main"))), there(mr(2, "", "b", "a"))]);
         let me = Identities::from("nina").with_host("github.com".into(), Me::from("nina-gh"));
-        let found = from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &me, None);
+        let found = from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &me, None, &Memory::default());
         assert_eq!(moves(&found), [(Move::Merge, "!1".to_owned())]);
     }
 

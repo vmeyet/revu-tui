@@ -1,0 +1,593 @@
+//! Which MRs each track has, kept in the cache: the queue lists only open MRs, so without this a merged one would drop out
+//! of its track and its step would not show as merged.
+use super::{Member, Plans, Track, TrackId};
+use crate::forge::{FoundMr, MrKey, MrState, QueueMr, Sections};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+/// The most MRs a record keeps, so an endless stack does not grow for ever.
+const MOST_MEMBERS: usize = 500;
+
+/// The tracks of one list of MRs, as the cache keeps them: keys only, and nothing revu can work out again. Kept sorted, so
+/// the same tracks always read the same.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct Records(Vec<Record>);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Record {
+    id: TrackId,
+    members: Vec<RecordedMr>,
+}
+
+/// An MR of a track and the one it builds on, which the forge forgets once that one merged: it then targets `main`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct RecordedMr {
+    mr: MrKey,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    builds_on: Option<MrKey>,
+}
+
+/// What a fresh queue says of the tracks. Applied to the records the cache holds, so what another revu wrote stays;
+/// applying it twice changes nothing.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Sighting {
+    tracks: Vec<Record>,
+    closed: BTreeSet<MrKey>,
+    /// The plans were read: a stack that holds an MR of a plan's record took it from that plan. Else the MRs of a plan only
+    /// show as a stack for want of it.
+    has_plans: bool,
+    /// The MRs that no longer build on the one they did, both being open.
+    unlinked: BTreeSet<MrKey>,
+}
+
+/// The records and what is known of their MRs that the queue does not list.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Memory {
+    records: Records,
+    /// As the forge last answered, else as the queue last listed them.
+    unlisted: BTreeMap<MrKey, FoundMr>,
+}
+
+impl Record {
+    fn of_track(track: &Track) -> Self {
+        let member = |of_track: &Member| RecordedMr { mr: of_track.mr.key(), builds_on: of_track.builds_on.clone() };
+        let members: BTreeMap<MrKey, RecordedMr> =
+            track.steps.iter().flat_map(|step| &step.mrs).map(member).map(|member| (member.mr.clone(), member)).collect();
+        Self { id: track.id.clone(), members: capped(members.into_values().collect()) }
+    }
+
+    /// The id its MRs are kept under: that of the plan that has one of them in `planned`, else its own.
+    fn id_to_keep_under<'a>(&'a self, planned: &HashMap<&MrKey, &'a TrackId>) -> &'a TrackId {
+        let plan = self.id.is_stack().then(|| self.members.iter().find_map(|member| planned.get(&member.mr))).flatten();
+        plan.copied().unwrap_or(&self.id)
+    }
+}
+
+/// `members`, sorted by key, without the first ones past `MOST_MEMBERS`: in one project, the oldest.
+fn capped(members: Vec<RecordedMr>) -> Vec<RecordedMr> {
+    let left_out = members.len().saturating_sub(MOST_MEMBERS);
+    members.into_iter().skip(left_out).collect()
+}
+
+impl Records {
+    /// An MR is in one track: it moves to the one that has it now, and a record goes once empty.
+    /// The MR another builds on is forgotten only when both are open: the forge says `main` once that one merged.
+    pub(crate) fn with_sighting(self, sighting: &Sighting) -> Self {
+        self.without_links_of(&sighting.unlinked).with_tracks_of(sighting)
+    }
+
+    fn without_links_of(mut self, mrs: &BTreeSet<MrKey>) -> Self {
+        for member in self.0.iter_mut().flat_map(|record| &mut record.members).filter(|member| mrs.contains(&member.mr)) {
+            member.builds_on = None;
+        }
+        self
+    }
+
+    fn with_tracks_of(self, sighting: &Sighting) -> Self {
+        let of_plan = |id: &TrackId| !sighting.has_plans && !id.is_stack();
+        let planned: HashMap<&MrKey, &TrackId> =
+            self.members().filter(|(id, _)| of_plan(id)).map(|(id, member)| (&member.mr, id)).collect();
+        let built_on: HashMap<&MrKey, &MrKey> =
+            self.members().filter_map(|(_, member)| Some((&member.mr, member.builds_on.as_ref()?))).collect();
+        let builds_on = |member: &RecordedMr| member.builds_on.as_ref().or_else(|| built_on.get(&member.mr).copied()).cloned();
+        let seen: HashMap<&MrKey, (&TrackId, RecordedMr)> = sighting
+            .tracks
+            .iter()
+            .flat_map(|track| {
+                let id = track.id_to_keep_under(&planned);
+                track.members.iter().map(move |member| (id, member))
+            })
+            .map(|(id, member)| (&member.mr, (id, RecordedMr { mr: member.mr.clone(), builds_on: builds_on(member) })))
+            .collect();
+        let stays = |member: &RecordedMr| !seen.contains_key(&member.mr) && !sighting.closed.contains(&member.mr);
+        let kept = self.members().filter(|(_, member)| stays(member)).map(|(id, member)| (id, member.clone()));
+        let mut members: BTreeMap<TrackId, BTreeMap<MrKey, RecordedMr>> = BTreeMap::new();
+        for (id, member) in kept.chain(seen.values().cloned()) {
+            members.entry(id.clone()).or_default().insert(member.mr.clone(), member);
+        }
+        Self(members.into_iter().map(|(id, mrs)| Record { id, members: capped(mrs.into_values().collect()) }).collect())
+    }
+
+    /// Every MR of every track, with the id of its track.
+    fn members(&self) -> impl Iterator<Item = (&TrackId, &RecordedMr)> {
+        self.0.iter().flat_map(|record| record.members.iter().map(move |member| (&record.id, member)))
+    }
+
+    fn mrs(&self) -> HashSet<&MrKey> {
+        self.members().map(|(_, member)| &member.mr).collect()
+    }
+}
+
+impl Memory {
+    pub(crate) fn new(records: Records, unlisted: Vec<FoundMr>) -> Self {
+        Self::default().with_records(records).with_found(unlisted)
+    }
+
+    fn with_records(self, records: Records) -> Self {
+        Self { records, ..self }
+    }
+
+    /// What the forge answered on the MRs of `unlisted_to_ask`.
+    pub(crate) fn with_found(mut self, found: Vec<FoundMr>) -> Self {
+        self.unlisted = with_answers(self.unlisted, found);
+        self
+    }
+
+    /// The memory once `sections` landed over `tracks`: an MR it lists is open, whatever the forge said before, unless it
+    /// merged; one that left it stays as `tracks` show it until the forge says where it stands.
+    pub(crate) fn after_queue(mut self, sections: &Sections, tracks: &[Track]) -> Self {
+        let listed = keys_of(sections);
+        self.unlisted.retain(|key, found| found.state == MrState::Merged || !listed.contains(key));
+        let members = self.records.mrs();
+        let shown = tracks.iter().flat_map(|track| &track.steps).flat_map(super::Step::open_mrs).map(|mr| (mr.key(), mr));
+        let left: Vec<(MrKey, &QueueMr)> = shown.filter(|(key, _)| members.contains(key) && !listed.contains(key)).collect();
+        for (key, mr) in left {
+            self.unlisted.entry(key).or_insert_with(|| FoundMr { mr: mr.clone(), state: MrState::Open });
+        }
+        self
+    }
+
+    /// The MRs of tracks to ask the forge about: not in `sections`, and not known to be merged or closed. None when the
+    /// project's open MRs did not load.
+    pub(crate) fn unlisted_to_ask(&self, sections: &Sections) -> Vec<MrKey> {
+        if sections.lacks_open {
+            return vec![];
+        }
+        let listed = keys_of(sections);
+        let is_settled = |key: &MrKey| self.state_of(key).is_some_and(MrState::is_finished);
+        let to_ask: BTreeSet<&MrKey> = self.records.mrs().into_iter().filter(|key| !listed.contains(key) && !is_settled(key)).collect();
+        to_ask.into_iter().cloned().collect()
+    }
+
+    /// What `tracks`, built from the fresh queue `sections`, `plans` and this memory, change in the records; `None` when
+    /// nothing.
+    pub(crate) fn new_sighting(&self, tracks: &[Track], sections: &Sections, plans: Option<&Plans>) -> Option<Sighting> {
+        let sighting = Sighting {
+            tracks: tracks.iter().map(Record::of_track).filter(|record| !record.members.is_empty()).collect(),
+            closed: self.unlisted.values().filter(|found| found.state == MrState::Closed).map(|found| found.mr.key()).collect(),
+            has_plans: plans.is_some(),
+            unlinked: self.unlinked_in(sections),
+        };
+        (self.records.clone().with_sighting(&sighting) != self.records).then_some(sighting)
+    }
+
+    fn unlinked_in(&self, sections: &Sections) -> BTreeSet<MrKey> {
+        let listed: HashMap<MrKey, &QueueMr> = sections.all().map(|mr| (mr.key(), mr)).collect();
+        let no_longer_builds_on_it = |(_, member): &(&TrackId, &RecordedMr)| {
+            let both = listed.get(&member.mr).zip(member.builds_on.as_ref().and_then(|below| listed.get(below)));
+            both.is_some_and(|(mr, below)| mr.target_branch != below.source_branch)
+        };
+        self.records.members().filter(no_longer_builds_on_it).map(|(_, member)| member.mr.clone()).collect()
+    }
+
+    /// Where an MR of a track that left the queue stands, as far as revu knows.
+    pub(crate) fn state_of(&self, key: &MrKey) -> Option<MrState> {
+        self.unlisted.get(key).map(|found| found.state)
+    }
+}
+
+/// `known` with each of `answers` in the place of the one before it, but a merged MR stays merged: a slow answer may be older.
+pub(crate) fn with_answers(mut known: BTreeMap<MrKey, FoundMr>, answers: Vec<FoundMr>) -> BTreeMap<MrKey, FoundMr> {
+    for answer in answers {
+        let key = answer.mr.key();
+        let is_older = answer.state != MrState::Merged && known.get(&key).is_some_and(|known| known.state == MrState::Merged);
+        if !is_older {
+            known.insert(key, answer);
+        }
+    }
+    known
+}
+
+fn keys_of(sections: &Sections) -> HashSet<MrKey> {
+    sections.all().map(QueueMr::key).collect()
+}
+
+/// Every MR tracks are made of: those the queue lists, and those of a track that left it.
+pub(super) struct Pool<'a> {
+    pub(super) rows: Vec<&'a QueueMr>,
+    pub(super) history: History<'a>,
+}
+
+/// What the rows do not say of each other: the state of those the queue does not list, and what each was built on.
+#[derive(Default)]
+pub(super) struct History<'a> {
+    unlisted: HashMap<&'a MrKey, MrState>,
+    /// The MR each one built on when its track was last seen.
+    built_on: HashMap<&'a MrKey, &'a MrKey>,
+}
+
+impl<'a> Pool<'a> {
+    /// The rows the queue does not list come first, so an open MR that took over a branch name is the one it leads to.
+    pub(super) fn new(sections: &'a Sections, memory: &'a Memory) -> Self {
+        let (members, listed) = (memory.records.mrs(), keys_of(sections));
+        let shows = |(key, found): &(&MrKey, &FoundMr)| {
+            members.contains(key)
+                && match found.state {
+                    MrState::Merged => true,
+                    MrState::Open => !listed.contains(*key),
+                    MrState::Closed => false,
+                }
+        };
+        let left: Vec<(&MrKey, &FoundMr)> = memory.unlisted.iter().filter(shows).collect();
+        let unlisted: HashMap<&MrKey, MrState> = left.iter().map(|(key, found)| (*key, found.state)).collect();
+        let mut taken = HashSet::new();
+        let open = sections.all().filter(|mr| !unlisted.contains_key(&mr.key()) && taken.insert(mr.key()));
+        let rows = left.iter().map(|(_, found)| &found.mr).chain(open).collect();
+        let built_on = memory.records.members().filter_map(|(_, member)| Some((&member.mr, member.builds_on.as_ref()?))).collect();
+        Self { rows, history: History { unlisted, built_on } }
+    }
+}
+
+impl History<'_> {
+    pub(super) fn state_of(&self, mr: &QueueMr) -> MrState {
+        self.unlisted.get(&mr.key()).copied().unwrap_or(MrState::Open)
+    }
+
+    pub(super) fn is_merged(&self, mr: &QueueMr) -> bool {
+        self.state_of(mr) == MrState::Merged
+    }
+
+    /// For each of `rows`, the one it builds on: the one whose branch it targets, else the one it was on, once that left
+    /// the queue. A merged MR stays on the one it was on, as another MR may have its branch by now.
+    pub(super) fn parents(&self, rows: &[&QueueMr]) -> Vec<Option<usize>> {
+        let places: HashMap<MrKey, usize> = rows.iter().enumerate().map(|(at, mr)| (mr.key(), at)).collect();
+        let built_on =
+            |mr: &QueueMr| self.built_on.get(&mr.key()).filter(|below| self.is_merged(mr) || self.unlisted.contains_key(*below)).copied();
+        let targeted = super::stack::parents(rows);
+        let below = |(mr, targeted): (&&QueueMr, Option<usize>)| {
+            targeted.filter(|_| !self.is_merged(mr)).or_else(|| places.get(built_on(mr)?).copied())
+        };
+        rows.iter().zip(targeted).map(below).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::forge::{Hosts, Kind};
+    use crate::track::fixture::mr;
+    use crate::track::{Drift, Plan, Plans, Stage, from_queue};
+
+    const PATH: &str = "docs/plans/export-plan.md";
+
+    fn plan() -> Plans {
+        let plan = Plan::parse(PATH, "## Steps\n- [ ] **A. Job.**\n- [ ] **B. Rows.** Needs A.\n").unwrap();
+        Plans { project: "acme/widgets".into(), plans: vec![plan.with_my_change(true)] }
+    }
+
+    /// The MR of step A of `plan`, and the one of step B.
+    fn of_plan() -> [QueueMr; 2] {
+        [("A", 1), ("B", 2)].map(|(step, number)| QueueMr {
+            description: format!("Plan: {PATH}#{step}"),
+            ..mr(number, "nina", &format!("export-{number}"), "main")
+        })
+    }
+
+    /// `!1`, and `!2` that builds on it.
+    fn stack() -> [QueueMr; 2] {
+        [mr(1, "nina", "pdf-1", "main"), mr(2, "nina", "pdf-2", "pdf-1")]
+    }
+
+    fn open(mrs: impl Into<Vec<QueueMr>>) -> Sections {
+        Sections { mine: mrs.into(), ..Sections::default() }
+    }
+
+    fn found(mr: &QueueMr, state: MrState) -> FoundMr {
+        FoundMr { mr: mr.clone(), state }
+    }
+
+    fn numbers(keys: &[MrKey]) -> Vec<u64> {
+        keys.iter().map(|key| key.number).collect()
+    }
+
+    fn tracks(memory: &Memory, sections: &Sections, plans: Option<&Plans>) -> Vec<Track> {
+        from_queue(sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), plans, memory)
+    }
+
+    /// The memory once `sections` landed, over no track, and the tracks were built.
+    fn landed(memory: Memory, sections: &Sections, plans: Option<&Plans>) -> Memory {
+        landed_over(&[], memory, sections, plans)
+    }
+
+    impl Memory {
+        fn with_sighting(self, sighting: &Sighting) -> Self {
+            let records = self.records.clone().with_sighting(sighting);
+            self.with_records(records)
+        }
+    }
+
+    fn landed_over(shown: &[Track], memory: Memory, sections: &Sections, plans: Option<&Plans>) -> Memory {
+        seen(memory.after_queue(sections, shown), sections, plans)
+    }
+
+    /// `memory` with the tracks built from it.
+    fn seen(memory: Memory, sections: &Sections, plans: Option<&Plans>) -> Memory {
+        match memory.new_sighting(&tracks(&memory, sections, plans), sections, plans) {
+            Some(sighting) => memory.with_sighting(&sighting),
+            None => memory,
+        }
+    }
+
+    /// The ids of the tracks, each with its MRs.
+    fn kept(memory: &Memory) -> Vec<(String, Vec<u64>)> {
+        let numbers = |record: &Record| record.members.iter().map(|member| member.mr.number).collect();
+        memory.records.0.iter().map(|record| (record.id.0.clone(), numbers(record))).collect()
+    }
+
+    fn stages(tracks: &[Track]) -> Vec<(String, Stage)> {
+        tracks.iter().flat_map(|track| &track.steps).map(|step| (step.id.to_string(), step.stage)).collect()
+    }
+
+    #[test]
+    fn a_stack_whose_base_merged_stays_one_track_under_the_same_id() {
+        let [base, top] = stack();
+        let before = landed(Memory::default(), &open(stack()), None);
+        let left = open([QueueMr { target_branch: "main".into(), ..top }]);
+        let memory = landed(before.with_found(vec![found(&base, MrState::Merged)]), &left, None);
+        let found = tracks(&memory, &left, None);
+        assert_eq!(stages(&found), [("!1".into(), Stage::Merged), ("!2".into(), Stage::InReview)]);
+        assert_eq!((found[0].id.0.as_str(), found[0].progress().as_str()), ("acme/widgets!1", "1 of 2 merged"));
+        assert_eq!(kept(&memory), [("acme/widgets!1".to_owned(), vec![1, 2])]);
+    }
+
+    #[test]
+    fn a_step_whose_mr_merged_is_merged_though_the_plan_does_not_tick_it() {
+        let [a, _] = of_plan();
+        let before = landed(Memory::default(), &open([a.clone()]), Some(&plan()));
+        let memory = before.with_found(vec![found(&a, MrState::Merged)]);
+        let found = tracks(&memory, &open([]), Some(&plan()));
+        assert_eq!(stages(&found), [("A".into(), Stage::Merged), ("B".into(), Stage::CanStart)]);
+        assert_eq!((found[0].steps[0].drift, found[0].steps[1].drift), (Some(Drift::MergedNotTicked), None));
+        assert_eq!(found[0].steps[0].next_mr().map(QueueMr::key), Some(a.key()), "it can still be opened");
+    }
+
+    #[test]
+    fn only_the_mrs_of_tracks_that_left_are_asked_about() {
+        let lone = mr(9, "nina", "fix", "main");
+        let [base, top] = stack();
+        let memory = landed(Memory::default(), &open([base, top.clone(), lone]), None);
+        assert_eq!(numbers(&memory.unlisted_to_ask(&open([top]))), [1]);
+    }
+
+    #[test]
+    fn a_merged_mr_is_asked_about_once_and_an_open_one_past_the_end_of_the_queue_each_time() {
+        let [base, top] = stack();
+        let memory = landed(Memory::default(), &open(stack()), None);
+        let memory = memory.with_found(vec![found(&base, MrState::Merged), found(&top, MrState::Open)]);
+        assert_eq!(numbers(&memory.unlisted_to_ask(&open([]))), [2]);
+        assert_eq!(stages(&tracks(&memory, &open([]), None)), [("!1".into(), Stage::Merged), ("!2".into(), Stage::InReview)]);
+    }
+
+    #[test]
+    fn no_mr_left_a_queue_whose_open_mrs_did_not_load() {
+        let memory = landed(Memory::default(), &open(stack()), None);
+        assert_eq!(memory.unlisted_to_ask(&Sections { lacks_open: true, ..open([]) }), []);
+    }
+
+    #[test]
+    fn a_stack_shows_as_before_until_the_forge_says_where_its_mr_went() {
+        let [base, top] = stack();
+        let sections = open(stack());
+        let before = landed(Memory::default(), &sections, None);
+        let left = open([QueueMr { target_branch: "main".into(), ..top }]);
+        let shown = tracks(&before, &sections, None);
+        let after = landed_over(&shown, before.clone(), &left, None);
+        assert_eq!((kept(&after), numbers(&after.unlisted_to_ask(&left))), (kept(&before), vec![1]));
+        assert_eq!(stages(&tracks(&after, &left, None)), stages(&shown));
+        let answered = seen(after.with_found(vec![found(&base, MrState::Merged)]), &left, None);
+        assert_eq!((kept(&answered), stages(&tracks(&answered, &left, None))[0].1), (kept(&before), Stage::Merged));
+    }
+
+    #[test]
+    fn a_stack_cut_in_two_while_its_base_was_unknown_is_one_again_once_it_is() {
+        let [base, top] = stack();
+        let more = mr(3, "nina", "pdf-3", "pdf-2");
+        let before = landed(Memory::default(), &open([base.clone(), top.clone(), more.clone()]), None);
+        let left = open([QueueMr { target_branch: "main".into(), ..top }, more]);
+        let cut = landed(before, &left, None);
+        assert_eq!(kept(&cut), [("acme/widgets!1".to_owned(), vec![1]), ("acme/widgets!2".to_owned(), vec![2, 3])]);
+        let whole = seen(cut.with_found(vec![found(&base, MrState::Merged)]), &left, None);
+        assert_eq!(kept(&whole), [("acme/widgets!1".to_owned(), vec![1, 2, 3])]);
+    }
+
+    #[test]
+    fn a_closed_mr_leaves_its_track() {
+        let [base, top] = stack();
+        let left = open([base]);
+        let memory = landed(Memory::default(), &open(stack()), None).with_found(vec![found(&top, MrState::Closed)]);
+        let memory = seen(memory, &left, None);
+        assert_eq!((kept(&memory), tracks(&memory, &left, None)), (vec![("acme/widgets!1".to_owned(), vec![1])], vec![]));
+    }
+
+    #[test]
+    fn a_plan_keeps_an_mr_seen_while_the_plans_were_not_read() {
+        let sections = open([of_plan()[0].clone()]);
+        let planned = landed(Memory::default(), &sections, Some(&plan()));
+        assert_eq!(kept(&landed(planned.clone(), &sections, None)), kept(&planned));
+    }
+
+    #[test]
+    fn an_mr_that_leaves_a_plan_for_a_stack_goes_to_the_record_of_the_stack() {
+        let [a, _] = of_plan();
+        let planned = landed(Memory::default(), &open([a.clone()]), Some(&plan()));
+        let above = mr(5, "nina", "more", "export-1");
+        let memory = landed(planned, &open([QueueMr { description: String::new(), ..a }, above]), Some(&plan()));
+        assert_eq!(kept(&memory), [("acme/widgets!1".to_owned(), vec![1, 5])]);
+    }
+
+    #[test]
+    fn a_branch_name_used_again_does_not_rewrite_a_merged_stack() {
+        let merged = stack().map(|mr| found(&mr, MrState::Merged));
+        let memory = landed(Memory::default(), &open(stack()), None).with_found(merged.into());
+        let sections = open([mr(50, "nina", "pdf-1", "main")]);
+        let found = tracks(&memory, &sections, None);
+        assert_eq!((found.len(), found[0].id.0.as_str()), (1, "acme/widgets!1"));
+        assert_eq!(memory.new_sighting(&found, &sections, None), None);
+    }
+
+    #[test]
+    fn an_mr_reopened_is_open_again() {
+        let [_, top] = stack();
+        let before = landed(Memory::default(), &open(stack()), None);
+        let memory = landed(before.with_found(vec![found(&top, MrState::Closed)]), &open(stack()), None);
+        assert_eq!((memory.state_of(&top.key()), kept(&memory)), (None, vec![("acme/widgets!1".to_owned(), vec![1, 2])]));
+    }
+
+    #[test]
+    fn the_same_queue_again_adds_nothing() {
+        let sections = open(stack());
+        let memory = landed(Memory::default(), &sections, None);
+        assert_eq!(memory.new_sighting(&tracks(&memory, &sections, None), &sections, None), None);
+    }
+
+    #[test]
+    fn a_sighting_taken_twice_changes_nothing_and_keeps_what_another_revu_wrote() {
+        let elsewhere = [mr(7, "lea", "sync-1", "main"), mr(8, "lea", "sync-2", "sync-1")];
+        let theirs = landed(Memory::default(), &open(elsewhere), None).records;
+        let sections = open(stack());
+        let sighting = Memory::default().new_sighting(&tracks(&Memory::default(), &sections, None), &sections, None).unwrap();
+        let once = theirs.with_sighting(&sighting);
+        let ids: Vec<String> = once.0.iter().map(|record| record.id.0.clone()).collect();
+        assert_eq!(ids, ["acme/widgets!1", "acme/widgets!7"]);
+        assert_eq!(once.clone().with_sighting(&sighting), once);
+    }
+
+    #[test]
+    fn a_plan_keeps_its_mrs_while_the_plans_are_not_read_yet() {
+        let [a, b] = of_plan();
+        let stacked = open([a, QueueMr { target_branch: "export-1".into(), ..b }]);
+        let planned = landed(Memory::default(), &stacked, Some(&plan()));
+        assert_eq!(kept(&planned), [(format!("acme/widgets:{PATH}"), vec![1, 2])]);
+        assert_eq!(kept(&landed(planned.clone(), &stacked, None)), kept(&planned));
+    }
+
+    #[test]
+    fn a_stack_that_joins_a_plan_leaves_no_record_behind() {
+        let [a, b] = of_plan();
+        let stacked = open([a, QueueMr { target_branch: "export-1".into(), ..b }]);
+        let memory = landed(landed(Memory::default(), &stacked, None), &stacked, Some(&plan()));
+        assert_eq!(kept(&memory), [(format!("acme/widgets:{PATH}"), vec![1, 2])]);
+    }
+
+    #[test]
+    fn a_track_past_the_most_mrs_it_keeps_forgets_the_oldest() {
+        let member = |number: usize| RecordedMr { mr: MrKey::new("acme/widgets", number as u64), builds_on: None };
+        let kept = capped((0..MOST_MEMBERS + 2).map(member).collect());
+        assert_eq!((kept.len(), kept[0].mr.number), (MOST_MEMBERS, 2));
+    }
+
+    #[test]
+    fn an_open_mr_that_took_over_the_branch_of_a_merged_one_carries_its_stack() {
+        let [base, top] = stack();
+        let before = landed(Memory::default(), &open(stack()), None).with_found(vec![found(&base, MrState::Merged)]);
+        let again = QueueMr { number: 3, ..base };
+        let steps = tracks(&before, &open([again, top]), None).remove(0).steps;
+        assert_eq!(steps.iter().find(|step| step.id.to_string() == "!2").unwrap().needs[0].to_string(), "!3");
+    }
+
+    /// The tracks as the ids of their steps, each with its stage.
+    fn shown(memory: &Memory, sections: &Sections, plans: Option<&Plans>) -> Vec<Vec<(String, Stage)>> {
+        tracks(memory, sections, plans).iter().map(|track| stages(std::slice::from_ref(track))).collect()
+    }
+
+    fn step(id: &str, stage: Stage) -> (String, Stage) {
+        (id.to_owned(), stage)
+    }
+
+    #[test]
+    fn an_mr_merged_into_its_open_parent_stays_in_review_with_it_until_that_one_merges() {
+        let [base, top] = stack();
+        let more = mr(3, "nina", "pdf-3", "pdf-1");
+        let before =
+            landed(Memory::default(), &open([base.clone(), top.clone(), QueueMr { target_branch: "pdf-2".into(), ..more.clone() }]), None);
+        let left = open([base.clone(), more.clone()]);
+        let memory = seen(before.with_found(vec![found(&top, MrState::Merged)]), &left, None);
+        assert_eq!(shown(&memory, &left, None), [[step("!1", Stage::InReview), step("!2", Stage::InReview), step("!3", Stage::InReview)]]);
+        let track = tracks(&memory, &left, None).remove(0);
+        assert_eq!(track.reason(&track.steps[1]), "it merged into a branch whose MR is still open");
+        let base_merged = open([QueueMr { target_branch: "main".into(), ..more }]);
+        let memory = memory.with_found(vec![found(&base, MrState::Merged)]);
+        assert_eq!(
+            shown(&memory, &base_merged, None),
+            [[step("!1", Stage::Merged), step("!2", Stage::Merged), step("!3", Stage::InReview)]]
+        );
+    }
+
+    #[test]
+    fn a_step_merged_into_an_open_one_frees_nothing_yet() {
+        let plans = three_steps();
+        let [a, b] = of_plan();
+        let b = QueueMr { target_branch: "export-1".into(), ..b };
+        let before = landed(Memory::default(), &open([a.clone(), b.clone()]), Some(&plans));
+        let memory = before.with_found(vec![found(&b, MrState::Merged)]);
+        let found = tracks(&memory, &open([a]), Some(&plans));
+        assert_eq!(stages(&found), [step("A", Stage::InReview), step("B", Stage::InReview), step("C", Stage::Waits)]);
+        assert_eq!(found[0].steps[1].drift, None, "the plan is right not to tick it");
+    }
+
+    #[test]
+    fn an_open_mr_taken_off_its_parent_does_not_join_it_again_once_that_merges() {
+        let [base, top] = stack();
+        let apart = open([base.clone(), QueueMr { target_branch: "main".into(), ..top.clone() }]);
+        let memory = landed(landed(Memory::default(), &open(stack()), None), &apart, None);
+        assert_eq!(shown(&memory, &apart, None), Vec::<Vec<_>>::new());
+        let left = open([QueueMr { target_branch: "main".into(), ..top }]);
+        assert_eq!(shown(&memory.with_found(vec![found(&base, MrState::Merged)]), &left, None), Vec::<Vec<_>>::new());
+    }
+
+    #[test]
+    fn an_old_answer_does_not_open_a_merged_mr_again() {
+        let [base, _] = stack();
+        let memory = Memory::default().with_found(vec![found(&base, MrState::Merged)]).with_found(vec![found(&base, MrState::Open)]);
+        assert_eq!(memory.state_of(&base.key()), Some(MrState::Merged));
+    }
+
+    fn three_steps() -> Plans {
+        let text = "## Steps\n- [ ] **A. Job.**\n- [ ] **B. Rows.** Needs A.\n- [ ] **C. Mail.** Needs B.\n";
+        Plans { project: "acme/widgets".into(), plans: vec![Plan::parse(PATH, text).unwrap()] }
+    }
+
+    #[test]
+    fn a_step_merged_into_the_open_branch_of_someone_else_frees_nothing_yet() {
+        let [a, b] = of_plan();
+        let b = QueueMr { target_branch: "export-1".into(), author: "omar".into(), ..b };
+        let before = landed(Memory::default(), &open([a.clone(), b.clone()]), Some(&three_steps()));
+        let memory = before.with_found(vec![found(&b, MrState::Merged)]);
+        let stages = stages(&tracks(&memory, &open([a]), Some(&three_steps())));
+        assert_eq!(stages, [step("A", Stage::InReview), step("B", Stage::InReview), step("C", Stage::Waits)]);
+    }
+
+    #[test]
+    fn a_step_does_not_wait_for_one_already_merged_into_its_own_branch() {
+        let text = "## Steps\n- [ ] **A. Job.** Needs B.\n- [ ] **B. Rows.**\n";
+        let plans = Plans { project: "acme/widgets".into(), plans: vec![Plan::parse(PATH, text).unwrap()] };
+        let [a, b] = of_plan();
+        let a = QueueMr { merge_verdict: crate::forge::MergeVerdict::Mergeable, ..a };
+        let b = QueueMr { target_branch: "export-1".into(), ..b };
+        let before = landed(Memory::default(), &open([a.clone(), b.clone()]), Some(&plans));
+        let memory = before.with_found(vec![found(&b, MrState::Merged)]);
+        let track = tracks(&memory, &open([a]), Some(&plans)).remove(0);
+        assert_eq!(track.waits_on_me().map(|waiting| waiting.step.id.to_string()).collect::<Vec<_>>(), ["A"]);
+    }
+}

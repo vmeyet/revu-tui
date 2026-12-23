@@ -1,10 +1,12 @@
-use super::list;
+use super::list::{self, ListedQueue};
 use crate::cli::ListArgs;
 use crate::ctx::Ctx;
-use crate::forge::ProjectPath;
+use crate::forge::{ProjectPath, Sections};
+use crate::log::OrWarn as _;
 use crate::open::Checkout;
 use crate::render::{self, Cell, Style, Theme, cell, right};
-use crate::track::{self, Plans, Role, Stage, Startable, Step, StepId, Track, TrackId, Turn, Waiting, Who};
+use crate::track::{self, Memory, Plans, Role, Stage, Startable, Step, StepId, Track, TrackId, Turn, Waiting, Who};
+use crate::track_store::{self, Asker};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -59,12 +61,38 @@ impl<'a> From<Startable<'a>> for StartableJson<'a> {
 pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
     let listed = list::read_queue(ctx, &args).await?;
     let plans = plans_here(ctx, Utc::now()).await.filter(|plans| plans.is_told_by(ctx.project.as_ref()));
-    let tracks = track::from_queue(&listed.sections, &listed.hosts(ctx), &listed.me, plans.as_ref());
+    let memory = track_memory(ctx, &args, &listed).await;
+    let tracks = track::from_queue(&listed.sections, &listed.hosts(ctx), &listed.me, plans.as_ref(), &memory);
+    if !args.cached {
+        remember(ctx, &memory, &tracks, &listed.sections, plans.as_ref());
+    }
     if ctx.json {
         return crate::ctx::emit(&page(&tracks));
     }
     print!("{}", text(&tracks, ctx.project.as_ref(), Theme::detect(), Utc::now()));
     Ok(())
+}
+
+/// What the cache remembers of the tracks, and, unless `--cached`, where the MRs that left the queue stand now.
+async fn track_memory(ctx: &Ctx, args: &ListArgs, listed: &ListedQueue) -> Memory {
+    let memory = track_store::read(&ctx.cache, ctx.project.as_ref());
+    if args.cached {
+        return memory;
+    }
+    let memory = memory.after_queue(&listed.sections, &[]);
+    let unlisted = memory.unlisted_to_ask(&listed.sections);
+    let asked = unlisted.len();
+    let asker = Asker { forge: &ctx.forge, cache: &ctx.cache, others: &listed.others };
+    let found = asker.ask(ctx.project.as_ref(), unlisted).await;
+    if found.len() < asked {
+        eprintln!("! the forge did not say whether {} MRs of your tracks merged", asked - found.len());
+    }
+    memory.with_found(found)
+}
+
+fn remember(ctx: &Ctx, memory: &Memory, tracks: &[Track], sections: &Sections, plans: Option<&Plans>) {
+    let Some(sighting) = memory.new_sighting(tracks, sections, plans) else { return };
+    track_store::save(&ctx.cache, ctx.project.as_ref(), &sighting).or_warn("remembering the tracks");
 }
 
 /// The plans of the checkout revu runs in. When git cannot read them, the stacks
@@ -186,7 +214,7 @@ fn who_cell(who: &Who) -> Cell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forge::{Hosts, Kind, MergeVerdict, QueueMr, Sections};
+    use crate::forge::{FoundMr, Hosts, Kind, MergeVerdict, MrState, QueueMr, Sections};
     use crate::track::fixture::mr;
     use chrono::TimeZone;
 
@@ -202,7 +230,7 @@ mod tests {
             open: vec![titled("fix: count the rows", QueueMr { conflicts: true, ..mr(71, "omar", "export-1", "main") })],
             ..Sections::default()
         };
-        track::from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), None)
+        track::from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), None, &Memory::default())
     }
 
     fn now() -> DateTime<Utc> {
@@ -223,7 +251,7 @@ mod tests {
     fn a_step_that_frees_many_counts_them() {
         let above = |number: u64| mr(number, "nina", &format!("pdf-{number}"), &format!("pdf-{}", number - 1));
         let sections = Sections { mine: (1..=5).map(above).collect(), ..Sections::default() };
-        let tracks = track::from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), None);
+        let tracks = track::from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), None, &Memory::default());
         let freed: Vec<String> = tracks[0].steps.iter().map(Step::frees_words).collect();
         assert_eq!(freed, ["frees 4 steps", "frees !3 !4 !5", "frees !4 !5", "frees !5", ""]);
     }
@@ -241,7 +269,7 @@ mod tests {
         };
         let plan = track::Plan::parse(path, include_str!("../track/fixtures/bulk-export-plan.md")).unwrap();
         let plans = Plans { project: "acme/widgets".into(), plans: vec![plan] };
-        track::from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), Some(&plans))
+        track::from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), Some(&plans), &Memory::default())
     }
 
     #[test]
@@ -261,6 +289,22 @@ mod tests {
         let a = track["steps"].as_array().unwrap().iter().find(|step| step["id"] == "A").unwrap();
         assert_eq!((&a["drift"], &a["notes"]["is_ticked"]), (&"ticked_with_open_mr".into(), &true.into()));
         assert_eq!((&a["mrs"][0]["number"], &a["mrs"][0]["matched_by"]), (&81.into(), &"description".into()));
+    }
+
+    #[test]
+    fn a_merged_mr_of_a_stack_is_a_merged_step_and_json_says_its_state() {
+        let records = serde_json::json!([{"id": "acme/widgets!61", "members": [{"mr": {"project": "acme/widgets", "number": 61}}, {
+            "mr": {"project": "acme/widgets", "number": 62}, "builds_on": {"project": "acme/widgets", "number": 61}}]}]);
+        let memory = Memory::new(
+            serde_json::from_value(records).unwrap(),
+            vec![FoundMr { mr: mr(61, "nina", "pdf-1", "main"), state: MrState::Merged }],
+        );
+        let sections = Sections { mine: vec![mr(62, "nina", "pdf-2", "main")], ..Sections::default() };
+        let tracks = track::from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), None, &memory);
+        let steps = serde_json::to_value(page(&tracks)).unwrap()["tracks"][0]["steps"].clone();
+        assert_eq!((&steps[0]["stage"], &steps[0]["mrs"][0]["state"]), (&"merged".into(), &"merged".into()));
+        assert_eq!(steps[1]["mrs"][0]["state"], "opened");
+        assert!(text(&tracks, None, Theme::plain(), now()).contains("1 of 2 merged"));
     }
 
     #[test]

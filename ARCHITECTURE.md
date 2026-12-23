@@ -25,7 +25,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `sanitize.rs` | Forge text made safe to show: every string of a forge's JSON answer and error body, cleaned with mrk's `sanitize` as the transport decodes it; code shown for review keeps its hidden characters as markers (`code`, `markers`, `unmarked`), and a suggestion revu sends gets them back (`outgoing`) |
 | `forge/queue.rs`, `rules.rs`, `checks.rs`, `budget.rs`, `image.rs` | The queue and its sections, the "needs me" rules, CI runs, the rate limit, pictures in notes |
 | `forge/identity.rs` | `Me`, my username on one host, compared without case, and `Identities`, one per host of the queue |
-| `track/` | Tracks, pure and derived from the queue and the plans: `mod.rs` holds the model (`Track`, `Step`) and `Outline`, what a source says a track is made of; `plan/` reads a plan file (`lines.rs` cuts it, `step.rs` reads one step); `planned.rs` joins plans with the open MRs; `stack.rs` finds one author's stacked MRs, for the queue's stack rows and as the other source of tracks; `order.rs` puts steps after the ones they need; `graph.rs` lays them out in lanes, section by section; `turn.rs` says who moves an MR next and why; `title.rs` names an MR and a stack |
+| `track/` | Tracks, pure and derived from the queue and the plans: `mod.rs` holds the model (`Track`, `Step`) and `Outline`, what a source says a track is made of; `plan/` reads a plan file (`lines.rs` cuts it, `step.rs` reads one step); `planned.rs` joins plans with the open MRs; `stack.rs` finds one author's stacked MRs, for the queue's stack rows and as the other source of tracks; `order.rs` puts steps after the ones they need; `graph.rs` lays them out in lanes, section by section; `turn.rs` says who moves an MR next and why; `record.rs` holds the `Memory` of which MRs each track has, so a merged one stays in it; `title.rs` names an MR and a stack |
 | `plans.rs` | The plan files of the checkout, read with `git` from the default branch of `origin` and kept in the cache by the id of their folder |
 | `named_files.rs` | The Markdown files an MR's description names, by path or by link: the specs of a quick review and the plan of an MR |
 | `review/` | `Review`: the value the TUI edits; `file.rs` (hunks and syntax colours), `rows.rs` (the pane in reading order), folds, drafts, where threads hang; `level.rs`, how serious a comment is, read from and written as the words it starts with; `markdown.rs`, the drafts as one message for an agent session |
@@ -61,6 +61,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `notify.rs` | The desktop notification for an MR to review: `terminal-notifier`, whose click switches tmux to revu's pane and brings its terminal in front, else `osascript` on macOS and `notify-send` on Linux |
 | `desktop.rs` | The programs a link or a copy goes to, their output kept off the screen: `open` and `pbcopy` on macOS; on Linux `xdg-open`, and the first of `wl-copy`, `xclip`, `xsel` the display allows, found once at start |
 | `open.rs`, `program.rs`, `share.rs`, `ready.rs` | Programs the user configures: a viewer, a share target, a ready source |
+| `track_store.rs` | `Asker`: the memory of the tracks read from and saved to the cache, and the MRs that left the queue asked of their hosts, for `revu tracks` |
 | `sizes.rs` | `Counter`: the sizes the queue rows wait on, counted after the queue shows, on each row's host, and kept by head |
 | `changelog.rs`, `update.rs`, `version.rs` | `CHANGELOG.md` built into the binary, `revu update`, the version label |
 | `docs.rs`, `sources.rs` | Tests only: `docs/reference/` checked against the code, written with `UPDATE_DOCS=1`; the crate's own source files for checks that read them |
@@ -105,7 +106,9 @@ Loading the queue:
 
 Building the tracks, `revu tracks` and the page:
 
-1. `commands::list::read_queue` reads the queue as `revu list` does; no other forge call is made.
+1. `commands::list::read_queue` reads the queue as `revu list` does.
+   `track_store::read` gives the `Memory` of the tracks, and `Asker::ask` asks where the MRs of a track that left the queue stand: one call per project, and none while nothing left.
+   Only the forge's answer says an MR merged or closed: an MR it did not answer for, and every MR of a queue with `Sections::lacks_open`, stays as the queue last listed it.
 2. `plans::read` asks git for the id of the `[tracks] plans` folder on `origin`'s default branch, as last fetched.
    While that id and my git name are the ones in the cache, nothing else is read; else every Markdown file of the folder is, from git's objects and never from the disk, and cleaned with `sanitize::text`.
    `Plan::parse` never fails: a line it cannot use becomes a `Problem`, and a step with needs it cannot read is blocked.
@@ -114,15 +117,20 @@ Building the tracks, `revu tracks` and the page:
    Anyone writes a description, so what is read of it is bounded: `MOST_NAMED` plans and steps, and no path past `MOST_PATH_BYTES`.
    The step is the one the description names (`plan.md#C`, or `Step C` on the line that names the plan), else the one that writes the MR's number, else the one the branch ends with.
    An MR that names the plan and no step is `Beside`; the MRs a plan's MR builds on are `Before`, the others of its stack `Beside`.
-   A plan with no open MR is a track only while it has work left and I committed to its file in the last 30 days.
+   A plan with no MR, open or merged, is a track only while it has work left and I committed to its file in the last 30 days.
 4. The MRs left are grouped by stack: two or more are an `Outline`, a step per MR, base first.
 5. `Track::new` works out the rest from the outlines: the stage of each step, the steps it frees, where the plan and the forge disagree (`Drift`), and its `Turn`, who moves next and the fact that says so.
    READY and TO REVIEW decide which MRs wait for my review, so the "needs me" rules apply to tracks too.
-   The queue holds no merged MR, so a step is merged when the plan ticks it and no MR of it is open.
+   A step is merged when no MR of it is open and one merged, or the plan ticks it; the merged MRs come from the `Memory`.
+   One merged into the branch of an MR still open is not on `main` yet: its step stays in review and frees nothing (`merged_steps`).
+   A merged MR keeps the one it was built on (`History::built_on`), so a stack whose base merged stays one track under the same id.
+   What it was built on is forgotten only when both MRs are open and the one above targets another branch.
    When the project's open MRs did not load (`Sections::lacks_open`), no step can start.
    In a plan that writes no needs the order is unknown: only the first step nobody started may start, and only the prerequisites free others.
 6. `track::waits_on_me` lists the steps I move next: merge, review, fix or answer, mark ready; then the step that frees the most, then the one untouched for longest.
    `track::can_start` lists the steps nobody started whose needs are all merged; `Track::brief` is such a step as text for whoever builds it.
+7. `Memory::new_sighting` is what the tracks of a fresh queue add to the memory, `None` when nothing.
+   `Records::with_sighting` takes it over what the cache holds: an MR is in one track, so it moves to the one that has it now, a stack that joins a plan included.
 
 Showing them, `-` or `:tracks`:
 
@@ -331,7 +339,9 @@ The internals:
 - A queue row's size is kept by head sha too, in its MR's folder (`keys::size`): a head that did not move is never counted again.
 - One commit's diff is kept with its MR, by its sha, under a name of its own: it never changes, and it goes when the MR's folder is pruned.
 - Plan files are kept with the id git gives their folder: while it does not move, git is asked for that id and nothing else.
-- Files holding forge text (queue, ready list, plans, MR, diffs, one commit's diff, threads, files at a commit) carry `keys::FORGE_TEXT` in their name: files from before revu cleaned that text are never read, and the forge is asked again.
+- The tracks of a scope are kept in two files: `keys::tracks` holds only keys, so a new `FORGE_TEXT` loses none of it, and `keys::unlisted_mrs` the rows of the MRs that left the queue, asked again when missing.
+  Stage, turn and what a step frees are never stored.
+- Files holding forge text (queue, ready list, plans, MRs of tracks that left the queue, MR, diffs, one commit's diff, threads, files at a commit) carry `keys::FORGE_TEXT` in their name: files from before revu cleaned that text are never read, and the forge is asked again.
 - Each MR keeps `state.json`: folds, viewed files, the cursor spot, the side-by-side setting.
 - A local diff keeps its `state.json`, which sections are folded and its drafts (`drafts.json`, written under its lock), under `local/`: one head can hold many diffs, so no diff, file or MR of it is cached. `revu logout` wipes `local/` with the host's folder.
 - MRs waiting on the reader load ahead, two at a time, so `enter` paints at once.
@@ -374,6 +384,8 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | all tracks | The page over the queue that shows every track, and the steps that wait on me; `tui::app::Tracks` |
 | story | What a track's page says of the step under the cursor, beside the graph |
 | step | One piece of a track, with its MRs, the steps it needs and the steps it frees; `track::Step` |
+| memory | Which MRs each track has, the merged ones too, kept in the cache as one record per track; `track::Memory` |
+| sighting | What the tracks of a fresh queue change in the memory; `track::Sighting` |
 | drift | Where the plan of a track and the forge disagree on a step; `track::Drift` |
 | brief | A step of a plan as text for whoever builds it; `Track::brief` |
 | turn | Who moves a step next, and the fact that says so; `track::Turn` |

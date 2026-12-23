@@ -8,8 +8,8 @@
 //! Whether GitLab would merge my MRs is worked out MR by MR too, so it comes from a query of its own, a few seconds at most.
 use super::Client;
 use crate::forge::{
-    Fetched, MergeVerdict, MrHead, MrKey, PipelineStatus, ProjectPath, Queue, QueueMr, Readiness, ReviewState, ReviewerState, Sha, Size,
-    SizeAt, Where,
+    Fetched, FoundMr, MergeVerdict, MrHead, MrKey, PipelineStatus, ProjectPath, Queue, QueueMr, Readiness, ReviewState, ReviewerState, Sha,
+    Size, SizeAt, Where,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
@@ -89,6 +89,14 @@ fn my_verdicts_query() -> String {
     mine_query("MyVerdicts", &[nodes(AUTHORED, MERGE)])
 }
 
+/// How many MRs are read by number at once: asked with `iids`, 100 of them score 349 and GitLab refuses the query, 50 score 204.
+const MOST_NUMBERED: usize = 50;
+
+fn numbered_query() -> String {
+    let mrs = nodes(&format!("mergeRequests(iids: $iids, first: {MOST_NUMBERED})"), &format!("state {FIELDS} {RULES}"));
+    format!("query Numbered($project: ID!, $iids: [String!]) {{ project(fullPath: $project) {{ {mrs} }} }}")
+}
+
 /// The sizes of the MRs of `projects` projects, each named by its variables `$p<n>` and `$i<n>`.
 fn sizes_query(projects: usize) -> String {
     let variables: Vec<String> = (0..projects).map(|n| format!("$p{n}: ID!, $i{n}: [String!]")).collect();
@@ -151,6 +159,19 @@ impl Client {
         let answer: Answer<BTreeMap<String, Option<WireProjectMrs<WireSized>>>> = self.http.post_json(super::GRAPHQL, &body).await?;
         let projects = answer.into_answered_data()?.into_values().flatten();
         Ok(projects.flat_map(|project| project.merge_requests.nodes).filter_map(|node| size_at(node, &first.host)).collect())
+    }
+
+    /// The MRs `numbers` of `project`, whatever their state, `MOST_NUMBERED` per query; one GitLab does not have is left out.
+    pub(crate) async fn numbered(&self, project: &ProjectPath, numbers: &[u64]) -> Result<Vec<FoundMr>> {
+        let asks = numbers.chunks(MOST_NUMBERED).map(|numbers| async move {
+            let iids: Vec<String> = numbers.iter().map(ToString::to_string).collect();
+            let body = json!({"query": numbered_query(), "variables": {"project": project, "iids": iids}});
+            self.http.post_json::<Answer<Lists<WireNumbered>>>(super::GRAPHQL, &body).await?.into_partial_data()
+        });
+        let answers = futures_util::future::try_join_all(asks).await?;
+        let projects = answers.into_iter().map(|answer| answer.project.with_context(|| format!("project {project} not found")));
+        let nodes = projects.collect::<Result<Vec<_>>>()?.into_iter().flat_map(|project| project.merge_requests.nodes);
+        nodes.map(|node| Ok(FoundMr { state: super::wire::mr_state(&node.state), mr: node.mr.try_into()? })).collect()
     }
 
     /// One GraphQL query, about `project` when given; what GitLab answered is kept even when part of it failed.
@@ -425,6 +446,14 @@ struct WireMr {
     commenters: Option<Connection<WireUsername>>,
 }
 
+/// An MR of any state.
+#[derive(Deserialize)]
+struct WireNumbered {
+    state: String,
+    #[serde(flatten)]
+    mr: WireMr,
+}
+
 /// One of my MRs as the verdict query answers it.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -506,6 +535,7 @@ struct WireLabel {
 mod tests {
     use super::*;
     use crate::auth::Credentials;
+    use crate::forge::MrState;
     use wiremock::matchers::{body_partial_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -720,6 +750,26 @@ mod tests {
         assert_eq!(queue.project.as_ref().map(ProjectPath::as_str), Some("acme/widgets"), "still scoped to its project");
         let missing = missing.expect("the missing part is named");
         assert!(missing.starts_with("the open MRs of acme/widgets did not load"), "{missing}");
+    }
+
+    #[tokio::test]
+    async fn mrs_are_read_by_their_numbers_in_one_query_each_with_its_state() {
+        let server = MockServer::start().await;
+        let scoped: serde_json::Value = serde_json::from_str(SCOPED).unwrap();
+        let of_state = |at: usize, state: &str| {
+            let mut node = scoped["data"]["project"]["mergeRequests"]["nodes"][at].clone();
+            node["state"] = state.into();
+            node
+        };
+        let nodes = [of_state(0, "merged"), of_state(1, "opened")];
+        Mock::given(body_partial_json(json!({"query": numbered_query(), "variables": {"iids": ["42", "50", "99"]}})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": {"project": {"mergeRequests": {"nodes": nodes}}}})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let found = client(&server).numbered(&"acme/widgets".into(), &[42, 50, 99]).await.unwrap();
+        let read: Vec<(u64, MrState)> = found.iter().map(|found| (found.mr.number, found.state)).collect();
+        assert_eq!(read, [(42, MrState::Merged), (50, MrState::Open)]);
     }
 
     #[tokio::test]

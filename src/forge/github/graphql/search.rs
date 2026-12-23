@@ -1,17 +1,24 @@
-//! Merged and closed PRs, searched by their title.
+//! Merged and closed PRs, searched by their title, and PRs of any state by their numbers.
 use super::queue::{PR_FIELDS, pull_requests};
-use crate::forge::github::Client;
-use crate::forge::github::wire::{Nodes, QueuePr, pr_state};
+use crate::forge::github::wire::{Answer, Nodes, QueuePr, pr_state};
+use crate::forge::github::{Client, owner_and_name};
 use crate::forge::queue::MOST_FOUND;
 use crate::forge::{FoundMr, ProjectPath, QueueMr};
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use futures_util::future::try_join_all;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
 struct FinishedData {
     finished: Nodes<Value>,
+}
+
+/// Each PR by its alias; `None` where GitHub has none of that number.
+#[derive(Deserialize)]
+struct NumberedData {
+    repository: Option<BTreeMap<String, Option<FinishedPr>>>,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +45,9 @@ fn title_search(scope: &str, words: &str) -> String {
     format!("is:pr is:closed in:title sort:updated-desc {scope} {}", quoted.join(" "))
 }
 
+/// How many PRs are read by number in one query.
+const MOST_NUMBERED: usize = 50;
+
 impl Client {
     /// The merged and closed PRs of `project` whose title holds `words`; with none, those I took part in anywhere.
     /// One I both commented on and approved comes twice.
@@ -54,6 +64,23 @@ impl Client {
         let answers = try_join_all(asks).await?.into_iter().map(|data| pull_requests::<FinishedPr>(data.finished));
         Ok(answers.collect::<Result<Vec<_>>>()?.into_iter().flatten().map(FoundMr::from).collect())
     }
+
+    /// The PRs `numbers` of `project`, whatever their state: one query per `MOST_NUMBERED`, each PR an alias.
+    pub(crate) async fn numbered(&self, project: &ProjectPath, numbers: &[u64]) -> Result<Vec<FoundMr>> {
+        let (owner, name) = owner_and_name(project)?;
+        let asks = numbers.chunks(MOST_NUMBERED).map(|chunk| async move {
+            let prs: String = chunk.iter().map(|n| format!(" p{n}: pullRequest(number: {n}) {{ ...pr state }}")).collect();
+            let query = format!(
+                "query Numbered($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{{prs} }} }}{PR_FIELDS}"
+            );
+            let body = json!({"query": query, "variables": {"owner": owner, "name": name}});
+            self.http.post_json::<Answer<NumberedData>>(self.graphql, &body).await?.into_answered_data()
+        });
+        let repositories =
+            try_join_all(asks).await?.into_iter().map(|data| data.repository.context("GitHub does not show this repository"));
+        let prs = repositories.collect::<Result<Vec<_>>>()?.into_iter().flat_map(BTreeMap::into_values).flatten();
+        Ok(prs.map(FoundMr::from).collect())
+    }
 }
 
 #[cfg(test)]
@@ -61,7 +88,7 @@ mod tests {
     use super::super::test_support::client;
     use super::*;
     use crate::forge::MrState;
-    use wiremock::matchers::{body_partial_json, method, path};
+    use wiremock::matchers::{body_partial_json, body_string_contains, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn pr(number: u64, state: &str) -> Value {
@@ -111,6 +138,22 @@ mod tests {
         let server = MockServer::start().await;
         assert_eq!(client(&server).finished_titled(None, r"--- \\").await.unwrap(), []);
         assert_eq!(server.received_requests().await.unwrap_or_default().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn prs_are_read_by_their_numbers_in_one_query_and_one_github_has_not_is_left_out() {
+        let server = MockServer::start().await;
+        let repository = json!({"p42": pr(42, "MERGED"), "p43": pr(43, "OPEN"), "p44": null});
+        let answer = json!({"data": {"repository": repository}, "errors": [{"type": "NOT_FOUND", "message": "no PR 44"}]});
+        Mock::given(method("POST"))
+            .and(body_string_contains("p44: pullRequest(number: 44)"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let found = client(&server).numbered(&"acme/widgets".into(), &[42, 43, 44]).await.unwrap();
+        let read: Vec<(u64, MrState)> = found.iter().map(|f| (f.mr.number, f.state)).collect();
+        assert_eq!(read, [(42, MrState::Merged), (43, MrState::Open)]);
     }
 
     #[tokio::test]

@@ -439,6 +439,15 @@ impl Forge {
         }
     }
 
+    /// The MRs `numbers` of `project` with where each stands, in no order; one the forge does not have is left out.
+    pub(crate) async fn numbered(&self, project: &ProjectPath, numbers: &[u64]) -> Result<Vec<FoundMr>> {
+        match self {
+            Forge::GitLab(client) => client.numbered(project, numbers).await,
+            Forge::GitHub(client) => client.numbered(project, numbers).await,
+            Forge::Local(_) => Ok(vec![]),
+        }
+    }
+
     pub(crate) async fn diffs(&self, key: &MrKey) -> Result<Vec<DiffFile>> {
         let diffs = match self {
             Forge::GitLab(client) => client.diffs(key).await,

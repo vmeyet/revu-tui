@@ -21,7 +21,7 @@ pub(super) struct ListedQueue {
     /// Who each host said I am, else who the config says.
     pub(super) me: Identities,
     /// The other hosts that were asked.
-    others: Vec<Home>,
+    pub(super) others: Vec<Home>,
 }
 
 impl ListedQueue {
