@@ -185,11 +185,13 @@ impl App {
         vec![Action::Approve { key: open.key.clone(), change }]
     }
 
-    /// Why `A` is refused on the open MR: the forge says I may not approve it, and I have no approval to take back.
+    /// Why `A` is refused on the open MR: it is merged or closed, or the forge says I may not approve it and I have no
+    /// approval to take back.
     pub(super) fn approval_refusal(&self) -> Option<String> {
         let approvals = &self.open.as_ref()?.review.mr.approvals;
         let refused = !approvals.user_can_approve && !approvals.user_has_approved;
-        refused.then(|| "cannot approve: it is yours, or its approval rules leave you out".to_owned())
+        let not_mine_to_give = || refused.then(|| "it is yours, or its approval rules leave you out".to_owned());
+        self.finished_reason().or_else(not_mine_to_give).map(|reason| format!("cannot approve: {reason}"))
     }
 
     pub(super) fn draft_count(&self) -> usize {
@@ -228,7 +230,10 @@ impl App {
             KeyCode::Esc | KeyCode::Char('q') => self.publish = None,
             KeyCode::Char('j') | KeyCode::Down => self.publish = Some(Publish { selected: (publish.selected + 1).min(last), ..publish }),
             KeyCode::Char('k') | KeyCode::Up => self.publish = Some(Publish { selected: publish.selected.saturating_sub(1), ..publish }),
-            KeyCode::Char('a') => self.publish = Some(Publish { approve: !publish.approve, ..publish }),
+            KeyCode::Char('a') => match self.finished_reason() {
+                Some(reason) => self.warn(format!("cannot approve: {reason}")),
+                None => self.publish = Some(Publish { approve: !publish.approve, ..publish }),
+            },
             KeyCode::Char('d') if publish.selected < last => return self.delete_draft(publish.selected),
             KeyCode::Char('m') if publish.selected < last => return self.move_to_the_mr(publish.selected),
             KeyCode::Char('e') if publish.selected < last => {
@@ -269,7 +274,7 @@ impl App {
             self.warn(format!("the line of the draft on {} left the diff · m moves it to the MR", place.unwrap_or_default()));
             return vec![];
         }
-        let kind = if publish.approve { ReviewKind::Approve } else { ReviewKind::Comment };
+        let kind = if publish.approve && !self.is_finished() { ReviewKind::Approve } else { ReviewKind::Comment };
         let action = Action::Publish { key: open.key.clone(), kind, count: open.review.drafts.len() };
         self.publish = Some(Publish { busy: true, ..publish.clone() });
         vec![action]

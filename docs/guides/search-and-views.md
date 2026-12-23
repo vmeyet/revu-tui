@@ -27,6 +27,23 @@ The line has a cursor, and what you type goes in where it is.
 `tab` and the grey suggestion complete the end of the line, so they wait until the cursor is back there.
 `→` at the end of the line takes the suggestion.
 
+## Open any MR
+
+`:go` opens an MR the queue does not list, a merged or closed one too.
+
+| You type | Opens |
+|---|---|
+| `:go !42`, `:go #42`, `:go 42` | The MR of that number in the queue, else in the project of your checkout |
+| `:go acme/widgets!42` | That MR, in any project |
+| `:go https://gitlab.com/acme/widgets/-/merge_requests/42` | The MR of that link, or the PR of a GitHub link |
+
+A link opens only on a host you are logged in to; for any other, revu says so and asks nothing.
+
+The header of a finished MR says `merged` or `closed`.
+You can still comment, reply, resolve threads and react.
+`A`, `M` and `S` say why they do nothing there.
+revu looks for new comments on it less often: `r` asks now.
+
 ## Find in the diff
 
 `/` in the diff finds text anywhere in the MR, not only on screen.

@@ -9,6 +9,9 @@ Each entry says what changed, then where, then how to use it.
 
 ### New
 
+- **Open a merged or closed MR to read its diff and comments.**
+  In `:go`, on GitLab and GitHub: its header says `merged` or `closed`, you can still comment, and approving and merging are off.
+  Type `:go !42` for any MR of your checkout's project, or paste a link: `:go https://gitlab.com/acme/widgets/-/merge_requests/42`.
 - **`A` and `M` say at once why the forge would refuse them.**
   In the diff and the queue, on GitLab and GitHub, where the forge would refuse them.
   The key says why and asks nothing; the `?` help and the `ctrl-k` palette leave it out.

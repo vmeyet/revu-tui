@@ -243,13 +243,13 @@ mod cache_shapes;
 mod test_support;
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::cache::keys;
     use crate::tui::app::{Action, Failure};
     use test_support::{homes_in, homes_on};
 
-    fn backend(homes: Homes, host_origin: HostOrigin) -> Backend {
+    pub(super) fn backend(homes: Homes, host_origin: HostOrigin) -> Backend {
         let setup = Setup {
             fold_globs: vec![],
             watch_labels: vec![],

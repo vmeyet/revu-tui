@@ -289,9 +289,12 @@ impl App {
                 self.back_off();
             }
             Failure::Poll { .. } if self.is_local() => self.local_look_failed(message),
-            Failure::Open { .. } => {
+            Failure::Open { key } => {
                 self.opening = None;
-                if self.open.is_some() {
+                if let Some(open) = &self.open {
+                    if open.key != key {
+                        return self.warn(message);
+                    }
                     self.offline = self.offline.or(Some(self.now));
                 } else {
                     let held = self.leave_zen();
@@ -408,6 +411,17 @@ mod tests {
         app.apply(Incoming::Review { key: mr_key(), review: Box::new(review()), cached: None });
         assert_eq!(app.open.as_ref().unwrap().staleness(app.now), None);
         assert_eq!(app.offline, None);
+    }
+
+    #[test]
+    fn an_mr_that_does_not_open_says_why_and_leaves_the_one_on_screen_and_its_polls_alone() {
+        let mut app = with_review();
+        let polls = app.poll.clone();
+        let missing = MrKey::new("acme/widgets", 999);
+        app.open_key(missing.clone());
+        app.apply(Incoming::Failed { what: Failure::Open { key: missing }, message: "acme/widgets!999 was not found".into() });
+        assert_eq!((toast(&app), app.offline, app.opening.as_ref()), ("acme/widgets!999 was not found", None, None));
+        assert_eq!((app.open.as_ref().map(|open| &open.key), &app.poll), (Some(&mr_key()), &polls));
     }
 
     #[test]

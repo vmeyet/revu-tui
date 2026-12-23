@@ -1,7 +1,7 @@
 //! `M` in the diff or on the queue: merge my own MR once the forge says it can merge, or hand it the wait while its
 //! pipeline runs, after a `y` that names the method.
 use super::{Action, App, Confirm, Focus};
-use crate::forge::{AutoMerge, Kind, MergeVerdict, Mr, MrKey, ONLY_MINE};
+use crate::forge::{AutoMerge, Kind, MergeVerdict, Mr, MrKey, MrState, ONLY_MINE};
 
 impl App {
     /// `M` in the diff, where `merge_refusal` lets it through: the question when the MR may merge as the forge last
@@ -23,6 +23,9 @@ impl App {
             let mr = self.selected_mr()?;
             if !self.me.on_row(mr).is(&mr.author) {
                 return Some(ONLY_MINE.to_owned());
+            }
+            if let Some(reason) = self.finished(mr).and_then(MrState::finished_reason) {
+                return Some(reason);
             }
             let key = mr.key();
             return self

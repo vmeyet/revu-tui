@@ -422,7 +422,7 @@ pub(crate) const ROWS: &[Row] = &[
     listed(Act::OpenLink, "open_link", &["u"]).panes(&[Pane::ThreadRow]).report(Group::Thread),
     listed(Act::CopyFirstLink, "copy_first_link", &["U"]).panes(&[Pane::ThreadRow]).report(Group::Thread),
     listed(Act::PaletteMr, "palette_mr", &[]).report(Group::App),
-    command!(Act::GoCommand, "go", "open an MR: :go !42 · :go acme/widgets!42"),
+    command!(Act::GoCommand, "go", "open an MR: !42, acme/widgets!42, a link"),
     command!(Act::CopyCommand, "copy", "copy the link of the MR, or of the line").reach(Reach::Forge),
     command!(Act::ApproveCommand, "approve", "approve the open MR, or take the approval back").reach(Reach::Forge),
     command!(Act::PublishCommand, "publish", "publish every draft, in the publish modal").reach(Reach::Forge),

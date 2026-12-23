@@ -1,6 +1,6 @@
 //! The review header: the MR's title link, its author, size, pipeline, approvals, progress and review app; or the
 //! one commit whose diff shows in its place.
-use crate::forge::{Approvals, Deployment, Kind, Mr, PipelineStatus, approvals_in_words};
+use crate::forge::{Approvals, Deployment, Kind, Mr, MrState, PipelineStatus, approvals_in_words};
 use crate::people::{People, Person};
 use crate::review::{Review, Side};
 use crate::tui::app::{OneCommit, Open, progress_bar};
@@ -49,10 +49,13 @@ pub(super) fn header_lines<'a>(open: &Open, kind: Kind, people: People, theme: T
     let status = mr.pipeline.as_ref().map(|p| p.status);
     let (glyph, colour) = status.map_or(("", theme.faded), |s| pipeline_glyph(s, theme));
     let badge = peek_badge(open.review.peek, theme);
-    let branch_room = width.saturating_sub(40 + badge.iter().map(Span::width).sum::<usize>());
+    let finished =
+        finished_word(mr.state).map(|word| vec![Span::styled(word, muted.add_modifier(Modifier::BOLD)), dot()]).unwrap_or_default();
+    let branch_room = width.saturating_sub(40 + badge.iter().chain(&finished).map(Span::width).sum::<usize>());
     let branches = format!("{} → {}", mr.source_branch, mr.target_branch);
     let mut first = vec![Span::raw(" ")];
     first.extend(badge);
+    first.extend(finished);
     first.push(Span::styled(people.name_of(Person::from(&mr.author), []), Style::default().fg(theme.user(&mr.author.username))));
     if branch_room >= MIN_BRANCH_W {
         first.push(dot());
@@ -76,9 +79,9 @@ pub(super) fn header_lines<'a>(open: &Open, kind: Kind, people: People, theme: T
     let threads = open.review.threads.len();
     let unresolved = open.review.unresolved();
     let mut second = vec![Span::raw("  ")];
-    if given > 0 || approvals.approvals_left > 0 {
+    if given > 0 || mr.approvals_left() > 0 {
         second.push(Span::styled(
-            approvals_in_words(given, approvals.approvals_left, kind.left_precision()),
+            approvals_in_words(given, mr.approvals_left(), kind.left_precision()),
             Style::default().fg(if approvals.approved { theme.success } else { theme.muted }),
         ));
     }
@@ -92,7 +95,7 @@ pub(super) fn header_lines<'a>(open: &Open, kind: Kind, people: People, theme: T
             second.push(Span::styled(format!(", {unresolved} unresolved"), Style::default().fg(theme.warn)));
         }
     }
-    if mr.conflicts {
+    if mr.conflicts && !mr.state.is_finished() {
         second.push(dot());
         second.push(Span::styled("conflicts", Style::default().fg(theme.danger)));
     }
@@ -123,6 +126,11 @@ pub(super) fn header_lines<'a>(open: &Open, kind: Kind, people: People, theme: T
         second.splice(names_at..names_at, names);
     }
     vec![first, Line::from(second)]
+}
+
+/// `merged` or `closed`; an open MR shows no word.
+fn finished_word(state: MrState) -> Option<&'static str> {
+    state.is_finished().then(|| state.word())
 }
 
 /// One commit's rows in place of the MR's, so no reader takes its diff for the MR's: the commit and its title, who
@@ -276,7 +284,8 @@ pub(super) fn zen_header<'a>(open: &Open, reference: &str, people: People, theme
     let unresolved = open.review.unresolved();
     let threads = if unresolved > 0 { format!(" · ◆{unresolved}") } else { String::new() };
     let author = people.name_of(Person::from(&mr.author), []);
-    let tail = format!(" · {author} · +{adds} −{dels}{pipeline}{threads}");
+    let finished = finished_word(mr.state).map(|word| format!(" · {word}")).unwrap_or_default();
+    let tail = format!("{finished} · {author} · +{adds} −{dels}{pipeline}{threads}");
     let head = format!("{reference} ");
     let badge = peek_badge(open.review.peek, theme);
     let room = width.saturating_sub(badge.iter().map(Span::width).sum::<usize>() + head.width() + tail.width());

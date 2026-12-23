@@ -26,7 +26,7 @@ impl App {
 
     /// `merged` or `closed`, for a row only its mention brings: no other section lists a finished MR.
     pub(crate) fn finished(&self, mr: &QueueMr) -> Option<MrState> {
-        self.mentions().iter().find(|mention| mention.is_on(mr)).map(|mention| mention.state).filter(|state| *state != MrState::Open)
+        self.mentions().iter().find(|mention| mention.is_on(mr)).map(|mention| mention.state).filter(|state| state.is_finished())
     }
 
     /// `x`: every mention of the MR under the cursor is done; a MENTIONS row leaves at once.
@@ -122,6 +122,15 @@ mod tests {
                 _ => None,
             })
             .unwrap()
+    }
+
+    #[test]
+    fn big_m_on_my_finished_mr_in_mentions_says_why_and_reads_nothing() {
+        let mut app = with_mentions(vec![mention(12, 77, MrState::Merged, None)]);
+        app.me = row(&app, 77).author.as_str().into();
+        app.queue_selected = app.queue_rows().iter().position(|row| matches!(row, QueueRow::Mr(mr) if mr.number == 77)).unwrap();
+        assert_eq!(press(&mut app, "M"), vec![]);
+        assert_eq!(toast(&app), "cannot merge: this MR is merged");
     }
 
     fn marked_done(actions: &[Action]) -> Vec<u64> {

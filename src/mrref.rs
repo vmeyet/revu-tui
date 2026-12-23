@@ -1,9 +1,10 @@
 //! How a merge request is named on the command line: `group/project!42`, `owner/repo#42`, `42`, `!42`
 //! or `#42`, an MR or PR URL, or nothing.
-use crate::forge::{ProjectId, ProjectPath};
+use crate::forge::{Host, ProjectId, ProjectPath};
 use anyhow::{Context, Result};
 use std::path::Path;
 use std::process::Command;
+use url::Url;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ProjectRef {
@@ -39,8 +40,9 @@ impl Target {
 /// `local_project` is only asked for the bare `42`, `!42` and `#42` forms.
 pub(crate) fn parse(text: &str, local_project: impl FnOnce() -> Option<ProjectPath>) -> Result<MrRef> {
     let text = text.trim();
-    if let Some(url) = text.strip_prefix("https://").or_else(|| text.strip_prefix("http://")) {
-        return parse_url(url).with_context(|| format!("not a merge request URL: {text}"));
+    if is_url(text) {
+        let link = MrLink::parse(text).with_context(|| format!("not a merge request URL: {text}"))?;
+        return Ok(MrRef { project: ProjectRef::Path(link.project), number: link.number });
     }
     let (project, number) = text
         .rsplit_once(['!', '#'])
@@ -57,13 +59,29 @@ pub(crate) fn parse(text: &str, local_project: impl FnOnce() -> Option<ProjectPa
     Ok(MrRef { project, number })
 }
 
-/// `host/group/sub/project/-/merge_requests/42[/diffs][#note_1]` or `host/owner/repo/pull/42[/files]`.
-fn parse_url(without_scheme: &str) -> Option<MrRef> {
-    let path = without_scheme.split(['?', '#']).next()?;
-    let (_, rest) = path.split_once('/')?;
-    let (project, tail) = rest.split_once("/-/merge_requests/").or_else(|| rest.split_once("/pull/"))?;
-    let number = tail.split('/').next()?.parse().ok()?;
-    Some(MrRef { project: ProjectRef::Path(ProjectPath::parse(project.trim_matches('/'))?), number })
+pub(crate) fn is_url(text: &str) -> bool {
+    text.starts_with("https://") || text.starts_with("http://")
+}
+
+/// The MR a web page shows, and the host that serves the page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MrLink {
+    pub(crate) host: Host,
+    pub(crate) project: ProjectPath,
+    pub(crate) number: u64,
+}
+
+impl MrLink {
+    /// `https://host/group/sub/project/-/merge_requests/42[/diffs][#note_1]` or `https://host/owner/repo/pull/42[/files]`.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let url = Url::parse(text).ok()?;
+        let (project, tail) = url.path().split_once("/-/merge_requests/").or_else(|| url.path().split_once("/pull/"))?;
+        Some(Self {
+            host: Host::of_url(&url)?,
+            project: ProjectPath::parse(project.trim_matches('/'))?,
+            number: tail.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?,
+        })
+    }
 }
 
 /// `git@host:group/project.git` or `https://host/group/project(.git)` → `group/project`.
@@ -140,6 +158,19 @@ mod tests {
         ];
         for (text, project, number) in cases {
             assert_eq!(parse(text, no_local).unwrap(), MrRef { project, number }, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_link_names_the_host_that_serves_its_page() {
+        let cases = [
+            ("https://gitlab.com/acme/widgets/-/merge_requests/42", "gitlab.com"),
+            ("https://GitHub.com/acme/widgets/pull/42", "github.com"),
+            ("https://gl.example:8443/acme/widgets/-/merge_requests/42", "gl.example:8443"),
+            ("https://gitlab.com@gl.example/acme/widgets/-/merge_requests/42", "gl.example"),
+        ];
+        for (text, host) in cases {
+            assert_eq!(MrLink::parse(text).unwrap(), MrLink { host: host.into(), project: "acme/widgets".into(), number: 42 }, "{text}");
         }
     }
 

@@ -67,6 +67,10 @@ fn plan_words(plan: MergePlan) -> String {
 impl App {
     /// `S`: the note's suggestion, anchored where its thread is, waits for `y`.
     pub(super) fn apply_here(&mut self) {
+        if let Some(reason) = self.finished_reason() {
+            self.toast(format!("not applied: {reason}"));
+            return;
+        }
         let Some(open) = &self.open else { return };
         match suggestion_here(open, self.stop_here(), self.hosts.kind_of(&open.key).suggestion_span()) {
             Ok(suggestion) => self.confirm = Some(Confirm::Apply { suggestion, branch: open.review.mr.source_branch.clone() }),

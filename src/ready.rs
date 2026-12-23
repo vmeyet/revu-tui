@@ -4,6 +4,7 @@
 use crate::ctx::Home;
 use crate::forge::rules::Rules;
 use crate::forge::{Forge, Mr, MrKey, ProjectPath, Queue, QueueMr, Sections, Where};
+use crate::mrref::MrLink;
 use anyhow::Result;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -12,21 +13,13 @@ use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-/// One MR link found in the command's output.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Link {
-    pub(crate) host: String,
-    pub(crate) project: ProjectPath,
-    pub(crate) number: u64,
-}
-
 /// Every GitLab (`/-/merge_requests/N`) and GitHub (`/pull/N`) link in `text`, first mention
 /// first, each once. JSON-escaped slashes, markdown links and chat link syntax all read.
-pub(crate) fn links(text: &str) -> Vec<Link> {
+pub(crate) fn links(text: &str) -> Vec<MrLink> {
     let text = text.replace("\\/", "/");
-    let mut found: Vec<Link> = Vec::new();
+    let mut found: Vec<MrLink> = Vec::new();
     for (at, _) in text.match_indices("http") {
-        let Some(link) = url_at(&text[at..]).and_then(link_of) else { continue };
+        let Some(link) = url_at(&text[at..]).and_then(MrLink::parse) else { continue };
         if !found.contains(&link) {
             found.push(link);
         }
@@ -41,17 +34,6 @@ fn url_at(text: &str) -> Option<&str> {
     let scheme = text.len() - rest.len();
     let end = rest.find(|c: char| c.is_whitespace() || "\"'<>|()[]{},`".contains(c)).unwrap_or(rest.len());
     Some(text[..scheme + end].trim_end_matches(['.', ';', ':', '!', '?']))
-}
-
-fn link_of(url: &str) -> Option<Link> {
-    let rest = url.split_once("://")?.1;
-    let (host, path) = rest.split_once('/')?;
-    let (project, tail) = path.split_once("/-/merge_requests/").or_else(|| path.split_once("/pull/"))?;
-    let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();
-    let number = digits.parse().ok()?;
-    let project = project.trim_matches('/');
-    let project = ProjectPath::parse(project)?;
-    (!host.is_empty()).then(|| Link { host: host.to_owned(), project, number })
 }
 
 /// Runs `command` (split into words, never through a shell) and returns what it printed.
@@ -99,10 +81,10 @@ fn named(output: &str, main_host: &str, others: &[Home], scope: Option<&ProjectP
     links(output)
         .into_iter()
         .filter_map(|link| {
-            let host = if link.host == main_host {
+            let host = if link.host.as_str() == main_host {
                 Where::Main
             } else {
-                Where::Other(others.iter().find(|home| home.host.as_str() == link.host)?.host.clone())
+                Where::Other(others.iter().find(|home| home.host == link.host)?.host.clone())
             };
             let in_scope = scope.is_none_or(|project| host.is_main() && &link.project == project);
             in_scope.then(|| MrKey { host, ..MrKey::new(link.project, link.number) })
@@ -142,7 +124,7 @@ mod tests {
     type Found = Vec<(String, String, u64)>;
 
     fn found(text: &str) -> Found {
-        links(text).into_iter().map(|l| (l.host, l.project.to_string(), l.number)).collect()
+        links(text).into_iter().map(|l| (l.host.to_string(), l.project.to_string(), l.number)).collect()
     }
 
     fn one(host: &str, project: &str, number: u64) -> Found {
