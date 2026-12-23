@@ -5,10 +5,13 @@ expression: "text(&planned(), Some(&\"acme/widgets\".into()), Theme::plain(), no
 acme/widgets · --all for every project
 
 Bulk export · 1 of 6 merged
-  p1  Bigger disk for the workers  before      not merged
-  B   stream the rows                          not merged
-  C   Progress bar                             not merged
-  D   Download link                            not merged
-  E   Bigger cluster                           not merged
-  F   Mail when it is ready                    not merged
-  +1  Drop the old export          after       not merged
+  p1  Bigger disk for the workers  before            not merged
+  B   stream the rows                                not merged
+  C   Progress bar                                   not merged
+  D   Download link                          on B C  not merged
+  E   Bigger cluster                         on p1   blocked     the quota request
+  F   Mail when it is ready                  on D    blocked     Q7, which is no step of the plan
+  +1  Drop the old export          after     on D    not merged
+
+TO CHECK 1
+  docs/plans/bulk-export-plan.md:35  F needs Q7, which is no step of the plan  Bulk export

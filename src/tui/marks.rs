@@ -72,7 +72,7 @@ impl Slot {
             Self::Approval => vec![MERGEABLE, APPROVED],
             Self::Badge => [Badge::Failed, Badge::Running, Badge::Activity, Badge::Draft].map(badge).to_vec(),
             Self::Uncommitted => vec![UNCOMMITTED],
-            Self::Step => [StepMark::Merged, StepMark::Me, StepMark::Others, StepMark::Waits].map(step).to_vec(),
+            Self::Step => [StepMark::Merged, StepMark::Me, StepMark::Others, StepMark::Waits, StepMark::Blocked].map(step).to_vec(),
         }
     }
 
@@ -207,6 +207,7 @@ pub(crate) fn step(mark: StepMark) -> Glyph {
         StepMark::Me => still("▒", |t| t.warn, "you move the step next"),
         StepMark::Others => still("▒", |t| t.accent, "someone else, or a pipeline, moves the step next"),
         StepMark::Waits => still("░", |t| t.faded, "another step merges first"),
+        StepMark::Blocked => still("░", |t| t.danger, "something no step holds blocks the step"),
     }
 }
 

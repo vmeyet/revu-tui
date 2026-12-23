@@ -26,7 +26,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `forge/queue.rs`, `rules.rs`, `checks.rs`, `budget.rs`, `image.rs` | The queue and its sections, the "needs me" rules, CI runs, the rate limit, pictures in notes |
 | `forge/identity.rs` | `Me`, my username on one host, compared without case, and `Identities`, one per host of the queue |
 | `named_files.rs` | The Markdown files an MR's description names, by path or by link, for the specs of a quick review |
-| `track/` | Tracks, pure and derived from the queue and the plans: `mod.rs` holds the model (`Track`, `Step`) and `Outline`, what a source says a track is made of; `plan/` reads a plan file (`lines.rs` cuts it, `step.rs` reads one step) and `planned.rs` makes tracks of plans; `stack.rs` finds one author's stacked MRs, for the queue's stack rows and as the other source of tracks; `turn.rs` says who moves an MR next and why; `title.rs` names an MR and a stack |
+| `track/` | Tracks, pure and derived from the queue and the plans: `mod.rs` holds the model (`Track`, `Step`) and `Outline`, what a source says a track is made of; `plan/` reads a plan file (`lines.rs` cuts it, `step.rs` reads one step) and `planned.rs` makes tracks of plans; `stack.rs` finds one author's stacked MRs, for the queue's stack rows and as the other source of tracks; `order.rs` puts steps after the ones they need; `turn.rs` says who moves an MR next and why; `title.rs` names an MR and a stack |
 | `plans.rs` | The plan files of the checkout, read with `git` from the default branch of `origin` and kept in the cache by the id of their folder |
 | `review/` | `Review`: the value the TUI edits; `file.rs` (hunks and syntax colours), `rows.rs` (the pane in reading order), folds, drafts, where threads hang; `level.rs`, how serious a comment is, read from and written as the words it starts with; `markdown.rs`, the drafts as one message for an agent session |
 | `diff/` | Unified diff parsing, which lines are twins (`align.rs`), word highlighting inside them (`words.rs`), change labels (`label.rs`), fold state; `arbitrary.rs` builds diffs for property tests |
@@ -107,7 +107,7 @@ Building the tracks, `revu tracks`:
 1. `commands::list::read_queue` reads the queue as `revu list` does; no other forge call is made.
 2. `plans::read` asks git for the id of the `docs/plans` folder on `origin`'s default branch, as last fetched.
    While that id and my git name are the ones in the cache, nothing else is read; else every Markdown file of the folder is, from git's objects and never from the disk, and cleaned with `sanitize::text`.
-   `Plan::parse` never fails: a line it cannot use becomes a `Problem`.
+   `Plan::parse` never fails: a line it cannot use becomes a `Problem`, and a step with needs it cannot read is blocked.
    A plan is a track while it has work left and I committed to its file in the last 30 days.
 3. `track::from_queue` groups every row, whatever its section: a stack of two MRs or more is an `Outline`, a step per MR, base first.
 4. `Track::new` works out the rest from the outlines: the stage of each step, the steps it frees, and its `Turn`, who moves next and the fact that says so.

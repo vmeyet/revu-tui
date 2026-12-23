@@ -1,16 +1,18 @@
-//! A plan file read as a track: `## Goal`, `## Prerequisites`, `## Steps` and `## Follow-ups`.
+//! A plan file read as a track: `## Goal`, `## Steps`, `## Follow-ups`, `## Decisions` and `## Out of scope`.
 //! Reading never fails: a line revu cannot use becomes a `Problem`, and the rest still shows.
 mod lines;
 mod step;
 
+use super::order::{self, Need};
 use super::{Role, StepId};
-use lines::Line;
+use lines::{Block, Line};
 use serde::Serialize;
-use std::collections::HashSet;
-use step::{ItemKind, WrittenStep};
+use std::collections::{HashMap, HashSet};
+use step::{ItemKind, StepDetails, UnresolvedStep, is_id};
 
 /// A list longer than this is cut: no reader follows it, and the file is not revu's own.
 const MOST_STEPS: usize = 200;
+const MOST_DECISIONS: usize = 100;
 const MOST_PROBLEMS: usize = 50;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,6 +30,7 @@ pub(crate) struct PlanNotes {
     /// `docs/plans/export.md`.
     pub(crate) path: String,
     pub(crate) goal: String,
+    pub(crate) out_of_scope: Vec<String>,
     /// What revu could not use.
     pub(crate) problems: Vec<Problem>,
 }
@@ -44,6 +47,7 @@ pub(super) struct PlanStep {
     pub(super) id: StepId,
     pub(super) name: String,
     pub(super) role: Role,
+    pub(super) needs: Vec<StepId>,
     pub(super) notes: StepNotes,
 }
 
@@ -52,13 +56,28 @@ pub(super) struct PlanStep {
 pub(crate) struct StepNotes {
     pub(crate) is_ticked: bool,
     pub(crate) text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) done_when: Option<String>,
+    /// Something no step holds, in the words of the plan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) blocked_by: Option<String>,
+    /// The decisions its text names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) decisions: Vec<Decision>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Decision {
+    pub(crate) id: String,
+    pub(crate) text: String,
+    pub(crate) why: String,
 }
 
 /// A step under the id the others name it by.
 struct LetteredStep {
     role: Role,
     id: String,
-    head: WrittenStep,
+    head: UnresolvedStep,
 }
 
 impl Plan {
@@ -81,11 +100,20 @@ impl Plan {
         }
         let before = steps_in(&read("Prerequisites"), Role::Before, &mut problems);
         let after = steps_in(&read("Follow-ups"), Role::After, &mut problems);
-        let steps = unique([before, steps, after].into_iter().flatten(), &mut problems);
+        let decisions: Vec<Decision> = lines::blocks(&read("Decisions")).iter().filter_map(decision).take(MOST_DECISIONS).collect();
+        let steps = with_needs(&[before, steps, after].into_iter().flatten().collect::<Vec<_>>(), &decisions, &mut problems);
         problems.sort_by_key(|problem| problem.line);
         problems.truncate(MOST_PROBLEMS);
         let title = lines.iter().find_map(|line| line.heading("# ")).filter(|title| !title.is_empty());
-        let notes = PlanNotes { path: path.to_owned(), goal: lines::blocks(&read("Goal")).join("\n"), problems };
+        let notes = PlanNotes {
+            path: path.to_owned(),
+            goal: lines::blocks(&read("Goal")).into_iter().map(|block| block.text).collect::<Vec<_>>().join("\n"),
+            out_of_scope: lines::blocks(&read("Out of scope"))
+                .into_iter()
+                .map(|block| block.text.trim_start_matches("- ").to_owned())
+                .collect(),
+            problems,
+        };
         let name = title.map_or_else(|| slug_of(path).to_owned(), |title| title.replace('`', ""));
         Some(Self { name, notes, steps, changed_by_me_lately: false })
     }
@@ -107,7 +135,7 @@ fn slug_of(path: &str) -> &str {
 
 /// The boxes of a section, each with an id: its own letter, else its place in the list.
 fn steps_in(section: &[Line<'_>], role: Role, problems: &mut Vec<Problem>) -> Vec<LetteredStep> {
-    let items: Vec<(usize, ItemKind)> = lines::items(section).iter().map(|item| (item.line, WrittenStep::read(item))).collect();
+    let items: Vec<(usize, ItemKind)> = lines::items(section).iter().map(|item| (item.line, UnresolvedStep::read(item))).collect();
     let letters = items.iter().filter_map(|(_, kind)| if let ItemKind::Step(head) = kind { head.id.clone() } else { None });
     let mut taken: HashSet<String> = letters.collect();
     let (mut steps, mut without_box) = (vec![], vec![]);
@@ -145,18 +173,72 @@ fn free_id(role: Role, place: usize, taken: &mut HashSet<String>) -> String {
     id
 }
 
-/// The steps as the track holds them, the first of each id only.
-fn unique(listed: impl Iterator<Item = LetteredStep>, problems: &mut Vec<Problem>) -> Vec<PlanStep> {
-    let mut seen = HashSet::new();
-    let mut steps = vec![];
-    for LetteredStep { role, id, head } in listed {
-        if !seen.insert(id.clone()) {
-            problems.push(Problem { line: head.line, what: format!("another step is named {id}: this one is left out") });
-            continue;
+/// The steps with their needs looked up.
+fn with_needs(listed: &[LetteredStep], decisions: &[Decision], problems: &mut Vec<Problem>) -> Vec<PlanStep> {
+    let mut places: HashMap<&str, usize> = HashMap::new();
+    let mut unique: Vec<&LetteredStep> = vec![];
+    for step in listed {
+        if places.contains_key(step.id.as_str()) {
+            problems.push(Problem { line: step.head.line, what: format!("another step is named {}: this one is left out", step.id) });
+        } else {
+            places.insert(&step.id, unique.len());
+            unique.push(step);
         }
-        steps.push(PlanStep { id: StepId(id), name: head.name, role, notes: StepNotes { is_ticked: head.is_ticked, text: head.text } });
     }
-    steps
+    let ids: HashSet<&str> = places.keys().copied().collect();
+    let said: Vec<StepDetails> = unique.iter().map(|step| step.head.details(&ids)).collect();
+    let mut needs: Vec<Vec<usize>> =
+        said.iter().map(|said| said.needs.iter().filter_map(|id| places.get(id.as_str()).copied()).collect()).collect();
+    for Need { step, needed } in order::without_circles(&mut needs).circular {
+        let (id, other) = (&unique[step].id, &unique[needed].id);
+        let what = if id == other {
+            format!("{id} needs itself: it is read without that need")
+        } else {
+            format!("{id} and {other} wait on each other: {id} is read without that need")
+        };
+        problems.push(Problem { line: unique[step].head.line, what });
+    }
+    let preliminary: Vec<usize> = (0..unique.len()).filter(|&at| unique[at].role == Role::Before).collect();
+    let steps = unique.iter().zip(said).zip(needs).map(|((step, said), needs)| {
+        let missing = said.unknown_needs.join(", ");
+        if !missing.is_empty() {
+            problems.push(Problem { line: step.head.line, what: format!("{} needs {missing}, which is no step of the plan", step.id) });
+        }
+        let unread = said.has_unread_needs.then_some("needs revu cannot read: write them as `Needs A, B`");
+        if let Some(unread) = unread {
+            problems.push(Problem { line: step.head.line, what: format!("{} has {unread}", step.id) });
+        }
+        let missing = (!missing.is_empty()).then(|| format!("{missing}, which is no step of the plan"));
+        let needs = if needs.is_empty() && step.role == Role::Main { preliminary.clone() } else { needs };
+        let words: HashSet<&str> = said.text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').collect();
+        let decisions = decisions.iter().filter(|decision| words.contains(decision.id.as_str())).cloned().collect();
+        let notes = StepNotes {
+            is_ticked: step.head.is_ticked,
+            blocked_by: said.blocked_by.or(missing).or_else(|| unread.map(str::to_owned)),
+            decisions,
+            text: said.text,
+            done_when: said.done_when,
+        };
+        let needs = needs.into_iter().map(|at| StepId(unique[at].id.clone())).collect();
+        PlanStep { id: StepId(step.id.clone()), name: step.head.name.clone(), role: step.role, needs, notes }
+    });
+    steps.collect()
+}
+
+/// `- **D1. CSV only.** Excel opens it`, or `| D1 | CSV only | Excel opens it |`. One with no id is left in the file,
+/// since no step can name it.
+fn decision(block: &Block) -> Option<Decision> {
+    let made = |id: &str, text: &str, why: &str| {
+        Some(Decision { id: id.to_owned(), text: text.trim().trim_end_matches('.').to_owned(), why: why.trim().to_owned() })
+    };
+    if let Some(row) = block.text.strip_prefix('|') {
+        let cells: Vec<&str> = row.trim_end_matches('|').split('|').map(str::trim).collect();
+        let [id, text, why @ ..] = cells.as_slice() else { return None };
+        return is_id(id).then(|| made(id, text, why.first().unwrap_or(&""))).flatten();
+    }
+    let (head, why) = block.text.strip_prefix("- **")?.split_once("**")?;
+    let (Some(id), text) = step::lettered(head) else { return None };
+    made(id, text, why)
 }
 
 #[cfg(test)]
@@ -173,8 +255,14 @@ mod tests {
         Plan::parse("docs/plans/x.md", &format!("# X\n\n## Steps\n\n{steps}\n")).unwrap()
     }
 
-    fn ids(plan: &Plan) -> Vec<String> {
-        plan.steps.iter().map(|step| step.id.to_string()).collect()
+    fn step<'a>(plan: &'a Plan, id: &str) -> &'a PlanStep {
+        plan.steps.iter().find(|step| step.id.0 == id).unwrap_or_else(|| panic!("no step {id}"))
+    }
+
+    /// Each step as `B: A` for a step B that needs A.
+    fn needs(plan: &Plan) -> Vec<String> {
+        let ids = |ids: &[StepId]| ids.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ");
+        plan.steps.iter().map(|step| format!("{}: {}", step.id, ids(&step.needs)).trim_end().to_owned()).collect()
     }
 
     fn problems(plan: &Plan) -> Vec<String> {
@@ -182,34 +270,107 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_gives_its_name_and_its_goal() {
+    fn a_plan_gives_its_name_goal_and_what_it_leaves_out() {
         let plan = export();
         assert_eq!(plan.name, "Bulk export");
         assert_eq!(plan.notes.goal, "Anyone can export a report of any size, with no timeout.");
+        assert_eq!(plan.notes.out_of_scope, ["Zip files.", "Exports by phone."]);
     }
 
     #[test]
-    fn a_step_has_its_id_its_name_and_its_text() {
+    fn steps_need_the_ones_they_say_and_the_first_ones_need_the_preliminary_work() {
+        assert_eq!(needs(&export()), ["p1:", "A: p1", "B: A", "C: A", "D: B C", "E: p1", "F: D", "+1: D", "X:"]);
+        let roles: Vec<Role> = export().steps.iter().map(|step| step.role).collect();
+        assert_eq!((roles[0], roles[1], roles[7]), (Role::Before, Role::Main, Role::After));
+    }
+
+    #[test]
+    fn a_step_keeps_its_text_without_the_sentences_revu_took_in() {
         let plan = export();
-        assert_eq!(ids(&plan), ["p1", "A", "B", "C", "D", "E", "F", "+1", "X"]);
-        let roles = [0, 1, 7].map(|at| plan.steps[at].role);
-        assert_eq!(roles, [Role::Before, Role::Main, Role::After]);
-        assert_eq!((plan.steps[2].name.as_str(), plan.steps[3].name.as_str()), ("stream the rows", "Progress bar"));
+        let b = step(&plan, "B");
+        assert_eq!(b.name, "stream the rows");
+        assert_eq!(b.notes.done_when.as_deref(), Some("a million rows export in a constant memory"));
         assert_eq!(
-            plan.steps[3].notes.text.lines().next(),
-            Some("saved once a second. Depends on A (the table). See [!77](https://gitlab.com/acme/widgets/-/merge_requests/77).")
+            b.notes.text, "Read 1,000 rows at a time (D1).\n- [ ] B1 the reader. Needs Z.\n  ```sh\n  # Needs C.\n  export --all\n  ```",
+            "a slice and a code block are never read"
         );
+        assert_eq!(b.notes.decisions, [Decision { id: "D1".into(), text: "CSV only".into(), why: "Excel opens it.".into() }]);
+        assert_eq!(step(&plan, "D").notes.decisions[0].text, "Links die after 7 days", "from a table too");
+        assert_eq!(step(&plan, "C").name, "Progress bar");
     }
 
     #[test]
-    fn a_plan_with_many_faults_tells_the_first_ones() {
-        assert_eq!(plan(&format!("- [ ] x\n{}", "- [~] y\n".repeat(999))).notes.problems.len(), MOST_PROBLEMS);
+    fn a_step_is_blocked_by_words_or_by_a_step_the_plan_does_not_have() {
+        let plan = export();
+        assert_eq!(step(&plan, "E").notes.blocked_by.as_deref(), Some("the quota request"));
+        assert_eq!(step(&plan, "F").notes.blocked_by.as_deref(), Some("Q7, which is no step of the plan"));
+        assert_eq!(problems(&plan), ["35: F needs Q7, which is no step of the plan"]);
+    }
+
+    #[test]
+    fn needs_written_as_prose_stay_in_the_text() {
+        let plan =
+            plan("- [ ] **A. One.** Needs a new table.\n- [ ] **B. Two.** Needs S3 access.\n- [ ] **C. Three.** Needs A once deployed.");
+        assert_eq!(needs(&plan), ["A:", "B:", "C: A"]);
+        assert_eq!(step(&plan, "B").notes.text, "Needs S3 access.");
+        assert_eq!(step(&plan, "C").notes.text, "Needs A once deployed.");
+        assert_eq!((&step(&plan, "B").notes.blocked_by, problems(&plan).len()), (&None, 0));
+    }
+
+    /// What a step C that says `text` needs, in a plan that has A and B.
+    fn needs_of_c(text: &str) -> String {
+        needs(&plan(&format!("- [ ] **A. One.**\n- [ ] **B. Two.**\n- [ ] **C. X.** {text}")))[2].clone()
+    }
+
+    #[test]
+    fn needs_read_the_same_however_they_are_written() {
+        let one = ["needs A.", "Needs A!", "(Needs A).", "_Needs A._", "Needs Step A.", "Needs [A](#a).", "\n  * Needs A."];
+        for text in one.into_iter().chain(["Needs A; blocked by the quota.", "\n  Needs A\n  Blocked by the quota request"]) {
+            assert_eq!(needs_of_c(text), "C: A", "{text}");
+        }
+        for text in [
+            "Needs A; B.",
+            "Needs A/B.",
+            "Needs both A and B.",
+            "Needs A (the table) and B (the rows).",
+            "\n  Needs A, B\n  Done when: ok",
+            "Needs:\n  - A\n  - B (the rows)",
+        ] {
+            assert_eq!(needs_of_c(text), "C: A B", "{text}");
+        }
+    }
+
+    #[test]
+    fn needs_read_only_in_part_are_a_problem() {
+        let said = |text: &str| problems(&plan(&format!("- [ ] **A. One.**\n- [ ] **B. Two.**\n- [ ] **C. X.** {text}"))).len();
+        for text in ["Needs A or B.", "Needs A-B.", "Needs:\n  - the quota", "Needs the table of B."] {
+            assert_eq!(said(text), 1, "{text}");
+        }
+        let unread = plan("- [ ] **A. One.**\n- [ ] **B. Two.** Needs the table of A.");
+        assert!(step(&unread, "B").notes.blocked_by.is_some(), "it never reads as free to start");
+        for text in ["Needs A once deployed.", "Needs a new table.", "Needs nothing."] {
+            assert_eq!(said(text), 0, "{text}");
+        }
     }
 
     #[test]
     fn a_step_in_a_comment_is_no_step_and_one_space_before_the_list_changes_nothing() {
         let plan = plan(" - [ ] **A. One.**\n - [ ] **B. Two.**\n<!--\n- [ ] **C. X.**\n-->\n<!-- - [ ] **D. X.** -->");
-        assert_eq!(ids(&plan), ["A", "B"]);
+        assert_eq!(needs(&plan), ["A:", "B:"]);
+    }
+
+    #[test]
+    fn a_need_and_a_blocker_in_one_sentence_are_both_read() {
+        let plan = plan("- [ ] **A. One.**\n- [ ] **B. Two.** Fast; small. Needs A; blocked by the quota.");
+        let b = step(&plan, "B");
+        assert_eq!((b.notes.blocked_by.as_deref(), b.notes.text.as_str()), (Some("the quota"), "Fast; small."));
+    }
+
+    #[test]
+    fn what_a_slice_needs_is_its_own_whatever_its_bullet() {
+        for bullet in ["-", "*", "1."] {
+            assert_eq!(needs_of_c(&format!("\n  {bullet} [ ] C1 the reader. Needs A.")), "C:", "{bullet}");
+        }
     }
 
     #[test]
@@ -236,9 +397,22 @@ mod tests {
 
     #[test]
     fn an_id_is_read_with_a_colon_or_alone_in_bold() {
-        let plan = plan("- [ ] **A: One.**\n- [ ] **B** Two");
-        assert_eq!(ids(&plan), ["A", "B"]);
+        let plan = plan("- [ ] **A: One.**\n- [ ] **B** Two. Needs A.");
+        assert_eq!(needs(&plan), ["A:", "B: A"]);
         assert_eq!((plan.steps[0].name.as_str(), plan.steps[1].name.as_str()), ("One", "Two"));
+    }
+
+    #[test]
+    fn a_plan_that_never_ends_keeps_what_a_reader_can_follow() {
+        let long = format!(
+            "- [ ] x. Needs {}.\n{}\n## Decisions\n{}",
+            "Q1,Q2,Q3,Q4,Q5,Q6,".repeat(999),
+            "- [~] y\n".repeat(999),
+            "|A|b|\n".repeat(999)
+        );
+        let plan = plan(&format!("- [ ] x. A\n{long}"));
+        assert_eq!((plan.notes.problems.len(), plan.steps[0].notes.decisions.len()), (MOST_PROBLEMS, MOST_DECISIONS));
+        assert_eq!(plan.notes.problems[0].what, "2 needs Q1, Q2, Q3, Q4, Q5, which is no step of the plan");
     }
 
     #[test]
@@ -253,10 +427,11 @@ mod tests {
     fn a_line_revu_cannot_use_is_a_problem_and_the_rest_still_reads() {
         let plan =
             plan("- [ ] **A. One.** Needs B.\n- [ ] **B. Two.** Needs A.\n- [~] **C. Gone.**\n- [ ] **B. Again.**\n- no box\n1. no box");
-        assert_eq!(ids(&plan), ["A", "B"]);
+        assert_eq!(needs(&plan), ["A: B", "B:"]);
         assert_eq!(
             problems(&plan),
             [
+                "6: B and A wait on each other: B is read without that need",
                 "7: its box is neither [ ] nor [x]: the step is left out",
                 "8: another step is named B: this one is left out",
                 "9: 2 list items with no box are no steps",

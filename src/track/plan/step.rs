@@ -1,29 +1,48 @@
-//! One step of a plan: its box, its name and its text.
-use super::lines::Item;
+//! One step of a plan: its box, its name, and the sentences revu understands. The rest is its text.
+use super::lines::{Block, Item, without_bullet};
 use crate::track::title::conventional;
+use std::collections::HashSet;
 
+/// `Done when: …`, whatever Markdown marks stand around it.
+const DONE_WHEN: &[&str] = &["Done when"];
+const NEEDS: &[&str] = &["Needs", "Depends on"];
+const BLOCKED: &[&str] = &["Blocked by"];
 const MOST_ID_CHARS: usize = 8;
+/// A step that writes more unknown needs than this is not telling them to a reader.
+const MOST_UNKNOWN_NEEDS: usize = 5;
 
-/// A step as its item writes it.
-pub(super) struct WrittenStep {
+/// The box of a step and its name, before the steps it needs are looked up.
+pub(super) struct UnresolvedStep {
     pub(super) line: usize,
     pub(super) is_ticked: bool,
     /// `C`; none when the plan does not letter it.
     pub(super) id: Option<String>,
     pub(super) name: String,
-    /// What follows its name.
-    pub(super) text: String,
+    blocks: Vec<Block>,
 }
 
 /// What a line that starts with a bullet is.
 pub(super) enum ItemKind {
-    Step(WrittenStep),
+    Step(UnresolvedStep),
     /// A box revu cannot use, and why.
     LeftOut(&'static str),
     NoBox,
 }
 
-impl WrittenStep {
+/// What the sentences of a step say.
+#[derive(Debug, Default)]
+pub(super) struct StepDetails {
+    pub(super) text: String,
+    pub(super) done_when: Option<String>,
+    pub(super) needs: Vec<String>,
+    /// Needs that read as steps of the plan and are not.
+    pub(super) unknown_needs: Vec<String>,
+    /// A sentence says needs in words revu does not understand.
+    pub(super) has_unread_needs: bool,
+    pub(super) blocked_by: Option<String>,
+}
+
+impl UnresolvedStep {
     /// `- [x] **C. Title.** body`, or `- [ ] Title. body`.
     pub(super) fn read(item: &Item<'_>) -> ItemKind {
         let Some((mark, _)) = item.first_line().strip_prefix('[').and_then(|text| text.split_once("] ")) else { return ItemKind::NoBox };
@@ -34,7 +53,7 @@ impl WrittenStep {
             _ => return ItemKind::NoBox,
         };
         let mut blocks = item.blocks().into_iter();
-        let first = blocks.next().unwrap_or_default();
+        let first = blocks.next().map_or_else(String::new, |block| block.text);
         let first = first.split_once("] ").map_or("", |(_, text)| text).trim();
         let bold = first.strip_prefix("**").and_then(|text| text.split_once("**"));
         let (id, bold, rest) = bold.map_or((None, "", first), |(bold, rest)| {
@@ -51,18 +70,115 @@ impl WrittenStep {
             is_ticked,
             id: id.map(str::to_owned),
             name: conventional(title.replace('`', "").trim().trim_end_matches(['.', ':'])).text.to_owned(),
-            text: std::iter::once(rest.trim_start_matches([',', '.', ':', ' ']).to_owned())
+            blocks: std::iter::once(Block { text: rest.trim_start_matches([',', '.', ':', ' ']).to_owned(), is_code: false })
                 .chain(blocks)
-                .filter(|text| !text.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n"),
+                .collect(),
         };
         ItemKind::Step(head)
     }
+
+    /// `ids` are the steps of the plan. A box inside the step is one of its slices: what that slice needs is its own.
+    pub(super) fn details(&self, ids: &HashSet<&str>) -> StepDetails {
+        let mut details = StepDetails::default();
+        let mut kept: Vec<String> = vec![];
+        let mut lists_needs = false;
+        for block in &self.blocks {
+            let text = without_bullet(&block.text).unwrap_or(&block.text);
+            let bullet = &block.text[..block.text.len() - text.len()];
+            let is_slice = !bullet.is_empty() && text.starts_with('[') && text[1..].chars().nth(1) == Some(']');
+            if block.is_code || is_slice {
+                kept.push(block.text.clone());
+                continue;
+            }
+            let listed = (lists_needs && !bullet.is_empty()).then(|| format!("{} {text}", NEEDS[0]));
+            if listed.as_ref().is_some_and(|need| details.take_fact(need, ids)) {
+                continue;
+            }
+            if is_heading_of_needs(text) {
+                lists_needs = true;
+                continue;
+            }
+            let mut prose = vec![];
+            for sentence in sentences(text) {
+                if !details.take_fact(sentence, ids) {
+                    prose.push(sentence);
+                }
+            }
+            if !prose.is_empty() {
+                kept.push(format!("{bullet}{}", prose.join(" ")));
+            }
+        }
+        details.has_unread_needs |= lists_needs && details.needs.is_empty();
+        details.text = kept.join("\n");
+        details
+    }
+}
+
+impl StepDetails {
+    /// Keeps what `sentence` says and answers whether revu understood it whole; else it stays in the text too.
+    fn take_fact(&mut self, sentence: &str, ids: &HashSet<&str>) -> bool {
+        if let Some(what) = text_after(sentence, DONE_WHEN).filter(|what| !what.is_empty() && self.done_when.is_none()) {
+            self.done_when = Some(what.to_owned());
+            return true;
+        }
+        let blocker = text_after(sentence, BLOCKED);
+        let Some(what) = blocker.or_else(|| text_after(sentence, NEEDS)) else { return false };
+        let leading = LeadingIds::read(what);
+        let mut seen = HashSet::new();
+        for id in leading.ids.iter().filter(|id| seen.insert(id.as_str())) {
+            let is_known = ids.contains(id.as_str());
+            let said = if is_known { &mut self.needs } else { &mut self.unknown_needs };
+            if (is_known || (leading.is_whole && said.len() < MOST_UNKNOWN_NEEDS)) && !said.contains(id) {
+                said.push(id.clone());
+            }
+        }
+        if blocker.is_none() && !leading.is_whole {
+            let mut others = what.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| ids.contains(word));
+            self.has_unread_needs |= others.any(|word| !seen.contains(word));
+        }
+        let is_understood = leading.is_whole || matches!(what, "nothing" | "none");
+        if blocker.is_some() && !is_understood {
+            self.blocked_by.get_or_insert_with(|| what.to_owned());
+        }
+        is_understood || blocker.is_some()
+    }
+}
+
+/// The step ids a sentence starts with: `A, B and C (the table)`.
+struct LeadingIds {
+    ids: Vec<String>,
+    /// The sentence says nothing else.
+    is_whole: bool,
+}
+
+impl LeadingIds {
+    fn read(text: &str) -> Self {
+        let text = without_brackets(text);
+        let words = text.split(|c: char| c.is_whitespace() || ",;/&+`*_[]".contains(c)).map(|word| word.trim_end_matches(['.', '!']));
+        let is_filler = |word: &str| ["", "and", "both", "step", "steps"].iter().any(|filler| word.eq_ignore_ascii_case(filler));
+        let words: Vec<&str> = words.filter(|word| !is_filler(word)).collect();
+        let ids: Vec<String> = words.iter().take_while(|word| is_id(word)).map(|&word| word.to_owned()).collect();
+        Self { is_whole: !ids.is_empty() && ids.len() == words.len(), ids }
+    }
+}
+
+/// `text` without what stands in round brackets: a remark, or where a link leads.
+fn without_brackets(text: &str) -> String {
+    let mut depth = 0_usize;
+    let is_out = |c: &char| {
+        let was_out = depth == 0;
+        depth = match c {
+            '(' => depth + 1,
+            ')' => depth.saturating_sub(1),
+            _ => depth,
+        };
+        was_out && !matches!(c, '(' | ')')
+    };
+    text.chars().filter(is_out).collect()
 }
 
 /// `A`, `B2`, `A6c-2`, `12`: one or two capitals, or a digit among letters. A word or a name is never a step.
-fn is_id(word: &str) -> bool {
+pub(super) fn is_id(word: &str) -> bool {
     let is_short = !word.is_empty() && word.len() <= MOST_ID_CHARS && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     let is_capitals = word.len() <= 2 && word.chars().all(|c| c.is_ascii_uppercase());
     let has_digit = word.starts_with(|c: char| c.is_ascii_uppercase() || c.is_ascii_digit()) && word.contains(|c: char| c.is_ascii_digit());
@@ -71,13 +187,50 @@ fn is_id(word: &str) -> bool {
 }
 
 /// `C. Title` or `C: Title` as its id and its title.
-fn lettered(text: &str) -> (Option<&str>, &str) {
+pub(super) fn lettered(text: &str) -> (Option<&str>, &str) {
     match text.split_once(['.', ':']) {
         Some((id, title)) if is_id(id) && (title.is_empty() || title.starts_with(' ')) => (Some(id), title.trim()),
         _ => (None, text),
     }
 }
 
+/// What follows one of `keys` at the start of `sentence`, its last period left out.
+fn text_after<'a>(sentence: &'a str, keys: &[&str]) -> Option<&'a str> {
+    let sentence = sentence.trim_start_matches(['*', '_', '(']);
+    let rest = keys.iter().find_map(|key| {
+        let (start, rest) = sentence.split_at_checked(key.len())?;
+        start.eq_ignore_ascii_case(key).then_some(rest)
+    })?;
+    let is_word = !rest.starts_with(|c: char| c.is_alphanumeric());
+    is_word.then(|| rest.trim_start_matches([':', '*', '_', ' ']).trim_end_matches(['.', '!', ';', ' ']))
+}
+
+/// `Needs:`, with its steps listed under it.
+fn is_heading_of_needs(text: &str) -> bool {
+    text_after(text, NEEDS) == Some("")
+}
+
+/// Whether `text` opens on what revu takes in: a need, a blocker or what ends the step.
+pub(super) fn is_fact(text: &str) -> bool {
+    [DONE_WHEN, NEEDS, BLOCKED].iter().any(|keys| text_after(text, keys).is_some())
+}
+
 fn first_sentence(text: &str) -> (&str, &str) {
     text.split_once(". ").unwrap_or((text, ""))
+}
+
+/// A `;` ends a sentence too when a fact follows it.
+fn sentences(text: &str) -> Vec<&str> {
+    let mut found = vec![];
+    for sentence in text.split_inclusive(". ") {
+        let mut start = 0;
+        for (at, _) in sentence.match_indices("; ") {
+            if is_fact(&sentence[at + 2..]) {
+                found.push(&sentence[start..=at]);
+                start = at + 2;
+            }
+        }
+        found.push(&sentence[start..]);
+    }
+    found.into_iter().map(str::trim).filter(|sentence| !sentence.is_empty()).collect()
 }
