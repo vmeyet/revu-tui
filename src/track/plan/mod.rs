@@ -24,6 +24,8 @@ pub(crate) struct Plan {
     pub(super) steps: Vec<PlanStep>,
     /// The ids of its decisions, which name no step though they may read as a slice of one: `D1`.
     decisions: HashSet<String>,
+    /// Some step says what it needs. When none does, only the place of the steps in the file says their order.
+    pub(super) has_needs: bool,
     /// I changed its file lately, so it is a track before any MR names it.
     pub(super) changed_by_me_lately: bool,
 }
@@ -107,7 +109,7 @@ impl Plan {
         let before = steps_in(&read("Prerequisites"), Role::Before, &mut problems);
         let after = steps_in(&read("Follow-ups"), Role::After, &mut problems);
         let decisions: Vec<Decision> = lines::blocks(&read("Decisions")).iter().filter_map(decision).take(MOST_DECISIONS).collect();
-        let steps = with_needs(&[before, steps, after].into_iter().flatten().collect::<Vec<_>>(), &decisions, &mut problems);
+        let (steps, has_needs) = with_needs(&[before, steps, after].into_iter().flatten().collect::<Vec<_>>(), &decisions, &mut problems);
         let decisions = decisions.into_iter().map(|decision| decision.id).collect();
         problems.sort_by_key(|problem| problem.line);
         problems.truncate(MOST_PROBLEMS);
@@ -122,7 +124,7 @@ impl Plan {
             problems,
         };
         let name = title.map_or_else(|| slug_of(path).to_owned(), |title| title.replace('`', ""));
-        Some(Self { name, notes, steps, decisions, changed_by_me_lately: false })
+        Some(Self { name, notes, steps, decisions, has_needs, changed_by_me_lately: false })
     }
 
     pub(crate) fn with_my_change(self, changed_by_me_lately: bool) -> Self {
@@ -203,8 +205,8 @@ fn free_id(role: Role, place: usize, taken: &mut HashSet<String>) -> String {
     id
 }
 
-/// The steps with their needs looked up.
-fn with_needs(listed: &[LetteredStep], decisions: &[Decision], problems: &mut Vec<Problem>) -> Vec<PlanStep> {
+/// The steps with their needs looked up, and whether any of them says what it needs.
+fn with_needs(listed: &[LetteredStep], decisions: &[Decision], problems: &mut Vec<Problem>) -> (Vec<PlanStep>, bool) {
     let mut places: HashMap<&str, usize> = HashMap::new();
     let mut unique: Vec<&LetteredStep> = vec![];
     for step in listed {
@@ -219,6 +221,7 @@ fn with_needs(listed: &[LetteredStep], decisions: &[Decision], problems: &mut Ve
     let said: Vec<StepDetails> = unique.iter().map(|step| step.head.details(&ids)).collect();
     let mut needs: Vec<Vec<usize>> =
         said.iter().map(|said| said.needs.iter().filter_map(|id| places.get(id.as_str()).copied()).collect()).collect();
+    let has_needs = needs.iter().any(|needs| !needs.is_empty());
     for Need { step, needed } in order::without_circles(&mut needs).circular {
         let (id, other) = (&unique[step].id, &unique[needed].id);
         let what = if id == other {
@@ -252,7 +255,7 @@ fn with_needs(listed: &[LetteredStep], decisions: &[Decision], problems: &mut Ve
         let needs = needs.into_iter().map(|at| StepId(unique[at].id.clone())).collect();
         PlanStep { id: StepId(step.id.clone()), name: step.head.name.clone(), role: step.role, needs, mrs: said.mrs, notes }
     });
-    steps.collect()
+    (steps.collect(), has_needs)
 }
 
 /// `- **D1. CSV only.** Excel opens it`, or `| D1 | CSV only | Excel opens it |`. One with no id is left in the file,
@@ -460,6 +463,7 @@ mod tests {
         let named: Vec<(String, &str)> = plan.steps.iter().map(|step| (step.id.to_string(), step.name.as_str())).collect();
         assert_eq!(named, [("1".into(), "Ship the page"), ("2".into(), "Tell support"), ("C".into(), "~~Dropped.~~ Later")]);
         assert_eq!((plan.steps[0].notes.text.as_str(), plan.steps[1].notes.is_ticked), ("With a header.", true));
+        assert!(!plan.has_needs);
     }
 
     #[test]

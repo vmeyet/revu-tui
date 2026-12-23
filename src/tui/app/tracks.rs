@@ -35,6 +35,7 @@ pub(crate) enum StepMark {
     Merged,
     Me,
     Others,
+    CanStart,
     /// For a step it needs.
     Waits,
     Blocked,
@@ -53,6 +54,7 @@ impl StepMark {
     pub(crate) fn from_step(step: &Step) -> Self {
         match (step.stage, step.turn.as_ref().map(|turn| &turn.who)) {
             (Stage::Merged, _) => Self::Merged,
+            (Stage::CanStart, _) => Self::CanStart,
             (Stage::Waits, _) => Self::Waits,
             (Stage::Blocked, _) => Self::Blocked,
             (Stage::Draft | Stage::InReview, Some(Who::Me { .. })) => Self::Me,

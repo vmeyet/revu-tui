@@ -23,6 +23,9 @@ pub(crate) struct Queue {
     /// Every open MR of `project`, mine or not.
     #[serde(default)]
     pub(crate) open: Vec<QueueMr>,
+    /// `open` did not load, so what others work on is unknown.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) lacks_open: bool,
 }
 
 /// One queue row: enough to draw it, badge it and open it.
@@ -152,7 +155,9 @@ impl Fetched {
         let queue = Queue { project: Some(project.clone()), ..queue };
         match open {
             Ok(open) => Self { queue: Queue { open, ..queue }, missing: None },
-            Err(e) => Self { queue, missing: Some(format!("the open MRs of {project} did not load: {e:#}")) },
+            Err(e) => {
+                Self { queue: Queue { lacks_open: true, ..queue }, missing: Some(format!("the open MRs of {project} did not load: {e:#}")) }
+            }
         }
     }
 }
@@ -195,6 +200,9 @@ pub(crate) struct Sections {
     /// My pending mentions, newest first: they mark their MR's row, and give MENTIONS the MRs no other section lists.
     #[serde(skip)]
     pub(crate) mentions: Vec<Mention>,
+    /// The project's open MRs did not load, so what others work on is unknown.
+    #[serde(skip)]
+    pub(crate) lacks_open: bool,
 }
 
 /// How long a mention on a merged or closed MR still shows: GitLab keeps it pending after the merge.
@@ -213,6 +221,7 @@ impl Sections {
             merged.drafts.extend(part.drafts);
             merged.done.extend(part.done);
             merged.other.extend(part.other);
+            merged.lacks_open |= part.lacks_open;
         }
         for section in [
             &mut merged.to_review,
@@ -304,6 +313,7 @@ impl Sections {
             done: each(self.done),
             other: each(self.other),
             mentions: self.mentions,
+            lacks_open: self.lacks_open,
         }
     }
 
@@ -507,7 +517,7 @@ impl Queue {
         let (watching_drafts, watching): (Vec<_>, Vec<_>) = watching.into_iter().partition(|mr| mr.draft);
         let (open_drafts, open): (Vec<_>, Vec<_>) = open.into_iter().partition(|mr| mr.draft);
         let drafts = watching_drafts.into_iter().chain(open_drafts).collect();
-        Sections { to_review, mine, watching, open, drafts, done, ..Sections::default() }
+        Sections { to_review, mine, watching, open, drafts, done, lacks_open: self.lacks_open, ..Sections::default() }
     }
 }
 

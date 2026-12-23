@@ -91,6 +91,7 @@ Only `## Steps` is required, and a box with no letter goes by its place in the l
 | `## Prerequisites` | Boxes to do before the steps, marked `before` |
 | `## Follow-ups` | Boxes to do after them, marked `after` |
 
+A plan with no `Needs` says no order, so only the first step nobody started can start.
 `TO CHECK` lists what revu could not use in a plan, and the steps ticked while their MR is still open.
 
 ## Link an MR to its step
@@ -127,6 +128,14 @@ Between two equal moves, the step that frees the most others comes first, then t
 The queue counts open threads but not who spoke last, so `answer threads` stays until they are resolved.
 A stack holds one author's MRs: revu does not see that yours builds on someone else's branch.
 
+## What can start
+
+`CAN START` lists the steps nobody started whose needs are all merged, the one that frees the most first.
+revu reads the 100 open MRs changed last, so in a busy project check that nobody started the step.
+An MR ticks the box of its step, as the brief asks: a merged step nobody ticked reads as not started.
+revu sees the tick once you fetch.
+It stays empty when the open MRs of the project did not load.
+
 ## Who moves the other steps
 
 Each track lists its steps with who moves next and why.
@@ -136,16 +145,18 @@ Each track lists its steps with who moves next and why.
 | A username | That reviewer, or the author of the MR |
 | `!41` | The step below, which merges first |
 | `pipeline` | A pipeline that still runs |
-| `not merged` | The steps it needs, or nothing revu knows of: no MR of it is open and the plan does not tick it |
+| `waits` | A step it needs, or in a plan with no needs, its place in the list |
 | `blocked` | What the plan says after `Blocked by` |
 | `nobody` | Nobody revu can name, for example an MR that needs an approval with no reviewer left: the reason says more |
 
 ## Use it in a script
 
-`revu tracks --json` prints `waits_on_you`, in the same order, and `tracks` with every step.
+`revu tracks --json` prints `waits_on_you` and `can_start`, in the same order, and `tracks` with every step.
+Each step that can start comes with its `brief`: the goal, the step, its decisions and the line that links the MR back.
 
 ```sh
 revu tracks --json | jq -r '.waits_on_you[] | "\(.act) \(.mr.project)!\(.mr.number)"'
+revu tracks --json | jq -r '.can_start[0].brief'
 ```
 
 ## See also
