@@ -47,10 +47,9 @@ Each MR is a step, and the base comes first.
 
 A **plan** is a Markdown file of `docs/plans`, at any depth, with checkboxes under `## Steps`.
 revu reads it in the checkout, from the default branch as you last fetched it, and never writes it.
-It shows in the queue of its project only.
-With `--all`, revu does not see every open MR, so it cannot say what is left.
-It shows there when an open MR belongs to it.
+It shows when an open MR belongs to it.
 It shows too when you committed to it in the last 30 days and it has steps left.
+It shows on the list of its project only: with `--all`, revu does not see every open MR, so it cannot say what is left.
 
 ## Write a plan
 
@@ -92,7 +91,7 @@ Only `## Steps` is required, and a box with no letter goes by its place in the l
 | `## Prerequisites` | Boxes to do before the steps, marked `before` |
 | `## Follow-ups` | Boxes to do after them, marked `after` |
 
-A plan with no `Needs` says no order, so only its first step left can start.
+A plan with no `Needs` says no order, so only the first step nobody started can start.
 `TO CHECK` lists what revu could not use in a plan, and the steps ticked while their MR is still open.
 
 ## Link an MR to its step
@@ -104,7 +103,7 @@ The first of these that fits decides:
 3. The branch ends with the plan and the step: `feat/export-c`.
 
 `Step C2` counts for step `C` when the plan has no step `C2`.
-An MR may name several steps, such as `Steps B and C`, and starts each of them.
+An MR may name several steps, such as `Steps B and C`, and starts each of them; a range such as `1-3` is not read.
 An MR that names the plan and no step is marked `beside`, and so is one stacked on an MR of the track.
 An MR below one of the track is marked `before`.
 Neither counts in `2 of 6 merged`.

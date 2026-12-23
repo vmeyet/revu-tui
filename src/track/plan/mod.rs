@@ -3,14 +3,14 @@
 mod lines;
 mod step;
 
-pub(super) use step::{WrittenMr, is_id};
+pub(super) use step::{WrittenMr, leading_ids};
 
 use super::order::{self, Need};
 use super::{Role, StepId};
 use lines::{Block, Line};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
-use step::{ItemKind, StepDetails, UnresolvedStep};
+use step::{ItemKind, StepDetails, UnresolvedStep, is_id};
 
 /// A list longer than this is cut: no reader follows it, and the file is not revu's own.
 const MOST_STEPS: usize = 200;
@@ -153,6 +153,11 @@ impl Plan {
     pub(super) fn has_work_left(&self) -> bool {
         self.steps.iter().any(|step| step.role != Role::After && !step.notes.is_ticked)
     }
+}
+
+/// The lines of `text` its readers see: a comment, such as the example of an MR template, is left out.
+pub(super) fn seen_lines(text: &str) -> impl Iterator<Item = &str> {
+    lines::numbered(text).into_iter().map(|line| line.text)
 }
 
 fn slug_of(path: &str) -> &str {

@@ -168,12 +168,17 @@ struct LeadingIds {
 impl LeadingIds {
     fn read(text: &str) -> Self {
         let text = without_brackets(text);
-        let words = text.split(|c: char| c.is_whitespace() || ",;/&+`*_[]".contains(c)).map(|word| word.trim_end_matches(['.', '!']));
+        let words = text.split(|c: char| c.is_whitespace() || ",;/&+`*_[]".contains(c)).map(|word| word.trim_end_matches(['.', '!', ':']));
         let is_filler = |word: &str| ["", "and", "both", "step", "steps"].iter().any(|filler| word.eq_ignore_ascii_case(filler));
         let words: Vec<&str> = words.filter(|word| !is_filler(word)).collect();
         let ids: Vec<String> = words.iter().take_while(|word| is_id(word)).map(|&word| word.to_owned()).collect();
         Self { is_whole: !ids.is_empty() && ids.len() == words.len(), ids }
     }
+}
+
+/// The step ids `text` starts with, whatever it says next.
+pub(in crate::track) fn leading_ids(text: &str) -> Vec<String> {
+    LeadingIds::read(text.trim_start_matches([':', '*', '_', ' '])).ids
 }
 
 /// `text` without what stands in round brackets: a remark, or where a link leads.
@@ -192,7 +197,7 @@ fn without_brackets(text: &str) -> String {
 }
 
 /// `A`, `B2`, `A6c-2`, `12`: one or two capitals, or a digit among letters. A word or a name is never a step.
-pub(in crate::track) fn is_id(word: &str) -> bool {
+pub(super) fn is_id(word: &str) -> bool {
     let is_short = !word.is_empty() && word.len() <= MOST_ID_CHARS && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     let is_capitals = word.len() <= 2 && word.chars().all(|c| c.is_ascii_uppercase());
     let has_digit = word.starts_with(|c: char| c.is_ascii_uppercase() || c.is_ascii_digit()) && word.contains(|c: char| c.is_ascii_digit());

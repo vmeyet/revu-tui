@@ -119,7 +119,7 @@ Building the tracks, `revu tracks`:
    READY and TO REVIEW decide which MRs wait for my review, so the "needs me" rules apply to tracks too.
    The queue holds no merged MR, so a step is merged when the plan ticks it and no MR of it is open.
    When the project's open MRs did not load (`Sections::lacks_open`), no step can start.
-   In a plan that writes no needs the order is unknown: only the first step nobody started may start, and no step frees another.
+   In a plan that writes no needs the order is unknown: only the first step nobody started may start, and only the prerequisites free others.
 6. `track::waits_on_me` lists the steps I move next: merge, review, fix or answer, mark ready; then the step that frees the most, then the one untouched for longest.
    `track::can_start` lists the steps nobody started whose needs are all merged; `Track::brief` is such a step as text for whoever builds it.
 
