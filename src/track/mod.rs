@@ -2,10 +2,14 @@
 //! A source says what a track is made of, as an `Outline`; `Track::new` works out the rest, so nothing derived is stored.
 #[cfg(test)]
 pub(crate) mod fixture;
+mod plan;
+mod planned;
 pub(crate) mod stack;
 pub(crate) mod title;
 mod turn;
 
+pub(crate) use plan::{Plan, PlanNotes, Problem, StepNotes};
+pub(crate) use planned::Plans;
 pub(crate) use turn::{Move, Turn, Who};
 
 use crate::forge::{Hosts, Identities, MrKey, ProjectPath, QueueMr, Sections};
@@ -14,12 +18,12 @@ use serde::Serialize;
 use std::cmp::Reverse;
 use std::collections::HashSet;
 
-/// Which track, whatever its place on screen: the key of a stack's base MR.
+/// Which track, whatever its place on screen: the key of a stack's base MR, or a plan's project and path.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
 pub(crate) struct TrackId(String);
 
-/// Which step of its track, as the reader is told: `!42`, or `#42` on GitHub.
+/// Which step of its track, as the reader is told: `C` as its plan letters it, or its MR, `!42`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
 pub(crate) struct StepId(String);
@@ -36,14 +40,22 @@ impl std::fmt::Display for StepId {
 pub(crate) enum Role {
     /// The track's own work, the only one its count of steps holds.
     Main,
+    /// Work the track starts from.
+    Before,
+    /// A follow-up: the track is done without it.
+    After,
 }
 
 /// How far a step went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Stage {
-    Draft,
+    /// Its plan ticks it: the queue does not hold merged MRs.
+    Merged,
     InReview,
+    Draft,
+    /// Its plan does not tick it.
+    Waits,
 }
 
 /// A track as its source gives it, before anything is worked out.
@@ -53,6 +65,7 @@ struct Outline {
     project: ProjectPath,
     /// Each step after the ones it needs.
     steps: Vec<OutlineStep>,
+    plan: Option<PlanNotes>,
 }
 
 struct OutlineStep {
@@ -61,6 +74,18 @@ struct OutlineStep {
     role: Role,
     needs: Vec<StepId>,
     mrs: Vec<QueueMr>,
+    notes: Option<StepNotes>,
+}
+
+impl OutlineStep {
+    fn stage(&self) -> Stage {
+        match &self.notes {
+            Some(notes) if notes.is_ticked => Stage::Merged,
+            Some(_) => Stage::Waits,
+            None if self.mrs.iter().all(|mr| mr.draft) => Stage::Draft,
+            None => Stage::InReview,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -68,6 +93,8 @@ pub(crate) struct Track {
     pub(crate) id: TrackId,
     pub(crate) name: String,
     pub(crate) project: ProjectPath,
+    /// `None` for a stack.
+    pub(crate) plan: Option<PlanNotes>,
     /// In dependency order: each step after the ones it needs.
     pub(crate) steps: Vec<Step>,
 }
@@ -84,6 +111,8 @@ pub(crate) struct Step {
     pub(crate) frees: Vec<StepId>,
     /// Who moves next, on the MR that waits on me first; `None` when no MR waits on anyone.
     pub(crate) turn: Option<Turn>,
+    /// `None` for a step no plan lists.
+    pub(crate) notes: Option<StepNotes>,
     pub(crate) mrs: Vec<QueueMr>,
 }
 
@@ -102,13 +131,14 @@ pub(crate) struct Waiting<'a> {
     pub(crate) turn: &'a Turn,
 }
 
-/// The tracks the queue holds: the ones that wait on me in the order of `waits_on_me`, then the last changed first.
-pub(crate) fn from_queue(sections: &Sections, hosts: &Hosts, me: &Identities) -> Vec<Track> {
+/// The tracks of the queue and of `plans`: the ones that wait on me in the order of `waits_on_me`, then the last changed first.
+pub(crate) fn from_queue(sections: &Sections, hosts: &Hosts, me: &Identities, plans: Option<&Plans>) -> Vec<Track> {
     let mut seen = HashSet::new();
     let rows: Vec<&QueueMr> = sections.all().filter(|mr| seen.insert(mr.key())).collect();
     let to_review = sections.ready.iter().chain(&sections.to_review).map(QueueMr::key).collect();
     let reader = Reader { me, to_review };
-    let mut tracks: Vec<Track> = stack::outlines(&rows, hosts).into_iter().map(|outline| Track::new(outline, &reader)).collect();
+    let planned = plans.into_iter().flat_map(planned::outlines);
+    let mut tracks: Vec<Track> = planned.chain(stack::outlines(&rows, hosts)).map(|outline| Track::new(outline, &reader)).collect();
     tracks.sort_by_cached_key(|track| {
         let first = track.waits_on_me().map(|waiting| waiting.place()).min();
         (first.is_none(), first, Reverse(track.steps.iter().flat_map(Step::updated).max()))
@@ -134,7 +164,21 @@ impl Track {
     fn new(outline: Outline, reader: &Reader<'_>) -> Self {
         let frees: Vec<Vec<StepId>> = (0..outline.steps.len()).map(|at| freed_by(&outline.steps, at)).collect();
         let steps = outline.steps.into_iter().zip(frees).map(|(step, frees)| Step::new(step, frees, reader)).collect();
-        Self { id: outline.id, name: outline.name, project: outline.project, steps }
+        Self { id: outline.id, name: outline.name, project: outline.project, plan: outline.plan, steps }
+    }
+
+    /// The steps the count of a track holds: neither what comes before it, nor after.
+    pub(crate) fn main_steps(&self) -> impl Iterator<Item = &Step> {
+        self.steps.iter().filter(|step| step.role == Role::Main)
+    }
+
+    /// `2 of 6 merged`; a stack holds no merged step, so it only counts them: `3 steps`.
+    pub(crate) fn progress(&self) -> String {
+        let steps = self.main_steps().count();
+        match self.plan {
+            Some(_) => format!("{} of {steps} merged", self.main_steps().filter(|step| step.stage == Stage::Merged).count()),
+            None => format!("{steps} step{}", if steps == 1 { "" } else { "s" }),
+        }
     }
 
     pub(crate) fn waits_on_me(&self) -> impl Iterator<Item = Waiting<'_>> {
@@ -148,10 +192,10 @@ impl Track {
 
 impl Step {
     fn new(outline: OutlineStep, frees: Vec<StepId>, reader: &Reader<'_>) -> Self {
-        let OutlineStep { id, name, role, needs, mrs } = outline;
+        let stage = outline.stage();
+        let OutlineStep { id, name, role, needs, mrs, notes } = outline;
         let turn = mrs.iter().map(|mr| Turn::next(mr, reader, needs.first())).min_by_key(Turn::rank);
-        let stage = if mrs.iter().all(|mr| mr.draft) { Stage::Draft } else { Stage::InReview };
-        Self { id, name, role, stage, needs, frees, turn, mrs }
+        Self { id, name, role, stage, needs, frees, turn, notes, mrs }
     }
 
     fn updated(&self) -> impl Iterator<Item = DateTime<Utc>> {
@@ -182,7 +226,7 @@ mod tests {
     }
 
     fn tracks(sections: &Sections) -> Vec<Track> {
-        from_queue(sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into())
+        from_queue(sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), None)
     }
 
     /// Each step as `!3 needs !1, frees !4`.
@@ -237,7 +281,7 @@ mod tests {
     #[test]
     fn a_step_on_github_goes_by_its_number_sign() {
         let sections = mine(vec![mr(1, "nina", "a", "main"), mr(2, "nina", "b", "a")]);
-        let found = from_queue(&sections, &Hosts::one("github.com", Kind::GitHub), &"nina".into());
+        let found = from_queue(&sections, &Hosts::one("github.com", Kind::GitHub), &"nina".into(), None);
         assert_eq!(graph(&found[0]), ["#1 needs , frees #2", "#2 needs #1, frees "]);
     }
 
@@ -246,7 +290,7 @@ mod tests {
         let there = |mr: QueueMr| QueueMr { host: Where::Other("github.com".into()), author: "nina-gh".into(), ..mr };
         let sections = mine(vec![there(mergeable(mr(1, "", "a", "main"))), there(mr(2, "", "b", "a"))]);
         let me = Identities::from("nina").with_host("github.com".into(), Me::from("nina-gh"));
-        let found = from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &me);
+        let found = from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &me, None);
         assert_eq!(moves(&found), [(Move::Merge, "!1".to_owned())]);
     }
 

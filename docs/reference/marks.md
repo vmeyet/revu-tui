@@ -68,6 +68,7 @@ On All tracks, `-`: a block per step of a track, its MR under it.
 
 | Mark | Means |
 |---|---|
+| `█` | the step is merged |
 | `▒` | you move the step next |
 | `▒` | someone else, or a pipeline, moves the step next |
-| `░` | a step below merges first |
+| `░` | another step merges first |

@@ -10,9 +10,9 @@ WAITS ON YOU 3
   mark ready  !62  label PDFs        store the page             2d
 
 store the page · 2 steps · 2 on you
-  !61  store the page                 you: merge       it can merge   2d
-  !62  label PDFs      draft  on !61  you: mark ready  it is a draft  2d
+  !61  store the page                   you: merge       it can merge   2d
+  !62  label PDFs        draft  on !61  you: mark ready  it is a draft  2d
 
 count the rows · 2 steps · 1 on you
-  !71  count the rows              omar         it has conflicts            2d
-  !72  retry the export    on !71  you: review  omar waits for your review  2d
+  !71  count the rows                omar         it has conflicts            2d
+  !72  retry the export      on !71  you: review  omar waits for your review  2d

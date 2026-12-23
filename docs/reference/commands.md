@@ -55,7 +55,7 @@ The merge requests waiting on you, yours, and the ones you watch.
 
 ## `revu tracks`
 
-Your work as tracks: stacked merge requests, who moves next on each, and what waits on you.
+Your work as tracks: plans and stacked merge requests, who moves next on each, and what waits on you.
 
 | Flag | Means |
 |---|---|

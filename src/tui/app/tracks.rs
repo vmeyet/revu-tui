@@ -29,12 +29,14 @@ pub(crate) enum TrackRow<'a> {
     Waiting(Waiting<'a>),
 }
 
-/// Who holds a step back, which its block says by its colour.
+/// How far a step went and who holds it back, which its block says by its colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StepMark {
+    Merged,
     Me,
     Others,
-    StepBelow,
+    /// For a step below it.
+    Waits,
 }
 
 /// How the reader came to the diff or to the tracks, so `esc` goes back one stop and never in a circle.
@@ -49,8 +51,10 @@ pub(super) enum Route {
 impl StepMark {
     pub(crate) fn from_step(step: &Step) -> Self {
         match (step.stage, step.turn.as_ref().map(|turn| &turn.who)) {
+            (Stage::Merged, _) => Self::Merged,
+            (Stage::Waits, _) => Self::Waits,
             (Stage::Draft | Stage::InReview, Some(Who::Me { .. })) => Self::Me,
-            (Stage::Draft | Stage::InReview, Some(Who::Step { .. })) => Self::StepBelow,
+            (Stage::Draft | Stage::InReview, Some(Who::Step { .. })) => Self::Waits,
             (Stage::Draft | Stage::InReview, Some(Who::People { .. } | Who::Pipeline | Who::Nobody) | None) => Self::Others,
         }
     }
@@ -165,7 +169,7 @@ impl App {
     /// After anything the tracks are made of changed: the queue, or who I am.
     pub(super) fn rebuild_tracks(&mut self) {
         let sections = self.sections.as_ref().filter(|_| !self.is_local());
-        let tracks = sections.map(|sections| track::from_queue(sections, &self.hosts, &self.me)).unwrap_or_default();
+        let tracks = sections.map(|sections| track::from_queue(sections, &self.hosts, &self.me, None)).unwrap_or_default();
         self.tracks.replace(tracks);
         if self.focus == Focus::Tracks {
             self.tracks.rest_cursor();
