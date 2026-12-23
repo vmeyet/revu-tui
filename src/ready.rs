@@ -81,10 +81,11 @@ fn named(output: &str, main_host: &str, others: &[Home], scope: Option<&ProjectP
     links(output)
         .into_iter()
         .filter_map(|link| {
-            let host = if link.host.as_str() == main_host {
+            let is_it = |name: &str| name.eq_ignore_ascii_case(link.host.as_str());
+            let host = if is_it(main_host) {
                 Where::Main
             } else {
-                Where::Other(others.iter().find(|home| home.host == link.host)?.host.clone())
+                Where::Other(others.iter().find(|home| is_it(home.host.as_str()))?.host.clone())
             };
             let in_scope = scope.is_none_or(|project| host.is_main() && &link.project == project);
             in_scope.then(|| MrKey { host, ..MrKey::new(link.project, link.number) })
@@ -165,6 +166,12 @@ mod tests {
         let keys = |scope| named(output, "gitlab.com", &[], scope);
         assert_eq!(keys(None), [MrKey::new("acme/widgets", 42), MrKey::new("acme/billing", 9)], "unknown hosts are left out");
         assert_eq!(keys(Some(&"acme/widgets".into())), [MrKey::new("acme/widgets", 42)], "a checkout keeps to its project");
+    }
+
+    #[test]
+    fn a_host_written_with_capitals_still_names_its_mrs() {
+        let link = "https://GitLab.com/acme/widgets/-/merge_requests/42";
+        assert_eq!(named(link, "GitLab.com", &[], None), [MrKey::new("acme/widgets", 42)]);
     }
 
     use crate::program::OUTPUT_CAP;

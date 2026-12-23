@@ -152,6 +152,15 @@ mod tests {
     }
 
     #[test]
+    fn a_suggestion_confirmed_after_the_mr_merged_is_not_committed() {
+        let mut app = with_suggestion("```suggestion:-0+0\nx\n```", json!([{"id": 77, "applied": false, "appliable": true}]));
+        press(&mut app, "S");
+        app.apply(Incoming::Mr { key: mr_key(), mr: Box::new(Mr { state: MrState::Merged, ..mr() }) });
+        assert_eq!(press(&mut app, "y"), vec![]);
+        assert_eq!(toast(&app), "not applied: this MR is merged");
+    }
+
+    #[test]
     fn a_finished_mr_is_read_again_five_times_slower() {
         let app = merged();
         let after = |due: Option<std::time::Instant>| due.map(|due| due - app.now);

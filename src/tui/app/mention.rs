@@ -133,6 +133,15 @@ mod tests {
         assert_eq!(toast(&app), "cannot merge: this MR is merged");
     }
 
+    #[test]
+    fn e_on_my_finished_mr_in_mentions_says_why_and_offers_no_title() {
+        let mut app = with_mentions(vec![mention(12, 77, MrState::Merged, None)]);
+        app.me = row(&app, 77).author.as_str().into();
+        app.queue_selected = app.queue_rows().iter().position(|row| matches!(row, QueueRow::Mr(mr) if mr.number == 77)).unwrap();
+        press(&mut app, "e");
+        assert!(app.palette.is_none() && toast(&app).ends_with("this MR is merged"), "{}", toast(&app));
+    }
+
     fn marked_done(actions: &[Action]) -> Vec<u64> {
         actions
             .iter()

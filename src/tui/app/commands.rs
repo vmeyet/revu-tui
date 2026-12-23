@@ -254,7 +254,7 @@ impl App {
         }
     }
 
-    /// `!42`, `#42` or `42` name the MR of that number in the queue, else in the checkout's project; `group/project!42`
+    /// `!42`, `#42` or `42` name the MR of that number in the queue, the checkout's own first, else in its project; `group/project!42`
     /// and a link name one anywhere. Fails with what to type instead.
     fn resolve(&self, reference: &str) -> Result<MrKey, String> {
         let unread = || format!("not an MR: {reference} · try !42, group/project!42 or its link");
@@ -266,7 +266,9 @@ impl App {
             return Ok(MrKey::new(project, number.parse().ok().ok_or_else(unread)?));
         }
         let number: u64 = reference.trim_start_matches(['!', '#']).parse().ok().ok_or_else(unread)?;
-        let queued = self.queue_mrs().into_iter().find(|mr| mr.number == number).map(QueueMr::key);
+        let of_the_checkout = |mr: &QueueMr| self.project.as_ref() == Some(&mr.project);
+        let numbered = self.queue_mrs().into_iter().filter(|mr| mr.number == number);
+        let queued = numbered.min_by_key(|mr| !of_the_checkout(mr)).map(QueueMr::key);
         let in_the_checkout = || self.project.clone().map(|project| MrKey::new(project, number));
         queued.or_else(in_the_checkout).ok_or_else(|| format!("no MR {reference} in the queue · name it in full: group/project!42"))
     }
@@ -338,6 +340,15 @@ mod tests {
         for typed in ["go !999", "go #999", "go 999"] {
             assert_eq!(run_line(&mut app, typed), vec![Action::Open(MrKey::new("acme/widgets", 999))], "{typed}");
         }
+    }
+
+    #[test]
+    fn go_with_a_number_two_projects_have_opens_the_one_of_the_checkout() {
+        let mut app = scoped_app();
+        let ours = with_queue().queue_mrs()[0].clone();
+        let theirs = QueueMr { project: "acme/billing".into(), ..ours.clone() };
+        app.sections = Some(Sections { to_review: vec![theirs, ours.clone()], ..Sections::default() });
+        assert_eq!(run_line(&mut app, &format!("go !{}", ours.number)), vec![Action::Open(ours.key())]);
     }
 
     #[test]
