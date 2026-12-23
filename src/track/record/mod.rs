@@ -141,7 +141,7 @@ impl Records {
 
     /// The reader's words by track: a stack that is no more hands them to the track that has its MRs now, a plan or the same
     /// stack on another base; both parts of one cut in two get them. A plan whose file moved hands them to the track with no
-    /// record yet, so never to another plan of the reader's. `id_now` is the track that has an MR.
+    /// record yet, so never to a plan the reader followed before. `id_now` is the track that has an MR.
     fn words_after<'a>(
         &'a self,
         is_gone: impl Fn(&TrackId) -> bool,
@@ -378,19 +378,33 @@ const MOST_MERGED_DOWN: usize = 100;
 /// The MR of each branch, in every project and track, so what merged into a branch still in review is known.
 pub(super) struct Branches<'a> {
     by_source: HashMap<(&'a Where, &'a ProjectPath, &'a str), &'a QueueMr>,
+    by_key: HashMap<MrKey, &'a QueueMr>,
     history: &'a History<'a>,
 }
 
 impl<'a> Branches<'a> {
     pub(super) fn new(rows: &[&'a QueueMr], history: &'a History<'a>) -> Self {
-        let of_mrs = rows.iter().filter(|mr| !is_long_lived(mr));
-        Self { by_source: of_mrs.map(|mr| ((&mr.host, &mr.project, mr.source_branch.as_str()), *mr)).collect(), history }
+        let is_of_an_mr = |mr: &&&QueueMr| !is_long_lived(mr) && mr.source_branch != mr.target_branch;
+        let of_mrs = rows.iter().filter(is_of_an_mr);
+        Self {
+            by_source: of_mrs.map(|mr| ((&mr.host, &mr.project, mr.source_branch.as_str()), *mr)).collect(),
+            by_key: rows.iter().map(|mr| (mr.key(), *mr)).collect(),
+            history,
+        }
     }
 
     /// Whether the branch `mr` targets, or the one that branch's MR targets, is of an MR still open.
     pub(super) fn is_below_an_open_one(&self, mr: &QueueMr) -> bool {
-        let targeted = |mr: &QueueMr| self.by_source.get(&(&mr.host, &mr.project, mr.target_branch.as_str())).copied();
-        std::iter::successors(targeted(mr), |mr| targeted(mr)).take(MOST_MERGED_DOWN).any(|mr| !self.history.is_merged(mr))
+        let below = |mr: &QueueMr| self.below(mr);
+        std::iter::successors(below(mr), |mr| below(mr)).take(MOST_MERGED_DOWN).any(|mr| !self.history.is_merged(mr))
+    }
+
+    /// A merged MR stays on the one it was on, as another MR may have its branch by now.
+    fn below(&self, mr: &QueueMr) -> Option<&'a QueueMr> {
+        match self.history.built_on.get(&mr.key()).filter(|_| self.history.is_merged(mr)) {
+            Some(was_on) => self.by_key.get(*was_on).copied(),
+            None => self.by_source.get(&(&mr.host, &mr.project, mr.target_branch.as_str())).copied(),
+        }
     }
 }
 

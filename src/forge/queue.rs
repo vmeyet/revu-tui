@@ -177,11 +177,14 @@ pub(crate) struct OpenMrs {
     pub(crate) is_cut: bool,
 }
 
-/// One page of them, and the cursor of the next when there is one.
+/// One page of them.
 #[derive(Debug)]
 pub(super) struct OpenPage {
     pub(super) mrs: Vec<QueueMr>,
-    pub(super) next: Option<String>,
+    /// The forge failed to answer for an MR of the page.
+    pub(super) lacks_some: bool,
+    /// Where it ends; `None` when the forge does not say, so more may follow.
+    pub(super) end: Option<PageInfo>,
 }
 
 /// Where a page of a GraphQL list ends, which both forges spell alike.
@@ -193,9 +196,13 @@ pub(super) struct PageInfo {
     end_cursor: Option<String>,
 }
 
-impl PageInfo {
-    pub(super) fn next(&self) -> Option<String> {
-        self.end_cursor.clone().filter(|_| self.has_next_page)
+impl OpenPage {
+    fn is_last(&self) -> bool {
+        self.end.as_ref().is_some_and(|end| !end.has_next_page)
+    }
+
+    fn next(&self) -> Option<String> {
+        self.end.as_ref().filter(|end| end.has_next_page)?.end_cursor.clone()
     }
 }
 
@@ -205,21 +212,26 @@ impl OpenMrs {
     where
         Page: Future<Output = anyhow::Result<OpenPage>>,
     {
-        let OpenPage { mut mrs, mut next } = ask(None).await?;
+        let mut page = ask(None).await?;
+        let mut open = Self { mrs: vec![], is_cut: false };
         for _ in 1..MOST_OPEN_PAGES {
-            let Some(cursor) = next else { break };
-            match ask(Some(cursor)).await {
-                Ok(page) => {
-                    mrs.extend(page.mrs);
-                    next = page.next;
-                }
+            let Some(cursor) = page.next() else { break };
+            open = open.with(page);
+            page = match ask(Some(cursor)).await {
+                Ok(page) => page,
                 Err(e) => {
-                    tracing::warn!("the queue goes with the {} open MRs read so far: {e:#}", mrs.len());
-                    return Ok(Self { mrs, is_cut: true });
+                    tracing::warn!("the queue goes with the {} open MRs read so far: {e:#}", open.mrs.len());
+                    return Ok(Self { is_cut: true, ..open });
                 }
-            }
+            };
         }
-        Ok(Self { mrs, is_cut: next.is_some() })
+        let is_last = page.is_last();
+        let open = open.with(page);
+        Ok(Self { is_cut: open.is_cut || !is_last, ..open })
+    }
+
+    fn with(self, page: OpenPage) -> Self {
+        Self { mrs: [self.mrs, page.mrs].concat(), is_cut: self.is_cut || page.lacks_some }
     }
 }
 
@@ -831,12 +843,37 @@ mod tests {
         assert_eq!(serde_json::from_value::<QueueMr>(saved).unwrap(), row);
     }
 
+    fn ends(has_next_page: bool, cursor: Option<usize>) -> PageInfo {
+        PageInfo { has_next_page, end_cursor: cursor.map(|at| at.to_string()) }
+    }
+
+    #[tokio::test]
+    async fn a_page_that_lacks_an_mr_or_does_not_say_where_it_ends_cuts_the_list() {
+        for (lacks_some, end, is_cut) in [
+            (false, Some(ends(false, None)), false),
+            (true, Some(ends(false, None)), true),
+            (false, Some(ends(true, None)), true),
+            (false, None, true),
+        ] {
+            let page = std::cell::RefCell::new(Some(OpenPage { mrs: vec![], lacks_some, end }));
+            let open = OpenMrs::read(|_| std::future::ready(Ok(page.take().unwrap()))).await.unwrap();
+            assert_eq!(open.is_cut, is_cut);
+        }
+    }
+
+    #[test]
+    fn a_cut_list_of_open_mrs_is_known_as_such_in_the_sections_of_one_host_and_of_several() {
+        let cut = Queue { cuts_open: true, ..queue() }.sections(&[]);
+        assert!(!cut.has_every_open_mr());
+        assert!(!Sections::merge(vec![Sections::default(), cut]).has_every_open_mr());
+    }
+
     /// A project of as many full pages as `pages`, whose page `fails` does not load: what is read of it, and how many MRs.
     async fn read_pages(pages: usize, fails: Option<usize>) -> anyhow::Result<(usize, bool)> {
         let mr = queue().authored[0].clone();
         let ask = |after: Option<String>| {
             let at: usize = after.map_or(0, |cursor| cursor.parse().unwrap());
-            let page = OpenPage { mrs: vec![mr.clone(); 100], next: (at + 1 < pages).then(|| (at + 1).to_string()) };
+            let page = OpenPage { mrs: vec![mr.clone(); 100], lacks_some: false, end: Some(ends(at + 1 < pages, Some(at + 1))) };
             async move { if fails == Some(at) { Err(anyhow::anyhow!("no answer")) } else { Ok(page) } }
         };
         OpenMrs::read(ask).await.map(|open| (open.mrs.len(), open.is_cut))

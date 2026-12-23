@@ -21,8 +21,8 @@ const MOST_BYTES: usize = 256 * 1024;
 const MOST_BYTES_IN_ALL: usize = 16 * 1024 * 1024;
 /// A plan I changed since is work of mine that goes on.
 const RECENT_DAYS: i64 = 30;
-/// Bump it when `Plan::parse` takes a file it refused before: such a file is not in the cache.
-const READER: u32 = 1;
+/// Bump it when a file left out before is read now: such a file is not in the cache.
+const READER: u32 = 2;
 /// git answers from its own files; past this it is stuck.
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
@@ -69,15 +69,12 @@ struct Folder<'a> {
 
 impl<'a> Folder<'a> {
     async fn find(root: &'a Path, path: &'a str) -> Result<Option<Self>> {
-        let asked = format!("{DEFAULT_BRANCH}\n{DEFAULT_BRANCH}:{path}\n");
-        let answers = git(root, &["cat-file", "--batch-check=%(objecttype) %(objectname)"], &asked).await?;
-        let answers = String::from_utf8_lossy(&answers);
-        let mut answers = answers.lines();
-        ensure!(
-            answers.next().is_some_and(|branch| branch.starts_with("commit ")),
-            "git does not know the default branch of origin: run `git remote set-head origin --auto`"
-        );
-        let tree = answers.next().and_then(|folder| folder.strip_prefix("tree "));
+        let branch = git(root, &["cat-file", "--batch-check=%(objecttype)"], DEFAULT_BRANCH).await?;
+        ensure!(branch.starts_with(b"commit"), "git does not know the default branch of origin: run `git remote set-head origin --auto`");
+        let path = path.trim_end_matches('/');
+        let listed = git(root, &["ls-tree", "--full-tree", "-d", "-z", DEFAULT_BRANCH, "--", path], "").await?;
+        let listed = String::from_utf8_lossy(&listed);
+        let tree = listed.split_once('\t').and_then(|(about, _)| about.strip_prefix("040000 tree "));
         Ok(tree.map(|tree| Self { root, path, tree: tree.to_owned() }))
     }
 
@@ -94,33 +91,31 @@ impl<'a> Folder<'a> {
             Ok(mine) => mine,
             Err(error) => {
                 tracing::warn!("no plan is known to be mine: {error:#}");
-                return Ok(self.read_files(HashMap::new()).await?.files);
+                return self.read_files(HashMap::new()).await;
             }
         };
-        let FilesRead { files, not_fetched } = self.read_files(mine).await?;
-        if not_fetched > 0 {
-            tracing::warn!("{not_fetched} files of {} are not read: this partial clone has not fetched them", self.path);
-            return Ok(files);
-        }
-        let read = PlanFiles { version, files };
+        let read = PlanFiles { version, files: self.read_files(mine).await? };
         let (cache, name, saved) = (cache.clone(), key.to_owned(), read.clone());
         blocking::run(move || cache.write(&name, &saved)).await.or_warn("caching the plans");
         Ok(read.files)
     }
 
-    /// `mine` says when I last changed the files I did.
-    async fn read_files(&self, mine: HashMap<String, DateTime<Utc>>) -> Result<FilesRead> {
+    /// `mine` says when I last changed the files I did. A file a partial clone has not fetched fails them all: it may be a plan,
+    /// and one that is not read must not pass for one that is no more.
+    async fn read_files(&self, mine: HashMap<String, DateTime<Utc>>) -> Result<Vec<PlanFile>> {
         let listed = git(self.root, &["ls-tree", "-r", "-l", "-z", &self.tree], "").await?;
         let listed = String::from_utf8_lossy(&listed);
-        let (fetched, not_fetched): (Vec<Blob>, Vec<Blob>) =
-            listed.split('\0').filter_map(Blob::listed).partition(|blob| blob.size.is_some());
+        let listed: Vec<Blob> = listed.split('\0').filter_map(Blob::listed).collect();
+        if let Some(blob) = listed.iter().find(|blob| blob.size.is_none()) {
+            bail!("this partial clone has not fetched {}: run `git archive -o /dev/null origin/HEAD {}`", blob.path, self.path);
+        }
         let mut left = MOST_BYTES_IN_ALL;
         let fits = |blob: &Blob| {
             let rest = left.checked_sub(blob.size.unwrap_or_default());
             left = rest.unwrap_or_default();
             rest.is_some()
         };
-        let blobs: Vec<Blob> = fetched.into_iter().take_while(fits).collect();
+        let blobs: Vec<Blob> = listed.into_iter().take_while(fits).collect();
         let ids: String = blobs.iter().map(|blob| format!("{}\n", blob.id)).collect();
         let printed = git(self.root, &["cat-file", "--batch"], &ids).await?;
         let folder = self.path.to_owned();
@@ -129,8 +124,7 @@ impl<'a> Folder<'a> {
             Plan::parse(&path, &text)?;
             Some(PlanFile { changed_by_me: mine.get(&path).copied(), path, text })
         };
-        let files = blocking::run(move || Ok(blobs.into_iter().zip(texts_of(&printed)).filter_map(file).collect())).await?;
-        Ok(FilesRead { files, not_fetched: not_fetched.len() })
+        blocking::run(move || Ok(blobs.into_iter().zip(texts_of(&printed)).filter_map(file).collect())).await
     }
 
     /// The files `author` committed to in the last `RECENT_DAYS`, and when they last did.
@@ -140,12 +134,6 @@ impl<'a> Folder<'a> {
         let args = [&args[..], &["--name-only", "--format=@%ct %aN <%aE>", DEFAULT_BRANCH, "--", self.path]].concat();
         Ok(changed_by(author, &String::from_utf8_lossy(&git(self.root, &args, "").await?)))
     }
-}
-
-/// The plan files git has, and how many Markdown files a partial clone has yet to fetch: any may be a plan.
-struct FilesRead {
-    files: Vec<PlanFile>,
-    not_fetched: usize,
 }
 
 /// A Markdown file of the folder.
@@ -285,7 +273,7 @@ mod tests {
         let root = repo.path();
         let folder = Folder::find(&root, "docs/plans").await.unwrap().unwrap();
         let mine = folder.changed_by(&Author::here(&root).await, Utc::now()).await.unwrap();
-        folder.read_files(mine).await.unwrap().files
+        folder.read_files(mine).await.unwrap()
     }
 
     #[tokio::test]
@@ -362,6 +350,14 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_folder_may_be_written_with_a_slash_at_its_end() {
+        let (repo, dir) = (with_plans(&[("docs/plans/a.md", PLAN)]), tempfile::tempdir().unwrap());
+        let checkout = Checkout { root: repo.path(), project: "acme/widgets".into() };
+        let read = read(&checkout, "docs/plans/", &Cache::in_dir(dir.path()), Utc::now()).await.unwrap();
+        assert_eq!(read.plans, [Plan::parse("docs/plans/a.md", PLAN).unwrap().with_my_change(true)]);
+    }
+
+    #[tokio::test]
     async fn a_branch_is_not_the_default_one_for_being_named_main_or_master() {
         let repo = with_plans(&[("docs/plans/pushed-by-anyone.md", PLAN)]);
         repo.git(&["update-ref", "refs/remotes/origin/master", "HEAD"]);
@@ -371,21 +367,28 @@ mod tests {
         assert!(failed.to_string().contains("git remote set-head origin --auto"), "{failed:#}");
     }
 
-    #[tokio::test]
-    async fn a_plan_a_partial_clone_has_not_fetched_is_read_once_it_has() {
-        let upstream = with_plans(&[("docs/plans/a.md", PLAN)]);
+    /// A clone of `upstream` that fetches only what `filter` lets through.
+    fn partial_clone(upstream: &Repo, filter: &str) -> Repo {
         upstream.git(&["config", "uploadpack.allowFilter", "true"]);
         upstream.git(&["config", "uploadpack.allowAnySHA1InWant", "true"]);
         upstream.git(&["branch", "-f", "main", "HEAD"]);
         let clone = Repo::new();
         clone.git(&["remote", "add", "origin", &format!("file://{}", upstream.path().display())]);
-        clone.git(&["fetch", "-q", "--filter=blob:none", "origin"]);
+        clone.git(&["fetch", "-q", filter, "origin"]);
         clone.git(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
-        let dir = tempfile::tempdir().unwrap();
-        let cache = Cache::in_dir(dir.path());
-        assert_eq!(read_in(&clone, &cache).await.plans.len(), 0);
-        clone.git(&["cat-file", "-p", "origin/main:docs/plans/a.md"]);
-        assert_eq!(read_in(&clone, &cache).await.plans.len(), 1);
+        clone
+    }
+
+    #[tokio::test]
+    async fn plans_a_partial_clone_has_not_fetched_are_unknown_and_read_once_it_has() {
+        let upstream = with_plans(&[("docs/plans/a.md", PLAN)]);
+        for filter in ["--filter=blob:none", "--filter=tree:0"] {
+            let (clone, dir) = (partial_clone(&upstream, filter), tempfile::tempdir().unwrap());
+            let (checkout, cache) = (Checkout { root: clone.path(), project: "acme/widgets".into() }, Cache::in_dir(dir.path()));
+            assert!(read(&checkout, "docs/plans", &cache, Utc::now()).await.is_err(), "{filter}");
+            clone.git(&["archive", "-o", "/dev/null", "origin/HEAD", "docs/plans"]);
+            assert_eq!(read_in(&clone, &cache).await.plans.len(), 1, "{filter}");
+        }
     }
 
     #[test]

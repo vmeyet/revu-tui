@@ -172,6 +172,7 @@ fn a_branch_name_used_again_does_not_rewrite_a_merged_stack() {
     let memory = seen(merged, &sections, None);
     let found = tracks(&memory, &sections, None);
     assert_eq!((found.len(), found[0].id.0.as_str()), (1, "acme/widgets!1"));
+    assert_eq!(stages(&found), [step("!1", Stage::Merged), step("!2", Stage::Merged)]);
     assert_eq!(memory.new_sighting(&found, &sections, None, today()), None);
 }
 
@@ -583,6 +584,8 @@ fn a_step_merged_into_an_open_branch_no_track_has_frees_nothing_yet() {
     let memory = before.with_found(vec![found(&a, MrState::Merged)]);
     let now = |low: QueueMr| stages(&tracks(&memory, &open([low]), Some(&three_steps())));
     assert_eq!(now(low.clone())[..2], [step("A", Stage::InReview), step("B", Stage::Waits)]);
+    let itself = QueueMr { target_branch: "low".into(), ..low.clone() };
+    assert_eq!(now(itself)[..2], [step("A", Stage::Merged), step("B", Stage::CanStart)], "a fork's MR from a branch to itself");
     let elsewhere = QueueMr { project: "acme/gadgets".into(), ..low };
     assert_eq!(now(elsewhere)[..2], [step("A", Stage::Merged), step("B", Stage::CanStart)], "a branch of that name in another project");
 }
@@ -612,17 +615,19 @@ fn a_plan_whose_file_moved_keeps_the_name_the_reader_gave_it() {
 }
 
 #[test]
-fn an_mr_that_goes_to_another_plan_takes_no_name_there() {
-    let sections = open(stack());
-    let both = |first: Plans, second: Plans| Plans { plans: [first.plans, second.plans].concat(), ..first };
-    let text = "## Steps\n- [ ] **A. Job.**\n";
-    let other = Plans { project: "acme/widgets".into(), plans: vec![Plan::parse("docs/plans/other.md", text).unwrap()] };
-    let old = both(plan_at(PATH), other.clone());
-    let named = renamed(landed(Memory::default(), &sections, Some(&old)), &sections, Some(&old), "Mine");
-    let to_other = open(stack().map(|mr| QueueMr { description: "Plan: docs/plans/other.md#A".into(), ..mr }));
-    let unnumbered = Plans { plans: vec![Plan::parse(PATH, text).unwrap()], ..plan_at(PATH) };
-    let now = both(unnumbered, other);
-    assert!(!names(&landed(named, &to_other, Some(&now)), &to_other, Some(&now)).contains(&"Mine".to_owned()));
+fn a_plan_that_is_no_more_gives_its_name_to_none_that_had_mrs_already() {
+    let others = |plans: Vec<Plan>| Plans { project: "acme/widgets".into(), plans };
+    let other = Plan::parse("docs/plans/other.md", "## Steps\n- [ ] **A. Job.** !1 !9\n").unwrap();
+    let [low, top] = stack();
+    let third = mr(9, "nina", "nine", "main");
+    let mine = plan_at(PATH).plans.remove(0);
+    let apart = Plan::parse("docs/plans/other.md", "## Steps\n- [ ] **A. Job.** !9\n").unwrap();
+    let (before, sections) = (others(vec![mine, apart]), open([low, top, third]));
+    let named = renamed(landed(Memory::default(), &sections, Some(&before)), &sections, Some(&before), "Mine");
+    let after = others(vec![other]);
+    assert!(names(&named, &sections, Some(&before)).contains(&"Mine".to_owned()));
+    assert!(!names(&named, &sections, Some(&after)).contains(&"Mine".to_owned()), "at once");
+    assert!(!names(&landed(named, &sections, Some(&after)), &sections, Some(&after)).contains(&"Mine".to_owned()), "and once saved");
 }
 
 #[test]

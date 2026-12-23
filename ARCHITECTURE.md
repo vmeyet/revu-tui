@@ -112,7 +112,7 @@ Building the tracks, `revu tracks` and the page:
    Only the forge's answer says an MR merged or closed: an MR it did not answer for, and every MR of a queue with `Sections::lacks_open`, stays as the queue last listed it.
 2. `plans::read` asks git for the id of the `[tracks] plans` folder on `origin`'s default branch, as last fetched.
    Only `origin/HEAD` names that branch, as anyone who may push can make a `master`; without it the plans fail with the command that sets it.
-   A file a partial clone has not fetched is left out, and the folder is then not cached.
+   A file a partial clone has not fetched fails the reading, so it never passes for a plan that is no more: the page keeps the plans it had.
    While that id and my git name are the ones in the cache, nothing else is read; else every Markdown file of the folder is, from git's objects and never from the disk, and cleaned with `sanitize::text`.
    `Plan::parse` never fails: a line it cannot use becomes a `Problem`, and a step with needs it cannot read is blocked.
 3. `track::from_queue` first gives the plans their MRs (`planned.rs`), of the checkout's project only.

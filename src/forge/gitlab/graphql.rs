@@ -14,8 +14,8 @@ use crate::forge::{
 };
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
@@ -224,8 +224,8 @@ fn queue_from(asking: Lists<WireMr>, authored: Lists<WireMr>) -> Result<Queue> {
 
 fn open_page_of(answer: Lists<WireMr>, path: &ProjectPath) -> Result<OpenPage> {
     let found = answer.project.with_context(|| format!("project {path} not found, or not visible with this token"))?;
-    let next = found.merge_requests.page_info.as_ref().and_then(PageInfo::next);
-    Ok(OpenPage { mrs: convert(found.merge_requests)?, next })
+    let Connection { nodes, lacks_some, page_info: end } = found.merge_requests;
+    Ok(OpenPage { mrs: nodes.into_iter().map(QueueMr::try_from).collect::<Result<_>>()?, lacks_some, end })
 }
 
 fn judged(queue: Queue, verdicts: &HashMap<MrKey, MergeVerdict>) -> Queue {
@@ -398,25 +398,35 @@ struct WireUser<N> {
     username: String,
 }
 
+/// A list GitLab answered in part holds `null` where one node failed: the others still count.
+#[derive(Deserialize)]
+#[serde(from = "WireConnection<T>", bound(deserialize = "T: Deserialize<'de>"))]
+struct Connection<T> {
+    nodes: Vec<T>,
+    lacks_some: bool,
+    /// Only where the query asks for it.
+    page_info: Option<PageInfo>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", bound(deserialize = "T: Deserialize<'de>"))]
-struct Connection<T> {
-    #[serde(deserialize_with = "present")]
-    nodes: Vec<T>,
-    /// Only where the query asks for it.
+struct WireConnection<T> {
+    nodes: Vec<Option<T>>,
     #[serde(default)]
     page_info: Option<PageInfo>,
 }
 
-impl<T> Default for Connection<T> {
-    fn default() -> Self {
-        Self { nodes: vec![], page_info: None }
+impl<T> From<WireConnection<T>> for Connection<T> {
+    fn from(wire: WireConnection<T>) -> Self {
+        let lacks_some = wire.nodes.iter().any(Option::is_none);
+        Self { nodes: wire.nodes.into_iter().flatten().collect(), lacks_some, page_info: wire.page_info }
     }
 }
 
-/// A list GitLab answered in part holds `null` where one node failed: the others still count.
-fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Vec<T>, D::Error> {
-    Ok(Vec::<Option<T>>::deserialize(deserializer)?.into_iter().flatten().collect())
+impl<T> Default for Connection<T> {
+    fn default() -> Self {
+        Self { nodes: vec![], lacks_some: false, page_info: None }
+    }
 }
 
 #[derive(Deserialize)]

@@ -63,7 +63,7 @@ pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
     let now = Utc::now();
     let plans = plans_here(ctx, now).await.filter(|plans| plans.is_told_by(ctx.project.as_ref()));
     if listed.sections.cuts_open && plans.is_some() {
-        eprintln!("! the project has too many open MRs to read them all, so no step is said to be free to start");
+        eprintln!("! revu did not read every open MR of the project, so it does not say which steps can start");
     }
     let memory = track_memory(ctx, &args, &listed).await;
     let tracks = track::from_queue(&listed.sections, &listed.hosts(ctx), &listed.me, plans.as_ref(), &memory);

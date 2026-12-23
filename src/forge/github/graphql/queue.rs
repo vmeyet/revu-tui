@@ -237,7 +237,8 @@ impl Client {
         let open: OpenData = self.graphql(&format!("{OPEN}{PR_FIELDS}"), json!({"owner": owner, "name": name, "after": after})).await?;
         let repository = open.repository.with_context(|| format!("repository {project} not found, or not visible with this token"))?;
         let PrPage { prs: nodes, page_info } = repository.pull_requests;
-        Ok(OpenPage { mrs: prs(nodes)?, next: page_info.next() })
+        let lacks_some = nodes.nodes.iter().any(Value::is_null);
+        Ok(OpenPage { mrs: prs(nodes)?, lacks_some, end: Some(page_info) })
     }
 
     /// The size of each of `mrs`, all on this client's host, at the head GitHub holds now: one query, each
