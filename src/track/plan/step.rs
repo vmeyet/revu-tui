@@ -49,6 +49,8 @@ pub(super) struct StepDetails {
     pub(super) has_unread_needs: bool,
     pub(super) blocked_by: Option<String>,
     pub(super) mrs: Vec<WrittenMr>,
+    /// The MRs written on a box inside the step.
+    pub(super) slice_mrs: Vec<WrittenMr>,
 }
 
 impl UnresolvedStep {
@@ -97,7 +99,7 @@ impl UnresolvedStep {
             let bullet = &block.text[..block.text.len() - text.len()];
             let is_slice = !bullet.is_empty() && text.starts_with('[') && text[1..].chars().nth(1) == Some(']');
             if is_slice {
-                details.mrs.extend(mrs_in(text));
+                details.slice_mrs.extend(mrs_in(text));
             }
             if block.is_code || is_slice {
                 kept.push(block.text.clone());
@@ -200,11 +202,13 @@ pub(super) fn is_id(word: &str) -> bool {
     is_short && !has_word && (is_capitals || has_digit)
 }
 
-/// Whether `id` numbers a slice of `step`, as `I2b` does for `I2`; `A10` is no slice of `A1`, nor `2-4` of `2`.
+/// Whether `id` numbers a slice of `step`, as `I2b` does for `I2`; `A10` is no slice of `A1`, nor `2-4` of `2`, nor `A1-A3` of `A1`.
 pub(super) fn is_slice(id: &str, step: &str) -> bool {
     let next = id.strip_prefix(step).and_then(|rest| rest.chars().next());
     let is_digit = |c: char| c.is_ascii_digit();
-    let is_new_kind = |next| if next == '-' { !step.chars().all(is_digit) } else { step.ends_with(is_digit) != is_digit(next) };
+    let is_range = id[step.len().min(id.len())..].strip_prefix('-').is_some_and(|end| end.starts_with(|c: char| c.is_ascii_uppercase()));
+    let is_new_kind =
+        |next| if next == '-' { !is_range && !step.chars().all(is_digit) } else { step.ends_with(is_digit) != is_digit(next) };
     is_id(id) && next.is_some_and(is_new_kind)
 }
 

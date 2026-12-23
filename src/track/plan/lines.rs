@@ -24,12 +24,14 @@ impl<'a> Line<'a> {
 pub(super) fn numbered(text: &str) -> Vec<Line<'_>> {
     let mut open: Option<&str> = None;
     let mut is_comment = false;
+    let last_end = text.lines().enumerate().filter(|(_, text)| text.contains("-->")).last().map_or(0, |(at, _)| at);
     let cut = text.lines().enumerate().filter_map(|(at, text)| {
         is_comment |= open.is_none() && text.trim_start().starts_with("<!--");
         if is_comment {
             is_comment = !text.contains("-->");
             return None;
         }
+        is_comment = open.is_none() && at < last_end && leaves_comment_open(text);
         let fence = fence(text);
         let is_code = open.is_some() || fence.is_some();
         open = match open {
@@ -41,9 +43,16 @@ pub(super) fn numbered(text: &str) -> Vec<Line<'_>> {
     cut.collect()
 }
 
-/// The backticks or tildes that open or close a code block.
+/// Whether a comment starts after the words of `text` and goes on under it.
+fn leaves_comment_open(text: &str) -> bool {
+    let is_code = |before: &str| before.matches('`').count() % 2 == 1;
+    text.rfind("<!--").is_some_and(|at| !text[at..].contains("-->") && !is_code(&text[..at]))
+}
+
+/// The backticks or tildes that open or close a code block, after the bullet when an item starts with it.
 fn fence(text: &str) -> Option<&str> {
     let text = text.trim_start();
+    let text = without_bullet(text).unwrap_or(text).trim_start();
     let mark = text.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let after = text.trim_start_matches(mark);
     let run = &text[..text.len() - after.len()];

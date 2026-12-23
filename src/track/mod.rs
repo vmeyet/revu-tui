@@ -192,6 +192,10 @@ impl OutlineStep {
         !self.mrs.iter().any(Member::is_open) && (!self.mrs.is_empty() || self.is_ticked())
     }
 
+    fn open_mrs(&self) -> impl Iterator<Item = &QueueMr> {
+        self.mrs.iter().filter(|member| member.is_open()).map(|member| &member.mr)
+    }
+
     fn is_ticked(&self) -> bool {
         self.notes.as_ref().is_some_and(|notes| notes.is_ticked)
     }
@@ -313,8 +317,16 @@ impl Track {
         };
         let frees: Vec<Vec<StepId>> = frees(&steps, &merged);
         let mut on_me: HashSet<MrKey> = HashSet::new();
+        let mut to_come: HashMap<MrKey, usize> = HashMap::new();
+        for mr in steps.iter().flat_map(OutlineStep::open_mrs) {
+            *to_come.entry(mr.key()).or_default() += 1;
+        }
         let step = |(step, frees): (OutlineStep, Vec<StepId>)| {
-            let step = Step::new(step, frees, &progress, reader, &on_me);
+            for mr in step.open_mrs() {
+                to_come.entry(mr.key()).and_modify(|steps| *steps -= 1);
+            }
+            let is_elsewhere = |mr: &MrKey| on_me.contains(mr) || to_come.get(mr).is_some_and(|&steps| steps > 0);
+            let step = Step::new(step, frees, &progress, reader, is_elsewhere);
             on_me.extend(step.turn.iter().filter(|turn| turn.is_mine()).map(|turn| turn.mr.clone()));
             step
         };
@@ -437,8 +449,14 @@ impl Track {
 }
 
 impl Step {
-    /// `on_me` are the MRs that already wait on me on another step: one that waits for this step alone goes first.
-    fn new(outline: OutlineStep, frees: Vec<StepId>, progress: &Progress<'_>, reader: &Reader<'_>, on_me: &HashSet<MrKey>) -> Self {
+    /// An MR that waits on me and that no other step can show (`is_elsewhere`) goes first.
+    fn new(
+        outline: OutlineStep,
+        frees: Vec<StepId>,
+        progress: &Progress<'_>,
+        reader: &Reader<'_>,
+        is_elsewhere: impl Fn(&MrKey) -> bool,
+    ) -> Self {
         let stage = progress.stage_of(&outline);
         let drift = outline.drift(stage);
         let OutlineStep { id, name, role, needs, mrs, notes } = outline;
@@ -446,7 +464,7 @@ impl Step {
             .iter()
             .filter(|member| member.is_open())
             .map(|member| Turn::next(&member.mr, reader, member.waits_for.iter().find(|id| !progress.merged.contains(id))))
-            .min_by_key(|turn| (!turn.is_mine(), on_me.contains(&turn.mr), turn.rank()));
+            .min_by_key(|turn| (!turn.is_mine(), is_elsewhere(&turn.mr), turn.rank()));
         Self { id, name, role, stage, needs, frees, turn, drift, notes, mrs }
     }
 

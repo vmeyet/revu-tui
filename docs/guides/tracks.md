@@ -190,12 +190,15 @@ The first of these that fits decides:
 
 | In the description | Where |
 |---|---|
-| `Plan: docs/plans/export.md#C`, or `#B, C` for two steps | At the start of a line: such a line decides alone |
-| `docs/plans/export.md#C`, or `Step C of docs/plans/export.md` | First in a paragraph, with nothing else in its sentence |
+| `Plan: docs/plans/export.md#C`, or `#B, C` for two steps | At the start of a line: such a line decides alone, and what follows the steps is not read |
+| `docs/plans/export.md#C`, or `Step C of docs/plans/export.md` | The first sentence of the description, with nothing else in it |
 
 A link to the plan on the forge does as well as its path.
 Any other wording, such as `Depends on docs/plans/export.md#B`, puts the MR on no step, and so does a range such as `#B-D`.
-`#C2` is a part of step `C` when the plan has no step `C2`: the step is merged once the plan ticks it, or once an MR of the whole step merges.
+Prefer the `Plan:` line: it works anywhere in the description.
+`#C2` is a part of step `C` when the plan has no step `C2`.
+An MR written on a box inside the step does a part of it too.
+Such a step is merged once the plan ticks it, or once an MR of the whole step merges.
 An MR that names the plan and no step is marked `beside`, and so is one stacked on an MR of the track.
 An MR below one of the track is marked `before`.
 Neither counts in `2 of 6 merged`.

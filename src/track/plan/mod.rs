@@ -57,6 +57,8 @@ pub(super) struct PlanStep {
     pub(super) needs: Vec<StepId>,
     /// The MRs its text writes.
     pub(super) mrs: Vec<WrittenMr>,
+    /// The MRs written on a box inside it: each does a part of the step.
+    pub(super) slice_mrs: Vec<WrittenMr>,
     pub(super) notes: StepNotes,
 }
 
@@ -260,7 +262,8 @@ fn with_needs(listed: &[LetteredStep], decisions: &[Decision], problems: &mut Ve
             done_when: said.done_when,
         };
         let needs = needs.into_iter().map(|at| StepId(unique[at].id.clone())).collect();
-        PlanStep { id: StepId(step.id.clone()), name: step.head.name.clone(), role: step.role, needs, mrs: said.mrs, notes }
+        let (id, name) = (StepId(step.id.clone()), step.head.name.clone());
+        PlanStep { id, name, role: step.role, needs, mrs: said.mrs, slice_mrs: said.slice_mrs, notes }
     });
     (steps.collect(), has_needs)
 }
@@ -395,8 +398,10 @@ mod tests {
     }
 
     #[test]
-    fn a_step_writes_its_mr_in_a_slice_or_between_marks() {
-        for text in ["\n  - [x] A1 the reader !42", "**!42**", "`!42`", "<https://gitlab.com/acme/widgets/-/merge_requests/42>"] {
+    fn a_step_writes_its_mr_between_marks_and_that_of_a_slice_apart() {
+        let sliced = &plan("- [ ] **A. One.**\n  - [x] A1 the reader !42").steps[0];
+        assert_eq!((sliced.mrs.len(), sliced.slice_mrs.len()), (0, 1));
+        for text in ["**!42**", "`!42`", "<https://gitlab.com/acme/widgets/-/merge_requests/42>"] {
             assert_eq!(plan(&format!("- [ ] **A. One.** {text}")).steps[0].mrs.len(), 1, "{text}");
         }
         assert_eq!(plan("- [ ] **A. One.** Blocked by !42.").steps[0].mrs, []);

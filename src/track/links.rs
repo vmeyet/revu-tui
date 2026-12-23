@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 /// How many links of one description are read: anyone may write one, as long as they like.
 const MOST_LINKS: usize = 20;
-/// A list of steps longer than this is no list.
+/// The steps of a list past this many characters are not read.
 const MOST_LIST_CHARS: usize = 120;
 /// What Markdown puts before a word or a link.
 const MARKS: [char; 6] = ['*', '_', '`', '<', '(', ' '];
@@ -40,6 +40,8 @@ struct LinkStart<'t> {
     plan: usize,
     /// From its `#` when it has one: `#B and #C`.
     after: &'t str,
+    /// `the plan` in `[the plan](link)`.
+    label: Option<&'t str>,
 }
 
 impl<'p> PlanLinks<'p> {
@@ -47,55 +49,61 @@ impl<'p> PlanLinks<'p> {
         Self { plans, by_path: plans.iter().enumerate().map(|(at, plan)| (plan.notes.path.as_str(), at)).collect() }
     }
 
-    /// The plan `description` links steps of, on a line `Plan: export.md#C`, else in a sentence of their own; else the first
-    /// plan it names, with no step.
+    /// The plan `description` links steps of, on a line `Plan: export.md#C`, else in its first sentence when that is all it
+    /// says; else the first plan it names, with no step.
     pub(super) fn read(&self, description: &str, mr_url: &str) -> Option<LinkedPlan> {
         let lines: Vec<&str> = seen_lines(description).collect();
         let on_plan_lines = lines.iter().filter_map(|line| self.after_plan_mark(line, mr_url));
         let on_plan_lines: Vec<LinkedPlan> = on_plan_lines.take(MOST_LINKS).collect();
-        let alone = || openings(&lines).iter().filter_map(|sentence| self.alone_in(sentence, mr_url)).take(MOST_LINKS).collect();
+        let first = || self.alone_in(&first_sentence(&lines), mr_url).filter(|linked| !linked.claims.is_empty());
         let named = || lines.iter().flat_map(|line| markdown_files_in(line, mr_url)).find_map(|file| self.plan_at(&file));
         let plan = on_plan_lines.first().map(|linked| linked.plan);
         let without_step = || Some(LinkedPlan { plan: plan.or_else(named)?, claims: vec![] });
-        of_one_plan(on_plan_lines).or_else(|| of_one_plan(alone())).or_else(without_step)
+        of_one_plan(on_plan_lines).or_else(first).or_else(without_step)
     }
 
-    /// `Plan: export.md#C`, whatever marks stand around the word.
+    /// `Plan: export.md#C`, whatever marks stand around the word. Four spaces before it make a block of code.
     fn after_plan_mark(&self, line: &str, mr_url: &str) -> Option<LinkedPlan> {
+        let line = Some(line).filter(|line| !line.starts_with("    ") && !line.starts_with('\t'))?;
         let (word, link) = line.trim_start_matches(['*', '_', '-', '+', ' ']).split_once(':')?;
         let is_plan = word.trim_end_matches(MARKS).eq_ignore_ascii_case("plan");
-        let LinkStart { plan, after } = self.start_of(link, mr_url).filter(|_| is_plan)?;
+        let LinkStart { plan, after, .. } = self.start_of(link, mr_url).filter(|_| is_plan)?;
         Some(LinkedPlan { plan, claims: claims_in(&self.plans[plan], after) })
     }
 
-    /// The steps of `sentence` when it is their link and nothing else: `export.md#C`, or `Step C of export.md`.
+    /// The steps of `sentence` when it is their link and nothing else: `export.md#C`, or `Step C of export.md`. The label of a
+    /// link says nothing else either: `[Depends on the rows](export.md#B)` does.
     fn alone_in(&self, sentence: &str, mr_url: &str) -> Option<LinkedPlan> {
-        let sentence = sentence.trim_start_matches(MARKS);
+        let sentence = Some(sentence).filter(|sentence| !sentence.starts_with("* "))?.trim_start_matches(MARKS);
         let steps_and_link = without_step_word(sentence).and_then(|rest| rest.split_once(" of "));
-        let LinkStart { plan, after } = self.start_of(steps_and_link.map_or(sentence, |(_, link)| link), mr_url)?;
+        let LinkStart { plan, after, label } = self.start_of(steps_and_link.map_or(sentence, |(_, link)| link), mr_url)?;
         let (steps, rest) = match steps_and_link {
             Some((steps, _)) => (steps, after.split_once(char::is_whitespace).map_or("", |(_, rest)| rest)),
             None => (after, ""),
         };
-        (is_only_steps(steps) && !has_words(rest)).then(|| LinkedPlan { plan, claims: claims_in(&self.plans[plan], steps) })
+        let is_plain = |label: &str| !label.contains(' ') || is_only_steps(label);
+        (label.is_none_or(|label| steps_and_link.is_some() || is_plain(label)) && is_only_steps(steps) && !has_words(rest))
+            .then(|| LinkedPlan { plan, claims: claims_in(&self.plans[plan], steps) })
     }
 
     fn start_of<'t>(&self, text: &'t str, mr_url: &str) -> Option<LinkStart<'t>> {
         let text = text.trim_start_matches(MARKS);
-        let text = text.strip_prefix('[').and_then(|text| text.split_once("](")).map_or(text, |(_, link)| link);
-        self.path_with_spaces(text).or_else(|| {
+        let labelled = text.strip_prefix('[').and_then(|text| text.split_once("](")).filter(|(label, _)| !label.contains(']'));
+        let (label, text) = labelled.map_or((None, text), |(label, link)| (Some(label), link));
+        let start = self.path_with_spaces(text).or_else(|| {
             let word = text.split_whitespace().next()?;
             let file = markdown_files_in(word, mr_url).next()?;
             let starts = is_url(word) || word.trim_start_matches("./").starts_with(file.path);
             let end = word.find('#').or_else(|| Some(word.find(file.path)? + file.path.len())).filter(|_| starts)?;
-            Some(LinkStart { plan: self.plan_at(&file)?, after: &text[end..] })
-        })
+            Some(LinkStart { plan: self.plan_at(&file)?, after: &text[end..], label: None })
+        })?;
+        Some(LinkStart { label, ..start })
     }
 
     /// The path up to a `#`, whatever stands in it, as a brief writes it: `docs/plans/bulk export.md#C`.
     fn path_with_spaces<'t>(&self, text: &'t str) -> Option<LinkStart<'t>> {
         let mut ends = text.match_indices('#').take(MOST_LINKS);
-        ends.find_map(|(end, _)| Some(LinkStart { plan: *self.by_path.get(&text[..end])?, after: &text[end..] }))
+        ends.find_map(|(end, _)| Some(LinkStart { plan: *self.by_path.get(&text[..end])?, after: &text[end..], label: None }))
     }
 
     fn plan_at(&self, file: &NamedFile<'_>) -> Option<usize> {
@@ -103,19 +111,11 @@ impl<'p> PlanLinks<'p> {
     }
 }
 
-/// The first sentence of each paragraph, but for the ones a `:` introduces: `Depends on:`.
-fn openings(lines: &[&str]) -> Vec<String> {
-    let paragraphs = lines.split(|line| line.trim().is_empty() || line.starts_with('#')).filter(|lines| !lines.is_empty());
-    let mut is_introduced = false;
-    let mut found = vec![];
-    for paragraph in paragraphs {
-        let text = paragraph.join(" ");
-        if !is_introduced {
-            found.extend(text.split(". ").next().map(str::to_owned));
-        }
-        is_introduced = text.trim_end().ends_with(':');
-    }
-    found
+/// The one `lines` start with: what stands under a heading or after other words may be what the MR waits for.
+fn first_sentence(lines: &[&str]) -> String {
+    let lines = lines.iter().skip_while(|line| line.trim().is_empty()).take_while(|line| !line.trim().is_empty());
+    let paragraph = lines.copied().collect::<Vec<_>>().join(" ");
+    paragraph.split(". ").next().unwrap_or_default().to_owned()
 }
 
 /// `Steps B and C of …` without its first word.
@@ -132,7 +132,7 @@ fn of_one_plan(links: Vec<LinkedPlan>) -> Option<LinkedPlan> {
 }
 
 /// A step claimed whole somewhere is claimed whole.
-fn once_each(claims: impl Iterator<Item = Claim>) -> Vec<Claim> {
+pub(super) fn once_each(claims: impl Iterator<Item = Claim>) -> Vec<Claim> {
     let mut found: Vec<Claim> = vec![];
     for claim in claims {
         match found.iter_mut().find(|known| known.step == claim.step) {
@@ -156,14 +156,14 @@ fn claims_in(plan: &Plan, said: &str) -> Vec<Claim> {
     once_each(ids.iter().filter_map(|id| Some(Claim { step: plan.step_named(id)?, is_slice: plan.is_slice(id) })))
 }
 
-/// The list of steps `said` starts with, `#B and #C` or `B/C`. A sentence, a `:` and the total in `2/5` end it.
+/// The list of steps `said` starts with, `#B and #C` or `B/C`. A sentence, a `:`, a remark in brackets and the total in `2/5` end it.
 fn list_in(said: &str) -> LeadingIds {
     let end = said.char_indices().nth(MOST_LIST_CHARS).map_or(said.len(), |(end, _)| end);
-    let said = &said[..end];
+    let said = &said[..end].replace(" / ", "/");
     let is_total =
         |at: usize| said[..at].ends_with(|c: char| c.is_ascii_digit()) && said[at + 1..].starts_with(|c: char| c.is_ascii_digit());
     let total = said.match_indices('/').map(|(at, _)| at).find(|&at| is_total(at));
-    let end = [said.find(". "), said.find(':'), total].into_iter().flatten().min().unwrap_or(said.len());
+    let end = [said.find(". "), said.find([':', '(']), total].into_iter().flatten().min().unwrap_or(said.len());
     LeadingIds::read(&said[..end].replace('#', " "))
 }
 
@@ -180,8 +180,9 @@ fn is_only_steps(said: &str) -> bool {
     !said.contains('(') && (LeadingIds::read(&said.replace('#', " ")).is_whole || !has_words(after_first()))
 }
 
+/// Whether `text` holds more than what closes a sentence or a mark: `PATH#C?` asks, and `PATH#C ❌` says no.
 fn has_words(text: &str) -> bool {
-    text.contains(char::is_alphanumeric)
+    text.contains(|c: char| !c.is_whitespace() && !".!,;*_`>)]".contains(c))
 }
 
 /// `L12` or `L12-L20`: a link to lines of the file, not to a step.
@@ -235,13 +236,14 @@ mod tests {
     }
 
     #[test]
-    fn a_sentence_that_is_only_the_link_of_a_step_links_it() {
+    fn a_first_sentence_that_is_only_the_link_of_a_step_links_it() {
         let link = format!("[the plan]({FILES}/feat/x/{PATH})");
         let on_c = [
             format!("{PATH}#C"),
-            format!("## Context\n\n[the bar]({FILES}/main/{PATH}#C)."),
+            format!("\n[{PATH}]({FILES}/main/{PATH}#C).\n\nIt adds a bar."),
+            format!("[step C]({FILES}/main/{PATH}#C)"),
             format!("Step C of {PATH}. It adds a bar."),
-            format!("The bar fills.\n\nStep C of {link}."),
+            format!("Step C of {link}."),
             format!("step C of `{PATH}`"),
             format!("Step C of {FILES}/main/{PATH}#L12"),
         ];
@@ -280,6 +282,18 @@ mod tests {
             "Next plan: PATH#B",
             "Step B or C of PATH",
             "See PATH\n\nStep C comes next.",
+            "## Depends on\n\nPATH#B",
+            "Depends on\n=====\nPATH#B",
+            "**Depends on:**\n\nPATH#B",
+            "Depends on the following.\n\nPATH#B",
+            "[WIP] Depends on [the rows](PATH#B)",
+            "[Depends on the rows](PATH#B)",
+            "* [ ] Wait for [the rows](PATH#B)",
+            "* PATH#B",
+            "PATH#B?",
+            "PATH#B ❌",
+            "An example:\n\n    Plan: PATH#B",
+            "Fixes it. <!-- template\nPlan: PATH#B\n-->\nPATH",
         ];
         for said in prose {
             assert_eq!(linked(&lettered(), &said.replace("PATH", PATH)), "", "{said}");
@@ -306,10 +320,30 @@ mod tests {
     #[test]
     fn a_step_with_no_letter_goes_by_its_number_and_a_range_names_none() {
         let plans = [plan(PATH, "- [ ] One\n- [ ] Two\n- [ ] Three\n\n## Follow-ups\n\n- [ ] Later\n")];
-        for (said, step) in
-            [("Plan: PATH#+1", "+1"), ("PATH#+1", "+1"), ("Plan: PATH#2/3", "2"), ("Step 2/3 of PATH", "2"), ("Steps 2-3 of PATH", "")]
-        {
+        for (said, step) in [
+            ("Plan: PATH#+1", "+1"),
+            ("PATH#+1", "+1"),
+            ("Plan: PATH#2/3", "2"),
+            ("Step 2/3 of PATH", "2"),
+            ("Steps 2-3 of PATH", ""),
+            ("Plan: PATH#2 / 3", "2"),
+        ] {
             assert_eq!(linked(&plans, &said.replace("PATH", PATH)), step, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_range_of_slices_names_no_step() {
+        let plans = [plan(PATH, "- [ ] **A1. One.**\n- [ ] **A2. Two.**\n- [ ] **A3. Three.**\n")];
+        assert_eq!(linked(&plans, &format!("Plan: {PATH}#A1-A3")), "");
+    }
+
+    #[test]
+    fn a_remark_or_a_block_of_code_around_a_plan_line_adds_no_step() {
+        for said in
+            ["Plan: PATH#C, D (B must merge first)", "- ```\n  Plan: PATH#B\n  ```\n\nPlan: PATH#C, D", "Plan: [ ] PATH#A\nPlan: PATH#C, D"]
+        {
+            assert_eq!(linked(&lettered(), &said.replace("PATH", PATH)), "C D", "{said}");
         }
     }
 

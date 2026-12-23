@@ -1,5 +1,5 @@
 //! Plans joined with the MRs of the queue: which MR does which step, and the facts that say so.
-use super::links::{Claim, LinkedPlan, PlanLinks};
+use super::links::{Claim, LinkedPlan, PlanLinks, once_each};
 use super::plan::{Plan, PlanStep, WrittenMr};
 use super::record::History;
 use super::{MatchedBy, Member, Outline, OutlineStep, Role, StepId, TrackId, order, stack};
@@ -35,11 +35,11 @@ pub(super) struct Planned<'a> {
     pub(super) others: Vec<&'a QueueMr>,
 }
 
-/// A step, by its plan's place in `Plans` and its own in the plan.
+/// A step an MR does, by the place of its plan in `Plans`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct StepAt {
+struct ClaimIn {
     plan: usize,
-    step: usize,
+    claim: Claim,
 }
 
 /// Where an MR goes in a plan.
@@ -266,9 +266,9 @@ struct Index<'p> {
     plans: &'p Plans,
     hosts: &'p Hosts,
     links: PlanLinks<'p>,
-    by_reference: HashMap<String, Vec<StepAt>>,
+    by_reference: HashMap<String, Vec<ClaimIn>>,
     /// `export-c`, in lower case.
-    by_branch: HashMap<String, Vec<StepAt>>,
+    by_branch: HashMap<String, Vec<ClaimIn>>,
 }
 
 impl<'p> Index<'p> {
@@ -277,12 +277,14 @@ impl<'p> Index<'p> {
         let mut index = Self { plans, hosts, links, by_reference: HashMap::new(), by_branch: HashMap::new() };
         for (plan, read) in plans.plans.iter().enumerate() {
             for (step, listed) in read.steps.iter().enumerate() {
-                let at = StepAt { plan, step };
-                for reference in listed.mrs.iter().filter_map(|mr| reference(mr, &plans.project, hosts)) {
-                    index.by_reference.entry(reference).or_default().push(at);
+                let whole = ClaimIn { plan, claim: Claim { step, is_slice: false } };
+                let slice = ClaimIn { plan, claim: Claim { step, is_slice: true } };
+                let written = listed.mrs.iter().map(|mr| (mr, whole)).chain(listed.slice_mrs.iter().map(|mr| (mr, slice)));
+                for (reference, claim) in written.filter_map(|(mr, claim)| Some((reference(mr, &plans.project, hosts)?, claim))) {
+                    index.by_reference.entry(reference).or_default().push(claim);
                 }
                 for slug in read.slugs() {
-                    index.by_branch.entry(format!("{slug}-{}", listed.id).to_lowercase()).or_default().push(at);
+                    index.by_branch.entry(format!("{slug}-{}", listed.id).to_lowercase()).or_default().push(whole);
                 }
             }
         }
@@ -301,32 +303,16 @@ impl<'p> Index<'p> {
             }
             named => named.map(|named| named.plan),
         };
-        let only_in = |found: Option<&Vec<StepAt>>| {
-            let mut fitting = found?.iter().filter(|at| named.is_none_or(|plan| plan == at.plan));
-            let first = *fitting.next()?;
-            let mut steps = vec![first.step];
-            for at in fitting {
-                if at.plan != first.plan {
-                    return None;
-                }
-                if !steps.contains(&at.step) {
-                    steps.push(at.step);
-                }
-            }
-            Some((first.plan, steps))
-        };
-        let on_steps = |(plan, steps): (usize, Vec<usize>), matched_by| {
-            let whole = steps.into_iter().map(|step| Claim { step, is_slice: false });
-            Some(Place { plan, seat: Seat::Steps(whole.collect()), matched_by })
+        let on_steps = |found: Option<&Vec<ClaimIn>>, matched_by| {
+            let fitting: Vec<&ClaimIn> = found?.iter().filter(|found| named.is_none_or(|plan| plan == found.plan)).collect();
+            let plan = fitting.first()?.plan;
+            let is_of_one = fitting.iter().all(|found| found.plan == plan);
+            is_of_one.then(|| Place { plan, seat: Seat::Steps(once_each(fitting.iter().map(|found| found.claim))), matched_by })
         };
         let branch = mr.source_branch.rsplit('/').next().unwrap_or_default().to_lowercase();
-        if let Some(at) = only_in(self.by_reference.get(&self.hosts.reference(&mr.key()))) {
-            return on_steps(at, MatchedBy::Plan);
-        }
-        if let Some(at) = only_in(self.by_branch.get(&branch)) {
-            return on_steps(at, MatchedBy::Branch);
-        }
-        named.map(|plan| Place { plan, seat: Seat::Own(Role::Beside), matched_by: MatchedBy::Description })
+        on_steps(self.by_reference.get(&self.hosts.reference(&mr.key())), MatchedBy::Plan)
+            .or_else(|| on_steps(self.by_branch.get(&branch), MatchedBy::Branch))
+            .or_else(|| named.map(|plan| Place { plan, seat: Seat::Own(Role::Beside), matched_by: MatchedBy::Description }))
     }
 }
 
@@ -504,14 +490,16 @@ mod tests {
 
     #[test]
     fn another_mr_of_a_step_waits_on_me_beside_the_one_that_does_two_steps() {
-        let both = mergeable(&format!("Plan: {PATH}#B, C"), mr(1, "nina", "x", "main"));
-        let failed = QueueMr {
+        let failed = |id: &str| QueueMr {
             pipeline: Some(crate::forge::PipelineStatus::Failed),
-            ..saying(&format!("Plan: {PATH}#C"), mr(2, "nina", "y", "main"))
+            ..saying(&format!("Plan: {PATH}#{id}"), mr(2, "nina", "y", "main"))
         };
-        let found = tracks(&fork(), vec![both, failed]);
-        let on_me: Vec<_> = waits_on_me(&found).iter().map(|waiting| (waiting.step.id.0.as_str(), waiting.turn.mr.number)).collect();
-        assert_eq!(on_me, [("B", 1), ("C", 2)]);
+        for (id, expected) in [("B", [("C", 1), ("B", 2)]), ("C", [("B", 1), ("C", 2)]), ("B, C", [("B", 1), ("C", 2)])] {
+            let both = mergeable(&format!("Plan: {PATH}#B, C"), mr(1, "nina", "x", "main"));
+            let found = tracks(&fork(), vec![both, failed(id)]);
+            let on_me: Vec<_> = waits_on_me(&found).iter().map(|waiting| (waiting.step.id.0.as_str(), waiting.turn.mr.number)).collect();
+            assert_eq!(on_me, expected, "{id}");
+        }
     }
 
     #[test]

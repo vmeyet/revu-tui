@@ -544,6 +544,15 @@ fn a_record_with_no_date_or_a_later_one_counts_from_the_day_it_is_first_looked_a
     assert_eq!([179, 180].map(|days| dated.clone().without_old(days_later(days)).0.len()), [2, 0]);
 }
 
+#[test]
+fn an_mr_the_plan_writes_on_a_slice_does_not_end_the_step() {
+    let text = "## Steps\n- [ ] **A. Job.**\n  - [x] A1 the table !1\n  - [ ] A2 the worker\n- [ ] **B. Rows.** Needs A.\n";
+    let plans = Plans { project: "acme/widgets".into(), plans: vec![Plan::parse(PATH, text).unwrap()] };
+    let mr = mr(1, "nina", "x", "main");
+    let memory = landed(Memory::default(), &open([mr.clone()]), Some(&plans)).with_found(vec![found(&mr, MrState::Merged)]);
+    assert_eq!(stages(&tracks(&memory, &open([]), Some(&plans))), [step("A", Stage::InReview), step("B", Stage::Waits)]);
+}
+
 /// `mr` merged, saying it does `part` of the plan.
 fn merged_doing(part: &str, plans: &Plans) -> Track {
     let mr = QueueMr { description: format!("Plan: {PATH}#{part}"), ..mr(1, "nina", "x", "main") };
