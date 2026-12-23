@@ -163,10 +163,11 @@ impl App {
     /// Once an answer moved the rows, the highlight goes back on the one the reader picked, or on the best match when it left.
     pub(super) fn pick_again(&mut self) {
         let Some((palette, picked)) = self.palette.as_ref().zip(self.palette_pick.as_ref()) else { return };
-        let row = self.listed_rows(palette).iter().position(|row| row == picked).unwrap_or_default();
+        let row = self.listed_rows(palette).iter().position(|row| row == picked);
         if let Some(palette) = &mut self.palette {
-            palette.selected = row;
+            palette.selected = row.unwrap_or_default();
         }
+        self.palette_pick = self.palette_pick.take().filter(|_| row.is_some());
     }
 
     /// This space's MRs, then the other space's, each marked with the word that switches to it. Typed words rank both
@@ -191,12 +192,21 @@ impl App {
         let words = query.words.join(" ");
         let shown: Vec<Candidate> = if words.is_empty() {
             let kept_here = MAX_SHOWN - elsewhere.len().min(OTHER_SPACE_SLOTS);
-            here.take(kept_here).chain(elsewhere).map(|(_, c)| c).collect()
+            let here = self.cut_around_the_pick(here.map(|(_, c)| c).collect(), kept_here);
+            here.into_iter().chain(elsewhere.into_iter().map(|(_, c)| c)).collect()
         } else {
             let searched = here.chain(elsewhere).map(|(mr, c)| (format!("{} {} {}", c.label, mr.author, mr.source_branch), c));
             fuzzy::rank(&words, searched).into_iter().map(|(_, c)| c).collect()
         };
-        shown.into_iter().take(MAX_SHOWN).collect()
+        self.cut_around_the_pick(shown, MAX_SHOWN)
+    }
+
+    /// The first `most` rows; the last of them is the one the reader picked when it ranks below them.
+    fn cut_around_the_pick(&self, rows: Vec<Candidate>, most: usize) -> Vec<Candidate> {
+        let is_picked = |row: &Candidate| self.palette_pick.as_ref() == Some(&PaletteRow::Target(row.target.clone()));
+        let below = rows.iter().skip(most).find(|row| is_picked(row)).cloned();
+        let kept = if below.is_some() { most.saturating_sub(1) } else { most };
+        rows.into_iter().take(kept).chain(below).collect()
     }
 
     /// What the token under the cursor completes to, for tab and the ghost text.
@@ -342,7 +352,9 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::forge::Kind;
     use crate::forge::Where;
+    use crate::tui::app::OtherRows;
     use crate::tui::app::test_support::*;
     use crate::tui::palette::{Mode, Palette, PaletteRow};
 
@@ -736,6 +748,38 @@ mod tests {
     }
 
     #[test]
+    fn a_pick_that_left_does_not_take_the_highlight_when_it_comes_back() {
+        let mut app = finding_zyx_among(&[2, 3]);
+        app.handle_key(code(KeyCode::Down));
+        let mut app = with_zyx_queue(with_zyx_queue(app, &[2]), &[2, 3]);
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), opened(2));
+    }
+
+    #[test]
+    fn a_picked_mr_stays_listed_when_new_ones_push_it_past_the_last_row() {
+        let numbers: Vec<u64> = (1..=14).collect();
+        let mut app = finding_zyx_among(&numbers[2..]);
+        press_keys(&mut app, &[code(KeyCode::Down); 11]);
+        let mut app = with_zyx_queue(app, &numbers);
+        assert_eq!(palette_labels(&app).len(), 12);
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), opened(14));
+    }
+
+    #[test]
+    fn a_picked_mr_stays_listed_when_the_other_space_takes_its_row() {
+        let numbers: Vec<u64> = (1..=12).collect();
+        let mut app = with_zyx_queue(scoped_app(), &numbers);
+        app.handle_key(ctrl_k());
+        press_keys(&mut app, &[code(KeyCode::Down); 11]);
+        let picked = palette_labels(&app).remove(11);
+        let elsewhere = OtherRows { kind: Kind::GitHub, me: "nina".into(), mrs: sections().all().cloned().collect() };
+        app.apply(Incoming::OtherSpace(Some(elsewhere)));
+        assert!(palette_labels(&app).contains(&picked), "{picked}");
+        let palette = app.palette.as_ref().unwrap();
+        assert_eq!(palette_labels(&app)[palette.selected], picked);
+    }
+
+    #[test]
     fn typing_after_a_pick_puts_the_highlight_back_on_the_best_match() {
         let mut app = finding_zyx_among(&[2, 3]);
         press_keys(&mut app, &[code(KeyCode::Down), code(KeyCode::Backspace)]);
@@ -766,9 +810,8 @@ mod tests {
         let mut app = with_review();
         app.apply(review_with(false));
         press(&mut app, ":");
-        while highlighted(&app) != Some(PaletteRow::Command("publish")) {
-            app.handle_key(code(KeyCode::Down));
-        }
+        press_keys(&mut app, &[code(KeyCode::Down); 2]);
+        assert_eq!(highlighted(&app), Some(PaletteRow::Command("publish")));
         app.apply(review_with(true));
         assert!(app.listed_rows(app.palette.as_ref().unwrap()).contains(&PaletteRow::Command("approve")));
         assert_eq!(highlighted(&app), Some(PaletteRow::Command("publish")));
