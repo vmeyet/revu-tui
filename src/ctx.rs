@@ -162,7 +162,7 @@ impl Home {
     }
 
     pub(crate) fn cached(&self) -> Option<crate::forge::Queue> {
-        crate::forge::Queue::cached(&self.cache, None)
+        crate::forge::Queue::cached(&self.cache, None, &Where::Other(self.host.clone()))
     }
 }
 

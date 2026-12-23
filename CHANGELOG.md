@@ -13,6 +13,11 @@ Each entry says what changed, then where, then how to use it.
   On the command line, on GitLab and GitHub: two or more MRs of one author that build on each other make a track.
   Run `revu tracks`, with `--all` for every project or `--json` for a script.
 
+### Fixed
+
+- **The cached queue keeps each MR on its own host when you are logged in to several.**
+  In `revu list --cached` and the queue as revu starts: an MR of another host no longer shows as one of the host revu runs on.
+
 ## 0.22.0 - 2026-12-23
 
 ### New

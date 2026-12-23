@@ -1,7 +1,7 @@
 use crate::cache::keys;
 use crate::cli::ListArgs;
 use crate::ctx::{Ctx, Home};
-use crate::forge::{Fetched, Hosts, Identities, ProjectPath, Queue, QueueMr, Sections, SizeAt};
+use crate::forge::{Fetched, Hosts, Identities, ProjectPath, Queue, QueueMr, Sections, SizeAt, Where};
 use crate::log::OrWarn as _;
 use crate::ready;
 use crate::render::{self, Cell, Style, Theme, cell, right};
@@ -110,8 +110,7 @@ async fn other_queues(others: &[Home], cached: bool) -> Vec<Queue> {
 }
 
 fn cached(ctx: &Ctx) -> Result<Queue> {
-    let key = keys::queue(ctx.project.as_ref());
-    ctx.cache.read_entry::<Queue>(&key).map(|e| e.value).context("nothing cached yet: run `revu list` without --cached")
+    Queue::cached(&ctx.cache, ctx.project.as_ref(), &Where::Main).context("nothing cached yet: run `revu list` without --cached")
 }
 
 async fn fetched(ctx: &Ctx) -> Result<Queue> {

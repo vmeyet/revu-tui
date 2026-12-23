@@ -161,7 +161,7 @@ impl Queues {
         if self.is_local() {
             return None;
         }
-        let queue = Queue::cached(&self.homes.cache, scope.as_ref())?;
+        let queue = Queue::cached(&self.homes.cache, scope.as_ref(), &Where::Main)?;
         let others: Vec<Queue> =
             if scope.is_none() { self.homes.others.iter().filter_map(crate::ctx::Home::cached).collect() } else { vec![] };
         let ready = self.cached_ready(scope.as_ref());
