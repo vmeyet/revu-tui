@@ -37,6 +37,7 @@ pub(crate) enum StepMark {
     Others,
     /// For a step below it.
     Waits,
+    Blocked,
 }
 
 /// How the reader came to the diff or to the tracks, so `esc` goes back one stop and never in a circle.
@@ -53,6 +54,7 @@ impl StepMark {
         match (step.stage, step.turn.as_ref().map(|turn| &turn.who)) {
             (Stage::Merged, _) => Self::Merged,
             (Stage::Waits, _) => Self::Waits,
+            (Stage::Blocked, _) => Self::Blocked,
             (Stage::Draft | Stage::InReview, Some(Who::Me { .. })) => Self::Me,
             (Stage::Draft | Stage::InReview, Some(Who::Step { .. })) => Self::Waits,
             (Stage::Draft | Stage::InReview, Some(Who::People { .. } | Who::Pipeline | Who::Nobody) | None) => Self::Others,

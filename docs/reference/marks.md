@@ -72,3 +72,4 @@ On All tracks, `-`: a block per step of a track, its MR under it.
 | `▒` | you move the step next |
 | `▒` | someone else, or a pipeline, moves the step next |
 | `░` | another step merges first |
+| `░` | something no step holds blocks the step |

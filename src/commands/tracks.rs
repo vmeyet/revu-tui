@@ -12,6 +12,8 @@ use serde::Serialize;
 /// Where a repository keeps its plans.
 const PLANS: &str = "docs/plans";
 const NAME_W: usize = 48;
+/// Room for what a plan says blocks a step.
+const BLOCKER_W: usize = 80;
 /// How many freed steps a row names before it only counts them.
 const MOST_NAMED: usize = 3;
 
@@ -114,9 +116,12 @@ fn track_block(track: &Track, scope: Option<&ProjectPath>, theme: Theme, now: Da
 }
 
 fn step_row(track: &Track, step: &Step, now: DateTime<Utc>) -> Vec<Cell> {
-    let (who, why, age) = match &step.turn {
-        Some(turn) => (who_cell(&turn.who), turn.why.clone(), render::age(turn.since, now)),
-        None => (cell("not merged", Style::Dim), String::new(), String::new()),
+    let (who, why, age) = match (&step.turn, step.stage) {
+        (Some(turn), _) => (who_cell(&turn.who), turn.why.clone(), render::age(turn.since, now)),
+        (None, Stage::Blocked) => {
+            (cell("blocked", Style::Bad), render::truncate(step.blocked_by().unwrap_or_default(), BLOCKER_W), String::new())
+        }
+        (None, _) => (cell("not merged", Style::Dim), String::new(), String::new()),
     };
     let open = |need: &&StepId| track.steps.iter().any(|step| step.id == **need && step.stage != Stage::Merged);
     let below: Vec<StepId> = step.needs.iter().filter(open).cloned().collect();

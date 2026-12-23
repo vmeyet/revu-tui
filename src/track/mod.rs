@@ -2,6 +2,7 @@
 //! A source says what a track is made of, as an `Outline`; `Track::new` works out the rest, so nothing derived is stored.
 #[cfg(test)]
 pub(crate) mod fixture;
+mod order;
 mod plan;
 mod planned;
 pub(crate) mod stack;
@@ -16,7 +17,7 @@ use crate::forge::{Hosts, Identities, MrKey, ProjectPath, QueueMr, Sections};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Which track, whatever its place on screen: the key of a stack's base MR, or a plan's project and path.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
@@ -56,6 +57,8 @@ pub(crate) enum Stage {
     Draft,
     /// Its plan does not tick it.
     Waits,
+    /// By something no step holds: `StepNotes::blocked_by`.
+    Blocked,
 }
 
 /// A track as its source gives it, before anything is worked out.
@@ -81,6 +84,7 @@ impl OutlineStep {
     fn stage(&self) -> Stage {
         match &self.notes {
             Some(notes) if notes.is_ticked => Stage::Merged,
+            Some(notes) if notes.blocked_by.is_some() => Stage::Blocked,
             Some(_) => Stage::Waits,
             None if self.mrs.iter().all(|mr| mr.draft) => Stage::Draft,
             None => Stage::InReview,
@@ -107,7 +111,7 @@ pub(crate) struct Step {
     pub(crate) stage: Stage,
     /// The steps it builds on directly.
     pub(crate) needs: Vec<StepId>,
-    /// The steps that wait on it, near or far.
+    /// The steps left that wait on it, near or far.
     pub(crate) frees: Vec<StepId>,
     /// Who moves next, on the MR that waits on me first; `None` when no MR waits on anyone.
     pub(crate) turn: Option<Turn>,
@@ -162,7 +166,8 @@ impl Waiting<'_> {
 
 impl Track {
     fn new(outline: Outline, reader: &Reader<'_>) -> Self {
-        let frees: Vec<Vec<StepId>> = (0..outline.steps.len()).map(|at| freed_by(&outline.steps, at)).collect();
+        let merged = outline.steps.iter().filter(|step| step.stage() == Stage::Merged).map(|step| step.id.clone()).collect();
+        let frees = frees(&outline.steps, &merged);
         let steps = outline.steps.into_iter().zip(frees).map(|(step, frees)| Step::new(step, frees, reader)).collect();
         Self { id: outline.id, name: outline.name, project: outline.project, plan: outline.plan, steps }
     }
@@ -198,16 +203,31 @@ impl Step {
         Self { id, name, role, stage, needs, frees, turn, notes, mrs }
     }
 
+    /// What holds it, in the words of its plan, when no step does.
+    pub(crate) fn blocked_by(&self) -> Option<&str> {
+        self.notes.as_ref()?.blocked_by.as_deref()
+    }
+
     fn updated(&self) -> impl Iterator<Item = DateTime<Utc>> {
         self.mrs.iter().map(|mr| mr.updated_at)
     }
 }
 
-/// The steps that need the one at `at`, straight or through another, in the order of `steps`.
-fn freed_by(steps: &[OutlineStep], at: usize) -> Vec<StepId> {
-    let mut held = HashSet::from([&steps[at].id]);
-    let later = steps[at + 1..].iter().filter(|step| step.needs.iter().any(|need| held.contains(need)) && held.insert(&step.id));
-    later.map(|step| step.id.clone()).collect()
+/// For each step, the ones not `merged` that need it, straight or through another, in the order of `steps`.
+fn frees(steps: &[OutlineStep], merged: &HashSet<StepId>) -> Vec<Vec<StepId>> {
+    let places: HashMap<&StepId, usize> = steps.iter().enumerate().map(|(at, step)| (&step.id, at)).collect();
+    let needs: Vec<Vec<usize>> =
+        steps.iter().map(|step| step.needs.iter().filter_map(|need| places.get(need).copied()).collect()).collect();
+    let freed_by = |at: usize| -> Vec<StepId> {
+        let mut is_held = vec![false; steps.len()];
+        is_held[at] = true;
+        for later in at + 1..steps.len() {
+            is_held[later] = needs[later].iter().any(|&need| is_held[need]);
+        }
+        let held = (at + 1..steps.len()).filter(|&later| is_held[later] && !merged.contains(&steps[later].id));
+        held.map(|later| steps[later].id.clone()).collect()
+    };
+    (0..steps.len()).map(freed_by).collect()
 }
 
 #[cfg(test)]

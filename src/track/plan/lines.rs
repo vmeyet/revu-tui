@@ -1,4 +1,5 @@
 //! A plan file cut in sections, list items and paragraphs. Code blocks are kept whole and never read.
+use super::step::is_fact;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Line<'a> {
@@ -80,7 +81,7 @@ pub(super) fn items<'a>(section: &[Line<'a>]) -> Vec<Item<'a>> {
     items
 }
 
-fn without_bullet(text: &str) -> Option<&str> {
+pub(super) fn without_bullet(text: &str) -> Option<&str> {
     let after_number = text.trim_start_matches(|c: char| c.is_ascii_digit());
     let is_numbered = after_number.len() < text.len();
     let rest = if is_numbered {
@@ -91,8 +92,14 @@ fn without_bullet(text: &str) -> Option<&str> {
     rest.map(str::trim_start)
 }
 
+/// A paragraph, a nested bullet, a table row, a line of code, or a line that opens on a fact, its wrapped lines joined.
+pub(super) struct Block {
+    pub(super) text: String,
+    pub(super) is_code: bool,
+}
+
 impl<'a> Item<'a> {
-    pub(super) fn blocks(&self) -> Vec<String> {
+    pub(super) fn blocks(&self) -> Vec<Block> {
         blocks(&self.lines)
     }
 
@@ -101,21 +108,20 @@ impl<'a> Item<'a> {
     }
 }
 
-/// The paragraphs, nested bullets, table rows and lines of code of `lines`, wrapped lines joined.
-pub(super) fn blocks(lines: &[Line<'_>]) -> Vec<String> {
-    let mut blocks: Vec<String> = vec![];
+pub(super) fn blocks(lines: &[Line<'_>]) -> Vec<Block> {
+    let mut blocks: Vec<Block> = vec![];
     let mut is_open = false;
     for line in lines {
         let text = line.text.trim();
-        let starts = !is_open || line.is_code || text.starts_with('|') || without_bullet(text).is_some();
+        let starts = !is_open || line.is_code || text.starts_with('|') || without_bullet(text).is_some() || is_fact(text);
         match blocks.last_mut() {
             _ if line.is_blank() && !line.is_code => {}
             Some(block) if !starts => {
-                block.push(' ');
-                block.push_str(text);
+                block.text.push(' ');
+                block.text.push_str(text);
             }
-            _ if line.is_code => blocks.push(line.text.trim_end().to_owned()),
-            _ => blocks.push(text.to_owned()),
+            _ if line.is_code => blocks.push(Block { text: line.text.trim_end().to_owned(), is_code: true }),
+            _ => blocks.push(Block { text: text.to_owned(), is_code: false }),
         }
         is_open = !line.is_blank() && !line.is_code;
     }

@@ -1,6 +1,6 @@
 //! Plans as tracks.
 use super::plan::{Plan, PlanStep};
-use super::{Outline, OutlineStep, TrackId};
+use super::{Outline, OutlineStep, TrackId, order};
 use crate::forge::ProjectPath;
 
 /// The plans of the project the reader's checkout is on.
@@ -28,7 +28,7 @@ fn outline(project: &ProjectPath, plan: &Plan) -> Outline {
         id: step.id.clone(),
         name: step.name.clone(),
         role: step.role,
-        needs: vec![],
+        needs: step.needs.clone(),
         mrs: vec![],
         notes: Some(step.notes.clone()),
     };
@@ -36,14 +36,14 @@ fn outline(project: &ProjectPath, plan: &Plan) -> Outline {
         id: TrackId(format!("{project}:{}", plan.notes.path)),
         name: plan.name.clone(),
         project: project.clone(),
-        steps: plan.steps.iter().map(listed).collect(),
+        steps: order::steps_after_needs(plan.steps.iter().map(listed).collect()),
         plan: Some(plan.notes.clone()),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Stage, Track, from_queue};
+    use super::super::{Stage, Step, Track, from_queue};
     use super::*;
     use crate::forge::{Hosts, Kind, Sections};
 
@@ -58,6 +58,17 @@ mod tests {
         let found = tracks("- [x] **A. Job.**\n- [ ] **B. Rows.**\n\n## Follow-ups\n\n- [ ] Later\n", true);
         assert_eq!(found[0].steps.iter().map(|step| step.stage).collect::<Vec<_>>(), [Stage::Merged, Stage::Waits, Stage::Waits]);
         assert_eq!(found[0].progress(), "1 of 2 merged");
+    }
+
+    #[test]
+    fn a_step_comes_after_the_ones_it_needs_and_frees_the_ones_left() {
+        let steps =
+            "- [ ] **A. Page.** Needs B.\n- [x] **B. Job.** Needs C.\n- [ ] **C. Table.**\n- [ ] **D. Mail.** Blocked by the quota.\n";
+        let read =
+            |step: &Step| (step.id.to_string(), step.stage, step.frees.iter().map(ToString::to_string).collect::<Vec<_>>().join(" "));
+        let expected = [("C", Stage::Waits, "A"), ("B", Stage::Merged, "A"), ("A", Stage::Waits, ""), ("D", Stage::Blocked, "")];
+        let expected = expected.map(|(id, stage, frees)| (id.to_owned(), stage, frees.to_owned()));
+        assert_eq!(tracks(steps, true)[0].steps.iter().map(read).collect::<Vec<_>>(), expected);
     }
 
     #[test]

@@ -62,11 +62,21 @@ Anyone can export a report of any size.
 ## Steps
 
 - [x] **A. Export job.** A worker owns one export from start to end.
-- [ ] **B. Stream the rows.** Read 1,000 rows at a time.
+- [ ] **B. Stream the rows.** Read 1,000 rows at a time (D1). Needs A.
+- [ ] **C. Progress bar.** Needs A. Done when: a running export says how many rows are left.
+- [ ] **D. Bigger cluster.** Blocked by the quota request.
 
 ## Follow-ups
 
 - [ ] Remove the old export.
+
+## Decisions
+
+- **D1. CSV only.** Excel opens it.
+
+## Out of scope
+
+- Zip files.
 ```
 
 Only `## Steps` is required, and a box with no letter goes by its place in the list.
@@ -74,10 +84,13 @@ Only `## Steps` is required, and a box with no letter goes by its place in the l
 | You write | revu reads |
 |---|---|
 | `- [x]` | The step is merged |
+| `Needs A, B` or `Depends on A` | The steps to merge first |
+| `Blocked by ...` | Steps to merge first, or something no step holds |
+| `Done when: ...`, `(D1)` | What ends the step, and the decision it follows |
 | `## Prerequisites` | Boxes to do before the steps, marked `before` |
 | `## Follow-ups` | Boxes to do after them, marked `after` |
 
-A plan counts its own steps, `1 of 2 merged`, and lists the ones left.
+A plan counts its own steps, `1 of 4 merged`, and lists the ones left, each after the steps it needs.
 `TO CHECK` lists the lines revu could not use in a plan.
 
 ## What waits on you
@@ -108,7 +121,8 @@ Each track lists its steps with who moves next and why.
 | A username | That reviewer, or the author of the MR |
 | `!41` | The step below, which merges first |
 | `pipeline` | A pipeline that still runs |
-| `not merged` | Nothing revu knows of: the plan does not tick the step |
+| `not merged` | The steps it needs, or nothing revu knows of: the plan does not tick it |
+| `blocked` | What the plan says after `Blocked by` |
 | `nobody` | Nobody revu can name, for example an MR that needs an approval with no reviewer left: the reason says more |
 
 ## Use it in a script
