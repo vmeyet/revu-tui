@@ -1,4 +1,5 @@
-//! The legend of the queue's marks the `?` help shows under the keys: from the queue, only the slots its rows keep right now, and from the tracks. The status row explains the marks of the row under the cursor (`ui::draw_status`, from `Marks::under_cursor`).
+//! The legend of the marks the `?` help shows under the keys: those the queue's rows keep right now, or those of the tracks.
+//! The status row explains the marks of the row under the cursor (`ui::draw_status`, from `Marks::under_cursor`).
 use super::{App, Focus};
 use crate::tui::marks::{Glyph, SLOTS, Slot};
 

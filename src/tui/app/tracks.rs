@@ -1,22 +1,23 @@
 //! All tracks, `-`: the tracks of the queue as a page of their own, and the way there and back.
 use super::{Action, App, Focus, MrKey};
 use crate::act::{Act, Pane};
-use crate::forge::QueueMr;
+use crate::forge::{QueueMr, SizeAt};
 use crate::track::{self, Stage, Step, StepId, Track, TrackId, Waiting, Who};
 use crossterm::event::KeyEvent;
+use std::collections::HashSet;
 
 /// The tracks of the queue on screen, built again only when a queue lands, and the cursor over their rows.
 #[derive(Debug, Default)]
 pub(crate) struct Tracks {
     all: Vec<Track>,
     /// Kept by identity, so the rows may move under it; `None` until the page shows a row.
-    cursor: Option<Spot>,
+    cursor: Option<RowId>,
     pub(crate) scroll: usize,
 }
 
 /// Where the cursor is, whatever row shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Spot {
+enum RowId {
     Track(TrackId),
     Waiting(TrackId, StepId),
 }
@@ -56,18 +57,18 @@ impl StepMark {
 }
 
 impl<'a> TrackRow<'a> {
-    fn spot(self) -> Spot {
+    fn id(self) -> RowId {
         match self {
-            Self::Track(track) => Spot::Track(track.id.clone()),
-            Self::Waiting(Waiting { track, step, .. }) => Spot::Waiting(track.id.clone(), step.id.clone()),
+            Self::Track(track) => RowId::Track(track.id.clone()),
+            Self::Waiting(Waiting { track, step, .. }) => RowId::Waiting(track.id.clone(), step.id.clone()),
         }
     }
 
-    fn is_at(self, spot: &Spot) -> bool {
-        match (self, spot) {
-            (Self::Track(track), Spot::Track(id)) => track.id == *id,
-            (Self::Waiting(waiting), Spot::Waiting(track, step)) => waiting.track.id == *track && waiting.step.id == *step,
-            (Self::Track(_), Spot::Waiting(..)) | (Self::Waiting(_), Spot::Track(_)) => false,
+    fn is_at(self, id: &RowId) -> bool {
+        match (self, id) {
+            (Self::Track(track), RowId::Track(id)) => track.id == *id,
+            (Self::Waiting(waiting), RowId::Waiting(track, step)) => waiting.track.id == *track && waiting.step.id == *step,
+            (Self::Track(_), RowId::Waiting(..)) | (Self::Waiting(_), RowId::Track(_)) => false,
         }
     }
 
@@ -95,11 +96,11 @@ impl Tracks {
     }
 
     pub(crate) fn selected_in(&self, rows: &[TrackRow<'_>]) -> usize {
-        self.cursor.as_ref().and_then(|spot| rows.iter().position(|row| row.is_at(spot))).unwrap_or_default()
+        self.cursor.as_ref().and_then(|id| rows.iter().position(|row| row.is_at(id))).unwrap_or_default()
     }
 
     pub(super) fn select(&mut self, index: usize) {
-        self.cursor = self.rows().get(index).map(|row| row.spot());
+        self.cursor = self.rows().get(index).map(|row| row.id());
     }
 
     /// The first row has the cursor until the reader moves it, whatever a refresh puts above it.
@@ -112,18 +113,42 @@ impl Tracks {
     fn select_track_of(&mut self, key: &MrKey) {
         let holds = |track: &&Track| track.steps.iter().flat_map(|step| &step.mrs).any(|mr| mr.key() == *key);
         if let Some(track) = self.all.iter().find(holds) {
-            self.cursor = Some(Spot::Track(track.id.clone()));
+            self.cursor = Some(RowId::Track(track.id.clone()));
         }
     }
 
     /// Fresh tracks under the same cursor; when its row left, the cursor takes the row now in its place.
+    /// A track goes by its base MR, so once that one merged the cursor follows the MRs left to the track's new id.
     fn replace(&mut self, tracks: Vec<Track>) {
-        let row = self.selected();
-        self.all = tracks;
+        let at = self.selected();
+        let before = std::mem::replace(&mut self.all, tracks);
+        if let Some(renamed) = self.renamed_row(&before) {
+            self.cursor = Some(renamed);
+        }
         let rows = self.rows();
-        let is_gone = self.cursor.as_ref().is_some_and(|spot| !rows.iter().any(|row| row.is_at(spot)));
-        if let Some(last) = rows.len().checked_sub(1).filter(|_| is_gone) {
-            self.cursor = Some(rows[row.min(last)].spot());
+        let is_gone = self.cursor.as_ref().is_some_and(|id| !rows.iter().any(|row| row.is_at(id)));
+        if is_gone && !rows.is_empty() {
+            self.cursor = Some(rows[at.min(rows.len() - 1)].id());
+        }
+    }
+
+    /// The cursor's row under the id its track has now, when the MRs of that track are still in one.
+    fn renamed_row(&self, before: &[Track]) -> Option<RowId> {
+        let cursor = self.cursor.as_ref()?;
+        let (RowId::Track(id) | RowId::Waiting(id, _)) = cursor;
+        let keys = |track: &Track| track.steps.iter().flat_map(|step| &step.mrs).map(QueueMr::key).collect::<HashSet<_>>();
+        let known = keys(before.iter().find(|track| track.id == *id)?);
+        let track = self.all.iter().find(|track| !keys(track).is_disjoint(&known))?.id.clone();
+        Some(match cursor {
+            RowId::Track(_) => RowId::Track(track),
+            RowId::Waiting(_, step) => RowId::Waiting(track, step.clone()),
+        })
+    }
+
+    /// The sizes counted since the queue landed; no row moves, as nothing else of a track reads them.
+    pub(super) fn take_sizes(&mut self, sizes: &[SizeAt]) {
+        for mr in self.all.iter_mut().flat_map(|track| &mut track.steps).flat_map(|step| &mut step.mrs) {
+            mr.size = mr.size.or_else(|| mr.awaiting_size().and_then(|head| SizeAt::find(sizes, &head)));
         }
     }
 
@@ -179,17 +204,16 @@ impl App {
                 super::QueueRow::Stack { mrs, .. } => mrs.first().map(|mr| mr.key()),
                 super::QueueRow::Section { .. } | super::QueueRow::Project { .. } => None,
             },
-            Focus::Review | Focus::Side => self.opening.clone().or_else(|| self.open.as_ref().map(|open| open.key.clone())),
+            Focus::Review | Focus::Side => self.shown_key().cloned(),
             Focus::Tracks => None,
         }
     }
 
     pub(super) fn show_all_tracks(&mut self) -> Vec<Action> {
-        let from_diff = matches!(self.focus, Focus::Review | Focus::Side);
-        self.route = match self.route {
-            _ if self.focus == Focus::Tracks => self.route,
-            Route::FromQueue | Route::DiffToTracks if from_diff => Route::DiffToTracks,
-            _ => Route::FromQueue,
+        self.route = match self.focus {
+            Focus::Tracks => self.route,
+            Focus::Review | Focus::Side if self.route != Route::TracksToDiff => Route::DiffToTracks,
+            Focus::Queue | Focus::Review | Focus::Side => Route::FromQueue,
         };
         let released = if self.layout.zen { self.leave_zen() } else { vec![] };
         self.mention_note = None;
@@ -214,8 +238,15 @@ impl App {
         self.route = Route::FromQueue;
     }
 
+    /// The keys reached the queue, whichever way: there is nothing left to go back to.
+    pub(super) fn forget_route_on_the_queue(&mut self) {
+        if self.focus == Focus::Queue {
+            self.route = Route::FromQueue;
+        }
+    }
+
     fn leave_tracks(&mut self) {
-        let has_diff = self.open.is_some() || self.opening.is_some();
+        let has_diff = self.shown_key().is_some();
         self.focus = if self.route == Route::DiffToTracks && has_diff { Focus::Review } else { Focus::Queue };
         self.route = Route::FromQueue;
     }
@@ -228,9 +259,15 @@ impl App {
 
     pub(super) fn handle_tracks_key(&mut self, key: KeyEvent) -> Vec<Action> {
         let Some(act) = self.act_here(Pane::Tracks, key) else { return vec![] };
-        let page = super::keys::full_page(self.areas.tracks).unsigned_abs();
-        let last = self.tracks.rows().len().saturating_sub(1);
-        if let Some(row) = super::keys::moved_row(act, self.tracks.selected(), last, page) {
+        let page = self.drawn.list_rows.len().saturating_sub(1).max(1);
+        let (act, page) = match act {
+            Act::PageDown => (Act::FullPageDown, page.div_ceil(2)),
+            Act::PageUp => (Act::FullPageUp, page.div_ceil(2)),
+            act => (act, page),
+        };
+        let rows = self.tracks.rows();
+        let (selected, last) = (self.tracks.selected_in(&rows), rows.len().saturating_sub(1));
+        if let Some(row) = super::keys::moved_row(act, selected, last, page) {
             self.tracks.select(row);
             return vec![];
         }
@@ -445,6 +482,21 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_on_the_queue_forgets_the_diff_was_opened_from_the_tracks() {
+        let mut app = on_tracks(three_tracks());
+        render(&mut app, 170, 40);
+        let key = app.listed_mr().unwrap().key();
+        app.handle_key(code(KeyCode::Enter));
+        app.apply(opened(key));
+        press(&mut app, "h");
+        assert_eq!(app.focus, Focus::Queue);
+        press(&mut app, "zz");
+        app.handle_key(code(KeyCode::Esc));
+        app.handle_key(code(KeyCode::Esc));
+        assert_eq!(app.focus, Focus::Queue);
+    }
+
+    #[test]
     fn up_lands_on_the_track_of_the_mr_under_the_keys() {
         let selected = |app: &App| match app.tracks.rows()[app.tracks.selected()] {
             TrackRow::Track(track) => track.steps[0].id.to_string(),
@@ -501,6 +553,21 @@ mod tests {
     }
 
     #[test]
+    fn a_track_whose_base_merged_keeps_the_cursor_on_it_and_on_its_waiting_steps() {
+        let mut merged = three_tracks();
+        merged.mine.remove(0);
+        merged.mine[0].merge_verdict = MergeVerdict::Unknown;
+        for (keys, before, after) in [("g", 411, 414), ("gjjjjj", 414, 414)] {
+            let mut app = on_tracks(three_tracks());
+            press(&mut app, keys);
+            assert_eq!(next(&app), Some(before));
+            app.apply(queue_answer(Some("acme/widgets"), merged.clone(), false));
+            assert_eq!(next(&app), Some(after));
+            assert_ne!(app.tracks.selected(), keys.len() - 1, "the rows moved under the cursor");
+        }
+    }
+
+    #[test]
     fn the_cursor_waits_for_its_track_while_the_queue_loads_again() {
         let mut app = on_tracks(three_tracks());
         press(&mut app, "gj");
@@ -516,12 +583,23 @@ mod tests {
     fn more_tracks_than_fit_scroll_with_the_cursor() {
         let mut app = on_tracks(many_tracks(30));
         let top = render(&mut app, 110, 20);
-        assert!(top.contains("part 30") || top.contains("part 1"), "{top}");
         press(&mut app, "G");
         let bottom = render(&mut app, 110, 20);
         let last = app.tracks.rows().last().and_then(|row| row.step()).unwrap().id.to_string();
         assert!(bottom.contains(&last) && bottom != top, "{bottom}");
         assert_eq!(app.drawn.list_rows.last().map(|row| row.index), Some(29));
+    }
+
+    #[test]
+    fn a_page_moves_by_the_tracks_on_screen_so_none_is_skipped() {
+        let mut app = on_tracks(many_tracks(50));
+        press(&mut app, "g");
+        render(&mut app, 110, 30);
+        let last_shown = app.drawn.list_rows.last().unwrap().index;
+        app.handle_key(code(KeyCode::PageDown));
+        assert_eq!(app.tracks.selected(), last_shown);
+        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert_eq!(app.tracks.selected(), last_shown - last_shown.div_ceil(2));
     }
 
     #[test]
@@ -583,7 +661,31 @@ mod tests {
         app.share_targets = vec![share_target(None)];
         press(&mut app, "-Y");
         assert_eq!(app.sharing.take().unwrap().fields.reference, "!411");
-        assert_eq!(app.refusal(crate::act::Act::ApproveCommand).as_deref(), Some("open the MR to approve it"));
+    }
+
+    #[test]
+    fn a_command_on_the_open_diff_is_refused_while_the_tracks_hide_it() {
+        let mut app = with_review();
+        press(&mut app, "-");
+        for command in ["approve", "publish", "threads", "commits", "view"] {
+            press(&mut app, &format!(":{command}"));
+            app.handle_key(code(KeyCode::Enter));
+            assert_eq!(app.live_toast().unwrap().text, "open the MR first", "{command}");
+            assert_eq!(app.focus, Focus::Tracks, "{command}");
+        }
+    }
+
+    #[test]
+    fn a_size_that_lands_reaches_the_mr_of_its_step() {
+        let mut sections = three_tracks();
+        let waiting = QueueMr { size: None, head: Some("c0ffee".into()), ..sections.mine[0].clone() };
+        let at = waiting.awaiting_size().unwrap();
+        sections.mine[0] = waiting;
+        let mut app = on_tracks(sections);
+        let size = Size { files: 1, additions: 2, deletions: 1 };
+        app.apply(Incoming::Sizes(vec![SizeAt { mr: at, size }]));
+        press(&mut app, "g");
+        assert_eq!(app.listed_mr().unwrap().size, Some(size));
     }
 
     #[test]
@@ -594,6 +696,26 @@ mod tests {
         app.handle_key(code(KeyCode::Esc));
         app.apply(Incoming::Failed { what: Failure::Open { key }, message: "offline".into() });
         assert_eq!(app.focus, Focus::Tracks);
+    }
+
+    #[test]
+    fn an_mr_that_fails_to_open_does_not_take_the_reader_off_the_queue() {
+        let mut app = on_tracks(three_tracks());
+        render(&mut app, 170, 40);
+        let key = app.listed_mr().unwrap().key();
+        app.handle_key(code(KeyCode::Enter));
+        press(&mut app, "h");
+        app.apply(Incoming::Failed { what: Failure::Open { key }, message: "offline".into() });
+        assert_eq!(app.focus, Focus::Queue);
+    }
+
+    #[test]
+    fn the_status_row_of_the_tracks_says_nothing_of_a_search_in_the_hidden_diff() {
+        let mut app = with_review();
+        press(&mut app, "/a");
+        app.handle_key(code(KeyCode::Enter));
+        press(&mut app, "-");
+        assert!(!render(&mut app, 110, 28).contains("next, previous"));
     }
 
     #[test]

@@ -80,7 +80,7 @@ impl App {
             }
             Incoming::Sizes(sizes) => {
                 self.sections = self.sections.take().map(|sections| sections.with_sizes(&sizes));
-                self.rebuild_tracks();
+                self.tracks.take_sizes(&sizes);
             }
             Incoming::Review { key, review, cached } => self.apply_review(key, *review, cached),
             Incoming::Threads { key, mr, discussions, drafts } => self.apply_threads(key, *mr, discussions, drafts),

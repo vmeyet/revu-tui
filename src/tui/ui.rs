@@ -433,7 +433,8 @@ fn draw_status(f: &mut Frame<'_>, app: &App, area: Rect) {
         f.render_widget(Paragraph::new(picker_lines(theme, &prompt, area.width)), area);
         return;
     }
-    if let Some(search) = &app.search {
+    let on_tracks = app.focus == Focus::Tracks;
+    if let Some(search) = app.search.as_ref().filter(|_| !on_tracks) {
         let count = app.search_count().map(|c| format!("  {c}")).unwrap_or_default();
         let (cursor, hint) = if search.typing { ("▏", "  enter keep · esc back") } else { ("", "  n N next, previous · esc") };
         let line = Line::from(vec![
@@ -449,7 +450,8 @@ fn draw_status(f: &mut Frame<'_>, app: &App, area: Rect) {
         f.render_widget(Paragraph::new(line), area);
         return;
     }
-    let left = match (app.live_toast(), app.offline, &app.open) {
+    let shown = app.open.as_ref().filter(|_| !on_tracks);
+    let left = match (app.live_toast(), app.offline, shown) {
         (None, None, Some(_)) if app.news.is_some() => {
             Line::from(Span::styled(format!(" {}", app.news.clone().unwrap_or_default()), Style::default().fg(theme.accent)))
         }
@@ -470,7 +472,7 @@ fn draw_status(f: &mut Frame<'_>, app: &App, area: Rect) {
                 spans.push(dot.clone());
                 spans.push(Span::styled(reason, Style::default().fg(theme.faded)));
             }
-            if let Some(open) = app.open.as_ref().filter(|_| app.focus != Focus::Tracks) {
+            if let Some(open) = shown {
                 let unresolved = open.review.unresolved();
                 if unresolved > 0 {
                     spans.push(dot.clone());

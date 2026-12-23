@@ -110,7 +110,7 @@ Building the tracks, `revu tracks`:
 
 Showing them, `-` or `:tracks`:
 
-1. `App::rebuild_tracks` calls `track::from_queue` when a queue or its sizes land, or the scope changes, never per frame; `revu local` has no track.
+1. `App::rebuild_tracks` calls `track::from_queue` when a queue lands or the scope changes, never per frame; sizes land in place through `Tracks::take_sizes`, and `revu local` has no track.
 2. `Tracks::replace` keeps the cursor on its track or step by id; when that row left, the row that took its place gets it.
 3. `Focus::Tracks` shows the page alone, over the queue, the diff and the right pane, so a key, a command or an answer that concerns the hidden diff leaves it alone; `App::listed_mr` is the MR `o`, `y`, `Y`, `a` and `K` act on there.
 4. `Route` remembers how the reader came to the diff or to the page, so `esc` goes back one stop and never in a circle.

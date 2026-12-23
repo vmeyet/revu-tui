@@ -45,7 +45,7 @@ impl App {
     /// `]m` `[m`: the next or previous MR the queue shows, opened without leaving zen.
     pub(super) fn step_mr(&mut self, toward: Toward) -> Vec<Action> {
         let order = self.zen_order();
-        let current = self.opening.clone().or_else(|| self.open.as_ref().map(|o| o.key.clone()));
+        let current = self.shown_key().cloned();
         let at = current.and_then(|key| order.iter().position(|k| *k == key));
         let next = match (at, toward) {
             (None, _) => 0,

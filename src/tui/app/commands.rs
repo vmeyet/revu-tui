@@ -96,7 +96,9 @@ impl App {
     }
 
     fn palette_enter(&mut self, mut palette: Palette) -> Vec<Action> {
-        if palette.naming_command() {
+        let typed_out_of_reach =
+            palette.selected == 0 && palette::parse(palette.input()).is_ok_and(|command| !self.offers_command(command.act()));
+        if palette.naming_command() && !typed_out_of_reach {
             let picked = palette::verbs_for(palette.input(), |act| self.offers_command(act)).get(palette.selected).map(|verb| verb.word);
             if let Some(verb) = picked {
                 palette.set_input(verb);

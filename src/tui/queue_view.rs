@@ -19,16 +19,16 @@ use vtui::text::truncate;
 
 const SKELETON_ROWS: usize = 3;
 /// The cursor bar and the space after it, in front of every row.
-const BAR_W: usize = 2;
+pub(super) const BAR_W: usize = 2;
 /// The rule `│` and a space in front of an unfolded stack's MRs.
 const INDENT: usize = 2;
 
 pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     let theme = app.theme;
-    let scope = app.scope().map_or_else(|| "all".to_owned(), |project| project.to_string());
+    let scope = scope_name(app);
     let head = if app.is_local() { format!("Worktrees · {}", app.me.main()) } else { format!("Queue · {scope}") };
     let view = app.queue_view_label().map(|label| format!(" · {label}")).unwrap_or_default();
-    let stale = if app.queue_failed && app.sections.is_some() { " · not refreshed" } else { "" };
+    let stale = stale_mark(app);
     let title = truncate(&format!("{head}{view}{stale}"), area.width.saturating_sub(4) as usize);
     let block = pane::framed(&theme, &title, app.focus == Focus::Queue);
     let inner = block.inner(area);
@@ -134,7 +134,7 @@ fn mr_lines(app: &App, mr: &QueueMr, selected: bool, indent: usize, width: usize
 fn worktree_lines(app: &App, mr: &QueueMr, worktree: &WorktreeRow, selected: bool, width: usize) -> Vec<Line<'static>> {
     let theme = app.theme;
     let dim = Style::default().fg(theme.faded);
-    let title_style = if selected { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
+    let title_style = title_style(selected);
     let marks = Marks::for_row(app, mr);
     let mark = app.shows_slot(Slot::Session).then(|| [Span::raw(" "), slot(app, marks.session)]);
     let room = width.saturating_sub(BAR_W + mark.as_ref().map_or(0, |mark| tail_w(mark)));
@@ -185,6 +185,20 @@ fn project_line(theme: Theme, path: &str, count: usize, open: bool, selected: bo
     Line::from(vec![bar(theme, selected), Span::styled(label, Style::default().fg(theme.muted).add_modifier(Modifier::BOLD))])
 }
 
+/// The project the lists are held to, else `all`.
+pub(super) fn scope_name(app: &App) -> String {
+    app.scope().map_or_else(|| "all".to_owned(), |project| project.to_string())
+}
+
+/// What a page's title ends with while its rows are older than the last try to read them.
+pub(super) fn stale_mark(app: &App) -> &'static str {
+    if app.queue_failed && app.sections.is_some() { " · not refreshed" } else { "" }
+}
+
+pub(super) fn title_style(selected: bool) -> Style {
+    if selected { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() }
+}
+
 pub(super) fn bar(theme: Theme, selected: bool) -> Span<'static> {
     Span::styled(if selected { "▎ " } else { "  " }, Style::default().fg(theme.accent))
 }
@@ -222,7 +236,7 @@ fn comfortable(app: &App, mr: &QueueMr, selected: bool, indent: usize, width: us
     let used = BAR_W + indent + chip.as_ref().map_or(0, Span::width) + tail_w(&tail) + 1;
     let title = truncate(rest, width.saturating_sub(used));
     let pad = width.saturating_sub(used + title.width()) + 1;
-    let title_style = if selected { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
+    let title_style = title_style(selected);
     let mut first = vec![bar(theme, selected)];
     first.extend(indent_span(theme, indent));
     first.extend(chip);
@@ -280,7 +294,7 @@ fn compact(app: &App, mr: &QueueMr, selected: bool, indent: usize, width: usize)
     let room = width.saturating_sub(BAR_W + indent + number.width() + tag_w + tail_w(&tail) + 1);
     let title = truncate(&mr.title, room);
     let pad = room.saturating_sub(title.width()) + 1;
-    let title_style = if selected { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
+    let title_style = title_style(selected);
     let mut spans = vec![bar(theme, selected)];
     spans.extend(indent_span(theme, indent));
     spans.extend([
@@ -306,7 +320,7 @@ fn stack_lines(app: &App, mrs: &[&QueueMr], open: bool, selected: bool, width: u
     let tail = right_marks(app, &Marks::for_stack(app, mrs));
     let who = author_of(app, base);
     let count = format!("{} MRs", mrs.len());
-    let title_style = if selected { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
+    let title_style = title_style(selected);
     match app.row_layout() {
         QueueLayout::Comfortable => {
             let Tails { title: tail, under } = Tails::for_layout(app, tail);
@@ -373,11 +387,11 @@ fn right_marks(app: &App, marks: &Marks) -> Vec<Span<'static>> {
 }
 
 /// A mark, or the blank column it keeps when the row has none.
-fn slot(app: &App, glyph: Option<Glyph>) -> Span<'static> {
+pub(super) fn slot(app: &App, glyph: Option<Glyph>) -> Span<'static> {
     glyph.map_or_else(|| Span::raw(" "), |glyph| glyph.span(app))
 }
 
-fn tail_w(tail: &[Span<'_>]) -> usize {
+pub(super) fn tail_w(tail: &[Span<'_>]) -> usize {
     tail.iter().map(Span::width).sum()
 }
 

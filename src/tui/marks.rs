@@ -1,5 +1,5 @@
-//! The marks a queue row and a track carry, in one table: what each looks like and what it means. The rows draw from it, and
-//! the `?` help and `docs/reference/marks.md` explain it, so a new mark shows in all of them.
+//! The marks a queue row and a track carry, in one table: what each looks like and what it means.
+//! The rows draw from it, and the `?` help and `docs/reference/marks.md` explain it, so a new mark shows in all of them.
 use super::app::{AgentMark, App, Badge, Mark, QueueRow, StepMark};
 use super::theme::Theme;
 use crate::forge::QueueMr;

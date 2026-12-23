@@ -1,7 +1,7 @@
 //! All tracks: one card per track, a coloured block per step with its MR under it, then the steps that wait on the reader.
 use super::app::{App, Areas, List, ListRow, StepMark, TrackRow};
 use super::marks::{self, Marks};
-use super::queue_view::{author_of, bar, settle};
+use super::queue_view::{BAR_W, author_of, bar, scope_name, settle, slot, stale_mark, tail_w, title_style};
 use super::theme::Theme;
 use super::ui::{draw_empty, fade, short_age};
 use crate::forge::QueueMr;
@@ -93,9 +93,9 @@ fn as_waiting<'a>(row: &'a TrackRow<'a>) -> Option<&'a Waiting<'a>> {
 }
 
 fn title(app: &App, waiting: usize) -> String {
-    let scope = app.scope().map_or_else(|| "all".to_owned(), |project| project.to_string());
+    let scope = scope_name(app);
     let on_me = if waiting > 0 { format!(" · {waiting} on you") } else { String::new() };
-    let stale = if app.queue_failed && app.sections.is_some() { " · not refreshed" } else { "" };
+    let stale = stale_mark(app);
     format!("Tracks · {scope}{on_me}{stale}")
 }
 
@@ -132,26 +132,22 @@ fn rule(theme: Theme, count: usize, width: usize) -> Line<'static> {
 fn card(app: &App, track: &Track, selected: bool, width: usize) -> Vec<Line<'static>> {
     let theme = app.theme;
     let bar = bar(theme, selected);
-    let name = vec![bar.clone(), Span::styled(track.name.clone(), name_style(selected))];
+    let name = vec![bar.clone(), Span::styled(track.name.clone(), title_style(selected))];
     let count = vec![Span::styled(steps_count(track), Style::default().fg(theme.muted))];
     let on_me = on_me(theme, track);
     if width < WIDE {
-        let [top, under] = blocks(theme, track, width.saturating_sub(bar.width() + TAIL_W));
+        let [squares, ids] = blocks(theme, track, width.saturating_sub(bar.width() + TAIL_W));
         return vec![
             spread(name, count, width),
-            spread([vec![bar.clone()], top].concat(), on_me, width),
-            Line::from([vec![bar], under].concat()),
+            spread([vec![bar.clone()], squares].concat(), on_me, width),
+            Line::from([vec![bar], ids].concat()),
         ];
     }
     let blocks_w = (width / 3).clamp(40, 60);
-    let [top, under] = blocks(theme, track, blocks_w).map(Line::from);
+    let [squares, ids] = blocks(theme, track, blocks_w).map(Line::from);
     let beside = |blocks: Line<'static>, tail: Spans| spread(blocks.spans, tail, blocks_w + TAIL_W).spans;
     let facts = vec![bar, Span::styled(facts(app, track), Style::default().fg(theme.muted))];
-    vec![spread(name, beside(top, count), width), spread(facts, beside(under, on_me), width)]
-}
-
-fn name_style(selected: bool) -> Style {
-    if selected { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() }
+    vec![spread(name, beside(squares, count), width), spread(facts, beside(ids, on_me), width)]
 }
 
 fn steps_count(track: &Track) -> String {
@@ -174,26 +170,26 @@ fn facts(app: &App, track: &Track) -> String {
     [project, author, changed].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
-/// One block per step in the colour of who moves it, and its number under it, in `room` columns; the steps that do
+/// One block per step in the colour of who moves it, and its id under it, in `room` columns; the steps that do
 /// not fit are counted.
 fn blocks(theme: Theme, track: &Track, room: usize) -> [Spans; 2] {
-    let numbers: Vec<String> = track.steps.iter().take(room / (BLOCK_W + 1)).map(|step| step.id.to_string()).collect();
-    let block_w = numbers.iter().map(|number| number.width()).max().unwrap_or_default().max(BLOCK_W);
-    let more = |shown: usize| format!("… {} more", track.steps.len() - shown);
+    let ids: Vec<String> = track.steps.iter().take(room / (BLOCK_W + 1)).map(|step| step.id.to_string()).collect();
+    let block_w = ids.iter().map(|id| id.width()).max().unwrap_or_default().max(BLOCK_W);
+    let rest = |shown: usize| format!("… {} more", track.steps.len() - shown);
     let shown = match room / (block_w + 1) {
         fit if fit >= track.steps.len() => track.steps.len(),
-        _ => room.saturating_sub(more(0).width()) / (block_w + 1),
+        _ => room.saturating_sub(rest(0).width()) / (block_w + 1),
     };
-    let steps = track.steps.iter().zip(numbers).take(shown).map(|(step, number)| {
+    let steps = track.steps.iter().zip(ids).take(shown).map(|(step, id)| {
         let mark = marks::step(StepMark::from_step(step));
         let style = mark.style(&theme);
-        (Span::styled(mark.symbol.repeat(block_w), style), Span::styled(format!("{number:^block_w$}"), style))
+        (Span::styled(mark.symbol.repeat(block_w), style), Span::styled(format!("{id:^block_w$}"), style))
     });
-    let (mut top, under): (Spans, Spans) = steps.flat_map(|(block, number)| [(block, number), (Span::raw(" "), Span::raw(" "))]).unzip();
+    let (mut squares, ids): (Spans, Spans) = steps.flat_map(|(square, id)| [(square, id), (Span::raw(" "), Span::raw(" "))]).unzip();
     if shown < track.steps.len() {
-        top.push(Span::styled(more(shown), Style::default().fg(theme.faded)));
+        squares.push(Span::styled(rest(shown), Style::default().fg(theme.faded)));
     }
-    [top, under]
+    [squares, ids]
 }
 
 /// How wide each part of a waiting step is, one width for them all so they line up.
@@ -214,7 +210,7 @@ impl Columns {
             WIDE.. => (Some(20), 10, 8),
             _ => (None, 0, 8),
         };
-        let used = 2 + MOVE_W + number + track.unwrap_or_default() + frees + meta;
+        let used = BAR_W + MOVE_W + number + track.unwrap_or_default() + frees + meta;
         Self { number, title: width.saturating_sub(used).min(TITLE_MAX), track, frees, meta }
     }
 }
@@ -229,7 +225,7 @@ fn waiting_line(app: &App, waiting: &Waiting<'_>, columns: &Columns, selected: b
         bar(theme, selected),
         Span::styled(column(act.words(), MOVE_W), act_style),
         Span::styled(column(&step.id.to_string(), columns.number), Style::default().fg(theme.muted)),
-        Span::styled(column(&step.name, columns.title), name_style(selected)),
+        Span::styled(column(&step.name, columns.title), title_style(selected)),
     ];
     if let Some(track_w) = columns.track {
         left.push(Span::styled(column(&track.name, track_w), Style::default().fg(theme.muted)));
@@ -237,7 +233,7 @@ fn waiting_line(app: &App, waiting: &Waiting<'_>, columns: &Columns, selected: b
     }
     let Some(mr) = step.mrs.iter().find(|mr| mr.key() == turn.mr) else { return Line::from(left) };
     let marks = Marks::for_row(app, mr);
-    let badge = marks.badge.or(marks.approval).map_or_else(|| Span::raw(" "), |glyph| glyph.span(app));
+    let badge = slot(app, marks.badge.or(marks.approval));
     let meta = truncate(&meta(app, mr, width), columns.meta.saturating_sub(3));
     spread(left, vec![Span::styled(format!("{meta} "), faded), badge], width)
 }
@@ -267,7 +263,7 @@ fn column(text: &str, width: usize) -> String {
 
 /// `left`, cut where it would touch `right`, then `right` flush with the edge of `width`.
 fn spread(left: Spans, right: Spans, width: usize) -> Line<'static> {
-    let right_w: usize = right.iter().map(Span::width).sum();
+    let right_w = tail_w(&right);
     let gap = usize::from(right_w > 0);
     let left = truncate_line(&Line::from(left), width.saturating_sub(right_w + gap));
     let fill = width.saturating_sub(left.width() + right_w);
