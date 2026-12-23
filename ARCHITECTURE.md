@@ -135,7 +135,13 @@ Merging an MR:
 2. `Mr::merge_refusal` decides for `M` (`tui/app/merge.rs`) and `revu merge` alike, in this order: an MR that is not mine is refused, which is revu's own rule; then one that is no longer open; then the verdict decides.
 3. `Mergeable` merges whatever revu's other fields show, and every other verdict refuses in its own words.
 4. `Unknown` always refuses with "the forge did not say": revu never guesses a reason from the fields it holds.
-5. Neither waits nor polls: under `Checking` or `Unknown`, `M` reads my MR again once, alone, with `Action::PollMr`, so the next `M` decides on a fresh verdict.
+5. `revu merge` asks the forge once. In the diff, `M` asks at once when the verdict on screen allows it, and refuses at once on an MR that is not mine or a settled verdict (`Conflicts`, `Draft`, `NotOpen`, `NotAllowed`).
+   Any other refusal may be old, so `M` starts the one `App::merge_check` (`tui/app/merge_check.rs`): it reads the MR alone with `Action::ReadToMerge`, puts the answer on screen, then asks or says why not.
+   - It waits for my writes on that MR first (`App::merge_writes`: a resolve, an approval, a publish, a comment posted or deleted, ready or draft, a suggestion), and reads again when one leaves during the read; a write the forge refuses calls it off.
+   - It reads again after 1, 2, 3 then 4 seconds, on the app's tick, while the forge says `Checking`, or a refusal that a write of mine the forge took under 30 seconds ago should have cleared; any other refusal is told after one read, and so is one about threads while the screen shows an unresolved one.
+   - It is dropped once `M` would act on something else (`App::merge_target`: another MR or pane, a box, a `V` selection, a commit's diff) or a program takes the terminal; each read has a number, so a late answer is dropped too.
+   - A head that is not the one on screen when `M` was pressed asks nothing, whichever read brought it, so the reader sees the commits first.
+   - A `Draft` I just marked ready is not settled.
 6. Under `PipelineRunning`, `M` on my open MR hands the wait to the forge instead (`Mr::waits_on_its_pipeline`): after a `y`, `Action::AutoMerge` sends `forge::AutoMerge::Set` with the plan and the head, so a moved branch is refused.
    GitLab gets the merge with `auto_merge` and its older `merge_when_pipeline_succeeds`; GitHub gets `enablePullRequestAutoMerge` with `expectedHeadOid`, and a repository that does not allow it answers an error the toast shows, a PR that can merge now `MergeableNow`; a refusal reads the MR again, as its verdict may be stale.
 7. Each backend reads it back into `Mr::auto_merge` (`merge_when_pipeline_succeeds`, `autoMergeRequest`), only on an open MR, which the header shows as `auto-merge on`; `M` on such an MR offers `AutoMerge::Cancel` before anything else.
@@ -144,7 +150,7 @@ Merging an MR:
 8. The rows of my own MRs hold a verdict too, from one query over my authored list beside the queue's (GitLab's `detailedMergeStatus` and `userPermissions.canMerge`, GitHub's `mergeStateStatus` and `viewerPermission`), never one request per row.
    The forge works it out MR by MR, so the queue waits on it a few seconds at most, as on the sizes; past that, or on a failure, my rows hold `Unknown`, as every other row does.
    The queue marks my row `M` while it is `Mergeable` (`App::mergeable_now`).
-9. `M` on the queue refuses a row that is not mine at once; on mine it reads the MR again with `Action::ReadToMerge`, one read per MR at a time (`App::merge_reads`), then asks the question `M` asks in its diff (`tui/app/merge.rs`), so a merge never rests on the queue's older verdict; an answer that finds a box open is dropped.
+9. `M` on the queue refuses a row that is not mine at once; on mine, unless its verdict is settled, it always starts the check of step 5, so a merge never rests on the queue's older verdict; moving to another row drops it.
 
 Listing the commits of an MR:
 

@@ -1,28 +1,19 @@
 //! `M` in the diff or on the queue: merge my own MR once the forge says it can merge, or hand it the wait while its
 //! pipeline runs, after a `y` that names the method.
-use super::receiver::Receiver;
-use super::{Action, App, Confirm, Focus, Open};
-use crate::forge::{AutoMerge, Kind, MergeVerdict, Mr, MrKey, ONLY_MINE, QueueMr};
+use super::{Action, App, Confirm, Focus};
+use crate::forge::{AutoMerge, Kind, MergeVerdict, Mr, MrKey, ONLY_MINE};
 
 impl App {
-    /// `M` in the diff: the question when the MR may merge, else why not.
+    /// `M` in the diff, where `merge_refusal` lets it through: the question when the MR may merge as the forge last
+    /// said, else its fresh verdict is asked for. A `V` selection ends then: its `y` copies, and must not answer the question.
     pub(super) fn merge_here(&mut self) -> Vec<Action> {
         let Some(open) = &self.open else { return vec![] };
-        let question = merge_question(&open.key, &open.review.mr, self.hosts.kind_of(&open.key));
-        let read_again = if question.is_err() { read_again_while_unanswered(open) } else { vec![] };
-        self.ask_to_merge(question);
-        read_again
-    }
-
-    /// `M` on the queue: the row's MR is read fresh first, so the question rests on the forge's verdict of now; a
-    /// second `M` while that read runs reads nothing more.
-    pub(super) fn merge_selected(&mut self) -> Vec<Action> {
-        let Some(key) = self.selected_mr().map(QueueMr::key) else { return vec![] };
-        self.toast(format!("reading {} to merge…", self.hosts.reference(&key)));
-        if !self.merge_reads.insert(key.clone()) {
+        if let Ok(question) = merge_question(&open.key, &open.review.mr, self.hosts.kind_of(&open.key)) {
+            self.confirm = Some(question);
             return vec![];
         }
-        vec![Action::ReadToMerge(key)]
+        self.drop_select();
+        self.check_merge()
     }
 
     /// Why `M` pressed in `pane` is refused, as the forge last said; `None` where `M` asks, or reads the MR again to
@@ -33,27 +24,28 @@ impl App {
             if !self.me.on_row(mr).is(&mr.author) {
                 return Some(ONLY_MINE.to_owned());
             }
-            return settled(mr.merge_verdict)
-                .then(|| mr.merge_verdict.refusal(0, self.hosts.kind_of(&mr.key()).left_precision()))
+            let key = mr.key();
+            return self
+                .is_settled(&key, mr.merge_verdict)
+                .then(|| mr.merge_verdict.refusal(0, self.hosts.kind_of(&key).left_precision()))
                 .flatten();
         }
         let open = self.open.as_ref()?;
-        match merge_step(&open.review.mr, self.hosts.kind_of(&open.key)) {
-            MergeStep::Refuse(reason) if read_again_while_unanswered(open).is_empty() => Some(reason),
+        let mr = &open.review.mr;
+        match merge_step(mr, self.hosts.kind_of(&open.key)) {
+            MergeStep::Refuse(reason) if mr.change_refusal().is_some() || self.is_settled(&open.key, mr.merge_verdict) => Some(reason),
             _ => None,
         }
     }
 
-    /// The MR `M` read on the queue: the same question as in its diff, unless a box opened meanwhile.
-    pub(super) fn mr_to_merge(&mut self, key: &MrKey, mr: &Mr) {
-        self.merge_reads.remove(key);
-        if self.receiver() == Receiver::Panes {
-            self.ask_to_merge(merge_question(key, mr, self.hosts.kind_of(key)));
-        }
+    /// The verdict holds until the reader changes the MR on the forge, and no write of mine just did.
+    fn is_settled(&self, key: &MrKey, verdict: MergeVerdict) -> bool {
+        settled(verdict) && !self.my_write_should_clear(key, verdict)
     }
 
-    fn ask_to_merge(&mut self, question: Result<Confirm, String>) {
-        match question {
+    /// The question `M` asks about `mr`, else why it cannot merge.
+    pub(super) fn ask_to_merge(&mut self, key: &MrKey, mr: &Mr) {
+        match merge_question(key, mr, self.hosts.kind_of(key)) {
             Ok(question) => self.confirm = Some(question),
             Err(reason) => self.warn(format!("cannot merge: {reason}")),
         }
@@ -116,20 +108,9 @@ fn merge_question(key: &MrKey, mr: &Mr, kind: Kind) -> Result<Confirm, String> {
 }
 
 /// A verdict that holds until the reader changes the MR on the forge, and never sits beside an auto-merge `M` could
-/// cancel: the queue's row refuses `M` on it alone; any other verdict is read again fresh first.
+/// cancel: `M` refuses on it alone; any other verdict is read again fresh first.
 fn settled(verdict: MergeVerdict) -> bool {
     matches!(verdict, MergeVerdict::Conflicts | MergeVerdict::Draft | MergeVerdict::NotOpen | MergeVerdict::NotAllowed)
-}
-
-/// My MR the forge gave no answer on yet is read again at once, alone, so the next `M` decides on a fresh verdict.
-fn read_again_while_unanswered(open: &Open) -> Vec<Action> {
-    let mr = &open.review.mr;
-    match mr.merge_verdict {
-        MergeVerdict::Checking | MergeVerdict::Unknown if mr.mine => {
-            vec![Action::PollMr { key: open.key.clone(), head: mr.refs.head.clone() }]
-        }
-        _ => vec![],
-    }
 }
 
 #[cfg(test)]
@@ -156,46 +137,26 @@ mod tests {
     }
 
     #[test]
-    fn big_m_says_why_it_will_not_merge() {
-        type Change = fn(Mr) -> Mr;
-        let cases: [(Change, &str); 2] = [
-            (|mr| mr, "cannot merge: only your own MRs merge from revu"),
-            (
-                |mr| Mr { merge_verdict: crate::forge::MergeVerdict::UnresolvedThreads, ..approved_and_mine(mr) },
-                "cannot merge: its threads must be resolved first",
-            ),
-        ];
-        for (change, reason) in cases {
-            let mut app = with_mr(change);
-            assert_eq!(press(&mut app, "M"), vec![]);
-            assert!(app.confirm.is_none());
-            assert_eq!(app.live_toast().unwrap().text, reason);
-        }
+    fn big_m_on_an_mr_that_is_not_mine_says_why_without_asking_the_forge() {
+        let mut app = with_mr(|mr| mr);
+        assert_eq!(press(&mut app, "M"), vec![]);
+        assert!(app.confirm.is_none());
+        assert_eq!(app.live_toast().unwrap().text, "cannot merge: only your own MRs merge from revu");
     }
 
     #[test]
     fn big_m_on_github_gives_no_number_for_the_approvals_it_still_needs() {
         let mut app = with_mr(|mr| Mr { mine: true, merge_verdict: crate::forge::MergeVerdict::NotApproved, ..mr });
         app.hosts = crate::forge::Hosts::one("github.com", Kind::GitHub);
-        press(&mut app, "M");
+        press_and_answer(&mut app, |mr| Mr { mine: true, merge_verdict: crate::forge::MergeVerdict::NotApproved, ..mr });
         assert_eq!(app.live_toast().unwrap().text, "cannot merge: it needs more approvals");
     }
 
-    #[test]
-    fn big_m_on_an_mr_the_forge_gave_no_answer_on_says_so_and_reads_the_mr_alone_again() {
-        let cases = [
-            (crate::forge::MergeVerdict::Checking, "cannot merge: the forge is still checking whether it can merge: try again in a moment"),
-            (
-                crate::forge::MergeVerdict::Unknown,
-                "cannot merge: the forge did not say whether it can merge: try again in a moment, or merge it from its page",
-            ),
-        ];
-        for (merge_verdict, reason) in cases {
-            let mut app = with_mr(|mr| Mr { merge_verdict, ..approved_and_mine(mr) });
-            assert_eq!(press(&mut app, "M"), vec![Action::PollMr { key: mr_key(), head: "bbbb".into() }]);
-            assert!(app.confirm.is_none());
-            assert_eq!(app.live_toast().unwrap().text, reason);
-        }
+    /// `M`, and the MR it reads as the forge answers it.
+    fn press_and_answer(app: &mut App, change: fn(Mr) -> Mr) {
+        let asked = press(app, "M");
+        let [Action::ReadToMerge { key, read }] = asked.as_slice() else { panic!("{asked:?}") };
+        app.apply(Incoming::MrToMerge { key: key.clone(), read: *read, mr: Box::new(change(mr())) });
     }
 
     fn running(mr: Mr) -> Mr {
@@ -271,9 +232,9 @@ mod tests {
     #[test]
     fn big_m_on_the_queue_reads_the_mr_of_my_row_fresh_first_and_says_so() {
         let mut app = as_author();
-        assert_eq!(press(&mut app, "M"), vec![Action::ReadToMerge(mr_key())]);
+        assert_eq!(press(&mut app, "M"), vec![Action::ReadToMerge { key: mr_key(), read: 1 }]);
         assert!(app.confirm.is_none());
-        assert_eq!(app.live_toast().unwrap().text, "reading !42 to merge…");
+        assert_eq!(app.live_toast().unwrap().text, "checking !42…");
     }
 
     #[test]
@@ -303,7 +264,11 @@ mod tests {
     #[test]
     fn big_m_on_my_row_a_fresh_read_may_answer_otherwise_reads_it() {
         let mut app = as_author_of(crate::forge::MergeVerdict::NotApproved);
-        assert_eq!(press(&mut app, "M"), vec![Action::ReadToMerge(mr_key())], "approved since, or its auto-merge to cancel");
+        assert_eq!(
+            press(&mut app, "M"),
+            vec![Action::ReadToMerge { key: mr_key(), read: 1 }],
+            "approved since, or its auto-merge to cancel"
+        );
     }
 
     #[test]
@@ -376,16 +341,16 @@ mod tests {
     fn big_m_reads_again_once_the_last_read_answered_or_failed() {
         let mut app = as_author();
         press(&mut app, "M");
-        app.apply(Incoming::Failed { what: Failure::ReadToMerge { key: mr_key() }, message: "timed out".into() });
+        app.apply(Incoming::Failed { what: Failure::ReadToMerge { read: 1 }, message: "timed out".into() });
         assert_eq!(app.live_toast().unwrap().text, "not merged: timed out");
-        assert_eq!(press(&mut app, "M"), vec![Action::ReadToMerge(mr_key())]);
-        app.apply(Incoming::MrToMerge { key: mr_key(), mr: Box::new(mr()) });
-        assert_eq!(press(&mut app, "M"), vec![Action::ReadToMerge(mr_key())]);
+        assert_eq!(press(&mut app, "M"), vec![Action::ReadToMerge { key: mr_key(), read: 2 }]);
+        app.apply(Incoming::MrToMerge { key: mr_key(), read: 2, mr: Box::new(mr()) });
+        assert_eq!(press(&mut app, "M"), vec![Action::ReadToMerge { key: mr_key(), read: 3 }]);
     }
 
     fn read_on_the_queue(change: fn(Mr) -> Mr) -> App {
-        let mut app = with_queue();
-        app.apply(Incoming::MrToMerge { key: mr_key(), mr: Box::new(change(mr())) });
+        let mut app = as_author();
+        press_and_answer(&mut app, change);
         app
     }
 
@@ -406,10 +371,10 @@ mod tests {
     }
 
     #[test]
-    fn the_mr_read_on_the_queue_asks_nothing_once_a_box_opened_meanwhile() {
-        let mut app = with_queue();
-        press(&mut app, "/");
-        app.apply(Incoming::MrToMerge { key: mr_key(), mr: Box::new(approved_and_mine(mr())) });
+    fn the_mr_read_on_the_queue_asks_nothing_once_the_cursor_left_its_row() {
+        let mut app = as_author();
+        press(&mut app, "Mj");
+        app.apply(Incoming::MrToMerge { key: mr_key(), read: 1, mr: Box::new(approved_and_mine(mr())) });
         assert!(app.confirm.is_none());
     }
 

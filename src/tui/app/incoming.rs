@@ -15,7 +15,11 @@ impl App {
             return self.apply_to_the_open(incoming);
         }
         self.apply_to_the_commit_diff(&incoming);
+        let answered = self.merge_write_answered(&incoming);
         self.on_the_mr(|app| app.apply_to_the_open(incoming));
+        if let Some(answered) = answered {
+            self.resume_merge_check(answered);
+        }
     }
 
     fn apply_to_the_open(&mut self, incoming: Incoming) {
@@ -128,7 +132,10 @@ impl App {
                     self.composed.extend(follow);
                 }
             }
-            Incoming::MrToMerge { key, mr } => self.mr_to_merge(&key, &mr),
+            Incoming::MrToMerge { key, read, mr } => {
+                let follow = self.mr_to_merge(&key, read, &mr);
+                self.composed.extend(follow);
+            }
             Incoming::Merged { key } => {
                 let follow = self.merged(&key);
                 self.composed.extend(follow);
@@ -254,7 +261,7 @@ impl App {
     }
 
     /// A poll found the head unchanged: the MR's own fields change, the diff and the reader's place stay.
-    fn apply_mr(&mut self, key: &super::MrKey, mr: crate::forge::Mr) {
+    pub(super) fn apply_mr(&mut self, key: &super::MrKey, mr: crate::forge::Mr) {
         if self.local_base_moved(key, &mr) {
             self.composed.push(super::Action::RefreshMr(key.clone()));
             return;
