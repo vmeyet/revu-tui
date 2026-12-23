@@ -204,9 +204,13 @@ impl App {
         self.update_open(|open| open.with_pane(Some(Pane { note: 0, scroll: 0, only_with, ..pane })));
     }
 
+    /// The keys go to the diff, at once or when the box being written in closes.
     pub(super) fn close_pane(&mut self) {
         self.update_open(|open| open.with_pane(None));
         self.focus = Focus::Review;
+        if self.input.is_some() {
+            self.compose_from = Focus::Review;
+        }
     }
 
     /// The pane follows the cursor onto another marked line; an unmarked line, a comment being

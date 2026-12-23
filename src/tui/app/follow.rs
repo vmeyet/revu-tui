@@ -148,13 +148,15 @@ impl Open {
     }
 
     /// The pane's cursor on the stop it was on `before`: its file is found by path, and a thread or draft that left
-    /// the pane's line takes the pane along. The pane closes once its file is gone, and the stop with it.
+    /// the pane's line takes the pane along. The pane closes once its file is gone and no other place
+    /// lists the stop.
     pub(super) fn with_pane_followed(self, before: Option<PaneStops>) -> Self {
         let Some((before, pane)) = before.zip(self.pane.clone()) else { return self };
         let stop = before.stops.get(before.at);
         let same_file = place_after_refresh(&pane.place, &before.files, &self.review.files);
-        let shown = same_file.clone().filter(|place| stop.is_none_or(|stop| self.lists(&pane, place, stop)));
-        let place = shown.or_else(|| place_of_stop(&self.review, stop?)).or(same_file);
+        let shows_stop = |place: &Place| stop.is_none_or(|stop| self.lists(&pane, place, stop));
+        let shown = same_file.clone().filter(shows_stop);
+        let place = shown.or_else(|| place_of_stop(&self.review, stop?).filter(shows_stop)).or(same_file);
         let open = self.with_pane(place.map(|place| super::Pane { place, ..pane }));
         let after = open.pane_stops().map(|after| after.stops).unwrap_or_default();
         open.with_pane_cursor(followed_position(&before.stops, before.at, &after))
@@ -208,7 +210,7 @@ fn place_after_refresh(place: &Place, before: &[File], after: &[File]) -> Option
     })
 }
 
-/// Where the thread or draft of `stop` hangs in `review`; `None` once it is gone.
+/// Where the thread or draft of `stop` hangs in `review`, the MR when its file left the diff; `None` once it is gone.
 fn place_of_stop(review: &Review, stop: &StopId) -> Option<Place> {
     match stop.thread() {
         Some(thread) => review.thread(thread).map(|_| place_of_thread(review, thread)),
@@ -495,6 +497,42 @@ mod tests {
         app.open_pane(Place::Line { file: 1, new: Some(1), old: None });
         push(&mut app, &diffs()[..1], vec![]);
         assert_eq!((listed_place(&app), app.focus), (None, Focus::Review));
+    }
+
+    #[test]
+    fn a_push_that_drops_the_file_of_a_draft_or_thread_the_forge_still_holds_never_gives_the_keys_to_another_draft() {
+        let on_the_mr = Draft::new(Destination::Mr, "overall").with_id(HeldDraftId(1));
+        let on_the_file = Draft::at(Anchor { path: "Cargo.lock".into(), side: Side::New, line: 1 }, "why?").with_id(HeldDraftId(2));
+        let mut on_a_thread = thread_on_line_13("aaa", 1);
+        let position = on_a_thread.notes[0].position.as_mut().unwrap();
+        (position.old_path, position.new_path) = ("Cargo.lock".into(), "Cargo.lock".into());
+        position.line = crate::forge::LineRef { old: None, new: Some(1) };
+        for (threads, drafts) in [(vec![], vec![on_the_mr.clone(), on_the_file]), (vec![on_a_thread], vec![on_the_mr])] {
+            let read = |files: &[DiffFile]| Review::new(mr(), files, threads.clone(), &[]).with_drafts(drafts.clone());
+            let mut app = with_opened(read(&diffs()));
+            app.open_pane(Place::Line { file: 1, new: Some(1), old: None });
+            assert!(app.stop_here().is_some(), "the pane lists it");
+            app.apply(Incoming::Review { key: mr_key(), review: Box::new(read(&diffs()[..1])), cached: None });
+            assert_eq!((listed_place(&app), app.focus), (None, Focus::Review));
+            assert_eq!(press(&mut app, "d"), vec![]);
+            assert_eq!(app.draft_count(), drafts.len());
+        }
+    }
+
+    #[test]
+    fn a_reply_box_whose_pane_a_refresh_closed_gives_the_keys_to_the_diff() {
+        let read = |files: &[DiffFile]| Review::new(mr(), files, vec![thread_on_line_13("aaa", 1)], &[]);
+        for leave in [KeyCode::Esc, KeyCode::Enter] {
+            let mut app = with_opened(read(&[charge_with("@@ -1 +1 @@\n-old\n+new\n")]));
+            press(&mut app, "zz");
+            app.open_pane(Place::OffDiff { file: 0 });
+            press(&mut app, "ragreed");
+            app.apply(Incoming::Review { key: mr_key(), review: Box::new(read(&diffs())), cached: None });
+            render(&mut app, 138, 40);
+            assert_eq!((listed_place(&app), app.input.is_some()), (None, true), "its line reads in the diff again");
+            app.handle_key(code(leave));
+            assert_eq!(app.focus, Focus::Review);
+        }
     }
 
     #[test]
