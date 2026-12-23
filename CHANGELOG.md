@@ -15,6 +15,8 @@ Each entry says what changed, then where, then how to use it.
 
 ### Fixed
 
+- **A quick review checks the MR against the plan its description links to.**
+  With `K` on GitLab and GitHub: a link to a plan or spec file of the project now counts, not only its path.
 - **The cached queue keeps each MR on its own host when you are logged in to several.**
   In `revu list --cached` and the queue as revu starts: an MR of another host no longer shows as one of the host revu runs on.
 

@@ -25,6 +25,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `sanitize.rs` | Forge text made safe to show: every string of a forge's JSON answer and error body, cleaned with mrk's `sanitize` as the transport decodes it; code shown for review keeps its hidden characters as markers (`code`, `markers`, `unmarked`), and a suggestion revu sends gets them back (`outgoing`) |
 | `forge/queue.rs`, `rules.rs`, `checks.rs`, `budget.rs`, `image.rs` | The queue and its sections, the "needs me" rules, CI runs, the rate limit, pictures in notes |
 | `forge/identity.rs` | `Me`, my username on one host, compared without case, and `Identities`, one per host of the queue |
+| `named_files.rs` | The Markdown files an MR's description names, by path or by link, for the specs of a quick review |
 | `track/` | Tracks, pure and derived from the queue: `mod.rs` holds the model (`Track`, `Step`) and `Outline`, what a source says a track is made of; `stack.rs` finds one author's stacked MRs, for the queue's stack rows and as the source of tracks; `turn.rs` says who moves an MR next and why; `title.rs` names an MR and a stack |
 | `review/` | `Review`: the value the TUI edits; `file.rs` (hunks and syntax colours), `rows.rs` (the pane in reading order), folds, drafts, where threads hang; `level.rs`, how serious a comment is, read from and written as the words it starts with; `markdown.rs`, the drafts as one message for an agent session |
 | `diff/` | Unified diff parsing, which lines are twins (`align.rs`), word highlighting inside them (`words.rs`), change labels (`label.rs`), fold state; `arbitrary.rs` builds diffs for property tests |
@@ -334,7 +335,7 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | forge | The host's code platform: GitLab or GitHub |
 | file | One changed file in the MR diff |
 | hunk | One `@@` block inside a file |
-| spec | What an MR was supposed to do: an issue it closes, or a plan or spec file its description names; `agent::spec::Spec` |
+| spec | What an MR was supposed to do: an issue it closes, or a plan or spec file its description names or links to; `agent::spec::Spec` |
 | gap | What an MR misses, adds or does another way than its spec; `agent::spec::Gap` |
 | stack | One author's MRs that build on each other, each targeting the branch of the one below; `track::stack::Stack` |
 | track | A body of work cut in steps; today, a stack; `track::Track` |

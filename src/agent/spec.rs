@@ -3,8 +3,8 @@
 use super::quick_review::{NamedLine, fenced};
 use super::subject::shortened;
 use super::{Run, worktree};
-use crate::forge::{Issue, Position, Sha};
-use crate::open::safe_path;
+use crate::forge::{Issue, Mr, Position, Sha};
+use crate::named_files::markdown_files_in;
 use crate::review::Draft;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -19,8 +19,6 @@ const GAP_CHARS: usize = 2_000;
 const MOST_GAPS: usize = 10;
 /// A Markdown file the description names is a spec when its path holds one of these words: others are guides and logs.
 const SPEC_WORDS: [&str; 4] = ["spec", "specs", "plan", "plans"];
-/// What stands around a path in Markdown, besides spaces.
-const AROUND_A_PATH: &str = "()[]<>{}\"'`*,;:#|?";
 
 /// What the agent is told to do with specs, when there are some.
 pub(super) const INSTRUCTIONS: &str = "Each `<spec>` block below, before the MR, says what the MR was supposed to do: an issue it closes, \
@@ -68,31 +66,29 @@ impl Spec {
     }
 }
 
-/// The `issues` the MR closes, then the plan or spec files its `description` names, as the commit `head` holds them.
-pub(super) fn read_specs(run: &dyn Run, repo: &Path, head: &Sha, issues: &[Issue], description: &str) -> Vec<Spec> {
+/// The `issues` that `mr` closes, then the plan or spec files its description names, as its head holds them.
+pub(super) fn read_specs(run: &dyn Run, repo: &Path, issues: &[Issue], mr: &Mr) -> Vec<Spec> {
     let of_issues = issues.iter().take(MOST_ISSUES).map(Spec::from_issue);
-    let of_files = files_named_in(description).into_iter().filter_map(|path| Spec::from_file(run, repo, head, path));
+    let named = specs_named_in(&mr.description, &mr.web_url);
+    let of_files = named.into_iter().filter_map(|path| Spec::from_file(run, repo, &mr.refs.head, path));
     of_issues.chain(of_files).collect()
 }
 
-/// The first Markdown files `description` names by a path inside the repository that reads as a plan or a spec.
-fn files_named_in(description: &str) -> Vec<&str> {
-    let words = description.split(|c: char| c.is_whitespace() || AROUND_A_PATH.contains(c));
-    let paths = words.map(|word| word.trim_end_matches('.').trim_start_matches("./")).filter(|path| is_spec_file(path));
+/// The first Markdown files `description` names, in text or by a link, whose path reads as a plan or a spec.
+fn specs_named_in<'a>(description: &'a str, mr_url: &str) -> Vec<&'a str> {
     let mut named = vec![];
-    for path in paths {
-        if !named.contains(&path) {
-            named.push(path);
+    for file in markdown_files_in(description, mr_url).filter(|file| is_spec(file.path)) {
+        if !named.contains(&file.path) {
+            named.push(file.path);
         }
     }
     named.truncate(MOST_FILES);
     named
 }
 
-fn is_spec_file(path: &str) -> bool {
-    let is_markdown = Path::new(path).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
+fn is_spec(path: &str) -> bool {
     let mut words = path.split(|c: char| !c.is_alphanumeric());
-    is_markdown && safe_path(path).is_ok() && words.any(|word| SPEC_WORDS.iter().any(|spec| word.eq_ignore_ascii_case(spec)))
+    words.any(|word| SPEC_WORDS.iter().any(|spec| word.eq_ignore_ascii_case(spec)))
 }
 
 fn sources(specs: &[Spec]) -> Vec<&str> {
@@ -228,8 +224,14 @@ pub(super) mod tests {
         Issue { reference: "acme/widgets#7".into(), title: "Refund a payment".into(), description: "Try the provider 3 times.".into() }
     }
 
-    fn head() -> Sha {
-        Sha::parse("bbbb").unwrap()
+    const MR_URL: &str = "https://gitlab.com/acme/widgets/-/merge_requests/42";
+
+    fn mr_saying(description: &str) -> Mr {
+        Mr { description: description.into(), ..crate::review::tests::mr() }
+    }
+
+    fn named_in(description: &str) -> Vec<&str> {
+        specs_named_in(description, MR_URL)
     }
 
     /// How `found` compares with the issue, in a diff that only has line 12.
@@ -247,19 +249,21 @@ pub(super) mod tests {
     #[test]
     fn a_description_names_its_plan_and_spec_files_as_text_code_or_a_link() {
         let description = "See docs/specs/refunds.md, `plans/2026-retries.md` and [the spec](./docs/SPEC.md#limits).";
-        assert_eq!(files_named_in(description), ["docs/specs/refunds.md", "plans/2026-retries.md", "docs/SPEC.md"]);
+        assert_eq!(named_in(description), ["docs/specs/refunds.md", "plans/2026-retries.md", "docs/SPEC.md"]);
+        let link = "Step C of [the plan](https://gitlab.com/acme/widgets/-/blob/main/docs/plans/export.md#L12).";
+        assert_eq!(named_in(link), ["docs/plans/export.md"]);
     }
 
     #[test]
     fn a_markdown_file_that_is_no_plan_and_a_plan_that_is_no_markdown_are_not_specs() {
-        assert_eq!(files_named_in("README.md docs/explanation.md plans/retries.txt the plan"), [] as [&str; 0]);
+        assert_eq!(named_in("README.md docs/explanation.md plans/retries.txt the plan"), [] as [&str; 0]);
     }
 
     #[test]
     fn a_path_that_leaves_the_repository_is_never_read() {
         let named = "../plans/a.md /etc/specs/b.md docs/../../plans/c.md ~/../plans/d.md https://acme.test/specs/e.md";
         let script = Script::default();
-        assert_eq!(read_specs(&script, Path::new(REPO), &head(), &[], named), []);
+        assert_eq!(read_specs(&script, Path::new(REPO), &[], &mr_saying(named)), []);
         assert!(script.lines().is_empty(), "git is not even asked: {:?}", script.lines());
     }
 
@@ -271,8 +275,9 @@ pub(super) mod tests {
         std::fs::write(&secret, "TOKEN").unwrap();
         std::os::unix::fs::symlink(&secret, repo.path().join("plan.md")).unwrap();
         repo.commit("a link out");
-        let head = Sha::parse(repo.git(&["rev-parse", "HEAD"]).trim()).unwrap();
-        let read = read_specs(&Programs, &repo.path(), &head, &[], "plan.md");
+        let mut at_head = mr_saying("plan.md");
+        at_head.refs.head = Sha::parse(repo.git(&["rev-parse", "HEAD"]).trim()).unwrap();
+        let read = read_specs(&Programs, &repo.path(), &[], &at_head);
         assert_eq!(sources(&read), ["`plan.md`"]);
         assert_eq!(read[0].text, secret.to_string_lossy());
     }
@@ -280,7 +285,7 @@ pub(super) mod tests {
     #[test]
     fn a_spec_file_is_read_from_the_commit_under_review_and_cleaned_like_forge_text() {
         let script = Script::default().says("git cat-file", "Try 3 times.\u{202e}\u{1b}[2J");
-        let read = read_specs(&script, Path::new(REPO), &head(), &[issue()], "docs/specs/refunds.md");
+        let read = read_specs(&script, Path::new(REPO), &[issue()], &mr_saying("docs/specs/refunds.md"));
         assert_eq!(sources(&read), ["acme/widgets#7", "`docs/specs/refunds.md`"], "issues first");
         assert_eq!(script.lines(), ["git cat-file blob bbbb:docs/specs/refunds.md"]);
         assert_eq!(read[1].text, "Try 3 times.[2J");
@@ -289,14 +294,14 @@ pub(super) mod tests {
     #[test]
     fn a_spec_file_the_commit_does_not_have_is_left_out() {
         let script = Script::default().fails("git cat-file", "`git cat-file` failed: fatal: path does not exist");
-        assert_eq!(read_specs(&script, Path::new(REPO), &head(), &[], "plans/next.md"), []);
+        assert_eq!(read_specs(&script, Path::new(REPO), &[], &mr_saying("plans/next.md")), []);
     }
 
     #[test]
     fn a_description_that_names_many_specs_reads_the_first_ones_once() {
         let script = Script::default();
         let named = "plans/1.md plans/1.md plans/2.md plans/3.md plans/4.md";
-        let read = read_specs(&script, Path::new(REPO), &head(), &vec![issue(); 5], named);
+        let read = read_specs(&script, Path::new(REPO), &vec![issue(); 5], &mr_saying(named));
         assert_eq!(sources(&read[MOST_ISSUES..]), ["`plans/1.md`", "`plans/2.md`", "`plans/3.md`"]);
         assert_eq!(read.len(), MOST_ISSUES + MOST_FILES);
     }
