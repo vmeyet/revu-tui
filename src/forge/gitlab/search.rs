@@ -69,6 +69,8 @@ mod tests {
                 .and(query_param("state", state))
                 .and(query_param("search", "count & round"))
                 .and(query_param("in", "title"))
+                .and(query_param("order_by", "updated_at"))
+                .and(query_param("sort", "desc"))
                 .respond_with(ResponseTemplate::new(200).set_body_json([hit("acme/widgets", iid, state)]))
                 .expect(1)
                 .mount(&server)

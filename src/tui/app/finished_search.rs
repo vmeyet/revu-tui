@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn a_local_diff_asks_nothing() {
-        let mut app = typing_in(local_app(), "zyx");
+        let mut app = typing_in(App { project: Some("acme/widgets".into()), ..local_app() }, "zyx");
         assert_eq!(asks_after_the_pause(&mut app), vec![]);
     }
 
@@ -255,6 +255,12 @@ mod tests {
         };
         let before = selected(&app);
         assert_eq!(selected(&answer(app, vec![found(901, "Count", MrState::Merged)], None)), before);
+    }
+
+    #[test]
+    fn at_most_ten_found_mrs_show() {
+        let mrs = (901..=911).map(|number| found(number, "zyx", MrState::Merged)).collect();
+        assert_eq!(rows(&answered("zyx", mrs)).len(), 10);
     }
 
     #[test]

@@ -36,6 +36,8 @@ At most 10 show, those with the typed words in their title.
 
 Each says `(merged)` or `(closed)`, and `enter` opens it.
 The search covers the project of the queue, so it does not run while `*` shows every project.
+Other terms, like `@nina`, narrow the newest ones the forge found, 20 merged and closed on GitHub and 20 of each on GitLab.
+GitLab gives no size nor pipeline in this search, so `size:` keeps none of them there.
 GitHub finds whole words only, so `widget` does not find `widgets`.
 The line under the list says when the search runs, finds nothing or fails.
 
