@@ -149,17 +149,19 @@ impl App {
         }
     }
 
-    /// What `enter` would open now.
+    /// The row the reader moved the highlight to; `None` while it rests on the first, the best match.
     pub(super) fn picked_in_the_palette(&self) -> Option<Target> {
-        let palette = self.palette.as_ref()?;
+        let palette = self.palette.as_ref().filter(|palette| palette.selected > 0)?;
         self.palette_candidates(palette).into_iter().nth(palette.selected).map(|row| row.target)
     }
 
-    /// The highlight goes back on `picked` once an answer moved the rows; it stays where it is when that one left.
+    /// The highlight goes back on `picked` once an answer moved the rows, or on the last row at most when that one left.
     pub(super) fn pick_again(&mut self, picked: Option<Target>) {
         let Some((palette, picked)) = self.palette.as_ref().zip(picked) else { return };
-        let row = self.palette_candidates(palette).iter().position(|row| row.target == picked);
-        if let (Some(row), Some(palette)) = (row, &mut self.palette) {
+        let rows = self.palette_candidates(palette);
+        let last = palette.selected.min(rows.len().saturating_sub(1));
+        let row = rows.iter().position(|row| row.target == picked).unwrap_or(last);
+        if let Some(palette) = &mut self.palette {
             palette.selected = row;
         }
     }

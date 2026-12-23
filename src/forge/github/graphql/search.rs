@@ -26,14 +26,11 @@ impl From<FinishedPr> for FoundMr {
     }
 }
 
-/// What a quoted word cannot hold, and what stands between two.
-const NO_WORD: [char; 3] = ['"', '\\', ' '];
-
 /// The search for `words` in titles: `project`'s PRs, or with none those I took part in.
 /// Every word is quoted, so `repo:` or `-label:` typed by the reader is text to find and never widens the search.
 fn title_search(project: Option<&ProjectPath>, words: &str) -> String {
     let scope = project.map_or_else(|| "involves:@me".to_owned(), |project| format!("repo:{project}"));
-    let plain = words.replace(NO_WORD, " ");
+    let plain = words.replace(['"', '\\'], " ");
     let quoted: Vec<String> = plain.split_whitespace().map(|word| format!("\"{word}\"")).collect();
     format!("is:pr is:closed in:title sort:updated-desc {scope} {}", quoted.join(" "))
 }
@@ -41,7 +38,7 @@ fn title_search(project: Option<&ProjectPath>, words: &str) -> String {
 impl Client {
     /// The merged and closed PRs of `project` whose title holds `words`; with none, those I took part in anywhere.
     pub(crate) async fn finished_titled(&self, project: Option<&ProjectPath>, words: &str) -> Result<Vec<FoundMr>> {
-        if words.chars().all(|c| NO_WORD.contains(&c)) {
+        if !words.contains(char::is_alphanumeric) {
             return Ok(vec![]);
         }
         let query = format!(
@@ -85,7 +82,7 @@ mod tests {
     #[tokio::test]
     async fn a_text_without_a_word_asks_nothing() {
         let server = MockServer::start().await;
-        assert_eq!(client(&server).finished_titled(None, r"\\\ \").await.unwrap(), []);
+        assert_eq!(client(&server).finished_titled(None, r"--- \\").await.unwrap(), []);
         assert_eq!(server.received_requests().await.unwrap_or_default().len(), 0);
     }
 

@@ -315,6 +315,28 @@ mod tests {
     }
 
     #[test]
+    fn the_highlight_nobody_moved_goes_to_the_best_match_of_a_queue_that_lands_late() {
+        let mut app = answered("zyx", vec![found(901, "zyx", MrState::Merged)]);
+        let mut grown = scoped_sections();
+        grown.open = vec![QueueMr { number: 1, title: "zyx".into(), ..first_queued() }];
+        app.apply(queue_answer(Some("acme/widgets"), grown, false));
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![Action::Open(MrKey::new("acme/widgets", 1))]);
+    }
+
+    #[test]
+    fn the_highlight_goes_to_the_last_row_when_its_own_leaves_the_queue() {
+        let mut two = scoped_sections();
+        two.open = [1, 2].map(|number| QueueMr { number, title: "zyx".into(), ..first_queued() }).to_vec();
+        let one = Sections { open: two.open[..1].to_vec(), ..two.clone() };
+        let mut app = scoped_app();
+        app.apply(queue_answer(Some("acme/widgets"), two, false));
+        let mut app = typing_in(app, "zyx");
+        app.handle_key(code(KeyCode::Down));
+        app.apply(queue_answer(Some("acme/widgets"), one, false));
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![Action::Open(MrKey::new("acme/widgets", 1))]);
+    }
+
+    #[test]
     fn a_short_screen_shows_the_picked_row_and_the_status() {
         let mrs = (901..=910).map(|number| found(number, "zyx", MrState::Merged)).collect();
         let mut app = answer(typing("zyx"), mrs, Some("github.com: no answer".to_owned()));
