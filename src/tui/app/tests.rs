@@ -1,5 +1,6 @@
 use super::test_support::*;
 use crate::people::People;
+use crate::review::{Anchor, Side};
 
 #[test]
 fn a_first_queue_failure_stays_in_the_pane_until_r_retries() {
@@ -326,6 +327,32 @@ fn a_level_is_painted_in_its_colour_over_its_name() {
     assert_eq!(cells(&mut app, 140, 24)[(x, y)].fg, app.theme.danger);
     let (x, y) = spot(&mut app, "nit", 140, 24);
     assert_eq!(cells(&mut app, 140, 24)[(x, y)].fg, app.theme.muted);
+}
+
+/// A quick review's draft on a line, the cursor on it.
+fn with_a_finding(comment: &str) -> App {
+    let anchor = Anchor { path: "src/pay/charge.rs".into(), side: Side::New, line: 13 };
+    let finding = Draft { id: Some(HeldDraftId(9)), ..Draft::at(anchor, comment) };
+    let mut app = with_opened(review().with_discussions(vec![]).with_drafts(vec![finding]));
+    walk_to_any_thread(&mut app, Toward::Next);
+    app
+}
+
+#[test]
+fn snapshot_a_full_finding_in_the_pane_and_narrow_in_the_diff() {
+    let mut app = with_a_finding(crate::agent::FULL_COMMENT);
+    app.handle_key(code(KeyCode::Enter));
+    insta::assert_snapshot!("finding_wide", render(&mut app, 140, 24));
+    insta::assert_snapshot!("finding_narrow", render(&mut app, 60, 30));
+}
+
+#[test]
+fn the_publish_list_shows_the_whole_title_of_a_finding() {
+    let title = "title ".repeat(14)[..80].to_owned();
+    let mut app = with_a_finding(&format!("**Should fix:** {title}\n\n**Fix:** charge first."));
+    press(&mut app, "P");
+    let screen = render(&mut app, 140, 24);
+    assert!(screen.contains(&format!("should fix  {title}")), "{screen}");
 }
 
 #[test]

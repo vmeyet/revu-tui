@@ -5,6 +5,7 @@
 //! session, a tmux window or a git command, and never reads the disk for a session's folder.
 mod claude;
 mod custom;
+mod finding;
 mod place;
 mod quick_review;
 mod show;
@@ -27,6 +28,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub(crate) use custom::check;
+#[cfg(test)]
+pub(crate) use finding::tests::FULL_COMMENT;
 pub(crate) use place::check_split;
 pub(crate) use subject::{Branch, Mr, Subject};
 pub(crate) use terminal::Terminal;

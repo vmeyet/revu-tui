@@ -12,7 +12,8 @@ use unicode_width::UnicodeWidthStr;
 use vtui::pane;
 use vtui::text::truncate;
 
-const WIDTH: u16 = 64;
+/// Wide enough for a title of 80 characters, what the quick review asks for, beside its place and level.
+const WIDTH: u16 = 120;
 const FRAME_ROWS: u16 = 2;
 /// The rows around the drafts when the modal has room for all of them.
 const FULL_CHROME: u16 = 7;

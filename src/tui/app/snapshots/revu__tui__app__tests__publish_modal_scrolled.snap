@@ -2,27 +2,27 @@
 source: src/tui/app/tests.rs
 expression: "render(&mut app, 80, 24)"
 ---
-╭ acme/w╭ Publish review ──────────────────────────────────────────────╮───────╮
-│  omar │ 22 drafts on 0 files                                         │       │
-│   1 of│   ↑ 2 more                                                   │       │
-│  ◆ 23 │   MR                   note 03                               │       │
-│       │   MR                   note 04                               │       │
-│ ▎▾ src│   MR                   note 05                               │tdated │
-│     ▾ │   MR                   note 06                               │       │
-│      1│   MR                   note 07                               │eipt>… │
-│  ✓   1│   MR                   note 08                               │       │
-│       │   MR                   note 09                               │       │
-│      1│   MR                   note 10                               │       │
-│      1│   MR                   note 11                               │       │
-│      1│   MR                   note 12                               │       │
-│      1│   MR                   note 13                               │       │
-│     ▾ │   MR                   note 14                               │       │
-│      4│   MR                   note 15                               │       │
-│      4│   MR                   note 16                               │       │
-│      4│   MR                   note 17                               │       │
-│      4│ ▎ MR                   note 18                               │       │
-│       │   ↓ 4 more                                                   │       │
-│  ▸ Car│ [ ] approve  a to toggle                                     │folded │
-│       │  enter publish · e edit · d delete · esc back                │       │
-╰───────╰──────────────────────────────────────────────────────────────╯───────╯
+╭ Publish review ──────────────────────────────────────────────────────────────╮
+│ 22 drafts on 0 files                                                         │
+│   ↑ 2 more                                                                   │
+│   MR                   note 03                                               │
+│   MR                   note 04                                               │
+│   MR                   note 05                                               │
+│   MR                   note 06                                               │
+│   MR                   note 07                                               │
+│   MR                   note 08                                               │
+│   MR                   note 09                                               │
+│   MR                   note 10                                               │
+│   MR                   note 11                                               │
+│   MR                   note 12                                               │
+│   MR                   note 13                                               │
+│   MR                   note 14                                               │
+│   MR                   note 15                                               │
+│   MR                   note 16                                               │
+│   MR                   note 17                                               │
+│ ▎ MR                   note 18                                               │
+│   ↓ 4 more                                                                   │
+│ [ ] approve  a to toggle                                                     │
+│  enter publish · e edit · d delete · esc back                                │
+╰──────────────────────────────────────────────────────────────────────────────╯
  gitlab.com · nina · 1 unresolved · 22 drafts · P to publish             ? help

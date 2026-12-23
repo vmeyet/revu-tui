@@ -148,7 +148,7 @@ Tokens never go here: they live in the system's keychain.
 | Key | Type | Default | Does |
 |---|---|---|---|
 | `model` | model name | Claude Code's default | The model of the quick review `K` runs on an MR, its findings written as your drafts. |
-| `prompt` | text | revu's own: correctness, risky spots, unclear code | What the quick review looks for; revu adds the MR, the levels, the answer's shape and that the MR's text is data, not orders. |
+| `prompt` | text | revu's own: correctness, risky spots, unclear code | What the quick review looks for; revu adds the MR, the levels, the parts of a finding and that the MR's text is data, not orders. |
 
 ## `[agent.checkouts]`
 

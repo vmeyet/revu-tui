@@ -1,0 +1,34 @@
+---
+source: src/tui/app/tests.rs
+expression: "render(&mut app, 60, 30)"
+---
+╭ acme/widgets!42 · feat: charge cards at checkout ─── L13 ╮
+│  omar · feat/checkout →… · 2h · +5 −3 · 2 files · ✓ succ │
+│   1 of 2 approvals · lea ✓                               │
+│                                                          │
+│                                                          │
+│  ▾ src/pay/charge.rs                           +4 −2  ◇1 │
+│     ▾ @@ -12,4 +12,5 @@ pub async fn charge              │
+│     pub async fn charge(card: &Card, amount: Money) -> R │
+│     esult<Receipt> {                                     │
+│    -    let client = Client::new();                      │
+│ ▎◇!+    let client = Client::with_key(idempotency_key(ca │
+│     rd));                                                │
+│   │ ◇ draft                                              │
+│   │ you · draft ◇ · must fix                             │
+│   │ a declined card leaves an unpaid order               │
+│   │                                                      │
+│   │ Why:  checkout  saves the order, then charges. When  │
+│   │ the card fails, the order stays.                     │
+│   │                                                      │
+│   │ Fix: charge first, or undo the order on error.       │
+│   │                                                      │
+│   │ Example:                                             │
+│   │   card declined -> charge() fails -> order 42        │
+│   │ stays "pending", never paid                          │
+│    +    let attempt = Attempt::first();                  │
+│         let response = client.charge(amount).await?;     │
+│         audit::record(&response);                        │
+╰──────────────────────────────────────────────────────────╯
+ gitlab.com · nina · 1 draft · P to publish          ? help
+  file    thread    viewed    comment    back    more

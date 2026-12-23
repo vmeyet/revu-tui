@@ -8,17 +8,17 @@ expression: "render(&mut app, 120, 24)"
 │ ▎ feat charge cards at ch…     ││  ◆ 1 on the MR  enter opens                                                        │
 │ ▎ omar · !42 · +412 −38     2h ││                                                                                    │
 │                                ││  ▾ src/pay/charge.rs                                     +4 −2  ✓1 ◇2 · 1 outdated │
-│   ── MINE · 1 ────────────╭ Publish review ──────────────────────────────────────────────╮                           │
-│   ▾ acme/widgets · 1      │                                                              │oney) -> Result<Receipt> { │
-│   fix flaky cache test    │ 2 drafts on 1 file                                           │                           │
-│   nina · !41 · +3 −1      │                                                              │ncy_key(card));            │
-│                           │   charge.rs:12         nit                                   │                           │
-│   ── WATCHING · 1 ────────│ ▎ charge.rs:13         second one, a bit longer so the moda… │wait?;                     │
-│   ▾ acme/infra · 1        │                                                              │                           │
-│   infra: new runner       │ [x] approve  a to toggle                                     │                           │
-│   omar · !35              │                                                              │                           │
-│                           │  enter publish · e edit · d delete · esc back                │)))                        │
-│   ── ▸ DONE · 1 ──────────╰──────────────────────────────────────────────────────────────╯                           │
+╭ Publish review ──────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                                      │
+│ 2 drafts on 1 file                                                                                                   │
+│                                                                                                                      │
+│   charge.rs:12         nit                                                                                           │
+│ ▎ charge.rs:13         second one, a bit longer so the modal cuts it with an ellipsis                                │
+│                                                                                                                      │
+│ [x] approve  a to toggle                                                                                             │
+│                                                                                                                      │
+│  enter publish · e edit · d delete · esc back                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 │                                ││      42   44  }                                                                    │
 │                                ││                                                                                    │
 │                                ││  ▸ Cargo.lock                                                        +1 −1  folded │

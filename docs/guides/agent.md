@@ -66,8 +66,27 @@ Nothing reaches the forge before you publish.
 3. Read the MR: the drafts are there.
 
 Each finding starts with its [level](review-and-publish.md#say-how-serious-a-comment-is): `must fix`, `should fix` or `nit`.
+Its first line is the problem; then come why it matters, the fix, and a short example when one helps:
+
+````text
+**Must fix:** a declined card leaves an unpaid order
+
+**Why:** `checkout` saves the order, then charges. When the card fails, the order stays.
+
+**Fix:** charge first, or undo the order on error.
+
+**Example:**
+```
+card declined -> charge() fails -> order 42 stays "pending", never paid
+```
+````
+
+A part with nothing to say is left out: a nit is often a title and a fix.
+revu writes this layout itself, so your own `prompt` keeps it.
+
 The first draft sits on the MR: a summary, then each finding whose line is not in the diff.
-At most 20 findings are kept, the most serious ones, each cut at 2 000 characters.
+There a finding starts with its place, like `src/checkout.rs:12`, and has no example.
+At most 20 findings are kept, the most serious ones, and a very long part is cut.
 The draft on the MR says how many more were left out.
 
 An MR that already holds drafts is refused: publish or delete them first, so a second run never doubles them.
