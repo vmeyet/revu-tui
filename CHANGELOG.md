@@ -35,7 +35,7 @@ Each entry says what changed, then where, then how to use it.
   Press `enter` on a merged step to read its MR, and look under `TO CHECK` for the boxes left to tick.
 - **A finished track leaves the list after seven days.**
   On the pages of `:tracks` and in `revu tracks`: all its steps are merged and no MR of it is open.
-  A plan comes back with a new MR or a new step; one with steps left and no open MR leaves after 30 days.
+  A plan comes back with a new MR, or when you commit a new step to it.
 
 ### Fixed
 

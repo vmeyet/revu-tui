@@ -130,9 +130,9 @@ It shows on the list of its project only: with `--all`, revu does not see every 
 `[tracks] plans` in the [config](../reference/config.md) names another folder.
 
 A track whose steps are all merged goes to the end of the list, then leaves it after seven days.
-One with steps left and no open MR leaves it after 30 days, unless you committed to its plan meanwhile.
-A plan comes back when a new MR or a new step joins it; new MRs over a finished stack make a new track.
-revu forgets your name for a track 180 days after its last MR or edit, or once its stack is finished and gone.
+One with no open MR and nothing new leaves it after 30 days, unless you committed to its plan meanwhile.
+A plan comes back with a new MR, or when you commit a new step to it.
+revu forgets your name for a track 180 days after its last MR or edit, and after 30 for a finished stack.
 
 ## Write a plan
 

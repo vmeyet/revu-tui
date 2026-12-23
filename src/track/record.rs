@@ -58,16 +58,11 @@ pub(crate) struct Memory {
 }
 
 impl Record {
-    fn of_track(track: &Track, today: NaiveDate) -> Self {
+    fn of_track(track: &Track, dates: Dates) -> Self {
         let member = |of_track: &Member| RecordedMr { mr: of_track.mr.key(), builds_on: of_track.builds_on.clone() };
         let members: BTreeMap<MrKey, RecordedMr> =
             track.steps.iter().flat_map(|step| &step.mrs).map(member).map(|member| (member.mr.clone(), member)).collect();
-        Self {
-            id: track.id.clone(),
-            members: capped(members.into_values().collect()),
-            words: Words::default(),
-            dates: Dates::of_track(track, today),
-        }
+        Self { id: track.id.clone(), members: capped(members.into_values().collect()), words: Words::default(), dates }
     }
 
     /// A plan's record keeps the reader's words with no MR; a stack with none gave them to the track that has its MRs.
@@ -191,15 +186,26 @@ impl Records {
         Self(records.into_values().filter(Record::is_kept).collect())
     }
 
-    /// Without the stacks that finished a while ago, nor the tracks nobody touched for very long.
+    /// Without the finished stacks nobody touched for long, nor any track nobody touched for very long.
     pub(crate) fn without_old(self, today: NaiveDate) -> Self {
-        let is_old = |record: &Record| record.dates.is_forgotten(today) || (record.id.is_stack() && record.dates.finished_long_ago(today));
+        let is_old = |record: &Record| {
+            record.dates.is_forgotten(today)
+                || (record.id.is_stack() && record.dates.finished_long_ago(today) && record.dates.is_idle(today))
+        };
         let dated = self.0.into_iter().map(|record| Record { dates: record.dates.dated(today), ..record });
         Self(dated.filter(|record| !is_old(record)).collect())
     }
 
-    fn dates_of(&self, id: &TrackId) -> Dates {
+    fn dates_under(&self, id: &TrackId) -> Dates {
         self.0.iter().find(|record| record.id == *id).map(|record| record.dates).unwrap_or_default()
+    }
+
+    /// The last day a record with an MR of `track` finished; `None` when an MR of it is in no finished one.
+    fn finish_of(&self, track: &Track) -> Option<NaiveDate> {
+        let holder = |mr: &MrKey| self.0.iter().find(|record| record.members.iter().any(|member| member.mr == *mr));
+        let finishes: Option<Vec<NaiveDate>> =
+            track.steps.iter().flat_map(super::Step::every_mr).map(|mr| holder(&mr.key())?.dates.finished_on()).collect();
+        finishes?.into_iter().max()
     }
 
     fn words_under(&self, id: &TrackId) -> Words {
@@ -252,21 +258,22 @@ impl Memory {
         tracks.into_iter().map(|track| words(&track).over(track)).collect()
     }
 
-    /// The ones of `tracks` to show: without those that finished a while ago, nor those with work left that nobody touched
+    /// The ones of `tracks` to show: without those that finished a while ago, nor those with no open MR that nobody touched
     /// for long, unless I changed their plan lately. `new_sighting` needs them all, so they are left out after it.
     pub(crate) fn without_past(&self, tracks: Vec<Track>, plans: Option<&Plans>, today: NaiveDate) -> Vec<Track> {
-        let finished = self.records.0.iter().filter(|record| record.dates.finished_long_ago(today));
-        // By MR, as those of a plan show as a stack while the plans are not read.
-        let of_finished: HashSet<&MrKey> = finished.flat_map(|record| &record.members).map(|member| &member.mr).collect();
         let changed_by_me = plans.map(Plans::changed_by_me_lately).unwrap_or_default();
-        let finished_long_ago =
-            |track: &Track| track.steps.iter().flat_map(super::Step::every_mr).all(|mr| of_finished.contains(&mr.key()));
-        let is_idle = |track: &Track| {
-            let dates = self.records.dates_of(&track.id).touched_with(Dates::of_track(track, today));
-            dates.is_idle(today) && !changed_by_me.contains(&track.id)
+        let is_past = |track: &Track| {
+            let dates = self.dates_of(track, today);
+            dates.finished_long_ago(today) || (dates.is_idle(today) && !changed_by_me.contains(&track.id))
         };
-        let is_past = |track: &Track| if track.is_finished() { finished_long_ago(track) } else { is_idle(track) };
         tracks.into_iter().filter(|track| !is_past(track)).collect()
+    }
+
+    /// A track under a new id finished when the ones that had its MRs did: those of a plan show as a stack while the plans
+    /// are not read, or once its file is gone.
+    fn dates_of(&self, track: &Track, today: NaiveDate) -> Dates {
+        let known = self.records.dates_under(&track.id);
+        known.or_finished(|| self.records.finish_of(track)).then_seen(Dates::of_track(track, today))
     }
 
     /// What the forge answered on the MRs of `unlisted_to_ask`.
@@ -304,20 +311,15 @@ impl Memory {
     /// What `tracks`, built from the fresh queue `sections`, `plans` and this memory, change in the records `today`; `None` when
     /// nothing.
     pub(crate) fn new_sighting(&self, tracks: &[Track], sections: &Sections, plans: Option<&Plans>, today: NaiveDate) -> Option<Sighting> {
+        let has_mrs = |record: &Record| !record.members.is_empty();
         let sighting = Sighting {
-            tracks: tracks.iter().map(|track| self.record_of(track, today)).filter(|record| !record.members.is_empty()).collect(),
+            tracks: tracks.iter().map(|track| Record::of_track(track, self.dates_of(track, today))).filter(has_mrs).collect(),
             closed: self.unlisted.values().filter(|found| found.state == MrState::Closed).map(|found| found.mr.key()).collect(),
             has_plans: plans.is_some(),
             unlinked: self.unlinked_in(sections),
             seen_on: today,
         };
         (self.records.clone().with_sighting(&sighting) != self.records).then_some(sighting)
-    }
-
-    /// The day it finished goes with it, should the cache have dropped its record meanwhile.
-    fn record_of(&self, track: &Track, today: NaiveDate) -> Record {
-        let seen = Record::of_track(track, today);
-        Record { dates: self.records.dates_of(&track.id).then_seen(seen.dates), ..seen }
     }
 
     fn unlinked_in(&self, sections: &Sections) -> BTreeSet<MrKey> {
@@ -870,11 +872,11 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_stack_shows_for_seven_days_then_is_forgotten() {
+    fn a_finished_stack_shows_for_seven_days_and_is_forgotten_after_thirty() {
         let memory = all_merged(stack(), None);
         assert_eq!((shown_after(6, &memory, &open([]), None), shown_after(7, &memory, &open([]), None)), (1, 0));
-        assert_eq!(memory.records.clone().without_old(days_later(6)), memory.records);
-        assert_eq!(memory.records.without_old(days_later(7)), Records::default());
+        assert_eq!(memory.records.clone().without_old(days_later(29)), memory.records);
+        assert_eq!(memory.records.without_old(days_later(30)), Records::default());
     }
 
     #[test]
@@ -890,7 +892,7 @@ mod tests {
         let another = open([mr(8, "lea", "sync-1", "main"), mr(9, "lea", "sync-2", "sync-1")]);
         let sighting = memory.new_sighting(&tracks(&memory, &another, None), &another, None, days_later(9)).unwrap();
         let written = Records::default().with_sighting(&sighting);
-        assert!(written.dates_of(&TrackId("acme/widgets!1".into())).finished_long_ago(days_later(9)));
+        assert!(written.dates_under(&TrackId("acme/widgets!1".into())).finished_long_ago(days_later(9)));
     }
 
     #[test]
@@ -918,10 +920,19 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_plan_whose_file_is_gone_does_not_come_back_as_a_stack() {
+        let [a, b] = of_plan();
+        let memory = all_merged([a, QueueMr { target_branch: "export-1".into(), ..b }], Some(&plan()));
+        let gone = Plans { plans: vec![], ..plan() };
+        assert_eq!(shown_after(20, &seen_after(20, memory, &open([]), Some(&gone)), &open([]), Some(&gone)), 0);
+    }
+
+    #[test]
     fn a_plan_first_read_once_its_stack_was_past_takes_its_mrs_over() {
         let [a, b] = of_plan();
         let memory = all_merged([a, QueueMr { target_branch: "export-1".into(), ..b }], None);
         let read = seen_after(8, memory, &open([]), Some(&plan()));
+        assert_eq!(shown_after(8, &read, &open([]), Some(&plan())), 0, "with the day it finished");
         assert_eq!(kept(&read), [(format!("acme/widgets:{PATH}"), vec![1, 2])]);
     }
 

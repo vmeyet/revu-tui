@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 
 /// A finished track shows this long.
 const SHOWS_FINISHED: TimeDelta = TimeDelta::days(7);
-/// A track with work left and no open MR shows this long after its last MR or edit.
+/// A track with no open MR shows this long at most after its last MR or edit, and a finished stack is remembered as long.
 const SHOWS_UNTOUCHED: TimeDelta = TimeDelta::days(30);
-/// A track is remembered this long after its last MR or edit. Longer than it shows: nobody may have read its queue lately,
+/// Any other track is remembered this long after its last MR or edit. Longer than it shows: nobody may have read its queue lately,
 /// and a finished plan whose boxes are not ticked would show again as not started.
 const KEEPS_UNTOUCHED: TimeDelta = TimeDelta::days(180);
 
@@ -31,6 +31,14 @@ impl Dates {
     /// The last day it was touched, and the first it was seen finished since it last had work left.
     pub(super) fn then_seen(self, seen: Self) -> Self {
         Self { finished_on: seen.finished_on.map(|today| self.finished_on.unwrap_or(today)), ..self.touched_with(seen) }
+    }
+
+    pub(super) fn finished_on(self) -> Option<NaiveDate> {
+        self.finished_on
+    }
+
+    pub(super) fn or_finished(self, on: impl FnOnce() -> Option<NaiveDate>) -> Self {
+        Self { finished_on: self.finished_on.or_else(on), ..self }
     }
 
     /// Touched the day the other was, if that is later.
