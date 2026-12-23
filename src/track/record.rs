@@ -1,5 +1,6 @@
 //! Which MRs each track has, kept in the cache: the queue lists only open MRs, so without this a merged one would drop out
 //! of its track and its step would not show as merged.
+use super::words::{Edit, Words};
 use super::{Member, Plans, Track, TrackId};
 use crate::forge::{FoundMr, MrKey, MrState, QueueMr, Sections};
 use serde::{Deserialize, Serialize};
@@ -8,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 /// The most MRs a record keeps, so an endless stack does not grow for ever.
 const MOST_MEMBERS: usize = 500;
 
-/// The tracks of one list of MRs, as the cache keeps them: keys only, and nothing revu can work out again. Kept sorted, so
-/// the same tracks always read the same.
+/// The tracks of one list of MRs, as the cache keeps them: the keys of their MRs and the reader's words, and nothing revu
+/// can work out again. Kept sorted, so the same tracks always read the same.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct Records(Vec<Record>);
@@ -18,6 +19,8 @@ pub(crate) struct Records(Vec<Record>);
 struct Record {
     id: TrackId,
     members: Vec<RecordedMr>,
+    #[serde(flatten)]
+    words: Words,
 }
 
 /// An MR of a track and the one it builds on, which the forge forgets once that one merged: it then targets `main`.
@@ -54,7 +57,12 @@ impl Record {
         let member = |of_track: &Member| RecordedMr { mr: of_track.mr.key(), builds_on: of_track.builds_on.clone() };
         let members: BTreeMap<MrKey, RecordedMr> =
             track.steps.iter().flat_map(|step| &step.mrs).map(member).map(|member| (member.mr.clone(), member)).collect();
-        Self { id: track.id.clone(), members: capped(members.into_values().collect()) }
+        Self { id: track.id.clone(), members: capped(members.into_values().collect()), words: Words::default() }
+    }
+
+    /// A plan's record keeps the reader's words with no MR; a stack with none gave them to the track that has its MRs.
+    fn is_kept(&self) -> bool {
+        !self.members.is_empty() || !(self.words.is_empty() || self.id.is_stack())
     }
 
     /// The id its MRs are kept under: that of the plan that has one of them in `planned`, else its own.
@@ -71,7 +79,7 @@ fn capped(members: Vec<RecordedMr>) -> Vec<RecordedMr> {
 }
 
 impl Records {
-    /// An MR is in one track: it moves to the one that has it now, and a record goes once empty.
+    /// An MR is in one track: it moves to the one that has it now, and a record left with neither MR nor words goes.
     /// The MR another builds on is forgotten only when both are open: the forge says `main` once that one merged.
     pub(crate) fn with_sighting(self, sighting: &Sighting) -> Self {
         self.without_links_of(&sighting.unlinked).with_tracks_of(sighting)
@@ -102,11 +110,60 @@ impl Records {
             .collect();
         let stays = |member: &RecordedMr| !seen.contains_key(&member.mr) && !sighting.closed.contains(&member.mr);
         let kept = self.members().filter(|(_, member)| stays(member)).map(|(id, member)| (id, member.clone()));
-        let mut members: BTreeMap<TrackId, BTreeMap<MrKey, RecordedMr>> = BTreeMap::new();
+        let mut members: BTreeMap<TrackId, BTreeMap<MrKey, RecordedMr>> =
+            self.0.iter().map(|record| (record.id.clone(), BTreeMap::new())).collect();
         for (id, member) in kept.chain(seen.values().cloned()) {
             members.entry(id.clone()).or_default().insert(member.mr.clone(), member);
         }
-        Self(members.into_iter().map(|(id, mrs)| Record { id, members: capped(mrs.into_values().collect()) }).collect())
+        let ids_seen: HashSet<&TrackId> = sighting.tracks.iter().map(|track| track.id_to_keep_under(&planned)).collect();
+        let words = self.words_after(&ids_seen, |mr| seen.get(mr).map(|(id, _)| *id));
+        let record = |(id, mrs): (TrackId, BTreeMap<MrKey, RecordedMr>)| Record {
+            members: capped(mrs.into_values().collect()),
+            words: words.get(&id).cloned().unwrap_or_default(),
+            id,
+        };
+        Self(members.into_iter().map(record).filter(Record::is_kept).collect())
+    }
+
+    /// The reader's words by track: a stack that is no more hands them to the track that has its MRs now, a plan or the same
+    /// stack on another base; both parts of one cut in two get them. `ids_seen` are the tracks there are now, and `id_now` the
+    /// one that has an MR.
+    fn words_after<'a>(
+        &'a self,
+        ids_seen: &HashSet<&TrackId>,
+        id_now: impl Fn(&MrKey) -> Option<&'a TrackId>,
+    ) -> HashMap<&'a TrackId, Words> {
+        let mut words: HashMap<&TrackId, Words> = self.0.iter().map(|record| (&record.id, record.words.clone())).collect();
+        let heirs: BTreeSet<(&TrackId, &TrackId)> = self
+            .members()
+            .filter(|(from, _)| from.is_stack() && !ids_seen.contains(from))
+            .filter_map(|(from, member)| Some((from, id_now(&member.mr).filter(|to| *to != from)?)))
+            .collect();
+        for (from, to) in &heirs {
+            let own = words.remove(to).unwrap_or_default();
+            words.insert(to, own.or(&self.words_under(from)));
+        }
+        for (from, _) in heirs {
+            words.remove(from);
+        }
+        words
+    }
+
+    /// The field goes to the record of its track, else to the one that has an MR of it, else to a new one.
+    pub(crate) fn with_edit(self, edit: &Edit) -> Self {
+        let is_its_own = |record: &&Record| record.id == edit.track;
+        let has_its_mr = |record: &&Record| record.members.iter().any(|member| edit.members.contains(&member.mr));
+        let found = self.0.iter().find(is_its_own).or_else(|| self.0.iter().find(has_its_mr)).cloned();
+        let its_mrs = || edit.members.iter().map(|mr| RecordedMr { mr: mr.clone(), builds_on: None }).collect();
+        let record = found.unwrap_or_else(|| Record { id: edit.track.clone(), members: capped(its_mrs()), words: Words::default() });
+        let edited = Record { words: record.words.with(edit.field, edit.text.clone()), ..record };
+        let others = self.0.into_iter().filter(|record| record.id != edited.id).map(|record| (record.id.clone(), record));
+        let records: BTreeMap<TrackId, Record> = others.chain([(edited.id.clone(), edited.clone())]).collect();
+        Self(records.into_values().filter(Record::is_kept).collect())
+    }
+
+    fn words_under(&self, id: &TrackId) -> Words {
+        self.0.iter().find(|record| record.id == *id).map(|record| record.words.clone()).unwrap_or_default()
     }
 
     /// Every MR of every track, with the id of its track.
@@ -131,6 +188,28 @@ impl Memory {
     pub(crate) fn with_sighting(self, sighting: &Sighting) -> Self {
         let records = self.records.clone().with_sighting(sighting);
         self.with_records(records)
+    }
+
+    pub(crate) fn with_edit(self, edit: &Edit) -> Self {
+        let records = self.records.clone().with_edit(edit);
+        self.with_records(records)
+    }
+
+    /// `tracks` under the names and with the descriptions the reader gave them, as `words_after` will hand them over: a track
+    /// also gets those of the stacks its MRs were in, and a stack those of the plan it is in while the plans are not read.
+    pub(super) fn reworded(&self, tracks: Vec<Track>, plans: Option<&Plans>) -> Vec<Track> {
+        let by_id: HashMap<&TrackId, &Words> = self.records.0.iter().map(|record| (&record.id, &record.words)).collect();
+        let shown: HashSet<&TrackId> = tracks.iter().map(|track| &track.id).collect();
+        let lends = |id: &TrackId| (id.is_stack() || plans.is_none()) && !shown.contains(id);
+        let lender_of: HashMap<&MrKey, &TrackId> =
+            self.records.members().filter(|(id, _)| lends(id)).map(|(id, member)| (&member.mr, id)).collect();
+        let words = |track: &Track| {
+            let its_mrs = track.steps.iter().flat_map(super::Step::every_mr);
+            let lenders: BTreeSet<&TrackId> = its_mrs.filter_map(|mr| lender_of.get(&mr.key()).copied()).collect();
+            let own = by_id.get(&track.id).copied().cloned().unwrap_or_default();
+            lenders.into_iter().filter_map(|id| by_id.get(id)).fold(own, |words, lent| words.or(lent))
+        };
+        tracks.into_iter().map(|track| words(&track).over(track)).collect()
     }
 
     /// What the forge answered on the MRs of `unlisted_to_ask`.
@@ -272,7 +351,7 @@ mod tests {
     use super::*;
     use crate::forge::{Hosts, Kind};
     use crate::track::fixture::mr;
-    use crate::track::{Drift, Plan, Plans, Stage, from_queue};
+    use crate::track::{Drift, Plan, Plans, Stage, TrackField, TrackText, from_queue};
 
     const PATH: &str = "docs/plans/export-plan.md";
 
@@ -488,6 +567,89 @@ mod tests {
         assert_eq!(kept(&memory), [(format!("acme/widgets:{PATH}"), vec![1, 2])]);
     }
 
+    fn renamed(memory: Memory, sections: &Sections, plans: Option<&Plans>, name: &str) -> Memory {
+        let edit = Edit::of_track(&tracks(&memory, sections, plans)[0], TrackField::Name, TrackText::parse(name));
+        memory.with_edit(&edit)
+    }
+
+    fn names(memory: &Memory, sections: &Sections, plans: Option<&Plans>) -> Vec<String> {
+        tracks(memory, sections, plans).into_iter().map(|track| track.name).collect()
+    }
+
+    #[test]
+    fn the_name_the_reader_gave_goes_over_the_plans_and_emptying_it_gives_that_back() {
+        let sections = open(of_plan());
+        let named = renamed(landed(Memory::default(), &sections, Some(&plan())), &sections, Some(&plan()), "Mine");
+        assert_eq!(names(&named, &sections, Some(&plan())), ["Mine"]);
+        let emptied = renamed(named, &sections, Some(&plan()), " ");
+        assert_eq!(names(&emptied, &sections, Some(&plan())), names(&Memory::default(), &sections, Some(&plan())));
+    }
+
+    #[test]
+    fn a_plan_with_no_mr_keeps_the_name_the_reader_gave_it() {
+        let named = renamed(Memory::default(), &open([]), Some(&plan()), "Mine");
+        assert_eq!(names(&landed(named, &open([]), Some(&plan())), &open([]), Some(&plan())), ["Mine"]);
+    }
+
+    #[test]
+    fn a_stack_that_joins_a_plan_brings_the_name_the_reader_gave_it() {
+        let [a, b] = of_plan();
+        let sections = open([a, QueueMr { target_branch: "export-1".into(), ..b }]);
+        let named = renamed(landed(Memory::default(), &sections, None), &sections, None, "Mine");
+        assert_eq!(names(&named, &sections, Some(&plan())), ["Mine"], "at once");
+        let planned = landed(named, &sections, Some(&plan()));
+        assert_eq!(names(&planned, &sections, Some(&plan())), ["Mine"], "and once saved");
+        assert_eq!(names(&planned, &sections, None), ["Mine"], "and before the plans are read again");
+    }
+
+    #[test]
+    fn a_name_of_the_plans_own_stays_over_the_one_of_a_stack_that_joins_it() {
+        let [a, b] = of_plan();
+        let sections = open([a, QueueMr { target_branch: "export-1".into(), ..b }]);
+        let of_stack = renamed(landed(Memory::default(), &sections, None), &sections, None, "Stack");
+        let of_plan = renamed(of_stack, &open([]), Some(&plan()), "Plan");
+        assert_eq!(names(&landed(of_plan, &sections, Some(&plan())), &sections, Some(&plan())), ["Plan"]);
+    }
+
+    #[test]
+    fn a_stack_whose_base_closed_keeps_its_name() {
+        let [base, top] = stack();
+        let more = mr(3, "nina", "pdf-3", "pdf-2");
+        let sections = open([base.clone(), top.clone(), more.clone()]);
+        let named = renamed(landed(Memory::default(), &sections, None), &sections, None, "Mine");
+        let left = open([QueueMr { target_branch: "main".into(), ..top }, more]);
+        let memory = seen(named.with_found(vec![found(&base, MrState::Closed)]), &left, None);
+        assert_eq!(
+            (names(&memory, &left, None), kept(&memory)),
+            (vec!["Mine".to_owned()], vec![("acme/widgets!2".to_owned(), vec![2, 3])])
+        );
+    }
+
+    #[test]
+    fn a_stack_split_in_two_keeps_its_name_on_the_part_with_its_base() {
+        let mrs = [
+            mr(1, "nina", "pdf-1", "main"),
+            mr(2, "nina", "pdf-2", "pdf-1"),
+            mr(3, "nina", "pdf-3", "pdf-2"),
+            mr(4, "nina", "pdf-4", "pdf-3"),
+        ];
+        let whole = open(mrs.clone());
+        let named = renamed(landed(Memory::default(), &whole, None), &whole, None, "Mine");
+        let [one, two, three, four] = mrs;
+        let split = open([one, two, QueueMr { target_branch: "main".into(), ..three }, four]);
+        let named_mine = |memory: &Memory| names(memory, &split, None).iter().filter(|name| *name == "Mine").count();
+        assert_eq!((named_mine(&named), named_mine(&landed(named.clone(), &split, None))), (1, 1));
+    }
+
+    #[test]
+    fn an_edit_finds_its_track_by_an_mr_when_its_id_changed_meanwhile() {
+        let sections = open(stack());
+        let memory = landed(Memory::default(), &sections, None);
+        let track = Track { id: TrackId("acme/widgets!0".into()), ..tracks(&memory, &sections, None).remove(0) };
+        let edited = memory.with_edit(&Edit::of_track(&track, TrackField::Name, TrackText::parse("Mine")));
+        assert_eq!((names(&edited, &sections, None), edited.records.0.len()), (vec!["Mine".to_owned()], 1));
+    }
+
     #[test]
     fn a_track_past_the_most_mrs_it_keeps_forgets_the_oldest() {
         let member = |number: usize| RecordedMr { mr: MrKey::new("acme/widgets", number as u64), builds_on: None };
@@ -587,5 +749,38 @@ mod tests {
         let memory = before.with_found(vec![found(&b, MrState::Merged)]);
         let track = tracks(&memory, &open([a]), Some(&plans)).remove(0);
         assert_eq!(track.waits_on_me().map(|waiting| waiting.step.id.to_string()).collect::<Vec<_>>(), ["A"]);
+    }
+
+    #[test]
+    fn a_stack_under_a_plans_mr_hands_its_name_to_the_plan_while_the_plans_are_not_read() {
+        let [one, two] = stack();
+        let a = QueueMr { description: format!("Plan: {PATH}#A"), ..mr(3, "nina", "export-3", "main") };
+        let apart = open([one.clone(), two.clone(), a.clone()]);
+        let memory = landed(Memory::default(), &apart, Some(&plan()));
+        let of_stack = tracks(&memory, &apart, Some(&plan())).into_iter().find(|track| track.plan.is_none()).unwrap();
+        let named = memory.with_edit(&Edit::of_track(&of_stack, TrackField::Name, TrackText::parse("Mine")));
+        let joined = open([one, two, QueueMr { target_branch: "pdf-2".into(), ..a }]);
+        assert_eq!(names(&landed(named, &joined, None), &joined, Some(&plan())), ["Mine"]);
+    }
+
+    #[test]
+    fn a_name_given_while_a_stack_was_cut_in_two_stays_once_it_is_whole_again() {
+        let [base, top] = stack();
+        let more = mr(3, "nina", "pdf-3", "pdf-2");
+        let whole = open([base.clone(), top.clone(), more.clone()]);
+        let named = renamed(landed(Memory::default(), &whole, None), &whole, None, "Old");
+        let left = open([QueueMr { target_branch: "main".into(), ..top }, more]);
+        let cut = renamed(landed(named, &left, None), &left, None, "New");
+        let whole_again = seen(cut.with_found(vec![found(&base, MrState::Merged)]), &left, None);
+        assert_eq!(names(&whole_again, &left, None), ["New"]);
+    }
+
+    #[test]
+    fn a_name_given_before_the_track_was_remembered_follows_its_mrs() {
+        let [base, top] = stack();
+        let more = mr(3, "nina", "pdf-3", "pdf-2");
+        let named = renamed(Memory::default(), &open([base, top.clone(), more.clone()]), None, "Mine");
+        let left = open([QueueMr { target_branch: "main".into(), ..top }, more]);
+        assert_eq!(names(&landed(named, &left, None), &left, None), ["Mine"]);
     }
 }

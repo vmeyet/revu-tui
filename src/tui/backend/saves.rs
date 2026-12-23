@@ -5,6 +5,7 @@ use crate::diff::fold::FoldState;
 use crate::forge::{MrKey, ProjectPath, Sections};
 use crate::log::OrWarn as _;
 use crate::review::Progress;
+use crate::track::{Edit, Records};
 use crate::tui::app::{self, PinChange, QueueView};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -40,7 +41,7 @@ pub(in crate::tui) struct Saves {
     /// The order of the last state save written per MR; also the one lock every write of `state.json` takes,
     /// shared by every task so a save and the opened stamp never write over each other.
     saved: Arc<Mutex<HashMap<MrKey, u64>>>,
-    /// The order of the last change written per cache entry and target, pins and the queue view, shared by every task.
+    /// The order of the last change written per cache entry and target, pins, the queue view and the edits of tracks, shared by every task.
     changed: Arc<Mutex<HashMap<String, u64>>>,
 }
 
@@ -91,6 +92,10 @@ impl Saves {
         self.change_entry(&keys::queue_view(scope), &change.target(), order, |view| change.apply(view))
     }
 
+    pub(in crate::tui) fn edit_track(&self, scope: Option<&ProjectPath>, edit: &Edit, order: u64) -> Result<()> {
+        self.change_entry(&keys::tracks(scope), &edit.target(), order, |records: Records| records.with_edit(edit))
+    }
+
     /// Changes `entry` as the cache holds it, so another revu's changes stay, unless a newer change of
     /// `target` already landed.
     fn change_entry<T>(&self, entry: &str, target: &str, order: u64, change: impl FnOnce(T) -> T) -> Result<()>
@@ -138,6 +143,7 @@ impl Saves {
 mod tests {
     use super::*;
     use crate::forge::gitlab::fixture::key;
+    use crate::track::{TrackField, TrackText};
     use crate::tui::backend::test_support::homes_in;
 
     #[test]
@@ -227,5 +233,27 @@ mod tests {
         let view = desktop.queue_view(None).unwrap();
         assert!(view.closed_sections.contains("OPEN"));
         assert!(!view.closed_sections.contains("DONE") && view.closed_sections.contains("DRAFTS"), "{view:?}");
+    }
+
+    /// The fields the reader wrote, as the cache holds them.
+    fn words(saves: &Saves) -> Vec<(Option<String>, Option<String>)> {
+        let records: serde_json::Value = saves.homes.cache.read(&keys::tracks(None)).unwrap();
+        let field = |record: &serde_json::Value, name: &str| record[name].as_str().map(str::to_owned);
+        records.as_array().unwrap().iter().map(|record| (field(record, "name"), field(record, "description"))).collect()
+    }
+
+    #[test]
+    fn edits_of_a_track_finishing_out_of_order_and_from_two_revus_keep_the_last_text_of_each_field() {
+        let dir = tempfile::tempdir().unwrap();
+        let (desktop, phone) = (Saves::new(homes_in(dir.path()).into()), Saves::new(homes_in(dir.path()).into()));
+        let track = crate::track::fixture::plan_track("## Steps\n- [ ] **A. Job.**\n");
+        let edit = |field, text| Edit::of_track(&track, field, TrackText::parse(text));
+        desktop.edit_track(None, &edit(TrackField::Name, "new"), 2).unwrap();
+        desktop.edit_track(None, &edit(TrackField::Name, "old"), 1).unwrap();
+        phone.edit_track(None, &edit(TrackField::Description, "for finance"), 1).unwrap();
+        assert_eq!(words(&desktop), [(Some("new".to_owned()), Some("for finance".to_owned()))]);
+        desktop.edit_track(None, &edit(TrackField::Name, ""), 3).unwrap();
+        phone.edit_track(None, &edit(TrackField::Description, ""), 2).unwrap();
+        assert_eq!(words(&phone), [], "a track with nothing to keep leaves no record");
     }
 }

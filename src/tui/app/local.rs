@@ -62,6 +62,7 @@ impl App {
                 Some("open the MR first".to_owned())
             }
             Act::Approve | Act::ApproveCommand => self.approval_refusal(),
+            Act::NameCommand | Act::DescribeCommand => self.track_edit_refusal(),
             _ => None,
         }
     }

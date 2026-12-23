@@ -38,6 +38,14 @@ The status row says why.
 
 A click picks a row, a second click opens it, and the wheel moves the cursor.
 
+### Your own name and description
+
+Press `e` on a track, on either page, to give it your own name, and `E` for a description in one line.
+The commands `:name` and `:describe` do the same.
+Empty the text to go back to what the plan says, or to the title of the first MR.
+revu keeps them on this machine, for the list you are on: the plan file never changes, and `--all` has its own.
+A stack that later joins a plan brings its name and description along.
+
 ### One track
 
 The steps show as a graph, as `git log --graph` shows commits: a lane goes from a step to each one that needs it.

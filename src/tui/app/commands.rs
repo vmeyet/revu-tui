@@ -20,6 +20,11 @@ impl App {
         self.show_palette(Palette::new(mode, self.palette_history.clone()));
     }
 
+    /// The palette closed: what it was writing to is no longer picked.
+    fn forget_edited(&mut self) {
+        (self.title_target, self.edited_track) = (None, None);
+    }
+
     pub(super) fn handle_palette_key(&mut self, key: KeyEvent) -> Vec<Action> {
         let Some(mut palette) = self.palette.take() else { return vec![] };
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -27,17 +32,20 @@ impl App {
         let commands = palette.mode == Mode::Commands;
         match key.code {
             KeyCode::Esc => {
-                self.title_target = None;
+                self.forget_edited();
                 return vec![];
             }
             KeyCode::Enter => {
                 let actions = self.palette_enter(palette);
                 if self.palette.is_none() {
-                    self.title_target = None;
+                    self.forget_edited();
                 }
                 return actions;
             }
-            KeyCode::Backspace if plain && !palette.backspace() => return vec![],
+            KeyCode::Backspace if plain && !palette.backspace() => {
+                self.forget_edited();
+                return vec![];
+            }
             KeyCode::Backspace if plain => {}
             // `ctrl-k` opens the palette, so in it the key deletes nothing.
             KeyCode::Char('k') if ctrl => {}
@@ -266,6 +274,7 @@ impl App {
             }
             Command::Target(target) => self.change_local(crate::forge::local::Change::Target(target)),
             Command::Title(title) => self.set_title(title),
+            Command::EditTrack { field, text } => self.set_track_text(field, &text),
             Command::Switch(space) => {
                 self.switch_space(space, None);
                 vec![]

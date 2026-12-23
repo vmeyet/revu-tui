@@ -330,7 +330,7 @@ pub(crate) mod keys {
         scoped(&forge_text("plans"), Some(project))
     }
 
-    /// The tracks of one scope's queue and the MRs of each: keys only, no forge text.
+    /// The tracks of one scope's queue: the keys of their MRs and the reader's words, no forge text.
     pub(crate) fn tracks(project: Option<&ProjectPath>) -> String {
         scoped("tracks", project)
     }

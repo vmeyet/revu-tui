@@ -1,4 +1,4 @@
 [
   {"id": "acme/widgets!61", "members": [{"mr": {"project": "acme/widgets", "number": 61}}, {"mr": {"project": "acme/widgets", "number": 62}, "builds_on": {"project": "acme/widgets", "number": 61}}]},
-  {"id": "github.com/acme/gadgets:docs/plans/export-plan.md", "members": [{"mr": {"host": "github.com", "project": "acme/gadgets", "number": 7}}]}
+  {"id": "github.com/acme/gadgets:docs/plans/export-plan.md", "members": [{"mr": {"host": "github.com", "project": "acme/gadgets", "number": 7}}], "name": "Exports", "description": "For finance"}
 ]

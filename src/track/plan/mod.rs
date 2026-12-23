@@ -19,7 +19,6 @@ const MOST_PROBLEMS: usize = 50;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Plan {
-    pub(super) name: String,
     pub(super) notes: PlanNotes,
     pub(super) steps: Vec<PlanStep>,
     /// The ids of its decisions, which name no step though they may read as a slice of one: `D1`.
@@ -35,6 +34,8 @@ pub(crate) struct Plan {
 pub(crate) struct PlanNotes {
     /// `docs/plans/export.md`, as an MR names it.
     pub(crate) path: String,
+    /// The plan's own, whatever name the reader gives its track.
+    pub(crate) name: String,
     pub(crate) goal: String,
     pub(crate) out_of_scope: Vec<String>,
     /// What revu could not use.
@@ -116,6 +117,7 @@ impl Plan {
         let title = lines.iter().find_map(|line| line.heading("# ")).filter(|title| !title.is_empty());
         let notes = PlanNotes {
             path: path.to_owned(),
+            name: title.map_or_else(|| slug_of(path).to_owned(), |title| title.replace('`', "")),
             goal: lines::blocks(&read("Goal")).into_iter().map(|block| block.text).collect::<Vec<_>>().join("\n"),
             out_of_scope: lines::blocks(&read("Out of scope"))
                 .into_iter()
@@ -123,8 +125,7 @@ impl Plan {
                 .collect(),
             problems,
         };
-        let name = title.map_or_else(|| slug_of(path).to_owned(), |title| title.replace('`', ""));
-        Some(Self { name, notes, steps, decisions, has_needs, changed_by_me_lately: false })
+        Some(Self { notes, steps, decisions, has_needs, changed_by_me_lately: false })
     }
 
     pub(crate) fn with_my_change(self, changed_by_me_lately: bool) -> Self {
@@ -305,7 +306,7 @@ mod tests {
     #[test]
     fn a_plan_gives_its_name_goal_and_what_it_leaves_out() {
         let plan = export();
-        assert_eq!(plan.name, "Bulk export");
+        assert_eq!(plan.notes.name, "Bulk export");
         assert_eq!(plan.notes.goal, "Anyone can export a report of any size, with no timeout.");
         assert_eq!(plan.notes.out_of_scope, ["Zip files.", "Exports by phone."]);
         assert_eq!(plan.slugs().collect::<Vec<_>>(), ["bulk-export-plan", "bulk-export"]);

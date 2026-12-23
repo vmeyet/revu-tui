@@ -7,7 +7,7 @@ use super::zen::Walk;
 use super::{Action, App, Focus, List, MrKey, TrackPage};
 use crate::act::{Act, Pane};
 use crate::forge::{QueueMr, SizeAt};
-use crate::track::{self, GraphRow, Memory, Plans, Startable, Step, StepId, Track, TrackId};
+use crate::track::{self, GraphRow, Memory, Plans, Startable, Step, StepId, Track, TrackField, TrackId};
 use crossterm::event::KeyEvent;
 use std::collections::HashSet;
 use vtui::toward::Toward;
@@ -234,6 +234,15 @@ impl Tracks {
         }
     }
 
+    /// The track of the cursor's row, or the one that shows.
+    pub(super) fn track_here(&self) -> Option<&Track> {
+        let id = match self.level {
+            Level::All => self.rows().get(self.selected()).map(|row| row.id().track().clone())?,
+            Level::Track | Level::Beside => self.opened.as_ref()?.id.clone(),
+        };
+        self.all.iter().find(|track| track.id == id)
+    }
+
     /// The step the cursor's row acts on.
     fn step_here(&self) -> Option<Placed<'_>> {
         match self.level {
@@ -373,6 +382,8 @@ impl App {
                 return opened.unwrap_or_else(|| self.say_no_mr());
             }
             Act::CopyLink => return self.copy_from_tracks(),
+            Act::EditName => self.ask_track_text(TrackField::Name),
+            Act::EditDescription => self.ask_track_text(TrackField::Description),
             Act::Back => self.go_back(),
             _ => self.did_nothing(),
         }
