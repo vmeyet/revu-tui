@@ -21,7 +21,7 @@ impl App {
         }
         self.apply_to_the_commit_diff(&incoming);
         let answered = self.merge_write_answered(&incoming);
-        self.on_the_mr(|app| app.apply_to_the_open(incoming));
+        self.on_the_mr(|app| app.following_the_publish_cursor(|app| app.apply_to_the_open(incoming)));
         if let Some(answered) = answered {
             self.resume_merge_check(answered);
         }

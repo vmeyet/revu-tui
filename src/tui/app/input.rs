@@ -64,6 +64,12 @@ impl App {
             Some(place) if open.pane.as_ref().is_none_or(|p| p.place != place) => self.open_pane(place),
             _ => self.focus = super::Focus::Side,
         }
+        if let Input::EditDraft { draft } = input {
+            self.update_open(|open| match open.review.drafts.iter().position(|d| d.is(*draft)) {
+                Some(index) => open.with_pane_on_draft(index),
+                None => open,
+            });
+        }
     }
 
     pub(super) fn handle_input_key(&mut self, key: KeyEvent) -> Vec<Action> {

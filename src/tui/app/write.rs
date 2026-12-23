@@ -329,7 +329,9 @@ impl App {
         }
         let resolved = !thread.resolved;
         let action = Action::Resolve { key: open.key.clone(), thread: thread.id.clone(), resolved };
-        self.update_open(|open| open.relaid(|review| review.with_resolved(&thread.id, resolved)));
+        self.update_open(|open| {
+            if resolved { open.with_thread_resolved(&thread.id) } else { open.relaid(|review| review.with_resolved(&thread.id, false)) }
+        });
         vec![action]
     }
 

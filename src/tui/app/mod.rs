@@ -11,6 +11,7 @@ mod file_lines;
 mod file_reference;
 mod filter;
 mod finished;
+mod follow;
 mod inbox;
 mod incoming;
 mod input;

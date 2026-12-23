@@ -202,7 +202,7 @@ pub(crate) struct App {
     /// Where the compose box was opened from: the keys go back there once it closes.
     pub(crate) compose_from: Focus,
     /// The diff row the cursor left for the compose box under another row; it goes back there once the box closes.
-    pub(crate) compose_left: Option<crate::review::Row>,
+    pub(crate) compose_left: Option<super::follow::Bookmark>,
     pub(crate) publish: Option<Publish>,
     /// The MR description modal.
     pub(crate) brief: Option<Brief>,
