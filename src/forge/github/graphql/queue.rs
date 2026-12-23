@@ -183,6 +183,7 @@ fn queue_from(data: QueueData, project: Option<&ProjectPath>, open: Vec<QueueMr>
         authored: prs(data.authored)?,
         assigned: prs(data.assigned)?,
         open,
+        lacks_open: false,
     })
 }
 

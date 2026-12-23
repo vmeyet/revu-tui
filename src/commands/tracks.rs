@@ -4,7 +4,7 @@ use crate::ctx::Ctx;
 use crate::forge::ProjectPath;
 use crate::open::Checkout;
 use crate::render::{self, Cell, Style, Theme, cell, right};
-use crate::track::{self, Plans, Role, Stage, Step, StepId, Track, TrackId, Turn, Waiting, Who};
+use crate::track::{self, Plans, Role, Stage, Startable, Step, StepId, Track, TrackId, Turn, Waiting, Who};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -21,6 +21,7 @@ const MOST_NAMED: usize = 3;
 #[derive(Serialize)]
 struct TracksJson<'a> {
     waits_on_you: Vec<WaitingJson<'a>>,
+    can_start: Vec<StartableJson<'a>>,
     tracks: &'a [Track],
 }
 
@@ -38,6 +39,23 @@ impl<'a> From<Waiting<'a>> for WaitingJson<'a> {
     fn from(waiting: Waiting<'a>) -> Self {
         let Waiting { track, step, turn, .. } = waiting;
         Self { track: &track.id, step: &step.id, turn, frees: &step.frees }
+    }
+}
+
+/// A step of `tracks` that may start now, by its ids.
+#[derive(Serialize)]
+struct StartableJson<'a> {
+    track: &'a TrackId,
+    step: &'a StepId,
+    frees: &'a [StepId],
+    /// What to tell whoever builds it.
+    brief: Option<String>,
+}
+
+impl<'a> From<Startable<'a>> for StartableJson<'a> {
+    fn from(startable: Startable<'a>) -> Self {
+        let Startable { track, step } = startable;
+        Self { track: &track.id, step: &step.id, frees: &step.frees, brief: track.brief(step) }
     }
 }
 
@@ -62,7 +80,11 @@ async fn plans_here(ctx: &Ctx, now: DateTime<Utc>) -> Option<Plans> {
 }
 
 fn page(tracks: &[Track]) -> TracksJson<'_> {
-    TracksJson { waits_on_you: track::waits_on_me(tracks).into_iter().map(WaitingJson::from).collect(), tracks }
+    TracksJson {
+        waits_on_you: track::waits_on_me(tracks).into_iter().map(WaitingJson::from).collect(),
+        can_start: track::can_start(tracks).into_iter().map(StartableJson::from).collect(),
+        tracks,
+    }
 }
 
 fn text(tracks: &[Track], project: Option<&ProjectPath>, theme: Theme, now: DateTime<Utc>) -> String {
@@ -71,12 +93,23 @@ fn text(tracks: &[Track], project: Option<&ProjectPath>, theme: Theme, now: Date
         return format!("{scope}{}\n", theme.paint("no track: a plan with steps, or two MRs stacked on each other, make one", Style::Dim));
     }
     let waiting = track::waits_on_me(tracks).iter().map(|waiting| waiting_row(waiting, now)).collect();
+    let startable = track::can_start(tracks).iter().map(startable_row).collect();
     let to_check = tracks.iter().flat_map(rows_to_check).collect();
     let blocks: String = tracks.iter().map(|track| track_block(track, project, theme, now)).collect();
     let titled = |title: &str, rows: Vec<Vec<Cell>>| {
         if rows.is_empty() { String::new() } else { theme.block(title, &rows.len().to_string(), &rows) }
     };
-    format!("{scope}{}{blocks}{}", titled("WAITS ON YOU", waiting), titled("TO CHECK", to_check))
+    format!("{scope}{}{}{blocks}{}", titled("WAITS ON YOU", waiting), titled("CAN START", startable), titled("TO CHECK", to_check))
+}
+
+fn startable_row(startable: &Startable<'_>) -> Vec<Cell> {
+    let Startable { track, step } = startable;
+    vec![
+        cell(format!("  {}", step.id), Style::Accent),
+        cell(render::truncate(&step.name, NAME_W), Style::Plain),
+        cell(render::truncate(&track.name, NAME_W), Style::Dim),
+        cell(frees_text(step), Style::Plain),
+    ]
 }
 
 /// Where the plan of `track` disagrees with the forge, then the lines of it revu could not use.
@@ -115,10 +148,11 @@ fn track_block(track: &Track, scope: Option<&ProjectPath>, theme: Theme, now: Da
 fn step_row(track: &Track, step: &Step, now: DateTime<Utc>) -> Vec<Cell> {
     let (who, why, age) = match (&step.turn, step.stage) {
         (Some(turn), _) => (who_cell(&turn.who), turn.why.clone(), render::age(turn.since, now)),
+        (None, Stage::CanStart) => (cell("can start", Style::Accent), String::new(), String::new()),
         (None, Stage::Blocked) => {
             (cell("blocked", Style::Bad), render::truncate(step.blocked_by().unwrap_or_default(), BLOCKER_W), String::new())
         }
-        (None, _) => (cell("not merged", Style::Dim), String::new(), String::new()),
+        (None, _) => (cell("waits", Style::Dim), String::new(), String::new()),
     };
     let open = |need: &&StepId| track.steps.iter().any(|step| step.id == **need && step.stage != Stage::Merged);
     let below: Vec<StepId> = step.needs.iter().filter(open).cloned().collect();
@@ -228,14 +262,17 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_prints_its_steps_left_and_what_to_check() {
+    fn a_plan_prints_its_steps_left_what_can_start_and_what_to_check() {
         insta::assert_snapshot!(text(&planned(), Some(&"acme/widgets".into()), Theme::plain(), now()));
     }
 
     #[test]
-    fn json_gives_what_the_plan_says_of_each_step_and_why_an_mr_is_in_it() {
+    fn json_gives_the_brief_of_a_step_that_can_start_and_what_the_plan_says_of_each() {
         let tracks = planned();
         let page = serde_json::to_value(page(&tracks)).unwrap();
+        let start = &page["can_start"][0];
+        assert_eq!((&start["track"], &start["step"]), (&"acme/widgets:docs/plans/bulk-export-plan.md".into(), &"p1".into()));
+        assert!(start["brief"].as_str().unwrap().ends_with("Plan: docs/plans/bulk-export-plan.md#p1"));
         let track = &page["tracks"][0];
         assert_eq!(track["plan"]["path"], "docs/plans/bulk-export-plan.md");
         let a = track["steps"].as_array().unwrap().iter().find(|step| step["id"] == "A").unwrap();

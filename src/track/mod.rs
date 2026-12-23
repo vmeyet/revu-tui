@@ -64,7 +64,9 @@ pub(crate) enum Stage {
     Merged,
     InReview,
     Draft,
-    /// No MR of it is open and its plan does not tick it.
+    /// Nobody opened an MR, and every step it needs is merged.
+    CanStart,
+    /// For a step it needs, or, in a plan that writes no needs, for the steps above it.
     Waits,
     /// By something no step holds: `StepNotes::blocked_by`.
     Blocked,
@@ -118,6 +120,8 @@ struct Outline {
     /// Each step after the ones it needs.
     steps: Vec<OutlineStep>,
     plan: Option<PlanNotes>,
+    /// Its source says what each step needs; else only the first step nobody started may start.
+    has_needs: bool,
 }
 
 struct OutlineStep {
@@ -174,6 +178,8 @@ pub(crate) struct Step {
 struct Reader<'a> {
     me: &'a Identities,
     to_review: HashSet<MrKey>,
+    /// Which MRs are open is known; else nobody can say that a step is not started.
+    knows_open: bool,
 }
 
 /// A step that waits on me.
@@ -185,12 +191,19 @@ pub(crate) struct Waiting<'a> {
     pub(crate) turn: &'a Turn,
 }
 
+/// A step nobody started that may start now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Startable<'a> {
+    pub(crate) track: &'a Track,
+    pub(crate) step: &'a Step,
+}
+
 /// The tracks of the queue and of `plans`: the ones that wait on me in the order of `waits_on_me`, then the last changed first.
 pub(crate) fn from_queue(sections: &Sections, hosts: &Hosts, me: &Identities, plans: Option<&Plans>) -> Vec<Track> {
     let mut seen = HashSet::new();
     let rows: Vec<&QueueMr> = sections.all().filter(|mr| seen.insert(mr.key())).collect();
     let to_review = sections.ready.iter().chain(&sections.to_review).map(QueueMr::key).collect();
-    let reader = Reader { me, to_review };
+    let reader = Reader { me, to_review, knows_open: !sections.lacks_open };
     let planned = plans.map(|plans| planned::outlines(plans, &rows, hosts)).unwrap_or(Planned { outlines: vec![], others: rows });
     let stacks = stack::outlines(&planned.others, hosts);
     let mut tracks: Vec<Track> = planned.outlines.into_iter().chain(stacks).map(|outline| Track::new(outline, &reader)).collect();
@@ -208,6 +221,14 @@ pub(crate) fn waits_on_me(tracks: &[Track]) -> Vec<Waiting<'_>> {
     waiting
 }
 
+/// Every step that may start now, the one that frees the most first.
+pub(crate) fn can_start(tracks: &[Track]) -> Vec<Startable<'_>> {
+    let steps = tracks.iter().flat_map(|track| track.steps.iter().map(move |step| Startable { track, step }));
+    let mut startable: Vec<Startable<'_>> = steps.filter(|startable| startable.step.stage == Stage::CanStart).collect();
+    startable.sort_by_key(|startable| Reverse(startable.step.frees.len()));
+    startable
+}
+
 impl Waiting<'_> {
     /// Lowest first: the most pressing move, then the step that frees the most, then the one untouched for longest.
     fn place(&self) -> (u8, Reverse<usize>, DateTime<Utc>) {
@@ -217,9 +238,15 @@ impl Waiting<'_> {
 
 impl Track {
     fn new(outline: Outline, reader: &Reader<'_>) -> Self {
-        let Outline { id, name, project, steps, plan } = outline;
+        let Outline { id, name, project, steps, plan, has_needs } = outline;
         let merged: HashSet<StepId> = steps.iter().filter(|step| step.is_merged()).map(|step| step.id.clone()).collect();
-        let progress = Progress { merged: &merged };
+        let is_unstarted = |step: &&OutlineStep| step.role != Role::After && step.mrs.is_empty() && !merged.contains(&step.id);
+        let progress = Progress {
+            first_unstarted: steps.iter().find(is_unstarted).map(|step| step.id.clone()),
+            has_needs,
+            merged: &merged,
+            knows_open: reader.knows_open,
+        };
         let frees: Vec<Vec<StepId>> = frees(&steps, &merged);
         let steps = steps.into_iter().zip(frees).map(|(step, frees)| Step::new(step, frees, &progress, reader)).collect();
         Self { id, name, project, plan, steps }
@@ -237,6 +264,33 @@ impl Track {
             Some(_) => format!("{} of {steps} merged", self.main_steps().filter(|step| step.stage == Stage::Merged).count()),
             None => format!("{steps} step{}", if steps == 1 { "" } else { "s" }),
         }
+    }
+
+    /// The step as plain text for whoever builds it, with the line that links their MR back to it; `None` for a step no
+    /// plan lists.
+    pub(crate) fn brief(&self, step: &Step) -> Option<String> {
+        let (plan, notes) = (self.plan.as_ref()?, step.notes.as_ref()?);
+        let titled = |title: &str, lines: Vec<String>| (!lines.is_empty()).then(|| format!("{title}\n{}", lines.join("\n")));
+        let decided = notes.decisions.iter().map(|decision| format!("- {}. {}. {}", decision.id, decision.text, decision.why)).collect();
+        let parts = [
+            Some(self.name.clone()),
+            Some(plan.goal.clone()),
+            Some(format!("Step {}. {}\n{}", step.id, step.name, notes.text)),
+            notes.done_when.as_ref().map(|done| format!("Done when: {done}")),
+            titled("Decided:", decided),
+            titled("Out of scope:", plan.out_of_scope.iter().map(|left_out| format!("- {left_out}")).collect()),
+            Some(format!("Tick the box of step {} in {} in the same MR.", step.id, plan.path)),
+            Some(format!("End the description of the MR with this line:\nPlan: {}#{}", plan.path, step.id)),
+        ];
+        Some(
+            parts
+                .into_iter()
+                .flatten()
+                .filter(|part| !part.is_empty())
+                .map(|part| part.trim_end().to_owned())
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+        )
     }
 
     /// An MR that does two steps waits once, on the first.
@@ -283,15 +337,23 @@ impl Step {
 /// How far the whole track went: what a step's own stage rests on.
 struct Progress<'a> {
     merged: &'a HashSet<StepId>,
+    has_needs: bool,
+    /// The first step with no MR that is not merged, follow-ups left out.
+    first_unstarted: Option<StepId>,
+    knows_open: bool,
 }
 
 impl Progress<'_> {
     fn stage_of(&self, step: &OutlineStep) -> Stage {
+        let is_next = self.has_needs || self.first_unstarted.as_ref() == Some(&step.id);
         match () {
             () if self.merged.contains(&step.id) => Stage::Merged,
             () if step.mrs.iter().any(|member| !member.mr.draft) => Stage::InReview,
             () if !step.mrs.is_empty() => Stage::Draft,
             () if step.notes.as_ref().is_some_and(|notes| notes.blocked_by.is_some()) => Stage::Blocked,
+            () if self.knows_open && step.role != Role::After && is_next && step.needs.iter().all(|need| self.merged.contains(need)) => {
+                Stage::CanStart
+            }
             () => Stage::Waits,
         }
     }

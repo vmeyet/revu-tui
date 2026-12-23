@@ -118,7 +118,10 @@ Building the tracks, `revu tracks`:
 5. `Track::new` works out the rest from the outlines: the stage of each step, the steps it frees, where the plan and the forge disagree (`Drift`), and its `Turn`, who moves next and the fact that says so.
    READY and TO REVIEW decide which MRs wait for my review, so the "needs me" rules apply to tracks too.
    The queue holds no merged MR, so a step is merged when the plan ticks it and no MR of it is open.
+   When the project's open MRs did not load (`Sections::lacks_open`), no step can start.
+   In a plan that writes no needs the order is unknown: only the first step nobody started may start, and only the prerequisites free others.
 6. `track::waits_on_me` lists the steps I move next: merge, review, fix or answer, mark ready; then the step that frees the most, then the one untouched for longest.
+   `track::can_start` lists the steps nobody started whose needs are all merged; `Track::brief` is such a step as text for whoever builds it.
 
 Showing them, `-` or `:tracks`:
 
@@ -365,6 +368,7 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | all tracks | The page over the queue that shows every track, and the steps that wait on me; `tui::app::Tracks` |
 | step | One piece of a track, with its MRs, the steps it needs and the steps it frees; `track::Step` |
 | drift | Where the plan of a track and the forge disagree on a step; `track::Drift` |
+| brief | A step of a plan as text for whoever builds it; `Track::brief` |
 | turn | Who moves a step next, and the fact that says so; `track::Turn` |
 | commit diff | What one commit changed against its first parent, read in place of the MR's diff and read-only; `tui::app::OneCommit` |
 | commit | One commit of the MR's branch, as its forge lists it: a sha, its first parent, a message cut in title and description, the author's name as git holds it; `forge::Commit` |

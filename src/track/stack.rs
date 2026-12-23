@@ -45,7 +45,7 @@ fn outline(stack: &Stack<'_>, hosts: &Hosts) -> Option<Outline> {
     };
     let steps = stack.mrs.iter().enumerate().map(step).collect();
     let name = title::of_stack(&stack.mrs).text;
-    Some(Outline { name, project, steps, id: TrackId(stack.id.clone()), plan: None })
+    Some(Outline { name, project, steps, id: TrackId(stack.id.clone()), plan: None, has_needs: true })
 }
 
 /// `mrs` with every chain folded into one item, at the place its first member held. A chain only
