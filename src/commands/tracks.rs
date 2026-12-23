@@ -9,6 +9,8 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 const NAME_W: usize = 48;
+/// How many freed steps a row names before it only counts them.
+const MOST_NAMED: usize = 3;
 
 /// What `--json` prints.
 #[derive(Serialize)]
@@ -116,7 +118,11 @@ fn who_cell(who: &Who) -> Cell {
 }
 
 fn frees_text(step: &Step) -> String {
-    if step.frees.is_empty() { String::new() } else { format!("frees {}", join_ids(&step.frees)) }
+    match step.frees.len() {
+        0 => String::new(),
+        1..=MOST_NAMED => format!("frees {}", join_ids(&step.frees)),
+        many => format!("frees {many} steps"),
+    }
 }
 
 fn join_ids(steps: &[StepId]) -> String {
@@ -157,6 +163,15 @@ mod tests {
     #[test]
     fn a_list_of_every_project_names_the_one_of_each_track() {
         assert!(text(&tracks(), None, Theme::plain(), now()).contains("\nstore the page · 2 steps · 2 on you · acme/widgets\n"));
+    }
+
+    #[test]
+    fn a_step_that_frees_many_counts_them() {
+        let above = |number: u64| mr(number, "nina", &format!("pdf-{number}"), &format!("pdf-{}", number - 1));
+        let sections = Sections { mine: (1..=5).map(above).collect(), ..Sections::default() };
+        let tracks = track::from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into());
+        let freed: Vec<String> = tracks[0].steps.iter().map(frees_text).collect();
+        assert_eq!(freed, ["frees 4 steps", "frees !3 !4 !5", "frees !4 !5", "frees !5", ""]);
     }
 
     #[test]

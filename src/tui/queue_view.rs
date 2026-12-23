@@ -7,7 +7,7 @@ use super::ui::{Link, draw_empty, short_age};
 use crate::config::QueueLayout;
 use crate::forge::{QueueMr, Sections, WorktreeRow};
 use crate::people::Person;
-use crate::track::title;
+use crate::track::title::{self, Title};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -215,7 +215,7 @@ impl Tails {
 /// In the compact layout the marks end line two instead.
 fn comfortable(app: &App, mr: &QueueMr, selected: bool, indent: usize, width: usize) -> (Vec<Line<'static>>, Option<RowLink>) {
     let theme = app.theme;
-    let (kind, rest) = title::conventional(&mr.title);
+    let Title { kind, text: rest } = title::conventional(&mr.title);
     let chip = kind.map(|k| Span::styled(format!("{k} "), Style::default().fg(kind_colour(theme, k)).add_modifier(Modifier::BOLD)));
     let marks = right_marks(app, &Marks::for_row(app, mr));
     let Tails { title: tail, under } = Tails::for_layout(app, marks);
@@ -301,7 +301,7 @@ fn stack_lines(app: &App, mrs: &[&QueueMr], open: bool, selected: bool, width: u
     let dim = Style::default().fg(theme.faded);
     let Some(base) = mrs.first() else { return vec![] };
     let fold = Span::styled(if open { "▾ " } else { "▸ " }, Style::default().fg(theme.muted));
-    let (kind, title) = title::of_stack(mrs);
+    let Title { kind, text: title } = title::of_stack(mrs);
     let chip = kind.map(|k| Span::styled(format!("{k} "), Style::default().fg(kind_colour(theme, k)).add_modifier(Modifier::BOLD)));
     let tail = right_marks(app, &Marks::for_stack(app, mrs));
     let who = author_of(app, base);

@@ -1,6 +1,6 @@
 //! Who moves an open MR next, and the fact that says so. A rule reads only what the queue row holds.
 use super::{Reader, StepId};
-use crate::forge::{LeftPrecision, Me, MergeVerdict, MrKey, PipelineStatus, QueueMr, ReviewState};
+use crate::forge::{LeftPrecision, Me, MergeVerdict, MrKey, PipelineStatus, QueueMr, ReviewState, ReviewerState, rules::Reason};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
@@ -103,17 +103,17 @@ fn next_on_my_mr(mr: &QueueMr, me: &Me, below: Option<&StepId>) -> WhoAndWhy {
         None => my_move(act, why),
     };
     let verdict = mr.merge_verdict;
-    let running = mr.pipeline.is_some_and(PipelineStatus::is_running);
+    let running = verdict == MergeVerdict::PipelineRunning || mr.pipeline.is_some_and(PipelineStatus::is_running);
     match () {
         () if mr.pipeline == Some(PipelineStatus::Failed) => my_move(Move::FixPipeline, "its pipeline failed"),
         () if mr.conflicts || verdict == MergeVerdict::Conflicts => once_below_merged(Move::FixConflicts, "it has conflicts"),
         () if changes_requested(mr) => my_move(Move::AnswerChanges, "a reviewer requested changes"),
         () if mr.unresolved > 0 => my_move(Move::AnswerThreads, threads(mr.unresolved)),
         () if mr.draft => my_move(Move::MarkReady, "it is a draft"),
-        () if verdict == MergeVerdict::Behind => once_below_merged(Move::Rebase, "it is behind its target branch"),
-        () if verdict == MergeVerdict::Mergeable => once_below_merged(Move::Merge, "it can merge"),
         () if lacks_approval(mr, me) => waits_on_reviewers(mr, me),
+        () if verdict == MergeVerdict::Behind => once_below_merged(Move::Rebase, "it is behind its target branch"),
         () if running => (Who::Pipeline, "its pipeline is still running".to_owned()),
+        () if verdict == MergeVerdict::Mergeable => once_below_merged(Move::Merge, "it can merge"),
         () if verdict == MergeVerdict::PipelineNotPassed => my_move(Move::FixPipeline, "its pipeline must pass first"),
         () => (Who::Nobody, verdict.refusal(0, LeftPrecision::AtLeast).unwrap_or_default()),
     }
@@ -121,6 +121,9 @@ fn next_on_my_mr(mr: &QueueMr, me: &Me, below: Option<&StepId>) -> WhoAndWhy {
 
 fn next_on_their_mr(mr: &QueueMr, me: &Me, reader: &Reader<'_>) -> WhoAndWhy {
     let author = |why: &str| (Who::People { usernames: vec![mr.author.clone()] }, why.to_owned());
+    if let Some(reason @ Reason::NotReadyWord { .. }) = &mr.reason {
+        return author(&reason.to_string());
+    }
     match () {
         () if waits_for_my_review(mr, me, reader) => my_move(Move::Review, format!("{} waits for your review", mr.author)),
         () if mr.draft => author("it is a draft"),
@@ -129,37 +132,53 @@ fn next_on_their_mr(mr: &QueueMr, me: &Me, reader: &Reader<'_>) -> WhoAndWhy {
         () if changes_requested(mr) => author("a reviewer requested changes"),
         () if mr.unresolved > 0 => author(&threads(mr.unresolved)),
         () if lacks_approval(mr, me) => waits_on_reviewers(mr, me),
+        () if mr.approved_by.is_empty() && mr.reviewers.is_empty() => author("nobody was asked to review it"),
         () => author("its review is done"),
     }
 }
 
-/// In READY or TO REVIEW, until I approve it or ask for changes.
+/// In READY or TO REVIEW, until I answer; asked again, it waits again whatever I answered before.
 fn waits_for_my_review(mr: &QueueMr, me: &Me, reader: &Reader<'_>) -> bool {
-    reader.to_review.contains(&mr.key()) && !mr.approved_by_me(me) && mr.my_state(me) != Some(ReviewState::RequestedChanges)
+    let unanswered = mr.my_state(me).map_or_else(|| !mr.approved_by_me(me), is_unanswered);
+    unanswered && reader.to_review.contains(&mr.key())
 }
 
-fn changes_requested(mr: &QueueMr) -> bool {
-    mr.merge_verdict == MergeVerdict::ChangesRequested || mr.reviewers.iter().any(|r| r.state == ReviewState::RequestedChanges)
-}
-
-/// The forge asks for one more, or somebody asked has not approved an MR nobody else did.
-fn lacks_approval(mr: &QueueMr, me: &Me) -> bool {
-    let asked_for = mr.merge_verdict == MergeVerdict::NotApproved || mr.approvals_left.is_some_and(|left| left > 0);
-    asked_for || (!mr.approved && !awaited(mr, me).is_empty())
-}
-
-fn waits_on_reviewers(mr: &QueueMr, me: &Me) -> WhoAndWhy {
-    match awaited(mr, me) {
-        usernames if usernames.is_empty() => (Who::Nobody, "it needs an approval and no reviewer is left to give one".to_owned()),
-        usernames => (Who::People { usernames }, "it needs an approval".to_owned()),
+fn is_unanswered(state: ReviewState) -> bool {
+    match state {
+        ReviewState::Unreviewed | ReviewState::ReviewStarted | ReviewState::Unapproved => true,
+        ReviewState::Approved | ReviewState::Reviewed | ReviewState::RequestedChanges => false,
     }
 }
 
-/// The reviewers other than me who did not approve.
-fn awaited(mr: &QueueMr, me: &Me) -> Vec<String> {
-    let approved = |who: &str| mr.approved_by.iter().any(|by| by == who);
-    let others = mr.reviewers.iter().filter(|r| r.state != ReviewState::Approved && !me.is(&r.username) && !approved(&r.username));
-    others.map(|r| r.username.clone()).collect()
+/// The forge keeps its verdict until the reviewer looks again: once they are asked to, the move is theirs.
+fn changes_requested(mr: &QueueMr) -> bool {
+    let asked_again = mr.reviewers.iter().any(|r| is_unanswered(r.state));
+    let requested = mr.reviewers.iter().any(|r| r.state == ReviewState::RequestedChanges);
+    requested || (mr.merge_verdict == MergeVerdict::ChangesRequested && !asked_again)
+}
+
+/// The forge asks for one more, or somebody was asked and nobody approved yet, even where the forge would merge without.
+fn lacks_approval(mr: &QueueMr, me: &Me) -> bool {
+    let needed = matches!(mr.merge_verdict, MergeVerdict::NotApproved | MergeVerdict::ChangesRequested);
+    let unanswered = other_reviewers(mr, me).any(|r| is_unanswered(r.state));
+    needed || mr.approvals_left.is_some_and(|left| left > 0) || (mr.approved_by.is_empty() && unanswered)
+}
+
+/// The reviewers who can still approve: the ones who did not answer, else the ones who only commented.
+fn waits_on_reviewers(mr: &QueueMr, me: &Me) -> WhoAndWhy {
+    let named = |wanted: fn(ReviewState) -> bool| -> Vec<String> {
+        other_reviewers(mr, me).filter(|r| wanted(r.state)).map(|r| r.username.clone()).collect()
+    };
+    let usernames = Some(named(is_unanswered)).filter(|names| !names.is_empty()).unwrap_or_else(|| named(|s| s == ReviewState::Reviewed));
+    if usernames.is_empty() {
+        return (Who::Nobody, "it needs an approval and revu sees no reviewer left to give one".to_owned());
+    }
+    (Who::People { usernames }, "it needs an approval".to_owned())
+}
+
+/// GitHub lists an author who answered a thread as a reviewer.
+fn other_reviewers<'a>(mr: &'a QueueMr, me: &'a Me) -> impl Iterator<Item = &'a ReviewerState> {
+    mr.reviewers.iter().filter(|r| !me.is(&r.username) && r.username != mr.author)
 }
 
 fn threads(unresolved: u32) -> String {
@@ -170,7 +189,8 @@ fn threads(unresolved: u32) -> String {
 mod tests {
     use super::super::fixture::mr;
     use super::*;
-    use crate::forge::{Identities, ReviewerState};
+    use crate::forge::Identities;
+    use crate::forge::rules::Place;
     use std::collections::HashSet;
 
     fn my_mr() -> QueueMr {
@@ -240,7 +260,7 @@ mod tests {
 
     #[test]
     fn my_mr_with_nobody_to_approve_it_waits_on_nobody() {
-        let expected = (Who::Nobody, "it needs an approval and no reviewer is left to give one".to_owned());
+        let expected = (Who::Nobody, "it needs an approval and revu sees no reviewer left to give one".to_owned());
         assert_eq!(turn(&QueueMr { approvals_left: Some(1), ..my_mr() }, &[], None), expected);
     }
 
@@ -283,5 +303,50 @@ mod tests {
     fn someone_elses_ready_mr_waits_on_its_other_reviewers() {
         let waiting = QueueMr { reviewers: asked("lea", ReviewState::Unreviewed), ..omars() };
         assert_eq!(turn(&waiting, &[], None).0, people(&["lea"]));
+    }
+
+    #[test]
+    fn a_review_asked_again_after_an_approval_waits_on_who_was_asked() {
+        let again =
+            |mr: QueueMr, who: &str| QueueMr { approved_by: vec![who.into()], reviewers: asked(who, ReviewState::Unreviewed), ..mr };
+        let theirs = again(omars(), "nina");
+        assert_eq!(turn(&theirs, &[theirs.key()], None).0, Who::Me { act: Move::Review });
+        let mine = QueueMr { approvals_left: Some(1), ..again(my_mr(), "omar") };
+        assert_eq!(turn(&mine, &[], None).0, people(&["omar"]));
+    }
+
+    #[test]
+    fn my_mergeable_mr_waits_for_the_first_answer_of_who_was_asked() {
+        let unread = QueueMr { merge_verdict: MergeVerdict::Mergeable, reviewers: asked("omar", ReviewState::Unreviewed), ..my_mr() };
+        assert_eq!(turn(&unread, &[], Some(&StepId("!41".into()))).0, people(&["omar"]));
+        let commented = QueueMr { reviewers: asked("omar", ReviewState::Reviewed), ..unread };
+        assert_eq!(act(&commented), Some(Move::Merge));
+    }
+
+    #[test]
+    fn my_mergeable_mr_waits_for_its_running_pipeline() {
+        let running = QueueMr { merge_verdict: MergeVerdict::Mergeable, pipeline: Some(PipelineStatus::Running), ..my_mr() };
+        assert_eq!(turn(&running, &[], None).0, Who::Pipeline);
+    }
+
+    #[test]
+    fn requested_changes_wait_on_the_reviewer_once_asked_again() {
+        let refused = QueueMr { merge_verdict: MergeVerdict::ChangesRequested, ..my_mr() };
+        assert_eq!(act(&refused), Some(Move::AnswerChanges));
+        let asked_again = QueueMr { reviewers: asked("omar", ReviewState::Unreviewed), ..refused };
+        assert_eq!(turn(&asked_again, &[], None).0, people(&["omar"]));
+    }
+
+    #[test]
+    fn an_author_who_answered_a_thread_is_not_their_own_reviewer() {
+        let mr = QueueMr { approvals_left: Some(1), reviewers: asked("omar", ReviewState::Reviewed), ..omars() };
+        assert_eq!(turn(&mr, &[], None).0, Who::Nobody);
+    }
+
+    #[test]
+    fn someone_elses_mr_says_when_it_is_not_ready_or_nobody_was_asked() {
+        let reason = Some(Reason::NotReadyWord { word: "wip".into(), place: Place::Title });
+        assert_eq!(turn(&QueueMr { reason, ..omars() }, &[], None), (people(&["omar"]), "\"wip\" in title".to_owned()));
+        assert_eq!(turn(&omars(), &[], None), (people(&["omar"]), "nobody was asked to review it".to_owned()));
     }
 }

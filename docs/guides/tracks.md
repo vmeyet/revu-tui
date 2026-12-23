@@ -13,6 +13,7 @@ revu tracks --cached   # the last queue revu read, with no network
 Two or more open MRs by one author, where each targets the branch of the one below.
 Each MR is a step, and the base comes first.
 revu reads the same queue as `revu list`, so an MR the queue does not hold is in no track.
+An MR that merges `main`, `master`, `develop`, `dev`, `staging` or `production` elsewhere is in no track either.
 
 ## What waits on you
 
@@ -20,15 +21,18 @@ revu reads the same queue as `revu list`, so an MR the queue does not hold is in
 
 | You | When |
 |---|---|
-| `merge` | The forge would merge your MR now, and nothing below it is open |
-| `review` | The MR is in READY or TO REVIEW |
+| `merge` | The forge would merge your MR, nothing below it is open, and no fix, answer, first review or running pipeline is left |
+| `review` | The MR is in READY or TO REVIEW, and you did not answer since you were asked |
 | `fix pipeline` | The pipeline of your MR failed, or must pass first |
 | `fix conflicts`, `rebase` | Your MR conflicts with its target or is behind it, and nothing below it is open |
 | `answer changes`, `answer threads` | A reviewer requested changes on your MR, or it has open threads |
 | `mark ready` | Your MR is a draft |
 
 All the fixes and answers press the same.
-Between two equal moves, the step that frees the most others comes first, then the oldest.
+Between two equal moves, the step that frees the most others comes first, then the one untouched for longest.
+
+The queue counts open threads but not who spoke last, so `answer threads` stays until they are resolved.
+A track holds one author's MRs: revu does not see that yours builds on someone else's branch.
 
 ## Who moves the other steps
 
@@ -39,7 +43,7 @@ Each track lists its steps with who moves next and why.
 | A username | That reviewer, or the author of the MR |
 | `!41` | The step below, which merges first |
 | `pipeline` | A pipeline that still runs |
-| `nobody` | Nobody revu can name, for example an MR with no reviewer: the reason says more |
+| `nobody` | Nobody revu can name, for example an MR that needs an approval with no reviewer left: the reason says more |
 
 ## Use it in a script
 

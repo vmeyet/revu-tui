@@ -18,7 +18,7 @@ const SIZE_PATIENCE: Duration = Duration::from_secs(4);
 /// The queue as `revu list` and `revu tracks` read it, with the sizes the forge gave as it listed them.
 pub(super) struct ListedQueue {
     pub(super) sections: Sections,
-    /// Who each host said I am.
+    /// Who each host said I am, else who the config says.
     pub(super) me: Identities,
     /// The other hosts that were asked.
     others: Vec<Home>,
@@ -62,7 +62,7 @@ pub(super) async fn read_queue(ctx: &Ctx, args: &ListArgs) -> Result<ListedQueue
         Some(source) => source.apply(sections, ctx.forge.host(), &others, ctx.project.as_ref(), &me, rules),
         None => sections,
     };
-    Ok(ListedQueue { sections, me, others })
+    Ok(ListedQueue { sections, me: me.over(&ctx.identities(&others)), others })
 }
 
 /// The ready command's answer: fresh, else (on `--cached`, or when it fails, said on stderr)

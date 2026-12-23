@@ -104,7 +104,8 @@ pub(crate) struct Waiting<'a> {
 
 /// The tracks the queue holds: the ones that wait on me in the order of `waits_on_me`, then the last changed first.
 pub(crate) fn from_queue(sections: &Sections, hosts: &Hosts, me: &Identities) -> Vec<Track> {
-    let rows: Vec<&QueueMr> = sections.all().collect();
+    let mut seen = HashSet::new();
+    let rows: Vec<&QueueMr> = sections.all().filter(|mr| seen.insert(mr.key())).collect();
     let to_review = sections.ready.iter().chain(&sections.to_review).map(QueueMr::key).collect();
     let reader = Reader { me, to_review };
     let mut tracks: Vec<Track> = stack::outlines(&rows, hosts).into_iter().map(|outline| Track::new(outline, &reader)).collect();
@@ -123,7 +124,7 @@ pub(crate) fn waits_on_me(tracks: &[Track]) -> Vec<Waiting<'_>> {
 }
 
 impl Waiting<'_> {
-    /// Lowest first: the most pressing move, then the step that frees the most, then the oldest.
+    /// Lowest first: the most pressing move, then the step that frees the most, then the one untouched for longest.
     fn place(&self) -> (u8, Reverse<usize>, DateTime<Utc>) {
         (self.act.rank(), Reverse(self.step.frees.len()), self.turn.since)
     }
@@ -220,6 +221,20 @@ mod tests {
     }
 
     #[test]
+    fn an_mr_in_two_sections_is_one_step() {
+        let twice = mr(2, "nina", "b", "a");
+        let sections = Sections { to_review: vec![twice.clone()], ..mine(vec![mr(1, "nina", "a", "main"), twice]) };
+        assert_eq!(graph(&tracks(&sections)[0]), ["!1 needs , frees !2", "!2 needs !1, frees "]);
+    }
+
+    #[test]
+    fn mrs_into_a_long_lived_branch_do_not_build_on_its_release() {
+        let sections =
+            mine(vec![mr(10, "nina", "develop", "main"), mr(11, "nina", "feat-a", "develop"), mr(12, "nina", "feat-b", "develop")]);
+        assert_eq!(tracks(&sections), []);
+    }
+
+    #[test]
     fn a_step_on_github_goes_by_its_number_sign() {
         let sections = mine(vec![mr(1, "nina", "a", "main"), mr(2, "nina", "b", "a")]);
         let found = from_queue(&sections, &Hosts::one("github.com", Kind::GitHub), &"nina".into());
@@ -265,7 +280,7 @@ mod tests {
     }
 
     #[test]
-    fn among_equal_moves_the_one_that_frees_the_most_comes_first_then_the_oldest() {
+    fn among_equal_moves_the_one_that_frees_the_most_comes_first_then_the_longest_untouched() {
         let older = |mr: QueueMr| QueueMr { updated_at: mr.updated_at - Duration::days(1), ..mr };
         let sections = mine(vec![
             mergeable(mr(1, "nina", "a", "main")),

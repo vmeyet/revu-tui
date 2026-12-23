@@ -105,7 +105,7 @@ Building the tracks, `revu tracks`:
 2. `track::from_queue` groups every row, whatever its section: a stack of two MRs or more is an `Outline`, a step per MR, base first.
 3. `Track::new` works out the rest from that outline: the stage of each step, the steps it frees, and its `Turn`, who moves next and the fact that says so.
    READY and TO REVIEW decide which MRs wait for my review, so the "needs me" rules apply to tracks too.
-4. `track::waits_on_me` lists the steps I move next: merge, review, fix or answer, mark ready; then the step that frees the most, then the oldest.
+4. `track::waits_on_me` lists the steps I move next: merge, review, fix or answer, mark ready; then the step that frees the most, then the one untouched for longest.
 
 Handling a key:
 

@@ -76,6 +76,18 @@ fn list_help_mentions_the_cached_flag() {
 }
 
 #[test]
+fn tracks_read_the_same_cached_queue_as_list() {
+    let cache = tempfile::tempdir().unwrap();
+    revu()
+        .args(["--host", "localhost:1", "--all", "tracks", "--cached"])
+        .env("REVU_CACHE_DIR", cache.path())
+        .env("GITLAB_TOKEN", "glpat-xxxx")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("nothing cached yet"));
+}
+
+#[test]
 fn show_rejects_a_reference_before_touching_the_network() {
     revu()
         .args(["--host", "localhost:1", "show", "nonsense"])

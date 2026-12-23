@@ -19,9 +19,13 @@ pub(crate) struct Stack<'a> {
     pub(crate) mrs: Vec<&'a QueueMr>,
 }
 
+/// Branches that outlive an MR: MRs that share one as their target do not build on the MR that merges it.
+const LONG_LIVED: [&str; 6] = ["main", "master", "develop", "dev", "staging", "production"];
+
 /// Every stack of `rows` as a track to be: a step per MR, which needs the MR it targets.
 pub(super) fn outlines(rows: &[&QueueMr], hosts: &Hosts) -> Vec<Outline> {
-    let stacks = group(rows).into_iter().filter_map(|item| if let Item::Stack(stack) = item { Some(stack) } else { None });
+    let rows: Vec<&QueueMr> = rows.iter().copied().filter(|mr| !LONG_LIVED.contains(&mr.source_branch.as_str())).collect();
+    let stacks = group(&rows).into_iter().filter_map(|item| if let Item::Stack(stack) = item { Some(stack) } else { None });
     stacks.filter_map(|stack| outline(&stack, hosts)).collect()
 }
 
@@ -31,13 +35,13 @@ fn outline(stack: &Stack<'_>, hosts: &Hosts) -> Option<Outline> {
     let below = |at: usize| stack.mrs[..at].iter().find(|low| low.source_branch == stack.mrs[at].target_branch);
     let step = |(at, mr): (usize, &&QueueMr)| OutlineStep {
         id: id(mr),
-        name: title::conventional(&mr.title).1.to_owned(),
+        name: title::conventional(&mr.title).text.to_owned(),
         role: Role::Main,
         needs: below(at).map(|low| id(low)).into_iter().collect(),
         mrs: vec![(*mr).clone()],
     };
     let steps = stack.mrs.iter().enumerate().map(step).collect();
-    Some(Outline { name: title::of_stack(&stack.mrs).1, project, steps, id: TrackId(stack.id.clone()) })
+    Some(Outline { name: title::of_stack(&stack.mrs).text, project, steps, id: TrackId(stack.id.clone()) })
 }
 
 /// `mrs` with every chain folded into one item, at the place its first member held. A chain only
