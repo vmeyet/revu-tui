@@ -78,7 +78,7 @@ Your checkout's untracked files, like `.env`, are not in it.
 Its tools only read inside that folder: `Read`, `Grep`, `Glob`; no shell, no edit, no web and no MCP server.
 It runs in safe mode: no hook, CLAUDE.md, plugin or skill sees the MR, yours included.
 The settings of the MR's branch are not read.
-The MR's title, description and diff reach it as data it is told not to obey.
+The MR's title, description and diff, its issues and its spec files reach it as data it is told not to obey.
 It runs on Claude Code only, not on an agent of `[agent] start`.
 
 ```toml
@@ -86,6 +86,38 @@ It runs on Claude Code only, not on an agent of `[agent] start`.
 model = "sonnet"
 prompt = "Look for missing tests and unhandled errors only."
 ```
+
+### Against the spec
+
+`K` also checks the MR against what it was supposed to do, when something says it:
+
+| Read | Which |
+|---|---|
+| Issues the MR closes | Those the forge lists, such as `Closes #7` in the description; the first 3 |
+| Plan and spec files | Markdown files of the repository the description names; the first 3 |
+
+A file counts when its path holds the word `spec`, `specs`, `plan` or `plans`, like `docs/specs/refunds.md`.
+It is read as the MR's branch has it, and each text is cut at 20 000 characters.
+When the agent did not get a text or the diff whole, the draft on the MR says `Read in part`.
+
+What is missing, extra or different becomes a draft on its line.
+Such a draft has no level, so `P` lists it after the levelled ones.
+The rest is listed in the draft on the MR:
+
+```text
+**Against the spec** (acme/widgets#7)
+
+- Missing (acme/widgets#7): no refund is written to the audit log.
+
+1 gap on the lines of the diff.
+```
+
+An MR with no such issue or file is reviewed without that part.
+Left out: confidential issues and those of another project, as your comments land where other people read.
+On GitLab, issues are also left out when more people see the project's MRs than its issues.
+That is a public project with **Issues** set to **Only project members**, for example.
+When the forge fails to give an issue, the review goes on and the toast says `not every issue it closes could be read`.
+Issues of an outside tracker like Jira are not read either.
 
 ## Change the session
 

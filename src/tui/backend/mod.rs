@@ -20,7 +20,7 @@ use crate::ai::typesafe::TypeSafe;
 use crate::auth::HostOrigin;
 use crate::blocking;
 use crate::cache::Cache;
-use crate::forge::{Forge, MrKey, ProjectPath, Where};
+use crate::forge::{ClosingIssues, Forge, MrKey, ProjectPath, Where};
 use crate::log::OrWarn as _;
 use crate::review::Draft;
 use ai::Ai;
@@ -177,16 +177,17 @@ impl Backend {
         if !forge.drafts(&key).await?.is_empty() {
             bail!("{} already has drafts: publish or delete them before a quick review", mr.fields.reference);
         }
-        let (found, diffs) = tokio::try_join!(forge.mr(&key), forge.diffs(&key))?;
+        let (found, diffs, ClosingIssues { readable: issues, some_unread }) =
+            tokio::try_join!(forge.mr(&key), forge.diffs(&key), async { Ok(issues_closed_by(forge, &key).await) })?;
         let review = crate::review::Review::new(found, &diffs, vec![], &[]);
         let kind = forge.kind();
-        let drafts = blocking::run(move || agent.quick_review(&mr, &review, kind)).await?;
+        let drafts = blocking::run(move || agent.quick_review(&mr, &review, kind, &issues)).await?;
         let count = drafts.len();
         for (saved, draft) in drafts.into_iter().enumerate() {
             let stopped = || format!("the quick review wrote {saved} of {count} drafts");
             self.drafts.save(key.clone(), Box::new(draft)).await.with_context(stopped)?;
         }
-        Ok(Incoming::QuickReviewed { key, drafts: count })
+        Ok(Incoming::QuickReviewed { key, drafts: count, some_issues_unread: some_unread })
     }
 
     /// `P` on a worktree: its drafts `drafts`, written as `message`, become the next turn of the session of `branch`,
@@ -238,6 +239,12 @@ where
     P: Clone + Send + 'static,
 {
     run_blocking(part, work).await.and_then(|written| written).or_warn(what);
+}
+
+/// The issues the MR closes, best effort: a review without them is worth more than none.
+async fn issues_closed_by(forge: &Forge, key: &MrKey) -> ClosingIssues {
+    let warn = |error: &anyhow::Error| tracing::warn!("the quick review goes on without the issues the MR closes: {error:#}");
+    forge.closing_issues(key).await.inspect_err(warn).unwrap_or(ClosingIssues { readable: vec![], some_unread: true })
 }
 
 fn warn_stopped(error: &anyhow::Error) {
@@ -356,7 +363,9 @@ pub(super) mod tests {
                 {"path": "a.rs", "line": 1, "level": "should_fix", "body": "Why b?"},
             ]});
             let (backend, _) = reviewing(&server, dir.path(), &findings);
-            assert_eq!(backend.quick_review(mr()).await.unwrap(), Incoming::QuickReviewed { key: mr().key, drafts: 2 });
+            let reviewed = backend.quick_review(mr()).await.unwrap();
+            let wanted = Incoming::QuickReviewed { key: mr().key, drafts: 2, some_issues_unread: true };
+            assert_eq!(reviewed, wanted, "the forge failed to list the issues: the review goes on and says so");
             let posted: Vec<serde_json::Value> = server
                 .received_requests()
                 .await
@@ -367,6 +376,38 @@ pub(super) mod tests {
                 .collect();
             assert_eq!(posted[0]["note"], "One risky line.");
             assert_eq!((posted[1]["note"].as_str(), posted[1]["position"]["new_line"].as_u64()), (Some("**Should fix:** Why b?"), Some(1)));
+        }
+
+        #[tokio::test]
+        async fn the_agent_reads_the_issue_the_mr_closes() {
+            let (server, dir) = (MockServer::start().await, tempfile::tempdir().unwrap());
+            mount_mr(&server, "2026-09-22T09:00:00Z", [1, 1, 1, 0, 2]).await;
+            let issue = serde_json::json!({"iid": 7, "title": "Refund a payment", "description": "Try 3 times.",
+                "confidential": false, "web_url": "https://gitlab.com/acme/widgets/-/issues/7"});
+            Mock::given(method("GET"))
+                .and(path("/api/v4/projects/acme%2Fwidgets/merge_requests/42/closes_issues"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([issue])))
+                .mount(&server)
+                .await;
+            let project =
+                serde_json::json!({"visibility": "private", "issues_access_level": "enabled", "merge_requests_access_level": "enabled"});
+            Mock::given(method("GET"))
+                .and(path("/api/v4/projects/acme%2Fwidgets"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(project))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path(DRAFTS))
+                .respond_with(ResponseTemplate::new(201).set_body_json(held_note(6, "saved")))
+                .mount(&server)
+                .await;
+            let (backend, script) = reviewing(&server, dir.path(), &serde_json::json!({"summary": "", "findings": [], "gaps": []}));
+            let reviewed = backend.quick_review(mr()).await.unwrap();
+            let wanted = Incoming::QuickReviewed { key: mr().key, drafts: 1, some_issues_unread: false };
+            assert_eq!(reviewed, wanted, "it says no gap was found");
+            let calls = script.calls();
+            let input = calls.iter().find_map(|call| call.input.as_deref()).unwrap();
+            assert!(input.contains("Source: acme/widgets#7\n\nRefund a payment\n\nTry 3 times."), "{input}");
         }
 
         #[tokio::test]

@@ -8,6 +8,7 @@ mod custom;
 mod place;
 mod quick_review;
 mod show;
+mod spec;
 mod subject;
 mod terminal;
 mod timed;
