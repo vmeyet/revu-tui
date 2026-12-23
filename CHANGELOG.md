@@ -18,6 +18,9 @@ Each entry says what changed, then where, then how to use it.
 - **Usage counts say which screen each action ran on, and count wheel scrolling.**
   In `revu usage`, with `[usage] enabled = true`.
   MOST USED shows the screens next to each action, like `diff 40 · queue 2`, and `--json` gives them under `places`; a wheel notch counts as `scroll`.
+- **Type to find a reaction, with no `/` first.**
+  In the reaction picker, on GitLab among every emoji and on GitHub among its eight.
+  Press `+` then type a name, like `rocket` or `+1`, and `enter`; `←` `→` move, and digits no longer pick, nor `h` `l` move.
 
 ### Fixed
 

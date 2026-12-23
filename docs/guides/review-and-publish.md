@@ -124,9 +124,9 @@ Side by side, `D`, keeps every thread in the pane.
 
 `+` opens the eight reactions both forges share: 👍 👎 😄 😕 💖 🎉 🚀 👀.
 The three you give most on that host come first, then the rest of the eight in that order.
-Press `1` to `8`, or move with `h` `l` and press `enter`.
-On GitLab, `/` searches every emoji by name: type part of it (`100`, `party`), move with `←` `→`, and press `enter`.
-GitHub has only the eight.
+Move with `←` `→` and press `enter`, or type part of a name to search: `rocket`, `+1`.
+On GitLab the search covers every emoji (`100`, `party`); GitHub has only the eight.
+`backspace` on an empty search goes back to the eight, and `esc` closes the picker.
 Your reaction shows at once, and a second pick takes it off.
 Reactions show under each note, yours in the accent colour.
 Set `[tui] ascii = true` when your terminal draws emoji at the wrong width.

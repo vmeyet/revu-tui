@@ -95,6 +95,11 @@ impl Emoji {
         })
     }
 
+    /// The names a search finds it by: each forge's own, and its plain text, `+1`.
+    pub(crate) fn search_names(self) -> impl Iterator<Item = &'static str> {
+        [Some(self.gitlab()), Some(self.text()), self.github()].into_iter().flatten()
+    }
+
     /// The emoji a GitHub content stands for, one of the eight.
     pub(in crate::forge) fn from_github(content: &str) -> Option<Emoji> {
         Emoji::ALL.into_iter().find(|e| e.github() == Some(content))
