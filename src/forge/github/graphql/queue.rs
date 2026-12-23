@@ -1,7 +1,7 @@
 //! The queue: every PR waiting on me in four searches, and which PRs are done.
 use crate::forge::github::wire::{self, Actor, CommitNode, MergeFacts, Nodes, QueuePr, Repository};
 use crate::forge::github::{Client, owner_and_name};
-use crate::forge::{Fetched, MergeVerdict, MrHead, MrKey, ProjectPath, Queue, QueueMr, Sha, Size, SizeAt, Where};
+use crate::forge::{Fetched, MrHead, MrKey, ProjectPath, Queue, QueueMr, Sha, Size, SizeAt, Where};
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -98,10 +98,10 @@ struct VerdictData {
     authored: Nodes<Value>,
 }
 
-/// One of my PRs as the verdict query answers it.
+/// What GitHub says about merging one of my PRs, as the verdict query answers it.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Judged {
+struct MergeState {
     number: u64,
     #[serde(default)]
     merge_state_status: Option<String>,
@@ -112,25 +112,33 @@ struct Judged {
     commits: Nodes<CommitNode>,
 }
 
-impl Judged {
-    fn verdict(&self) -> (MrKey, MergeVerdict) {
+impl MergeState {
+    fn key(&self) -> MrKey {
+        MrKey::new(self.repository.name_with_owner.clone(), self.number)
+    }
+
+    fn apply_to(&self, row: QueueMr) -> QueueMr {
         let facts = MergeFacts {
             open: true,
             merge_state_status: self.merge_state_status.as_deref(),
             review_decision: self.review_decision.as_deref(),
             pipeline: wire::pipeline(&self.commits),
         };
-        (MrKey::new(self.repository.name_with_owner.clone(), self.number), facts.verdict(self.repository.viewer_permission.as_deref()))
+        let merge_verdict = facts.verdict(self.repository.viewer_permission.as_deref());
+        QueueMr { merge_verdict, approvals_left: facts.approvals_left(), ..row }
     }
 }
 
 /// Search answers every issue type: a node that is no pull request does not read, and is skipped.
-fn verdicts_of(nodes: Nodes<Value>) -> HashMap<MrKey, MergeVerdict> {
-    nodes.nodes.into_iter().filter_map(|node| serde_json::from_value::<Judged>(node).ok()).map(|pr| pr.verdict()).collect()
+fn merge_states_of(nodes: Nodes<Value>) -> HashMap<MrKey, MergeState> {
+    nodes.nodes.into_iter().filter_map(|node| serde_json::from_value::<MergeState>(node).ok()).map(|pr| (pr.key(), pr)).collect()
 }
 
-fn judged(queue: Queue, verdicts: &HashMap<MrKey, MergeVerdict>) -> Queue {
-    queue.map_rows(|mr| QueueMr { merge_verdict: verdicts.get(&mr.key()).copied().unwrap_or_default(), ..mr })
+fn with_merge_states(queue: Queue, merge_states: &HashMap<MrKey, MergeState>) -> Queue {
+    queue.map_rows(|mr| match merge_states.get(&mr.key()) {
+        Some(pr) => pr.apply_to(mr),
+        None => mr,
+    })
 }
 
 #[derive(Deserialize)]
@@ -179,21 +187,21 @@ impl Client {
     pub(crate) async fn queue(&self, project: Option<&ProjectPath>) -> Result<Fetched> {
         let mine_query = format!("{QUEUE}{PR_FIELDS}");
         let mine = self.graphql::<QueueData>(&mine_query, searches(project));
-        let verdicts = self.verdicts(project);
+        let merge_states = self.merge_states(project);
         let Some(project) = project else {
-            let (mine, verdicts) = tokio::join!(mine, verdicts);
-            return Ok(Fetched { queue: judged(queue_from(mine?, None, vec![])?, &verdicts), missing: None });
+            let (mine, merge_states) = tokio::join!(mine, merge_states);
+            return Ok(Fetched { queue: with_merge_states(queue_from(mine?, None, vec![])?, &merge_states), missing: None });
         };
-        let (mine, open, verdicts) = tokio::join!(mine, self.open_prs(project), verdicts);
-        Ok(Fetched::scoped(judged(queue_from(mine?, Some(project), vec![])?, &verdicts), project, open))
+        let (mine, open, merge_states) = tokio::join!(mine, self.open_prs(project), merge_states);
+        Ok(Fetched::scoped(with_merge_states(queue_from(mine?, Some(project), vec![])?, &merge_states), project, open))
     }
 
-    /// Whether GitHub would merge each of my PRs, by PR; when it fails or takes longer than `VERDICTS_PATIENCE`, it is
+    /// What GitHub says about merging each of my PRs, by PR; when it fails or takes longer than `VERDICTS_PATIENCE`, it is
     /// logged and my rows stay `Unknown`.
-    async fn verdicts(&self, project: Option<&ProjectPath>) -> HashMap<MrKey, MergeVerdict> {
+    async fn merge_states(&self, project: Option<&ProjectPath>) -> HashMap<MrKey, MergeState> {
         let ask = self.graphql::<VerdictData>(VERDICTS, json!({"authored": searches(project)["authored"]}));
         match tokio::time::timeout(VERDICTS_PATIENCE, ask).await {
-            Ok(Ok(data)) => verdicts_of(data.authored),
+            Ok(Ok(data)) => merge_states_of(data.authored),
             Ok(Err(e)) => {
                 tracing::warn!("the queue goes without whether my PRs can merge: {e:#}");
                 HashMap::new()
@@ -265,15 +273,15 @@ impl Client {
 mod tests {
     use super::super::test_support::client;
     use super::*;
-    use crate::forge::{self, ReviewState};
+    use crate::forge::{self, MergeVerdict, ReviewState};
     use wiremock::matchers::{body_string_contains, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     /// A queue straight from GraphQL answer bodies, for tests.
     fn queue_from_json(mine: &str, open: Option<(&str, &str)>) -> Result<Queue> {
-        let verdicts = verdicts_of(serde_json::from_str::<wire::Answer<VerdictData>>(mine)?.into_data()?.authored);
+        let merge_states = merge_states_of(serde_json::from_str::<wire::Answer<VerdictData>>(mine)?.into_data()?.authored);
         let mine: QueueData = serde_json::from_str::<wire::Answer<QueueData>>(mine)?.into_data()?;
-        let Some((body, project)) = open else { return Ok(judged(queue_from(mine, None, vec![])?, &verdicts)) };
+        let Some((body, project)) = open else { return Ok(with_merge_states(queue_from(mine, None, vec![])?, &merge_states)) };
         let open: OpenData = serde_json::from_str::<wire::Answer<OpenData>>(body)?.into_data()?;
         queue_from(mine, Some(&project.into()), prs(open.repository.context("no repository")?.pull_requests)?)
     }
@@ -306,6 +314,29 @@ mod tests {
         let queue = queue_from_json(include_str!("../fixtures/queue.json"), None).unwrap();
         assert_eq!(queue.authored[0].merge_verdict, MergeVerdict::Mergeable);
         assert_eq!(queue.review_requested[0].merge_verdict, MergeVerdict::Unknown, "asked on my own PRs only");
+    }
+
+    /// The approvals my own row misses, changes being requested on it and GitHub giving `merge_state`.
+    fn approvals_left_with_changes_requested(merge_state: &Value) -> Option<u32> {
+        let mut answer: Value = serde_json::from_str(include_str!("../fixtures/queue.json")).unwrap();
+        let mine = answer["data"]["authored"]["nodes"][0].as_object_mut().unwrap();
+        mine.insert("mergeStateStatus".into(), merge_state.clone());
+        mine.insert("reviewDecision".into(), json!("CHANGES_REQUESTED"));
+        queue_from_json(&answer.to_string(), None).unwrap().authored[0].approvals_left
+    }
+
+    #[test]
+    fn my_row_github_would_merge_misses_no_approval_though_changes_are_requested() {
+        for state in ["CLEAN", "HAS_HOOKS", "UNSTABLE"] {
+            assert_eq!(approvals_left_with_changes_requested(&json!(state)), Some(0), "{state}");
+        }
+    }
+
+    #[test]
+    fn my_row_github_does_not_call_mergeable_still_misses_an_approval() {
+        for state in [json!("BLOCKED"), json!("UNKNOWN"), json!("QUEUED"), Value::Null] {
+            assert_eq!(approvals_left_with_changes_requested(&state), Some(1), "{state}");
+        }
     }
 
     #[test]

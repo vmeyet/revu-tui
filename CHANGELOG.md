@@ -31,8 +31,8 @@ Each entry says what changed, then where, then how to use it.
   On the file row, in the thread pane and on the cover, on GitLab and GitHub.
   It reads `outside the diff`; `outdated` now means the code changed, a narrow row shows the total like `2 off the diff`, and `→` still opens both.
 - **A pull request with changes requested shows an approval as missing once open, as the queue does.**
-  In the diff's header and the cover `i`, on GitHub.
-  One your ready command names from outside your lists now shows in Ready, where a single approval used to hide it.
+  In the diff's header and the cover `i`, on GitHub, unless it is merged or closed, or GitHub would merge it.
+  Until then, one your ready command names from outside your lists shows in Ready, where a single approval used to hide it.
 - **A pull request short of approvals no longer says how many it needs, as GitHub never tells.**
   On `M` and `revu merge`, on GitHub: it reads `it needs more approvals`.
 - **A jump no longer lands its line on the last row, with the comments under it off the screen.**

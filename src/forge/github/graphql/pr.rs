@@ -107,15 +107,18 @@ struct Pr {
 }
 
 impl Pr {
-    /// GitHub's verdict on merging this PR, for me, `permission` being my right on its repository.
-    fn merge_verdict(&self, permission: Option<&str>) -> forge::MergeVerdict {
-        let facts = wire::MergeFacts {
+    fn merge_facts(&self) -> wire::MergeFacts<'_> {
+        wire::MergeFacts {
             open: self.state == "OPEN",
             merge_state_status: self.merge_state_status.as_deref(),
             review_decision: self.review_decision.as_deref(),
             pipeline: wire::pipeline(&self.commits),
-        };
-        facts.verdict(permission)
+        }
+    }
+
+    /// GitHub's verdict on merging this PR, for me, `permission` being my right on its repository.
+    fn merge_verdict(&self, permission: Option<&str>) -> forge::MergeVerdict {
+        self.merge_facts().verdict(permission)
     }
 
     fn into_model(self, project: &ProjectPath, me: &str) -> forge::Mr {
@@ -138,7 +141,7 @@ impl Pr {
         let approved = self.review_decision.as_deref() == Some("APPROVED") || (self.review_decision.is_none() && !approvers.is_empty());
         let approvals = Approvals {
             approved,
-            approvals_left: wire::approvals_left(self.review_decision.as_deref()).unwrap_or(0),
+            approvals_left: self.merge_facts().approvals_left().unwrap_or(0),
             user_has_approved: approvers.iter().any(|u| u.username == me),
             user_can_approve: author.username != me,
             approved_by: approvers,
@@ -414,12 +417,37 @@ mod tests {
         }
     }
 
+    fn approvals_left(fields: &Value) -> u32 {
+        pr(fields).into_model(&key().project, "nina").approvals.approvals_left
+    }
+
     #[test]
     fn a_pr_misses_an_approval_until_its_required_reviews_are_in_and_none_without_such_a_rule() {
         let cases = [(json!("CHANGES_REQUESTED"), 1), (json!("REVIEW_REQUIRED"), 1), (json!("APPROVED"), 0), (Value::Null, 0)];
         for (decision, left) in cases {
-            let mr = pr(&json!({"reviewDecision": decision})).into_model(&key().project, "nina");
-            assert_eq!(mr.approvals.approvals_left, left, "{decision}");
+            assert_eq!(approvals_left(&json!({"mergeStateStatus": "BLOCKED", "reviewDecision": decision})), left, "{decision}");
+        }
+    }
+
+    #[test]
+    fn a_pr_github_would_merge_misses_no_approval_though_changes_are_requested() {
+        for state in ["CLEAN", "HAS_HOOKS", "UNSTABLE"] {
+            assert_eq!(approvals_left(&json!({"mergeStateStatus": state, "reviewDecision": "CHANGES_REQUESTED"})), 0, "{state}");
+        }
+    }
+
+    #[test]
+    fn a_pr_github_does_not_call_mergeable_still_misses_an_approval() {
+        for state in [json!("UNKNOWN"), json!("DIRTY"), json!("BEHIND"), json!("DRAFT"), json!("QUEUED"), Value::Null] {
+            assert_eq!(approvals_left(&json!({"mergeStateStatus": state, "reviewDecision": "CHANGES_REQUESTED"})), 1, "{state}");
+        }
+    }
+
+    #[test]
+    fn a_merged_or_closed_pr_misses_no_approval() {
+        for state in ["MERGED", "CLOSED"] {
+            let settled = json!({"state": state, "mergeStateStatus": "BLOCKED", "reviewDecision": "REVIEW_REQUIRED"});
+            assert_eq!(approvals_left(&settled), 0, "{state}");
         }
     }
 

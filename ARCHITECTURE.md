@@ -130,6 +130,8 @@ Merging an MR:
    Once approved, running checks read as `PipelineRunning`, the wait auto-merge can take over; failing ones name no reason.
    The trade-off: a hidden rule (required deployments, push restrictions) beside running checks reads as running too, and GitHub's auto-merge still waits on it.
    A value the backend does not know, or none, is `Unknown`.
+   `MergeFacts` also says whether an approval is missing: none on a PR that is not open, or that GitHub would merge.
+   GitHub is asked for the merge state of my own rows only, so a row of someone else's PR goes by its review decision alone until the PR is opened.
 2. `Mr::merge_refusal` decides for `M` (`tui/app/merge.rs`) and `revu merge` alike, in this order: an MR that is not mine is refused, which is revu's own rule; then one that is no longer open; then the verdict decides.
 3. `Mergeable` merges whatever revu's other fields show, and every other verdict refuses in its own words.
 4. `Unknown` always refuses with "the forge did not say": revu never guesses a reason from the fields it holds.

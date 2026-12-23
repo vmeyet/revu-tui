@@ -237,15 +237,6 @@ pub(crate) fn reviewers(requests: &Nodes<ReviewRequest>, reviews: &Nodes<Review>
     states
 }
 
-/// GitHub gives a decision on the reviews, never a count: approved means none left, required means at least one.
-/// Changes requested counts as one too, though GitHub may say it where no rule asks for an approval.
-pub(super) fn approvals_left(decision: Option<&str>) -> Option<u32> {
-    match decision? {
-        "APPROVED" => Some(0),
-        _ => Some(1),
-    }
-}
-
 /// What GitHub says about merging a PR, read the same from one PR and from a queue row.
 pub(super) struct MergeFacts<'a> {
     pub(super) open: bool,
@@ -265,6 +256,19 @@ impl MergeFacts<'_> {
             Some("WRITE" | "MAINTAIN" | "ADMIN") => self.merge_state_verdict(),
             None => forge::MergeVerdict::Unknown,
             Some(_) => forge::MergeVerdict::NotAllowed,
+        }
+    }
+
+    /// How many approvals are missing; `None` when GitHub gives no decision on the reviews.
+    /// A PR no longer open, or that GitHub would merge, misses none: GitHub may say changes requested where no rule
+    /// asks for an approval. Otherwise it gives a decision, never a count: any but approved means at least one.
+    pub(super) fn approvals_left(&self) -> Option<u32> {
+        if !self.open || self.merge_state_verdict() == forge::MergeVerdict::Mergeable {
+            return Some(0);
+        }
+        match self.review_decision? {
+            "APPROVED" => Some(0),
+            _ => Some(1),
         }
     }
 
@@ -309,6 +313,10 @@ pub(crate) fn pipeline(commits: &Nodes<CommitNode>) -> Option<PipelineStatus> {
 
 impl From<QueuePr> for QueueMr {
     fn from(pr: QueuePr) -> Self {
+        let pipeline = pipeline(&pr.commits);
+        // The queue lists open PRs only, and asks their merge state apart, for mine alone.
+        let facts = MergeFacts { open: true, merge_state_status: None, review_decision: pr.review_decision.as_deref(), pipeline };
+        let approvals_left = facts.approvals_left();
         let author = user_of(pr.author);
         let approved_by: Vec<String> = pr
             .latest_reviews
@@ -334,10 +342,10 @@ impl From<QueuePr> for QueueMr {
             author_name: author.name,
             approved: pr.review_decision.as_deref() == Some("APPROVED") || (pr.review_decision.is_none() && !approved_by.is_empty()),
             approved_by,
-            approvals_left: approvals_left(pr.review_decision.as_deref()),
+            approvals_left,
             reviewers: reviewers(&pr.review_requests, &pr.latest_reviews),
             merge_verdict: forge::MergeVerdict::Unknown,
-            pipeline: pipeline(&pr.commits),
+            pipeline,
             head: pr.head_ref_oid.as_deref().and_then(forge::Sha::parse),
             size: Some(forge::Size { additions: pr.additions, deletions: pr.deletions, files: pr.changed_files }),
             unresolved: pr.review_threads.nodes.iter().filter(|t| !t.is_resolved).count() as u32,
