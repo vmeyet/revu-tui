@@ -1,0 +1,28 @@
+---
+source: src/tui/app/tracks.rs
+expression: "render(&mut app, 60, 24)"
+---
+╭ Tracks · acme/widgets · 1 on you · 2 can start ──────────╮
+│                                                          │
+│ ▎ Bulk export                              1 of 6 merged │
+│ ▎ ▪ ███ ▒▒▒ ░░░ ░░░ ░░░ ░░░ +2                  1 on you │
+│ ▎ p  A   B   C   D   E   F                               │
+│                                                          │
+│   part 1                                         2 steps │
+│   ▒▒▒ ▒▒▒                                                │
+│   !11 !12                                                │
+│                                                          │
+│   ── WAITS ON YOU · 1 ────────────────────────────────── │
+│   merge          B  stream the rows                 1d M │
+│                                                          │
+│   ── CAN START · 2 ───────────────────────────────────── │
+│   start          p1 Bigger disk for the workers          │
+│   start          C  Progress bar                         │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+╰──────────────────────────────────────────────────────────╯
+ gitlab.com · nina · !420: it can merge              ? help
+   open       refresh       copy       back       more

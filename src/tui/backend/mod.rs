@@ -6,12 +6,14 @@ mod files;
 mod finished;
 mod local_drafts;
 mod other_space;
+mod plans;
 mod prune;
 mod queue;
 mod reviews;
 mod saves;
 
 pub(super) use other_space::OtherSpace;
+pub(super) use plans::PlanReader;
 pub(super) use saves::MrState;
 
 use super::app::Incoming;
@@ -81,6 +83,8 @@ pub(super) struct Setup {
     pub(super) ready_command: Option<String>,
     pub(super) open: crate::config::Open,
     pub(super) checkout: Option<crate::open::Checkout>,
+    /// Where the checkout keeps its plans.
+    pub(super) plans: String,
     pub(super) jev: Option<TypeSafe>,
     pub(super) agent: Option<crate::agent::Agent>,
     pub(super) host_origin: HostOrigin,
@@ -98,6 +102,7 @@ pub(super) struct Backend {
     pub(super) drafts: Drafts,
     pub(super) ai: Ai,
     pub(super) files: Files,
+    pub(super) plans: PlanReader,
     /// The agent whose sessions `a` opens, when `[agent]` is on.
     pub(super) agent: Option<crate::agent::Agent>,
     /// How the host revu started with was chosen.
@@ -134,6 +139,7 @@ impl Backend {
             },
             drafts: Drafts { homes: Arc::clone(&homes), lanes: Lanes::default() },
             ai: Ai { homes: Arc::clone(&homes), jev: setup.jev },
+            plans: PlanReader::new(Arc::clone(&homes), setup.checkout.clone(), setup.plans),
             files: Files::new(Arc::clone(&homes), setup.open, setup.checkout),
             agent: setup.agent,
             host_origin: setup.host_origin,
@@ -271,6 +277,7 @@ pub(super) mod tests {
             ready_command: None,
             open: crate::config::Open::default(),
             checkout: None,
+            plans: "docs/plans".into(),
             jev: None,
             agent: None,
             host_origin,

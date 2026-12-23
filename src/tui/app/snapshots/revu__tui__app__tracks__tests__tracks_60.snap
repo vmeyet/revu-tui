@@ -13,8 +13,8 @@ expression: "render(&mut app, 60, 40)"
 │ ▎ !71 !72                                                │
 │                                                          │
 │   sync the calendar, part                        9 steps │
-│   ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒ … 4 more                 │
-│   !1521 !1522 !1523 !1524 !1525                          │
+│   ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒ … 5 more                       │
+│   !1521 !1522 !1523 !1524                                │
 │                                                          │
 │   ── WAITS ON YOU · 4 ────────────────────────────────── │
 │   merge          !411 export a report of any s…     2d M │

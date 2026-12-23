@@ -102,10 +102,10 @@ Loading the queue:
    A fresh name that differs from a held one goes out as `Action::RememberMe`, and `Config::correct_username` saves it under `[hosts."<host>"]`.
    The main host's name is never saved when its token came from the environment (`App::token`): it may be another account's.
 
-Building the tracks, `revu tracks`:
+Building the tracks, `revu tracks` and the page:
 
 1. `commands::list::read_queue` reads the queue as `revu list` does; no other forge call is made.
-2. `plans::read` asks git for the id of the `docs/plans` folder on `origin`'s default branch, as last fetched.
+2. `plans::read` asks git for the id of the `[tracks] plans` folder on `origin`'s default branch, as last fetched.
    While that id and my git name are the ones in the cache, nothing else is read; else every Markdown file of the folder is, from git's objects and never from the disk, and cleaned with `sanitize::text`.
    `Plan::parse` never fails: a line it cannot use becomes a `Problem`, and a step with needs it cannot read is blocked.
 3. `track::from_queue` first gives the plans their MRs (`planned.rs`), of the checkout's project only.
@@ -125,7 +125,8 @@ Building the tracks, `revu tracks`:
 
 Showing them, `-` or `:tracks`:
 
-1. `App::rebuild_tracks` calls `track::from_queue` when a queue lands or the scope changes, never per frame; sizes land in place through `Tracks::take_sizes`, and `revu local` has no track.
+1. `App::rebuild_tracks` calls `track::from_queue` when a queue lands, the scope changes or the plans did, never per frame; sizes land in place through `Tracks::take_sizes`, and `revu local` has no track.
+   `Action::LoadQueue` reads the plans beside the queue, off the loop, and they land as `Incoming::Plans`.
 2. `Tracks::replace` keeps the cursor on its track or step by id; when that row left, the row that took its place gets it.
 3. `Focus::Tracks` shows the page alone, over the queue, the diff and the right pane, so a key, a command or an answer that concerns the hidden diff leaves it alone; `App::listed_mr` is the MR `o`, `y`, `Y`, `a` and `K` act on there.
 4. `Route` remembers how the reader came to the diff or to the page, so `esc` goes back one stop and never in a circle.

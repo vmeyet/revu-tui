@@ -9,12 +9,14 @@ mod ignored;
 mod programs;
 mod queue;
 mod save;
+mod tracks;
 mod tui;
 
 #[cfg(test)]
 pub(crate) use programs::ShareTarget;
 pub(crate) use programs::{Agent, AgentReview, AgentShow, Open, Share};
 use queue::Queue;
+use tracks::Tracks;
 use tui::Tui;
 pub(crate) use tui::{QueueLayout, Widths};
 
@@ -49,6 +51,9 @@ pub(crate) struct Config {
     /// `[agent]`: the coding-agent session `a` opens on an MR.
     #[serde(default, skip_serializing_if = "Agent::is_default")]
     pub(crate) agent: Agent,
+    /// `[tracks]`: where revu reads the plans that make tracks.
+    #[serde(default, skip_serializing_if = "Tracks::is_default")]
+    pub(crate) tracks: Tracks,
     /// Per-host settings, for a host whose name does not say which forge it runs.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) hosts: BTreeMap<String, Host>,
@@ -282,6 +287,7 @@ impl Config {
         self.share.check()?;
         self.agent.check()?;
         self.tui.check()?;
+        self.tracks.check()?;
         crate::keymap::Keymap::new(&self.keys).map(drop)
     }
 }
@@ -319,6 +325,7 @@ mod tests {
                 checkouts: BTreeMap::from([("acme/widgets".into(), "~/code/widgets".into())]),
                 ..Agent::default()
             },
+            tracks: Tracks { plans: "docs/tracks".into() },
         };
         let text = toml::to_string_pretty(&config).unwrap();
         assert!(text.contains("forge = \"github\""), "{text}");

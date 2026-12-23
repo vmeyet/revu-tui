@@ -1,0 +1,24 @@
+---
+source: src/tui/app/tracks.rs
+expression: "render(&mut app, 110, 20)"
+---
+╭ Tracks · acme/widgets · 1 on you · 2 can start ────────────────────────────────────────────────────────────╮
+│                                                                                                            │
+│ ▎ Bulk export                                     ▪ ███ ▒▒▒ ░░░ ░░░ ░░░ ░░░ +2               1 of 6 merged │
+│ ▎ Anyone can export a report of any size, with n… p  A   B   C   D   E   F                        1 on you │
+│                                                                                                            │
+│   part 1                                          ▒▒▒ ▒▒▒                                          2 steps │
+│   lea · 3d                                        !11 !12                                                  │
+│                                                                                                            │
+│   ── WAITS ON YOU · 1 ──────────────────────────────────────────────────────────────────────────────────── │
+│   merge          B  stream the rows                                 Bulk export         frees 3       1d M │
+│                                                                                                            │
+│   ── CAN START · 2 ─────────────────────────────────────────────────────────────────────────────────────── │
+│   start          p1 Bigger disk for the workers                     Bulk export         frees 6            │
+│   start          C  Progress bar                                    Bulk export         frees 3            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ gitlab.com · nina · !420: it can merge                                                                ? help

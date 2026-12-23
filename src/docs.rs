@@ -266,6 +266,14 @@ const SETTINGS: &[Setting] = &[
         example: "false",
     },
     Setting {
+        table: "tracks",
+        key: "plans",
+        kind: "text",
+        default: "`docs/plans`",
+        meaning: "The folder of the plan files that `revu tracks` reads, from the root of the repository.",
+        example: "\"docs/plans\"",
+    },
+    Setting {
         table: "usage",
         key: "enabled",
         kind: "true or false",
@@ -620,6 +628,7 @@ mod tests {
             ("Review", "review"),
             ("Notify", "notify"),
             ("Usage", "usage"),
+            ("Tracks", "tracks"),
             ("Tui", "tui"),
             ("Display", "display"),
             ("Typesafe", "ai.typesafe"),
@@ -629,7 +638,7 @@ mod tests {
             ("Agent", "agent"),
             ("AgentReview", "agent.review"),
         ];
-        let nested = ["queue", "review", "tui", "display", "ai", "open", "notify", "keys", "hosts", "share", "usage", "agent"];
+        let nested = ["queue", "review", "tui", "display", "ai", "open", "notify", "keys", "hosts", "share", "usage", "agent", "tracks"];
         for (name, table) in tables {
             let start = source.find(&format!("pub(crate) struct {name} {{")).unwrap_or_else(|| panic!("struct {name}"));
             let body = &source[start..start + source[start..].find("\n}").unwrap()];

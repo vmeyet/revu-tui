@@ -2,14 +2,16 @@
 use super::{Action, App, Focus, MrKey};
 use crate::act::{Act, Pane};
 use crate::forge::{QueueMr, SizeAt};
-use crate::track::{self, Stage, Step, StepId, Track, TrackId, Waiting, Who};
+use crate::track::{self, Plans, Stage, Startable, Step, StepId, Track, TrackId, Waiting, Who};
 use crossterm::event::KeyEvent;
 use std::collections::HashSet;
 
-/// The tracks of the queue on screen, built again only when a queue lands, and the cursor over their rows.
+/// The tracks of the queue on screen, built again only when a queue or the plans land, and the cursor over their rows.
 #[derive(Debug, Default)]
 pub(crate) struct Tracks {
     all: Vec<Track>,
+    /// Those of the checkout, once read; boxed since every `App` carries them.
+    plans: Option<Box<Plans>>,
     /// Kept by identity, so the rows may move under it; `None` until the page shows a row.
     cursor: Option<RowId>,
     pub(crate) scroll: usize,
@@ -20,6 +22,7 @@ pub(crate) struct Tracks {
 enum RowId {
     Track(TrackId),
     Waiting(TrackId, StepId),
+    Startable(TrackId, StepId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +30,8 @@ pub(crate) enum TrackRow<'a> {
     Track(&'a Track),
     /// A step that waits on me, under WAITS ON YOU.
     Waiting(Waiting<'a>),
+    /// A step nobody started, under CAN START.
+    Startable(Startable<'a>),
 }
 
 /// How far a step went and who holds it back, which its block says by its colour.
@@ -69,6 +74,7 @@ impl<'a> TrackRow<'a> {
         match self {
             Self::Track(track) => RowId::Track(track.id.clone()),
             Self::Waiting(Waiting { track, step, .. }) => RowId::Waiting(track.id.clone(), step.id.clone()),
+            Self::Startable(Startable { track, step }) => RowId::Startable(track.id.clone(), step.id.clone()),
         }
     }
 
@@ -76,7 +82,8 @@ impl<'a> TrackRow<'a> {
         match (self, id) {
             (Self::Track(track), RowId::Track(id)) => track.id == *id,
             (Self::Waiting(waiting), RowId::Waiting(track, step)) => waiting.track.id == *track && waiting.step.id == *step,
-            (Self::Track(_), RowId::Waiting(..)) | (Self::Waiting(_), RowId::Track(_)) => false,
+            (Self::Startable(startable), RowId::Startable(track, step)) => startable.track.id == *track && startable.step.id == *step,
+            (Self::Track(_) | Self::Waiting(_) | Self::Startable(_), _) => false,
         }
     }
 
@@ -84,6 +91,7 @@ impl<'a> TrackRow<'a> {
     fn step(self) -> Option<&'a Step> {
         match self {
             Self::Waiting(waiting) => Some(waiting.step),
+            Self::Startable(startable) => Some(startable.step),
             Self::Track(track) => {
                 let on_me = track::waits_on_me(std::slice::from_ref(track)).first().map(|waiting| waiting.step);
                 on_me.or_else(|| track.steps.iter().find(|step| step.turn.is_some()))
@@ -93,10 +101,11 @@ impl<'a> TrackRow<'a> {
 }
 
 impl Tracks {
-    /// The tracks, then the steps that wait on me, the most pressing first.
+    /// The tracks, then the steps that wait on me, the most pressing first, then the ones that can start.
     pub(crate) fn rows(&self) -> Vec<TrackRow<'_>> {
         let waiting = track::waits_on_me(&self.all).into_iter().map(TrackRow::Waiting);
-        self.all.iter().map(TrackRow::Track).chain(waiting).collect()
+        let startable = track::can_start(&self.all).into_iter().map(TrackRow::Startable);
+        self.all.iter().map(TrackRow::Track).chain(waiting).chain(startable).collect()
     }
 
     pub(crate) fn selected(&self) -> usize {
@@ -143,13 +152,17 @@ impl Tracks {
     /// The cursor's row under the id its track has now, when the MRs of that track are still in one.
     fn renamed_row(&self, before: &[Track]) -> Option<RowId> {
         let cursor = self.cursor.as_ref()?;
-        let (RowId::Track(id) | RowId::Waiting(id, _)) = cursor;
+        let (RowId::Track(id) | RowId::Waiting(id, _) | RowId::Startable(id, _)) = cursor;
+        if self.all.iter().any(|track| track.id == *id) {
+            return None;
+        }
         let keys = |track: &Track| track.steps.iter().flat_map(Step::open_mrs).map(QueueMr::key).collect::<HashSet<_>>();
         let known = keys(before.iter().find(|track| track.id == *id)?);
         let track = self.all.iter().find(|track| !keys(track).is_disjoint(&known))?.id.clone();
         Some(match cursor {
             RowId::Track(_) => RowId::Track(track),
             RowId::Waiting(_, step) => RowId::Waiting(track, step.clone()),
+            RowId::Startable(_, step) => RowId::Startable(track, step.clone()),
         })
     }
 
@@ -167,13 +180,31 @@ impl Tracks {
         let turn = step.turn.as_ref()?;
         Some((step.open_mrs().find(|mr| mr.key() == turn.mr)?, &turn.why))
     }
+
+    /// The step under the cursor when nobody started it.
+    fn startable(&self) -> Option<Startable<'_>> {
+        let rows = self.rows();
+        match rows.get(self.selected_in(&rows))? {
+            TrackRow::Startable(startable) => Some(*startable),
+            TrackRow::Track(_) | TrackRow::Waiting(_) => None,
+        }
+    }
 }
 
 impl App {
-    /// After anything the tracks are made of changed: the queue, or who I am.
+    /// The plans as last read: the tracks are built again only when they changed.
+    pub(super) fn take_plans(&mut self, plans: Plans) {
+        if self.tracks.plans.as_deref() != Some(&plans) {
+            self.tracks.plans = Some(Box::new(plans));
+            self.rebuild_tracks();
+        }
+    }
+
+    /// After anything the tracks are made of changed: the queue, the plans, the scope, or who I am.
     pub(super) fn rebuild_tracks(&mut self) {
         let sections = self.sections.as_ref().filter(|_| !self.is_local());
-        let tracks = sections.map(|sections| track::from_queue(sections, &self.hosts, &self.me, None)).unwrap_or_default();
+        let plans = self.tracks.plans.as_deref().filter(|plans| plans.is_told_by(self.scope().as_ref()));
+        let tracks = sections.map(|sections| track::from_queue(sections, &self.hosts, &self.me, plans)).unwrap_or_default();
         self.tracks.replace(tracks);
         if self.focus == Focus::Tracks {
             self.tracks.rest_cursor();
@@ -190,6 +221,9 @@ impl App {
 
     /// `!42: it can merge`, for the status row of the tracks.
     pub(crate) fn turn_reason(&self) -> Option<String> {
+        if let Some(Startable { step, .. }) = self.tracks.startable() {
+            return Some(format!("{}: nobody started it, y copies its brief", step.id));
+        }
         self.tracks.next_mr().map(|(mr, why)| format!("{}: {why}", self.hosts.reference(&mr.key())))
     }
 
@@ -260,9 +294,26 @@ impl App {
     }
 
     pub(super) fn open_from_tracks(&mut self) -> Vec<Action> {
-        let Some(key) = self.listed_mr().map(QueueMr::key) else { return vec![] };
+        let Some(key) = self.listed_mr().map(QueueMr::key) else {
+            self.did_nothing();
+            return vec![];
+        };
         self.select_in_queue(&key);
         self.open_key(key)
+    }
+
+    /// The link of the MR `enter` opens, else what to tell whoever builds the step.
+    fn copy_from_tracks(&mut self) -> Vec<Action> {
+        if let Some(mr) = self.listed_mr() {
+            return vec![Action::copy_link(mr.web_url.clone())];
+        }
+        let copied = self.tracks.startable().and_then(|Startable { track, step }| {
+            Some(Action::Copy { text: track.brief(step)?, done: format!("copied the brief of {}", step.id) })
+        });
+        if copied.is_none() {
+            self.did_nothing();
+        }
+        copied.into_iter().collect()
     }
 
     pub(super) fn handle_tracks_key(&mut self, key: KeyEvent) -> Vec<Action> {
@@ -283,7 +334,7 @@ impl App {
             Act::Open => return self.open_from_tracks(),
             Act::Refresh => return self.refresh_queue(),
             Act::OpenBrowser => return self.listed_mr().map(|mr| vec![Action::OpenUrl(mr.web_url.clone())]).unwrap_or_default(),
-            Act::CopyLink => return self.listed_mr().map(|mr| vec![Action::copy_link(mr.web_url.clone())]).unwrap_or_default(),
+            Act::CopyLink => return self.copy_from_tracks(),
             Act::Back => self.leave_tracks(),
             _ => self.did_nothing(),
         }
@@ -295,6 +346,7 @@ impl App {
 mod tests {
     use super::TrackRow;
     use crate::forge::{MergeVerdict, Size, Where};
+    use crate::track::Plans;
     use crate::tui::app::test_support::*;
     use ratatui::style::Modifier;
 
@@ -386,11 +438,90 @@ mod tests {
         assert!(cell_of(&buffer, "export a report").modifier.contains(Modifier::BOLD), "the cursor's track");
     }
 
+    const PLAN: &str = "docs/plans/bulk-export-plan.md";
+
+    /// The bulk export plan, with an MR of mine that does its step B and can merge.
+    fn on_plan() -> App {
+        let plan = crate::track::Plan::parse(PLAN, include_str!("../../track/fixtures/bulk-export-plan.md")).unwrap();
+        let rows =
+            QueueMr { description: format!("Plan: {PLAN}#B"), ..mergeable(stacked(420, "nina", "feat: stream the rows", ("rows", 1), 1)) };
+        let mut app = on_tracks(Sections { mine: vec![rows], open: many_tracks(1).open, ..Sections::default() });
+        app.apply(Incoming::Plans(Box::new(Plans { project: "acme/widgets".into(), plans: vec![plan] })));
+        press(&mut app, "g");
+        app
+    }
+
+    #[test]
+    fn a_plan_shows_how_far_it_went_what_it_is_for_and_what_can_start() {
+        let mut app = on_plan();
+        insta::assert_snapshot!("plan_60", render(&mut app, 60, 24));
+        insta::assert_snapshot!("plan_110", render(&mut app, 110, 20));
+    }
+
+    #[test]
+    fn a_block_takes_the_colour_of_how_far_its_step_went() {
+        let mut app = on_plan();
+        let theme = app.theme;
+        let buffer = render_buffer(&mut app, 110, 20);
+        let colour = |text: &str| cell_of(&buffer, text).fg;
+        assert_eq!((colour("███"), colour("▒▒▒"), colour("▪")), (theme.success, theme.warn, theme.link));
+        assert_eq!((colour(" E "), colour("start  ")), (theme.danger, theme.link));
+    }
+
+    #[test]
+    fn a_step_nobody_started_opens_nothing_and_y_copies_its_brief() {
+        let mut app = on_plan();
+        press(&mut app, "G");
+        assert!(render(&mut app, 110, 20).lines().last().unwrap().contains("C: nobody started it, y copies its brief"));
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![]);
+        assert_eq!((press(&mut app, "o"), app.focus), (vec![], Focus::Tracks));
+        let copied = press(&mut app, "y");
+        let [Action::Copy { text, done }] = copied.as_slice() else { panic!("{copied:?}") };
+        assert!(text.ends_with(&format!("Plan: {PLAN}#C")), "{text}");
+        assert_eq!(done, "copied the brief of C");
+    }
+
+    #[test]
+    fn an_mr_that_leaves_a_plan_for_another_does_not_take_the_cursor_with_it() {
+        let read = |path: &str| {
+            let steps = "## Steps\n- [ ] **A. One.**\n- [ ] **B. Two.**\n";
+            crate::track::Plan::parse(path, steps).unwrap().with_my_change(true)
+        };
+        let on = |path: &str| {
+            let mr = QueueMr { description: format!("Plan: {path}#A"), ..stacked(420, "lea", "feat: one", ("rows", 1), 1) };
+            Sections { open: vec![mr], ..Sections::default() }
+        };
+        let mut app = on_tracks(on("docs/plans/one.md"));
+        let plans = vec![read("docs/plans/one.md"), read("docs/plans/two.md")];
+        app.apply(Incoming::Plans(Box::new(Plans { project: "acme/widgets".into(), plans })));
+        app.tracks.select_track_of(&MrKey::new("acme/widgets", 420));
+        let before = app.tracks.cursor.clone();
+        app.apply(queue_answer(Some("acme/widgets"), on("docs/plans/two.md"), false));
+        assert_eq!(app.tracks.cursor, before);
+    }
+
+    #[test]
+    fn the_plans_of_a_checkout_leave_the_list_of_another_project() {
+        let mut app = on_plan();
+        app.project = Some("acme/gadgets".into());
+        app.rebuild_tracks();
+        assert!(app.tracks.all.iter().all(|track| track.plan.is_none()));
+    }
+
+    #[test]
+    fn plans_read_again_with_no_change_build_nothing() {
+        let mut app = on_plan();
+        let plans = app.tracks.plans.clone().unwrap();
+        app.tracks.all.clear();
+        app.apply(Incoming::Plans(plans));
+        assert_eq!(app.tracks.all, []);
+    }
+
     #[test]
     fn a_queue_with_no_stack_says_what_makes_a_track() {
         let mut app = with_queue();
         press(&mut app, "-");
-        assert!(render(&mut app, 60, 20).contains("no track yet · two MRs stacked on each other make one"));
+        assert!(render(&mut app, 60, 20).contains("no track yet · a plan with steps, or two stacked MRs"));
         assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![]);
         assert_eq!(press(&mut app, "jkGoy"), vec![]);
     }
@@ -508,7 +639,7 @@ mod tests {
     fn up_lands_on_the_track_of_the_mr_under_the_keys() {
         let selected = |app: &App| match app.tracks.rows()[app.tracks.selected()] {
             TrackRow::Track(track) => track.steps[0].id.to_string(),
-            TrackRow::Waiting(_) => panic!("a track"),
+            TrackRow::Waiting(_) | TrackRow::Startable(_) => panic!("a track"),
         };
         let mut app = scoped_app();
         app.apply(queue_answer(Some("acme/widgets"), three_tracks(), false));
@@ -614,7 +745,7 @@ mod tests {
     fn a_track_with_more_steps_than_fit_counts_the_rest() {
         let steps = (1..=30).map(|at| stacked(100 + at, "lea", "feat: long", ("long", at), 3)).collect();
         let mut app = on_tracks(Sections { open: steps, ..Sections::default() });
-        for (width, more) in [(60, "… 24 more"), (110, "… 24 more"), (170, "… 21 more")] {
+        for (width, more) in [(60, "… 25 more"), (110, "… 24 more"), (170, "… 21 more")] {
             let screen = render(&mut app, width, 20);
             assert!(screen.contains(more), "{more}: {screen}");
         }

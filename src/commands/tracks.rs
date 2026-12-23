@@ -9,8 +9,6 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
-/// Where a repository keeps its plans.
-const PLANS: &str = "docs/plans";
 const NAME_W: usize = 48;
 /// Room for what a plan says blocks a step.
 const BLOCKER_W: usize = 80;
@@ -75,7 +73,7 @@ pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
 /// still show and stderr says why.
 async fn plans_here(ctx: &Ctx, now: DateTime<Utc>) -> Option<Plans> {
     let checkout = Checkout::find(&std::env::current_dir().ok()?, ctx.forge.host())?;
-    let plans = crate::plans::read(&checkout, PLANS, &ctx.cache, now).await;
+    let plans = crate::plans::read(&checkout, &ctx.config.tracks.plans, &ctx.cache, now).await;
     plans.inspect_err(|e| eprintln!("! no plan is read: {e:#}")).ok()
 }
 

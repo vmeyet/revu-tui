@@ -108,6 +108,12 @@ Tokens never go here: they live in the system's keychain.
 |---|---|---|---|
 | `enabled` | true or false | true | A desktop notification when an MR lands in TO REVIEW; on macOS with `terminal-notifier` installed, a click brings revu back. |
 
+## `[tracks]`
+
+| Key | Type | Default | Does |
+|---|---|---|---|
+| `plans` | text | `docs/plans` | The folder of the plan files that `revu tracks` reads, from the root of the repository. |
+
 ## `[usage]`
 
 | Key | Type | Default | Does |
@@ -223,6 +229,9 @@ default = "hx"
 
 [notify]
 enabled = false
+
+[tracks]
+plans = "docs/plans"
 
 [usage]
 enabled = true
