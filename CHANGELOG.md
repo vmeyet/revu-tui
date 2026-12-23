@@ -26,7 +26,7 @@ Each entry says what changed, then where, then how to use it.
   On GitHub, which never says how many are missing, it reads `1 approval, more needed`.
 - **A thread on unchanged code the diff does not show no longer reads `outdated`.**
   On the file row, in the thread pane and on the cover, on GitLab and GitHub.
-  It reads `outside the diff`; `outdated` now means the code changed since the comment, and `→` on the file row still opens both.
+  It reads `outside the diff`; `outdated` now means the code changed, a narrow row shows the total like `2 off the diff`, and `→` still opens both.
 - **A pull request with changes requested shows an approval as missing once open, as the queue does.**
   In the diff's header and the cover `i`, on GitHub.
   One your ready command names from outside your lists now shows in Ready, where a single approval used to hide it.

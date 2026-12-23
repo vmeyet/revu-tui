@@ -7,7 +7,7 @@ use crate::diff::label::ChangeLabel;
 use crate::diff::words::same_but_whitespace;
 use crate::diff::{Line as DiffLine, LineKind};
 use crate::forge::NoteLines;
-use crate::review::{File, FileKind, Mark, Place, Review, Row, off_diff_label};
+use crate::review::{File, FileKind, Mark, Place, Review, Row, Thread, off_diff_label};
 use crate::syntax;
 use crate::tui::table::{self, TableLine};
 use crate::tui::theme::Theme;
@@ -135,21 +135,16 @@ fn file_spans<'a>(review: &Review, index: usize, open: bool, gutter: Gutter, wid
     };
     let counts = format!("+{} −{}", file.additions, file.deletions);
     let in_file = |a: &crate::review::Anchor| review.hangs_in(a, index);
-    let on_lines: Vec<&crate::review::Thread> =
-        review.threads.iter().filter(|t| t.off_diff.is_none() && t.anchor.as_ref().is_some_and(in_file)).collect();
+    let on_lines: Vec<&Thread> = review.threads.iter().filter(|t| t.off_diff.is_none() && t.anchor.as_ref().is_some_and(in_file)).collect();
     let resolved = on_lines.iter().filter(|t| t.resolved).count();
     let unresolved = on_lines.len() - resolved;
     let drafts = review.drafts.iter().filter(|d| d.anchor().is_some_and(|a| in_file(&a))).count();
     let (warn, faded) = (Style::default().fg(theme.warn), Style::default().fg(theme.faded));
     let off_diff = review.off_diff(index);
-    let off_diff_counts = [NoteLines::Current, NoteLines::Outdated].map(|lines| {
-        let count = off_diff.iter().filter(|t| t.off_diff == Some(lines)).count();
-        (count > 0).then(|| (format!(" · {count} {}", off_diff_label(lines)), warn))
-    });
     let whole_file = Place::File { file: index };
     let on_file = review.conversations(&whole_file).len();
     let on_file_style = if review.mark_at(&whole_file) == Some(Mark::Unresolved) { warn } else { faded };
-    let anchors: Vec<(String, Style)> = [
+    let mut anchors: Vec<(String, Style)> = [
         (unresolved > 0).then(|| (format!("◆{unresolved}"), warn)),
         (resolved > 0).then(|| (format!("✓{resolved}"), faded)),
         (drafts > 0).then(|| (format!("◇{drafts}"), warn)),
@@ -159,12 +154,14 @@ fn file_spans<'a>(review: &Review, index: usize, open: bool, gutter: Gutter, wid
     .enumerate()
     .map(|(i, (text, style))| (format!("{}{text}", if i == 0 { "  " } else { " " }), style))
     .chain((on_file > 0).then(|| (format!(" · {on_file} on the file"), on_file_style)))
-    .chain(off_diff_counts.into_iter().flatten())
     .collect();
     let anchors_w: usize = anchors.iter().map(|(text, _)| text.width()).sum();
     let state = file_state(file, review, open);
     let tail_w = counts.width() + anchors_w + state.as_ref().map_or(0, |s| s.width() + 2);
-    let free = width.saturating_sub(mark.width() + tail_w + 2);
+    let beside_tail = width.saturating_sub(mark.width() + tail_w + 2);
+    let off_diff_text = off_diff_counts(&off_diff, beside_tail.saturating_sub(file.new_path.width()));
+    let free = beside_tail.saturating_sub(off_diff_text.width());
+    anchors.push((off_diff_text, warn));
     let label = label_span(file.label, free.saturating_sub(file.new_path.width()), theme);
     let name_room = free - label.as_ref().map_or(0, Span::width);
     let name = gutter.path(&format!("{dir}{base}"), name_room);
@@ -188,6 +185,15 @@ fn file_spans<'a>(review: &Review, index: usize, open: bool, gutter: Gutter, wid
     }
     spans.extend(label);
     spans
+}
+
+/// ` · 1 outside the diff · 1 outdated`, or ` · 2 off the diff` when a file has both and they take more than `room`.
+fn off_diff_counts(threads: &[&Thread], room: usize) -> String {
+    let count_of = |lines| threads.iter().filter(|t| t.off_diff == Some(lines)).count();
+    let counts = [NoteLines::Current, NoteLines::Outdated].map(|lines| (count_of(lines), off_diff_label(lines)));
+    let full: String = counts.iter().filter(|(count, _)| *count > 0).map(|(count, label)| format!(" · {count} {label}")).collect();
+    let has_both = counts.iter().all(|(count, _)| *count > 0);
+    if has_both && full.width() > room { format!(" · {} off the diff", threads.len()) } else { full }
 }
 
 /// A row's label and the two cells before it, if `spare` cells are free: it never takes room from a path or a count.
@@ -257,8 +263,7 @@ mod tests {
         let base = crate::review::tests::review();
         let sample = base.threads.iter().find(|t| t.anchor.is_some() && t.off_diff.is_none()).cloned().expect("a line thread");
         let others = base.threads.iter().filter(|t| t.id != sample.id).cloned();
-        let made =
-            resolved.iter().enumerate().map(|(i, &r)| crate::review::Thread { id: format!("t{i}").into(), resolved: r, ..sample.clone() });
+        let made = resolved.iter().enumerate().map(|(i, &r)| Thread { id: format!("t{i}").into(), resolved: r, ..sample.clone() });
         Review { threads: others.chain(made).collect::<Vec<_>>().into(), ..base }
     }
 
@@ -482,5 +487,27 @@ mod tests {
     fn a_file_row_counts_the_threads_outside_the_diff_apart_from_the_outdated_ones() {
         let row = file_row(&crate::review::tests::review_with_both_off_the_diff());
         assert!(spans_text(&row).contains(" · 1 outside the diff · 1 outdated"), "{}", spans_text(&row));
+    }
+
+    fn row_text_at(review: &Review, width: usize) -> String {
+        spans_text(&file_spans(review, 0, true, Gutter::Both, width, Theme::default()))
+    }
+
+    #[test]
+    fn a_file_row_counts_both_kinds_as_one_total_only_when_apart_they_would_cut_the_path() {
+        let on_line = crate::review::Anchor { path: "src/pay/charge.rs".into(), side: Side::New, line: 13 };
+        let review = crate::review::tests::review_with_both_off_the_diff().with_drafts(vec![crate::review::Draft::at(on_line, "nit")]);
+        let apart = "▾ src/pay/charge.rs  +4 −2  ◇1 · 1 outside the diff · 1 outdated";
+        assert_eq!(row_text_at(&review, apart.width()), apart);
+        assert_eq!(
+            row_text_at(&review, apart.width() - 1).split_whitespace().collect::<Vec<_>>().join(" "),
+            "▾ src/pay/charge.rs +4 −2 ◇1 · 2 off the diff"
+        );
+    }
+
+    #[test]
+    fn a_file_row_with_one_kind_off_the_diff_keeps_its_words_when_narrow() {
+        let row = row_text_at(&crate::review::tests::review(), 40);
+        assert!(row.contains(" · 1 outdated") && !row.contains("off the diff"), "{row}");
     }
 }

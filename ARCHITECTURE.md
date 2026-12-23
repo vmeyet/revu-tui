@@ -288,7 +288,7 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | prose | A Markdown file drawn rendered, block by block |
 | line | One diff row with an old and/or new number |
 | thread | One discussion, resolvable or not, on a line, a whole file or the MR; `review::Spot` says which |
-| outside the diff, outdated | A thread whose line no hunk shows: `outside the diff` while its code is unchanged, `outdated` once it changed; `Thread::off_diff`. GitHub says which (`Note::lines`); on GitLab a position left behind the MR's head means outdated (`Note::lines_state_at`) |
+| outside the diff, outdated | A thread whose line no hunk shows: `outside the diff` while its code is unchanged, `outdated` once it changed; `Thread::off_diff`. GitHub says which (`Note::lines`); on GitLab a position left behind the MR's head means outdated (`Note::lines_state_at`). `off the diff` covers both |
 | note | One comment inside a thread |
 | draft | A note not yet published, written locally or held by the forge |
 | destination | Where a draft goes once published: the MR, a line, or the end of a thread; `review::Destination` |
