@@ -1,10 +1,10 @@
 //! All tracks: one card per track, a coloured block per step with its MR under it, then the steps that wait on the reader and the ones
 //! that can start.
-use super::app::{App, Areas, List, ListRow, StepMark, TrackRow};
+use super::app::{App, List, ListRow, StepMark, TrackRow};
 use super::marks::{self, Marks};
 use super::queue_view::{BAR_W, author_of, bar, scope_name, settle, slot, stale_mark, tail_w, title_style};
 use super::theme::Theme;
-use super::ui::{draw_empty, fade, short_age};
+use super::ui::{draw_empty, short_age};
 use crate::forge::QueueMr;
 use crate::track::{Role, Stage, Startable, Step, Track, Waiting};
 use ratatui::Frame;
@@ -17,7 +17,7 @@ use vtui::pane;
 use vtui::text::{truncate, truncate_line};
 
 /// From this many columns the blocks sit beside the name of their track; under it they take lines of their own.
-const WIDE: usize = 90;
+pub(super) const WIDE: usize = 90;
 /// From this many columns a waiting step also says its size and its author.
 const VERY_WIDE: usize = 130;
 /// The least columns of a block; a longer MR number widens the blocks of its track.
@@ -30,17 +30,17 @@ const MOST_BEFORE: usize = 4;
 /// The widest title of a waiting step, so its track stays near.
 const TITLE_MAX: usize = 56;
 
-type Spans = Vec<Span<'static>>;
+pub(super) type Spans = Vec<Span<'static>>;
 
 /// The lines of one row, under those that only space it or head its section.
-struct Drawn {
-    lead: Vec<Line<'static>>,
-    lines: Vec<Line<'static>>,
+pub(super) struct Drawn {
+    pub(super) lead: Vec<Line<'static>>,
+    pub(super) lines: Vec<Line<'static>>,
 }
 
 pub(super) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     let theme = app.theme;
-    app.areas = Areas { tracks: area, ..Areas::default() };
+    app.areas.tracks = area;
     let rows = app.tracks.rows();
     let sections = Sections::of_rows(&rows);
     let title = truncate(&title(app, &sections), usize::from(area.width.saturating_sub(4)));
@@ -63,7 +63,10 @@ pub(super) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
             break;
         }
         let selected = index == selected;
-        let lead = sections.at(index).map(|label| vec![Line::default(), rule(theme, &label, width)]).unwrap_or_default();
+        let lead = sections
+            .at(index)
+            .map(|label| vec![Line::default(), indented(rule(theme, &label, width.saturating_sub(BAR_W)))])
+            .unwrap_or_default();
         let drawn = match row {
             TrackRow::Track(track) => Drawn { lead: vec![Line::default()], lines: card(app, track, selected, width) },
             TrackRow::Waiting(waiting) => Drawn { lead, lines: vec![waiting_line(app, waiting, &columns, selected, width)] },
@@ -81,9 +84,6 @@ pub(super) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     f.render_widget(Paragraph::new(lines), inner);
     app.tracks.scroll = scroll;
     app.drawn.list_rows.extend(list_rows);
-    if app.modal() {
-        fade(f, area, theme, theme.faded);
-    }
 }
 
 /// How many rows each part of the page holds, in the order it shows them.
@@ -135,14 +135,19 @@ fn height_of(row: &TrackRow<'_>, has_heading: bool, width: usize) -> usize {
 }
 
 /// `── WAITS ON YOU · 3 ─────────`.
-fn rule(theme: Theme, label: &str, width: usize) -> Line<'static> {
+pub(super) fn rule(theme: Theme, label: &str, width: usize) -> Spans {
     let faded = Style::default().fg(theme.faded);
-    let tail = "─".repeat(width.saturating_sub("  ── ".width() + label.width() + 1));
-    Line::from(vec![
-        Span::styled("  ── ", faded),
+    let tail = "─".repeat(width.saturating_sub("── ".width() + label.width() + 1));
+    vec![
+        Span::styled("── ", faded),
         Span::styled(label.to_owned(), Style::default().fg(theme.muted).add_modifier(Modifier::BOLD)),
         Span::styled(format!(" {tail}"), faded),
-    ])
+    ]
+}
+
+/// `spans` where a row starts its text, past the cursor bar.
+pub(super) fn indented(spans: Spans) -> Line<'static> {
+    Line::from([vec![Span::raw(" ".repeat(BAR_W))], spans].concat())
 }
 
 /// The name and the goal of the track, else what is known of it, its blocks over their ids, how far it went and what
@@ -179,7 +184,7 @@ fn to_do(theme: Theme, track: &Track) -> Spans {
 }
 
 /// The first line of the plan's goal, else the facts of its MRs.
-fn about(app: &App, track: &Track) -> String {
+pub(super) fn about(app: &App, track: &Track) -> String {
     let goal = track.plan.as_ref().and_then(|plan| plan.goal.lines().next());
     goal.map_or_else(|| facts(app, track), str::to_owned)
 }
@@ -195,7 +200,7 @@ fn facts(app: &App, track: &Track) -> String {
 
 /// One block per main step in the colour of who moves it, and its id under it, in `room` columns; the steps that do
 /// not fit are counted. What comes before the track is a small square each, and its follow-ups are a count.
-fn blocks(theme: Theme, track: &Track, room: usize) -> [Spans; 2] {
+pub(super) fn blocks(theme: Theme, track: &Track, room: usize) -> [Spans; 2] {
     let painted = |step: &Step| marks::step(StepMark::from_step(step)).style(&theme);
     let with = |role: Role| track.steps.iter().filter(move |step| step.role == role);
     let small = |step: &Step| (Span::styled("▪ ", painted(step)), Span::styled("p ", painted(step)));
@@ -290,27 +295,32 @@ fn frees(steps: usize) -> String {
     if steps == 0 { String::new() } else { format!("frees {steps}") }
 }
 
+/// `+182 −31`.
+pub(super) fn size_words(mr: &QueueMr) -> Option<String> {
+    mr.size.map(|size| format!("+{} −{}", size.additions, size.deletions))
+}
+
 fn meta(app: &App, mr: &QueueMr, width: usize) -> String {
     if width < VERY_WIDE {
         return age(app, mr);
     }
-    let size = mr.size.map(|size| format!("+{} −{}", size.additions, size.deletions));
+    let size = size_words(mr);
     [size, Some(author_of(app, mr)), Some(age(app, mr))].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
-fn age(app: &App, mr: &QueueMr) -> String {
+pub(super) fn age(app: &App, mr: &QueueMr) -> String {
     short_age((app.today - mr.updated_at).to_std().unwrap_or_default())
 }
 
 /// `text` cut and filled to `width` columns, the last one a space.
-fn column(text: &str, width: usize) -> String {
+pub(super) fn column(text: &str, width: usize) -> String {
     let text = truncate(text, width.saturating_sub(1));
     let gap = " ".repeat(width.saturating_sub(text.width()));
     format!("{text}{gap}")
 }
 
 /// `left`, cut where it would touch `right`, then `right` flush with the edge of `width`.
-fn spread(left: Spans, right: Spans, width: usize) -> Line<'static> {
+pub(super) fn spread(left: Spans, right: Spans, width: usize) -> Line<'static> {
     let right_w = tail_w(&right);
     let gap = usize::from(right_w > 0);
     let left = truncate_line(&Line::from(left), width.saturating_sub(right_w + gap));

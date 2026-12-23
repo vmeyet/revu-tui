@@ -52,8 +52,9 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App) {
     let tap_rows = u16::from(app.shows_taps());
     let rows = [Constraint::Min(3), Constraint::Length(input_rows), Constraint::Length(status_rows), Constraint::Length(tap_rows)];
     let [main, input, status, taps] = Layout::vertical(rows).areas(screen);
+    app.areas = super::app::Areas::default();
     if app.focus == Focus::Tracks {
-        super::tracks_view::draw(f, app, main);
+        draw_tracks(f, app, main);
     } else {
         draw_panes(f, app, main);
     }
@@ -92,6 +93,14 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App) {
     }
     if let Some(help) = app.help {
         super::help::draw(f, app, main, help);
+    }
+}
+
+/// All tracks, over every pane.
+fn draw_tracks(f: &mut Frame<'_>, app: &mut App, main: Rect) {
+    super::tracks_view::draw(f, app, main);
+    if app.modal() {
+        fade(f, main, app.theme, app.theme.faded);
     }
 }
 
