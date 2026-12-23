@@ -53,6 +53,14 @@ The merge requests waiting on you, yours, and the ones you watch.
 |---|---|
 | `--cached` | Print the last fetched queue without touching the network. |
 
+## `revu tracks`
+
+Your work as tracks: stacked merge requests, who moves next on each, and what waits on you.
+
+| Flag | Means |
+|---|---|
+| `--cached` | Print the last fetched queue without touching the network. |
+
 ## `revu show`
 
 One merge request: header, files, unresolved threads.

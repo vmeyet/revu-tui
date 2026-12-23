@@ -385,7 +385,7 @@ impl QueueMr {
         self.approved_by.iter().any(|who| me.is(who))
     }
 
-    pub(super) fn my_state(&self, me: &Me) -> Option<ReviewState> {
+    pub(crate) fn my_state(&self, me: &Me) -> Option<ReviewState> {
         self.reviewers.iter().find(|r| me.is(&r.username)).map(|r| r.state)
     }
 
@@ -423,9 +423,10 @@ impl Queue {
         self.lists().map(QueueMr::key)
     }
 
-    /// The queue of `scope` as `cache` last held it.
-    pub(crate) fn cached(cache: &Cache, scope: Option<&ProjectPath>) -> Option<Self> {
-        cache.read_entry(&keys::queue(scope)).map(|entry: crate::cache::Entry<Self>| entry.value)
+    /// The queue of `scope` as `cache` last held it, its rows on `host`: the session that wrote it may have started
+    /// on another host than this one.
+    pub(crate) fn cached(cache: &Cache, scope: Option<&ProjectPath>, host: &Where) -> Option<Self> {
+        cache.read_entry(&keys::queue(scope)).map(|entry: crate::cache::Entry<Self>| entry.value.moved_to(host))
     }
 
     /// Every MR the forge listed, once each, in the order of its lists.
@@ -440,8 +441,12 @@ impl Queue {
 
     /// The queue and every row marked as coming from `host`, so opening one reaches the right forge.
     pub(crate) fn on_host(self, host: &Host) -> Self {
-        let rows = self.map_rows(|mr| QueueMr { host: Where::Other(host.clone()), ..mr });
-        Self { host: Where::Other(host.clone()), ..rows }
+        self.moved_to(&Where::Other(host.clone()))
+    }
+
+    fn moved_to(self, host: &Where) -> Self {
+        let rows = self.map_rows(|mr| QueueMr { host: host.clone(), ..mr });
+        Self { host: host.clone(), ..rows }
     }
 
     /// Every row of every list through `change`.
@@ -639,6 +644,17 @@ mod tests {
         let mr = &tagged.review_requested[0];
         assert_eq!(mr.key().host, Where::Other("github.com".into()));
         assert_ne!(mr.key(), queue().review_requested[0].key(), "the same number on two hosts is two MRs");
+    }
+
+    #[test]
+    fn a_cached_queue_lands_on_the_host_it_is_read_for_whoever_wrote_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Cache::in_dir(dir.path().to_path_buf());
+        let there = queue().on_host(&"github.com".into());
+        cache.write_entry(&keys::queue(None), &queue()).unwrap();
+        assert_eq!(Queue::cached(&cache, None, &there.host), Some(there.clone()), "written by a session on that host");
+        cache.write_entry(&keys::queue(None), &there).unwrap();
+        assert_eq!(Queue::cached(&cache, None, &Where::Main), Some(queue()), "written by a session on another host");
     }
 
     #[test]

@@ -1,0 +1,18 @@
+---
+source: src/commands/tracks.rs
+expression: "text(&tracks(), Some(&\"acme/widgets\".into()), Theme::plain(), now())"
+---
+acme/widgets · --all for every project
+
+WAITS ON YOU 3
+  merge       !61  store the page    store the page  frees !62  2d
+  review      !72  retry the export  count the rows             2d
+  mark ready  !62  label PDFs        store the page             2d
+
+store the page · 2 steps · 2 on you
+  !61  store the page                 you: merge       it can merge   2d
+  !62  label PDFs      draft  on !61  you: mark ready  it is a draft  2d
+
+count the rows · 2 steps · 1 on you
+  !71  count the rows              omar         it has conflicts            2d
+  !72  retry the export    on !71  you: review  omar waits for your review  2d

@@ -5,7 +5,7 @@ use crate::blocking;
 use crate::cache::Cache;
 use crate::config::Config;
 use crate::ctx::{ForgeQueue, Launch};
-use crate::forge::{Kind, ProjectPath, Queue, local};
+use crate::forge::{Kind, ProjectPath, Queue, Where, local};
 use crate::tui::app::{OtherRows, Space};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -66,7 +66,7 @@ async fn find_cached_queue(launch: Launch) -> Option<CachedQueue> {
 impl CachedQueue {
     /// `None` when the cache holds no queue there.
     fn rows(&self) -> Option<OtherRows> {
-        Queue::cached(&self.cache, self.project.as_ref()).map(|queue| rows_of(self.kind, &queue))
+        Queue::cached(&self.cache, self.project.as_ref(), &Where::Main).map(|queue| rows_of(self.kind, &queue))
     }
 }
 

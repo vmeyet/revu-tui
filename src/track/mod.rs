@@ -1,0 +1,297 @@
+//! Tracks: a body of work cut in steps, each step an MR, with who moves next on each.
+//! A source says what a track is made of, as an `Outline`; `Track::new` works out the rest, so nothing derived is stored.
+#[cfg(test)]
+pub(crate) mod fixture;
+pub(crate) mod stack;
+pub(crate) mod title;
+mod turn;
+
+pub(crate) use turn::{Move, Turn, Who};
+
+use crate::forge::{Hosts, Identities, MrKey, ProjectPath, QueueMr, Sections};
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use std::cmp::Reverse;
+use std::collections::HashSet;
+
+/// Which track, whatever its place on screen: the key of a stack's base MR.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(transparent)]
+pub(crate) struct TrackId(String);
+
+/// Which step of its track, as the reader is told: `!42`, or `#42` on GitHub.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(transparent)]
+pub(crate) struct StepId(String);
+
+impl std::fmt::Display for StepId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// What a step is to its track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Role {
+    /// The track's own work, the only one its count of steps holds.
+    Main,
+}
+
+/// How far a step went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Stage {
+    Draft,
+    InReview,
+}
+
+/// A track as its source gives it, before anything is worked out.
+struct Outline {
+    id: TrackId,
+    name: String,
+    project: ProjectPath,
+    /// Each step after the ones it needs.
+    steps: Vec<OutlineStep>,
+}
+
+struct OutlineStep {
+    id: StepId,
+    name: String,
+    role: Role,
+    needs: Vec<StepId>,
+    mrs: Vec<QueueMr>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Track {
+    pub(crate) id: TrackId,
+    pub(crate) name: String,
+    pub(crate) project: ProjectPath,
+    /// In dependency order: each step after the ones it needs.
+    pub(crate) steps: Vec<Step>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Step {
+    pub(crate) id: StepId,
+    pub(crate) name: String,
+    pub(crate) role: Role,
+    pub(crate) stage: Stage,
+    /// The steps it builds on directly.
+    pub(crate) needs: Vec<StepId>,
+    /// The steps that wait on it, near or far.
+    pub(crate) frees: Vec<StepId>,
+    /// Who moves next, on the MR that waits on me first; `None` when no MR waits on anyone.
+    pub(crate) turn: Option<Turn>,
+    pub(crate) mrs: Vec<QueueMr>,
+}
+
+/// Who I am, and the MRs that wait for my review.
+struct Reader<'a> {
+    me: &'a Identities,
+    to_review: HashSet<MrKey>,
+}
+
+/// A step that waits on me.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Waiting<'a> {
+    pub(crate) track: &'a Track,
+    pub(crate) step: &'a Step,
+    pub(crate) act: Move,
+    pub(crate) turn: &'a Turn,
+}
+
+/// The tracks the queue holds: the ones that wait on me in the order of `waits_on_me`, then the last changed first.
+pub(crate) fn from_queue(sections: &Sections, hosts: &Hosts, me: &Identities) -> Vec<Track> {
+    let mut seen = HashSet::new();
+    let rows: Vec<&QueueMr> = sections.all().filter(|mr| seen.insert(mr.key())).collect();
+    let to_review = sections.ready.iter().chain(&sections.to_review).map(QueueMr::key).collect();
+    let reader = Reader { me, to_review };
+    let mut tracks: Vec<Track> = stack::outlines(&rows, hosts).into_iter().map(|outline| Track::new(outline, &reader)).collect();
+    tracks.sort_by_cached_key(|track| {
+        let first = track.waits_on_me().map(|waiting| waiting.place()).min();
+        (first.is_none(), first, Reverse(track.steps.iter().flat_map(Step::updated).max()))
+    });
+    tracks
+}
+
+/// Every step that waits on me, the most pressing first.
+pub(crate) fn waits_on_me(tracks: &[Track]) -> Vec<Waiting<'_>> {
+    let mut waiting: Vec<Waiting<'_>> = tracks.iter().flat_map(Track::waits_on_me).collect();
+    waiting.sort_by_key(Waiting::place);
+    waiting
+}
+
+impl Waiting<'_> {
+    /// Lowest first: the most pressing move, then the step that frees the most, then the one untouched for longest.
+    fn place(&self) -> (u8, Reverse<usize>, DateTime<Utc>) {
+        (self.act.rank(), Reverse(self.step.frees.len()), self.turn.since)
+    }
+}
+
+impl Track {
+    fn new(outline: Outline, reader: &Reader<'_>) -> Self {
+        let frees: Vec<Vec<StepId>> = (0..outline.steps.len()).map(|at| freed_by(&outline.steps, at)).collect();
+        let steps = outline.steps.into_iter().zip(frees).map(|(step, frees)| Step::new(step, frees, reader)).collect();
+        Self { id: outline.id, name: outline.name, project: outline.project, steps }
+    }
+
+    pub(crate) fn waits_on_me(&self) -> impl Iterator<Item = Waiting<'_>> {
+        self.steps.iter().filter_map(move |step| {
+            let turn = step.turn.as_ref()?;
+            let Who::Me { act } = turn.who else { return None };
+            Some(Waiting { track: self, step, act, turn })
+        })
+    }
+}
+
+impl Step {
+    fn new(outline: OutlineStep, frees: Vec<StepId>, reader: &Reader<'_>) -> Self {
+        let OutlineStep { id, name, role, needs, mrs } = outline;
+        let turn = mrs.iter().map(|mr| Turn::next(mr, reader, needs.first())).min_by_key(Turn::rank);
+        let stage = if mrs.iter().all(|mr| mr.draft) { Stage::Draft } else { Stage::InReview };
+        Self { id, name, role, stage, needs, frees, turn, mrs }
+    }
+
+    fn updated(&self) -> impl Iterator<Item = DateTime<Utc>> {
+        self.mrs.iter().map(|mr| mr.updated_at)
+    }
+}
+
+/// The steps that need the one at `at`, straight or through another, in the order of `steps`.
+fn freed_by(steps: &[OutlineStep], at: usize) -> Vec<StepId> {
+    let mut held = HashSet::from([&steps[at].id]);
+    let later = steps[at + 1..].iter().filter(|step| step.needs.iter().any(|need| held.contains(need)) && held.insert(&step.id));
+    later.map(|step| step.id.clone()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixture::mr;
+    use super::*;
+    use crate::forge::{Kind, Me, MergeVerdict, PipelineStatus, Where};
+    use chrono::Duration;
+
+    fn mergeable(mr: QueueMr) -> QueueMr {
+        QueueMr { merge_verdict: MergeVerdict::Mergeable, ..mr }
+    }
+
+    fn mine(mrs: Vec<QueueMr>) -> Sections {
+        Sections { mine: mrs, ..Sections::default() }
+    }
+
+    fn tracks(sections: &Sections) -> Vec<Track> {
+        from_queue(sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into())
+    }
+
+    /// Each step as `!3 needs !1, frees !4`.
+    fn graph(track: &Track) -> Vec<String> {
+        let ids = |ids: &[StepId]| ids.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ");
+        track.steps.iter().map(|step| format!("{} needs {}, frees {}", step.id, ids(&step.needs), ids(&step.frees))).collect()
+    }
+
+    fn moves(tracks: &[Track]) -> Vec<(Move, String)> {
+        waits_on_me(tracks).into_iter().map(|waiting| (waiting.act, waiting.step.id.to_string())).collect()
+    }
+
+    #[test]
+    fn a_stack_is_a_track_and_a_lone_mr_is_not() {
+        let found = tracks(&mine(vec![mr(1, "nina", "pdf-1", "main"), mr(2, "nina", "pdf-2", "pdf-1"), mr(9, "nina", "fix", "main")]));
+        assert_eq!(found.iter().map(graph).collect::<Vec<_>>(), [["!1 needs , frees !2", "!2 needs !1, frees "]]);
+    }
+
+    #[test]
+    fn a_step_frees_every_step_above_it_near_or_far() {
+        let fork = mine(vec![mr(4, "nina", "d", "b"), mr(3, "nina", "c", "a"), mr(2, "nina", "b", "a"), mr(1, "nina", "a", "main")]);
+        let expected = ["!1 needs , frees !2 !3 !4", "!2 needs !1, frees !4", "!3 needs !1, frees ", "!4 needs !2, frees "];
+        assert_eq!(graph(&tracks(&fork)[0]), expected);
+    }
+
+    #[test]
+    fn mrs_that_target_each_other_start_at_the_first_one() {
+        let found = tracks(&mine(vec![mr(1, "nina", "x", "y"), mr(2, "nina", "y", "x")]));
+        assert_eq!(graph(&found[0]), ["!1 needs , frees !2", "!2 needs !1, frees "]);
+    }
+
+    #[test]
+    fn a_stack_spread_over_two_sections_is_one_track() {
+        let sections = Sections { to_review: vec![mr(1, "omar", "a", "main")], open: vec![mr(2, "omar", "b", "a")], ..Sections::default() };
+        assert_eq!(tracks(&sections)[0].steps.len(), 2);
+    }
+
+    #[test]
+    fn an_mr_in_two_sections_is_one_step() {
+        let twice = mr(2, "nina", "b", "a");
+        let sections = Sections { to_review: vec![twice.clone()], ..mine(vec![mr(1, "nina", "a", "main"), twice]) };
+        assert_eq!(graph(&tracks(&sections)[0]), ["!1 needs , frees !2", "!2 needs !1, frees "]);
+    }
+
+    #[test]
+    fn mrs_into_a_long_lived_branch_do_not_build_on_its_release() {
+        let sections =
+            mine(vec![mr(10, "nina", "develop", "main"), mr(11, "nina", "feat-a", "develop"), mr(12, "nina", "feat-b", "develop")]);
+        assert_eq!(tracks(&sections), []);
+    }
+
+    #[test]
+    fn a_step_on_github_goes_by_its_number_sign() {
+        let sections = mine(vec![mr(1, "nina", "a", "main"), mr(2, "nina", "b", "a")]);
+        let found = from_queue(&sections, &Hosts::one("github.com", Kind::GitHub), &"nina".into());
+        assert_eq!(graph(&found[0]), ["#1 needs , frees #2", "#2 needs #1, frees "]);
+    }
+
+    #[test]
+    fn an_mr_of_mine_on_another_host_goes_by_my_name_there() {
+        let there = |mr: QueueMr| QueueMr { host: Where::Other("github.com".into()), author: "nina-gh".into(), ..mr };
+        let sections = mine(vec![there(mergeable(mr(1, "", "a", "main"))), there(mr(2, "", "b", "a"))]);
+        let me = Identities::from("nina").with_host("github.com".into(), Me::from("nina-gh"));
+        let found = from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &me);
+        assert_eq!(moves(&found), [(Move::Merge, "!1".to_owned())]);
+    }
+
+    #[test]
+    fn tracks_that_wait_on_me_come_first_then_the_last_changed() {
+        let stack = |base: u64, days: i64, verdict| {
+            let (low, high) = (format!("low-{base}"), format!("high-{base}"));
+            let changed = |mr: QueueMr| QueueMr { updated_at: mr.updated_at + Duration::days(days), ..mr };
+            let base_mr = QueueMr { merge_verdict: verdict, ..mr(base, "nina", &low, "main") };
+            [changed(base_mr), changed(mr(base + 1, "nina", &high, &low))]
+        };
+        let stacks = [stack(10, 1, MergeVerdict::Unknown), stack(20, 5, MergeVerdict::Unknown), stack(30, 0, MergeVerdict::Mergeable)];
+        let names: Vec<String> = tracks(&mine(stacks.concat())).into_iter().map(|track| track.name).collect();
+        assert_eq!(names, ["mr 30", "mr 20", "mr 10"]);
+    }
+
+    #[test]
+    fn what_waits_on_me_goes_from_merging_to_marking_ready() {
+        let sections = Sections {
+            to_review: vec![mr(5, "omar", "e", "main")],
+            open: vec![mr(6, "omar", "f", "e")],
+            mine: vec![
+                QueueMr { draft: true, ..mr(3, "nina", "c", "b") },
+                QueueMr { pipeline: Some(PipelineStatus::Failed), ..mr(2, "nina", "b", "a") },
+                mergeable(mr(1, "nina", "a", "main")),
+            ],
+            ..Sections::default()
+        };
+        let expected = [(Move::Merge, "!1"), (Move::Review, "!5"), (Move::FixPipeline, "!2"), (Move::MarkReady, "!3")];
+        assert_eq!(moves(&tracks(&sections)), expected.map(|(act, id)| (act, id.to_owned())));
+    }
+
+    #[test]
+    fn among_equal_moves_the_one_that_frees_the_most_comes_first_then_the_longest_untouched() {
+        let older = |mr: QueueMr| QueueMr { updated_at: mr.updated_at - Duration::days(1), ..mr };
+        let sections = mine(vec![
+            mergeable(mr(1, "nina", "a", "main")),
+            mr(2, "nina", "b", "a"),
+            older(mergeable(mr(3, "nina", "c", "main"))),
+            mr(4, "nina", "d", "c"),
+            mergeable(mr(5, "nina", "e", "main")),
+            mr(6, "nina", "f", "e"),
+            mr(7, "nina", "g", "f"),
+        ]);
+        let steps: Vec<String> = moves(&tracks(&sections)).into_iter().map(|(_, id)| id).collect();
+        assert_eq!(steps, ["!5", "!3", "!1"]);
+    }
+}

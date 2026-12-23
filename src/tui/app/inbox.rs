@@ -3,6 +3,7 @@
 //! shows how far each review went.
 use super::{Action, App, MrKey, Open};
 use crate::review::{Progress, Review, Row};
+use crate::track::stack;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use vtui::toward::Toward;
@@ -50,10 +51,10 @@ impl App {
                 .iter()
                 .filter(|mr| !self.hidden_by_cutoff(name, mr) && self.matches_filter(mr) && !mr.approved_by_me(self.me.on_row(mr)))
                 .collect();
-            for item in super::stack::group(&self.in_order(wanted)) {
+            for item in stack::group(&self.in_order(wanted)) {
                 match item {
-                    super::stack::Item::Single(mr) => keys.push(mr.key()),
-                    super::stack::Item::Stack(stack) => keys.extend(stack.mrs.iter().map(|mr| mr.key())),
+                    stack::Item::Single(mr) => keys.push(mr.key()),
+                    stack::Item::Stack(stack) => keys.extend(stack.mrs.iter().map(|mr| mr.key())),
                 }
             }
         }

@@ -1,6 +1,7 @@
 //! Stacked MRs: one author's MRs that build on each other, each targeting the branch of the one
-//! below. The queue shows such a chain as one row that unfolds, base first.
-use crate::forge::QueueMr;
+//! below. The queue shows such a chain as one row that unfolds, base first, and it is a track of its own.
+use super::{Outline, OutlineStep, Role, StepId, TrackId, title};
+use crate::forge::{Hosts, QueueMr};
 use std::collections::HashMap;
 
 /// A section's rows once chains are found: lone MRs, and stacks of two or more.
@@ -16,6 +17,31 @@ pub(crate) struct Stack<'a> {
     pub(crate) id: String,
     /// Base first, each MR after the one it targets.
     pub(crate) mrs: Vec<&'a QueueMr>,
+}
+
+/// Branches that outlive an MR: MRs that share one as their target do not build on the MR that merges it.
+const LONG_LIVED: [&str; 6] = ["main", "master", "develop", "dev", "staging", "production"];
+
+/// Every stack of `rows` as a track to be: a step per MR, which needs the MR it targets.
+pub(super) fn outlines(rows: &[&QueueMr], hosts: &Hosts) -> Vec<Outline> {
+    let rows: Vec<&QueueMr> = rows.iter().copied().filter(|mr| !LONG_LIVED.contains(&mr.source_branch.as_str())).collect();
+    let stacks = group(&rows).into_iter().filter_map(|item| if let Item::Stack(stack) = item { Some(stack) } else { None });
+    stacks.filter_map(|stack| outline(&stack, hosts)).collect()
+}
+
+fn outline(stack: &Stack<'_>, hosts: &Hosts) -> Option<Outline> {
+    let project = stack.mrs.first()?.project.clone();
+    let id = |mr: &QueueMr| StepId(hosts.reference(&mr.key()));
+    let below = |at: usize| stack.mrs[..at].iter().find(|low| low.source_branch == stack.mrs[at].target_branch);
+    let step = |(at, mr): (usize, &&QueueMr)| OutlineStep {
+        id: id(mr),
+        name: title::conventional(&mr.title).text.to_owned(),
+        role: Role::Main,
+        needs: below(at).map(|low| id(low)).into_iter().collect(),
+        mrs: vec![(*mr).clone()],
+    };
+    let steps = stack.mrs.iter().enumerate().map(step).collect();
+    Some(Outline { name: title::of_stack(&stack.mrs).text, project, steps, id: TrackId(stack.id.clone()) })
 }
 
 /// `mrs` with every chain folded into one item, at the place its first member held. A chain only
@@ -43,9 +69,10 @@ pub(crate) fn group<'a>(mrs: &[&'a QueueMr]) -> Vec<Item<'a>> {
 
 /// For each MR, the MR whose branch it targets: same author, same project and host.
 fn parents(mrs: &[&QueueMr]) -> Vec<Option<usize>> {
-    let place = |mr: &QueueMr, branch: &str| (mr.host.clone(), mr.project.clone(), mr.author.clone(), branch.to_owned());
-    let by_source: HashMap<_, usize> = mrs.iter().enumerate().map(|(i, mr)| (place(mr, &mr.source_branch), i)).collect();
-    mrs.iter().enumerate().map(|(i, mr)| by_source.get(&place(mr, &mr.target_branch)).copied().filter(|&p| p != i)).collect()
+    let by_source: HashMap<_, usize> =
+        mrs.iter().enumerate().map(|(i, mr)| ((&mr.host, &mr.project, &mr.author, &mr.source_branch), i)).collect();
+    let parent = |mr: &QueueMr| by_source.get(&(&mr.host, &mr.project, &mr.author, &mr.target_branch)).copied();
+    mrs.iter().enumerate().map(|(i, mr)| parent(mr).filter(|&p| p != i)).collect()
 }
 
 /// The chain's base: up the parents until none is left. A cycle has no base, so it settles on
@@ -76,7 +103,7 @@ fn stack<'a>(mrs: &[&'a QueueMr], parents: &[Option<usize>], roots: &[usize], ro
         depth
     };
     let mut members: Vec<usize> = (0..mrs.len()).filter(|&i| roots[i] == root).collect();
-    members.sort_by_key(|&i| (depth(i), mrs[i].created_at));
+    members.sort_by_cached_key(|&i| (depth(i), mrs[i].created_at));
     Stack { id: id_of(mrs[root]), mrs: members.into_iter().map(|i| mrs[i]).collect() }
 }
 
@@ -90,42 +117,7 @@ fn id_of(mr: &QueueMr) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tui::app::test_support::*;
-    use chrono::{Duration, TimeZone, Utc};
-
-    fn mr(number: u64, author: &str, source: &str, target: &str) -> QueueMr {
-        let base = Utc.with_ymd_and_hms(2026, 9, 1, 0, 0, 0).unwrap();
-        QueueMr {
-            host: crate::forge::Where::Main,
-            number,
-            project: "acme/widgets".into(),
-            title: format!("mr {number}"),
-            description: String::new(),
-            draft: false,
-            web_url: String::new(),
-            updated_at: base,
-            created_at: base + Duration::hours(number.try_into().unwrap()),
-            source_branch: source.into(),
-            target_branch: target.into(),
-            conflicts: false,
-            author: author.into(),
-            author_name: author.into(),
-            approved: false,
-            approved_by: vec![],
-            approvals_left: None,
-            reviewers: vec![],
-            merge_verdict: crate::forge::MergeVerdict::Unknown,
-            pipeline: None,
-            head: None,
-            size: None,
-            unresolved: 0,
-            labels: vec![],
-            notes: 0,
-            commenters: vec![],
-            reason: None,
-            worktree: None,
-        }
-    }
+    use crate::track::fixture::mr;
 
     fn shape(items: &[Item<'_>]) -> Vec<Vec<u64>> {
         items
@@ -185,64 +177,5 @@ mod tests {
     fn an_mr_targeting_its_own_branch_is_alone() {
         let a = mr(1, "nina", "same", "same");
         assert_eq!(shape(&group(&[&a])), vec![vec![1]]);
-    }
-
-    #[test]
-    fn a_chain_of_one_authors_mrs_is_one_folded_row() {
-        let app = stacked_app();
-        let rows = app.queue_rows();
-        let QueueRow::Stack { id, mrs, open } = &rows[stack_row(&app)] else { panic!() };
-        assert_eq!((id.as_str(), mrs.iter().map(|m| m.number).collect::<Vec<_>>(), *open), ("acme/widgets!61", vec![61, 62, 63], false));
-        assert!(!rows.iter().any(|r| matches!(r, QueueRow::Stacked(_))), "folded by default");
-        assert!(!rows.iter().any(|r| matches!(r, QueueRow::Mr(mr) if mr.number == 62)), "its MRs are not rows of their own");
-        assert_eq!(app.stack_badge(mrs), Some(Badge::Failed), "the worst badge of the stack");
-    }
-
-    #[test]
-    fn enter_and_zo_unfold_a_stack_base_first_and_zc_folds_it_back_onto_its_row() {
-        let mut app = stacked_app();
-        app.queue_selected = stack_row(&app);
-        let actions = app.handle_key(code(KeyCode::Enter));
-        assert!(
-            matches!(actions.as_slice(), [Action::ChangeQueueView { change: ViewChange::Stack { id, open: true }, .. }] if id == "acme/widgets!61")
-        );
-        let members: Vec<u64> =
-            app.queue_rows().iter().filter_map(|r| if let QueueRow::Stacked(mr) = r { Some(mr.number) } else { None }).collect();
-        assert_eq!(members, vec![61, 62, 63]);
-        press(&mut app, "jj");
-        assert_eq!(app.selected_mr().map(|mr| mr.number), Some(62), "an unfolded MR is a row the cursor takes and opens");
-        press(&mut app, "zc");
-        assert_eq!(app.queue_selected, stack_row(&app), "the cursor lands on the stack's row");
-        assert!(!app.queue_rows().iter().any(|r| matches!(r, QueueRow::Stacked(_))));
-        press(&mut app, "zo");
-        assert!(app.queue_rows().iter().any(|r| matches!(r, QueueRow::Stacked(_))));
-    }
-
-    #[test]
-    fn unfolding_an_unfolded_stack_again_saves_the_same_choice() {
-        let mut app = stacked_app();
-        app.queue_selected = stack_row(&app);
-        press(&mut app, "zo");
-        let actions = press(&mut app, "zo");
-        assert!(
-            matches!(actions.as_slice(), [Action::ChangeQueueView { change: ViewChange::Stack { id, open: true }, .. }] if id == "acme/widgets!61"),
-            "{actions:?}"
-        );
-    }
-
-    #[test]
-    fn an_unfolded_stack_is_remembered_with_the_queue_view() {
-        let mut app = stacked_app();
-        let view = QueueView { open_stacks: BTreeSet::from(["acme/widgets!61".to_owned()]), ..QueueView::default() };
-        app.apply(Incoming::QueueView { scope: Some("acme/widgets".into()), view });
-        assert!(app.queue_rows().iter().any(|r| matches!(r, QueueRow::Stack { open: true, .. })));
-    }
-
-    #[test]
-    fn zo_on_a_section_header_still_folds_the_section() {
-        let mut app = stacked_app();
-        app.queue_selected = app.queue_rows().iter().position(|r| matches!(r, QueueRow::Section { name: "OPEN", .. })).unwrap();
-        press(&mut app, "zc");
-        assert!(app.queue_rows().iter().any(|r| matches!(r, QueueRow::Section { name: "OPEN", open: false, .. })));
     }
 }

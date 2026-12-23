@@ -46,6 +46,7 @@ async fn run_on_forge(ctx: &Ctx, command: Command) -> Result<()> {
     match command {
         Command::Whoami => commands::whoami::run(ctx).await,
         Command::List(args) => commands::list::run(ctx, args).await,
+        Command::Tracks(args) => commands::tracks::run(ctx, args).await,
         Command::Show(args) => commands::show::run(ctx, args).await,
         Command::Diff(args) => commands::diff::run(ctx, args).await,
         Command::Comment(args) => commands::comment::run(ctx, args).await,
