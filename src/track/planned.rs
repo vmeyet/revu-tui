@@ -4,7 +4,7 @@ use super::record::History;
 use super::{MatchedBy, Member, Outline, OutlineStep, Role, StepId, TrackId, order, stack};
 use crate::forge::{Hosts, MrKey, ProjectPath, QueueMr};
 use crate::named_files::{NamedFile, markdown_files_in};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// What is read of the plans and steps one description names: anyone may write one, as long as they like.
 const MOST_NAMED: usize = 20;
@@ -24,6 +24,14 @@ impl Plans {
     pub(crate) fn is_told_by(&self, scope: Option<&ProjectPath>) -> bool {
         scope.is_some_and(|scope| is_same(scope, &self.project))
     }
+
+    pub(super) fn changed_by_me_lately(&self) -> BTreeSet<TrackId> {
+        self.plans.iter().filter(|plan| plan.changed_by_me_lately).map(|plan| track_id(&self.project, plan)).collect()
+    }
+}
+
+fn track_id(project: &ProjectPath, plan: &Plan) -> TrackId {
+    TrackId(format!("{project}:{}", plan.notes.path))
 }
 
 pub(super) struct Planned<'a> {
@@ -162,7 +170,7 @@ impl Board<'_, '_> {
         }
         let steps = with_needs(steps, &self.stacked_needs(plan, members));
         Outline {
-            id: TrackId(format!("{project}:{}", plan.notes.path)),
+            id: track_id(project, plan),
             name: plan.notes.name.clone(),
             project: project.clone(),
             steps: order::steps_after_needs(steps),

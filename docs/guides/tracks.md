@@ -129,6 +129,11 @@ It shows too when you committed to it in the last 30 days and it has steps left.
 It shows on the list of its project only: with `--all`, revu does not see every open MR, so it cannot say what is left.
 `[tracks] plans` in the [config](../reference/config.md) names another folder.
 
+A track whose steps are all merged goes to the end of the list, then leaves it after seven days.
+One with no open MR and nothing new leaves it after 30 days, unless you committed to its plan meanwhile.
+A plan comes back with a new MR, or when you commit a new step to it.
+revu forgets your name for a track 180 days after its last MR or edit, and after 30 for a finished stack.
+
 ## Write a plan
 
 ```md

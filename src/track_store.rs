@@ -6,6 +6,7 @@ use crate::forge::{Forge, FoundMr, MrKey, MrState, ProjectPath, QueueMr, Where};
 use crate::log::OrWarn as _;
 use crate::track::{Memory, Records, Sighting, with_answers};
 use anyhow::Result;
+use chrono::NaiveDate;
 use std::collections::BTreeMap;
 
 /// The memory of `scope` as the cache holds it, empty when it cannot be read. Blocking.
@@ -17,6 +18,23 @@ pub(crate) fn read(cache: &Cache, scope: Option<&ProjectPath>) -> Memory {
 /// `sighting` over what the cache holds now, so another revu's changes stay. Blocking.
 pub(crate) fn save(cache: &Cache, scope: Option<&ProjectPath>, sighting: &Sighting) -> Result<()> {
     cache.update(&keys::tracks(scope), |records: Records| records.with_sighting(sighting)).map(|_| ())
+}
+
+/// Drops the old tracks of every scope of the cache. Blocking.
+pub(crate) fn forget_old(cache: &Cache, today: NaiveDate) {
+    for scope in cache.scopes_of_tracks() {
+        forget_old_in(cache, scope.as_ref(), today).or_warn("dropping old tracks");
+    }
+}
+
+/// An MR another revu adds between the two writes is asked about again.
+fn forget_old_in(cache: &Cache, scope: Option<&ProjectPath>, today: NaiveDate) -> Result<()> {
+    let left = cache.update(&keys::tracks(scope), |records: Records| records.without_old(today))?;
+    let mrs = left.mrs();
+    cache.update(&keys::unlisted_mrs(scope), |unlisted: Vec<FoundMr>| {
+        unlisted.into_iter().filter(|found| mrs.contains(&found.mr.key())).collect::<Vec<_>>()
+    })?;
+    Ok(())
 }
 
 /// Who says where the MRs that left a queue stand: the forge of the queue, or of the other host an MR lives on.
@@ -82,7 +100,8 @@ mod tests {
     use super::*;
     use crate::forge::gitlab::Client;
     use crate::forge::{Hosts, Kind, Sections};
-    use crate::track::{fixture::mr, from_queue};
+    use crate::track::fixture::{mr, today};
+    use crate::track::from_queue;
     use serde_json::{Value, json};
     use wiremock::matchers::body_partial_json;
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -98,7 +117,7 @@ mod tests {
         let mine = vec![mr(base, "nina", &low, "main"), mr(base + 1, "nina", &high, &low)];
         let sections = Sections { mine, ..Sections::default() };
         let tracks = from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), None, &Memory::default());
-        Memory::default().new_sighting(&tracks, &sections, None).unwrap()
+        Memory::default().new_sighting(&tracks, &sections, None, today()).unwrap()
     }
 
     fn keys(numbers: &[u64]) -> Vec<MrKey> {
@@ -164,6 +183,24 @@ mod tests {
         });
         let known = read(&Cache::in_dir(dir.path()), None).unlisted_to_ask(&Sections::default());
         assert_eq!(numbers(known), [10, 11, 20, 21, 30, 31, 40, 41]);
+    }
+
+    #[test]
+    fn an_old_track_goes_from_every_scope_with_its_mrs() {
+        let (dir, widgets) = (tempfile::tempdir().unwrap(), ProjectPath::from("acme/widgets"));
+        let cache = Cache::in_dir(dir.path());
+        for scope in [None, Some(&widgets)] {
+            save(&cache, scope, &stack_seen(10)).unwrap();
+            let merged = FoundMr { mr: mr(10, "nina", "low-10", "main"), state: MrState::Merged };
+            cache.write(&keys::unlisted_mrs(scope), &[merged]).unwrap();
+        }
+        let after = |days| today() + chrono::TimeDelta::days(days);
+        let left = |scope| numbers(read(&cache, scope).unlisted_to_ask(&Sections::default()));
+        forget_old(&cache, after(179));
+        assert_eq!((left(None), left(Some(&widgets))), (vec![11], vec![11]), "!10 is known to be merged");
+        forget_old(&cache, after(180));
+        forget_old(&cache, after(180));
+        assert_eq!((left(None), read(&cache, Some(&widgets))), (vec![], Memory::default()));
     }
 
     #[test]

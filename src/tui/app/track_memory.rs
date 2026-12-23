@@ -2,7 +2,7 @@
 //! its track.
 use super::{Action, App};
 use crate::forge::{FoundMr, MrKey, MrState};
-use crate::track::Memory;
+use crate::track::{Memory, Track};
 
 impl App {
     /// A queue came from the forge: what it says of the tracks is remembered, and the MRs that left it are asked about.
@@ -31,12 +31,12 @@ impl App {
         self.tracks.memory.as_ref()?.state_of(key)
     }
 
-    /// Saves what the tracks on screen change in the memory, which takes it in at once: a cached queue changes nothing, as
+    /// Saves what `tracks`, the ones too old to show too, change in the memory, which takes it in at once: a cached queue changes nothing, as
     /// it may be older than the memory.
-    pub(super) fn remember_tracks(&mut self) {
+    pub(super) fn remember_tracks(&mut self, tracks: &[Track]) {
         let Some(sections) = self.sections.as_ref().filter(|_| self.tracks.is_fresh && !self.is_local()) else { return };
-        let plans = self.plans_told();
-        let Some(sighting) = self.tracks.memory.as_ref().and_then(|memory| memory.new_sighting(&self.tracks.all, sections, plans)) else {
+        let (plans, today) = (self.plans_told(), self.today.date_naive());
+        let Some(sighting) = self.tracks.memory.as_ref().and_then(|memory| memory.new_sighting(tracks, sections, plans, today)) else {
             return;
         };
         self.change_memory(|memory| memory.with_sighting(&sighting));

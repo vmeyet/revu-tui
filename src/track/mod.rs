@@ -1,5 +1,6 @@
 //! Tracks: a body of work cut in steps, each step an MR, with who moves next on each.
 //! A source says what a track is made of, as an `Outline`; `Track::new` works out the rest, so nothing derived is stored.
+mod dates;
 #[cfg(test)]
 pub(crate) mod fixture;
 mod graph;
@@ -255,7 +256,8 @@ pub(crate) struct Startable<'a> {
 }
 
 /// The tracks of the queue and of `plans`, with the MRs that left the queue as `memory` holds them: the ones that wait on me in the order of
-/// `waits_on_me`, then the last changed first, and the finished ones at the end.
+/// `waits_on_me`, then the last changed first, and the finished ones at the end. `Memory::without_past`
+/// says which ones to show.
 pub(crate) fn from_queue(sections: &Sections, hosts: &Hosts, me: &Identities, plans: Option<&Plans>, memory: &Memory) -> Vec<Track> {
     let Pool { rows, history } = Pool::new(sections, memory);
     let to_review = sections.ready.iter().chain(&sections.to_review).map(QueueMr::key).collect();
@@ -318,7 +320,11 @@ impl Track {
     /// Nothing is left but its follow-ups.
     fn is_finished(&self) -> bool {
         let is_left = |step: &Step| matches!(step.role, Role::Main | Role::Before) && step.stage != Stage::Merged;
-        !self.steps.iter().any(|step| is_left(step) || step.open_mrs().next().is_some())
+        !self.has_open_mr() && !self.steps.iter().any(is_left)
+    }
+
+    fn has_open_mr(&self) -> bool {
+        self.steps.iter().any(|step| step.open_mrs().next().is_some())
     }
 
     /// `2 of 6 merged`; `3 steps` for a stack none of which merged yet.

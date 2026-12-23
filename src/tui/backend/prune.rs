@@ -1,4 +1,4 @@
-//! Once a day, the cache drops what it keeps for finished or long untouched MRs, and the files it
+//! Once a day, the cache drops what it keeps for finished or long untouched MRs and tracks, and the files it
 //! set aside as unreadable long ago.
 use super::{Homes, warn_stopped};
 use crate::blocking;
@@ -62,6 +62,7 @@ async fn prune(forge: &Forge, cache: &Cache) {
         for mr in &gone {
             cache.forget_kept(mr).or_warn("pruning the cache");
         }
+        crate::track_store::forget_old(&cache, Utc::now().date_naive());
         Ok(())
     })
     .await

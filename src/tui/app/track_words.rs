@@ -33,7 +33,7 @@ impl App {
         }
         let done = if text.is_some() { "saved" } else { "back to the one revu gives it" };
         self.toast(format!("{} {done}", field.word()));
-        let edit = Edit::of_track(&track, field, text);
+        let edit = Edit::of_track(&track, field, text, self.today.date_naive());
         self.change_memory(|memory| memory.with_edit(&edit));
         self.rebuild_tracks();
         self.next_save += 1;

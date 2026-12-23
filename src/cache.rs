@@ -90,6 +90,14 @@ impl Cache {
         self.dir.join(key).is_file()
     }
 
+    /// The scopes this cache holds the tracks of.
+    pub(crate) fn scopes_of_tracks(&self) -> Vec<Option<ProjectPath>> {
+        let Ok(files) = std::fs::read_dir(&self.dir) else { return vec![] };
+        let projects = files.filter_map(Result::ok).filter_map(|file| keys::project_of_tracks(file.file_name().to_str()?));
+        let every_project = self.has(&keys::tracks(None)).then_some(None);
+        every_project.into_iter().chain(projects.map(Some)).collect()
+    }
+
     /// Every MR this cache holds a folder for, with when anything in it was last written.
     pub(crate) fn kept_mrs(&self) -> Vec<Kept> {
         let mrs = self.dir.join("mr");
@@ -330,9 +338,14 @@ pub(crate) mod keys {
         scoped(&forge_text("plans"), Some(project))
     }
 
-    /// The tracks of one scope's queue: the keys of their MRs and the reader's words, no forge text.
+    /// The tracks of one scope's queue: the keys of their MRs, the reader's words and two days, no forge text.
     pub(crate) fn tracks(project: Option<&ProjectPath>) -> String {
         scoped("tracks", project)
+    }
+
+    /// The project whose tracks sit in `file`.
+    pub(super) fn project_of_tracks(file: &str) -> Option<ProjectPath> {
+        ProjectPath::parse(&file.strip_prefix("tracks.")?.strip_suffix(".json")?.replace('+', "/"))
     }
 
     /// The MRs of those tracks the queue no longer lists, as the forge last described them.
@@ -622,6 +635,20 @@ mod tests {
         cache.forget_kept(&kept[1]).unwrap();
         cache.forget_kept(&kept[1]).unwrap();
         assert_eq!(cache.kept_mrs().len(), 1);
+    }
+
+    #[test]
+    fn the_scopes_of_tracks_are_found_among_the_other_files() {
+        let (_dir, cache) = cache();
+        for scope in [None, Some("acme/widgets".into()), Some("acme/tools/gadgets".into())] {
+            cache.update(&keys::tracks(scope.as_ref()), |n: u32| n).unwrap();
+        }
+        cache.write(&keys::unlisted_mrs(None), &1).unwrap();
+        cache.write_bytes("tracks.json.unreadable", b"{").unwrap();
+        cache.write_bytes("tracks.nope.json", b"{").unwrap();
+        let mut scopes = cache.scopes_of_tracks();
+        scopes.sort_by_key(|scope| scope.as_ref().map(ToString::to_string));
+        assert_eq!(scopes, [None, Some("acme/tools/gadgets".into()), Some("acme/widgets".into())]);
     }
 
     #[test]

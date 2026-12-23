@@ -1,6 +1,7 @@
 //! The name and the description the reader gave a track, which go over what its plan or its MRs say.
 use super::{Track, TrackId};
 use crate::forge::MrKey;
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -74,12 +75,13 @@ pub(crate) struct Edit {
     pub(super) members: BTreeSet<MrKey>,
     pub(super) field: TrackField,
     pub(super) text: Option<TrackText>,
+    pub(super) written_on: NaiveDate,
 }
 
 impl Edit {
-    pub(crate) fn of_track(track: &Track, field: TrackField, text: Option<TrackText>) -> Self {
+    pub(crate) fn of_track(track: &Track, field: TrackField, text: Option<TrackText>, today: NaiveDate) -> Self {
         let members = track.steps.iter().flat_map(super::Step::every_mr).map(crate::forge::QueueMr::key).collect();
-        Self { track: track.id.clone(), members, field, text }
+        Self { track: track.id.clone(), members, field, text, written_on: today }
     }
 
     /// What it writes: a newer edit of the same one replaces it.
