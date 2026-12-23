@@ -138,7 +138,7 @@ impl Pr {
         let approved = self.review_decision.as_deref() == Some("APPROVED") || (self.review_decision.is_none() && !approvers.is_empty());
         let approvals = Approvals {
             approved,
-            approvals_left: u32::from(self.review_decision.as_deref() == Some("REVIEW_REQUIRED")),
+            approvals_left: wire::approvals_left(self.review_decision.as_deref()).unwrap_or(0),
             user_has_approved: approvers.iter().any(|u| u.username == me),
             user_can_approve: author.username != me,
             approved_by: approvers,
@@ -415,6 +415,15 @@ mod tests {
     }
 
     #[test]
+    fn a_pr_misses_an_approval_until_its_required_reviews_are_in_and_none_without_such_a_rule() {
+        let cases = [(json!("CHANGES_REQUESTED"), 1), (json!("REVIEW_REQUIRED"), 1), (json!("APPROVED"), 0), (Value::Null, 0)];
+        for (decision, left) in cases {
+            let mr = pr(&json!({"reviewDecision": decision})).into_model(&key().project, "nina");
+            assert_eq!(mr.approvals.approvals_left, left, "{decision}");
+        }
+    }
+
+    #[test]
     fn a_blocked_pr_names_the_review_answer_behind_it() {
         let cases = [("CHANGES_REQUESTED", forge::MergeVerdict::ChangesRequested), ("REVIEW_REQUIRED", forge::MergeVerdict::NotApproved)];
         for (decision, expected) in cases {
@@ -465,7 +474,7 @@ mod tests {
     async fn a_pr_github_calls_unstable_merges_though_a_check_failed() {
         let mr = my_pr(json!({"mergeStateStatus": "UNSTABLE", "commits": checks("FAILURE")}), "WRITE").await;
         assert_eq!(mr.pipeline.as_ref().map(|p| p.status), Some(forge::PipelineStatus::Failed));
-        assert_eq!(mr.merge_refusal(), None, "the check that failed is not a required one");
+        assert_eq!(mr.merge_refusal(forge::LeftPrecision::AtLeast), None, "the check that failed is not a required one");
     }
 
     #[tokio::test]

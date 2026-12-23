@@ -239,7 +239,7 @@ pub(crate) fn reviewers(requests: &Nodes<ReviewRequest>, reviews: &Nodes<Review>
 
 /// GitHub only says whether the required reviews are in, through the branch protection's decision:
 /// approved means none left; required or changes requested means at least one; no protection says nothing.
-fn approvals_left(decision: Option<&str>) -> Option<u32> {
+pub(super) fn approvals_left(decision: Option<&str>) -> Option<u32> {
     match decision? {
         "APPROVED" => Some(0),
         _ => Some(1),
