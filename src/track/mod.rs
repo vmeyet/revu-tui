@@ -20,6 +20,9 @@ use serde::Serialize;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
+/// How many freed steps a row names before it only counts them.
+const MOST_FREED: usize = 3;
+
 /// Which track, whatever its place on screen: the key of a stack's base MR, or a plan's project and path.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
@@ -266,6 +269,12 @@ impl Track {
         }
     }
 
+    /// The needs of `step` left to merge.
+    pub(crate) fn open_needs<'a>(&self, step: &'a Step) -> Vec<&'a StepId> {
+        let is_open = |need: &&StepId| self.steps.iter().any(|step| step.id == **need && step.stage != Stage::Merged);
+        step.needs.iter().filter(is_open).collect()
+    }
+
     /// The step as plain text for whoever builds it, with the line that links their MR back to it; `None` for a step no
     /// plan lists.
     pub(crate) fn brief(&self, step: &Step) -> Option<String> {
@@ -329,9 +338,29 @@ impl Step {
         self.mrs.iter().map(|member| &member.mr)
     }
 
+    /// The MR to act on: the one that waits on me first where the step has several.
+    pub(crate) fn next_mr(&self) -> Option<&QueueMr> {
+        let turn = self.turn.as_ref()?;
+        self.open_mrs().find(|mr| mr.key() == turn.mr)
+    }
+
+    /// `frees D F`, only counted when they are many; empty when none waits on it.
+    pub(crate) fn frees_words(&self) -> String {
+        match self.frees.len() {
+            0 => String::new(),
+            1..=MOST_FREED => format!("frees {}", join_ids(&self.frees)),
+            many => format!("frees {many} steps"),
+        }
+    }
+
     fn updated(&self) -> impl Iterator<Item = DateTime<Utc>> {
         self.open_mrs().map(|mr| mr.updated_at)
     }
+}
+
+/// `B C`.
+pub(crate) fn join_ids<'a>(ids: impl IntoIterator<Item = &'a StepId>) -> String {
+    ids.into_iter().map(ToString::to_string).collect::<Vec<_>>().join(" ")
 }
 
 /// How far the whole track went: what a step's own stage rests on.

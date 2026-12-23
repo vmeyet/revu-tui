@@ -63,7 +63,10 @@ mod threads;
 #[cfg(test)]
 mod timing;
 mod title;
+#[cfg(test)]
+mod track_fixtures;
 mod tracks;
+mod trail;
 mod tree;
 mod triage;
 mod usage;

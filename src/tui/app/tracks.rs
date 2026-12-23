@@ -1,4 +1,4 @@
-//! All tracks, `-`: the tracks of the queue as a page of their own, and the way there and back.
+//! All tracks, `-`: the tracks of the queue as a page of their own.
 use super::{Action, App, Focus, MrKey};
 use crate::act::{Act, Pane};
 use crate::forge::{QueueMr, SizeAt};
@@ -44,15 +44,6 @@ pub(crate) enum StepMark {
     /// For a step it needs.
     Waits,
     Blocked,
-}
-
-/// How the reader came to the diff or to the tracks, so `esc` goes back one stop and never in a circle.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Route {
-    #[default]
-    FromQueue,
-    TracksToDiff,
-    DiffToTracks,
 }
 
 impl StepMark {
@@ -121,13 +112,13 @@ impl Tracks {
     }
 
     /// The first row has the cursor until the reader moves it, whatever a refresh puts above it.
-    fn rest_cursor(&mut self) {
+    pub(super) fn rest_cursor(&mut self) {
         if self.cursor.is_none() {
             self.select(0);
         }
     }
 
-    fn select_track_of(&mut self, key: &MrKey) {
+    pub(super) fn select_track_of(&mut self, key: &MrKey) {
         let holds = |track: &&Track| track.steps.iter().flat_map(Step::open_mrs).any(|mr| mr.key() == *key);
         if let Some(track) = self.all.iter().find(holds) {
             self.cursor = Some(RowId::Track(track.id.clone()));
@@ -173,12 +164,10 @@ impl Tracks {
         }
     }
 
-    /// The MR `enter` opens from the cursor's row, with why it is that one's turn.
-    fn next_mr(&self) -> Option<(&QueueMr, &str)> {
+    /// The step `enter` opens from the cursor's row.
+    fn step_here(&self) -> Option<&Step> {
         let rows = self.rows();
-        let step = rows.get(self.selected_in(&rows))?.step()?;
-        let turn = step.turn.as_ref()?;
-        Some((step.open_mrs().find(|mr| mr.key() == turn.mr)?, &turn.why))
+        rows.get(self.selected_in(&rows))?.step()
     }
 
     /// The step under the cursor when nobody started it.
@@ -214,7 +203,7 @@ impl App {
     /// The MR a list has under its cursor: the one `enter` opens from the tracks, else the queue's row.
     pub(super) fn listed_mr(&self) -> Option<&QueueMr> {
         match self.focus {
-            Focus::Tracks => self.tracks.next_mr().map(|(mr, _)| mr),
+            Focus::Tracks => self.tracks.step_here().and_then(Step::next_mr),
             Focus::Queue | Focus::Review | Focus::Side => self.selected_mr(),
         }
     }
@@ -224,73 +213,8 @@ impl App {
         if let Some(Startable { step, .. }) = self.tracks.startable() {
             return Some(format!("{}: nobody started it, y copies its brief", step.id));
         }
-        self.tracks.next_mr().map(|(mr, why)| format!("{}: {why}", self.hosts.reference(&mr.key())))
-    }
-
-    /// `-`: from an MR up to its track, or to the tracks as they were left when it is in none.
-    pub(super) fn zoom_out(&mut self) -> Vec<Action> {
-        if self.focus == Focus::Tracks {
-            self.did_nothing();
-            return vec![];
-        }
-        if let Some(key) = self.mr_to_zoom_out_of() {
-            self.tracks.select_track_of(&key);
-        }
-        self.show_all_tracks()
-    }
-
-    fn mr_to_zoom_out_of(&self) -> Option<MrKey> {
-        match self.focus {
-            Focus::Queue => match self.queue_rows().get(self.queue_selected)? {
-                super::QueueRow::Mr(mr) | super::QueueRow::Stacked(mr) => Some(mr.key()),
-                super::QueueRow::Stack { mrs, .. } => mrs.first().map(|mr| mr.key()),
-                super::QueueRow::Section { .. } | super::QueueRow::Project { .. } => None,
-            },
-            Focus::Review | Focus::Side => self.shown_key().cloned(),
-            Focus::Tracks => None,
-        }
-    }
-
-    pub(super) fn show_all_tracks(&mut self) -> Vec<Action> {
-        self.route = match self.focus {
-            Focus::Tracks => self.route,
-            Focus::Review | Focus::Side if self.route != Route::TracksToDiff => Route::DiffToTracks,
-            Focus::Queue | Focus::Review | Focus::Side => Route::FromQueue,
-        };
-        let released = if self.layout.zen { self.leave_zen() } else { vec![] };
-        self.mention_note = None;
-        self.tracks.rest_cursor();
-        self.focus = Focus::Tracks;
-        released
-    }
-
-    /// The keys go to the diff, which remembers the list it was opened from.
-    pub(super) fn go_to_diff(&mut self) {
-        self.route = match self.focus {
-            Focus::Queue => Route::FromQueue,
-            Focus::Tracks => Route::TracksToDiff,
-            Focus::Review | Focus::Side => self.route,
-        };
-        self.focus = Focus::Review;
-    }
-
-    /// Out of the diff, back to the list it was opened from.
-    pub(super) fn leave_diff(&mut self) {
-        self.focus = if self.route == Route::TracksToDiff { Focus::Tracks } else { Focus::Queue };
-        self.route = Route::FromQueue;
-    }
-
-    /// The keys reached the queue, whichever way: there is nothing left to go back to.
-    pub(super) fn forget_route_on_the_queue(&mut self) {
-        if self.focus == Focus::Queue {
-            self.route = Route::FromQueue;
-        }
-    }
-
-    fn leave_tracks(&mut self) {
-        let has_diff = self.shown_key().is_some();
-        self.focus = if self.route == Route::DiffToTracks && has_diff { Focus::Review } else { Focus::Queue };
-        self.route = Route::FromQueue;
+        let step = self.tracks.step_here()?;
+        Some(format!("{}: {}", self.hosts.reference(&step.next_mr()?.key()), step.turn.as_ref()?.why))
     }
 
     pub(super) fn open_from_tracks(&mut self) -> Vec<Action> {
@@ -335,7 +259,7 @@ impl App {
             Act::Refresh => return self.refresh_queue(),
             Act::OpenBrowser => return self.listed_mr().map(|mr| vec![Action::OpenUrl(mr.web_url.clone())]).unwrap_or_default(),
             Act::CopyLink => return self.copy_from_tracks(),
-            Act::Back => self.leave_tracks(),
+            Act::Back => self.go_back(),
             _ => self.did_nothing(),
         }
         vec![]
@@ -348,79 +272,18 @@ mod tests {
     use crate::forge::{MergeVerdict, Size, Where};
     use crate::track::Plans;
     use crate::tui::app::test_support::*;
+    use crate::tui::app::track_fixtures::*;
     use ratatui::style::Modifier;
-
-    /// An MR of the `name` stack, its `at`th from the base, that changed `days` ago.
-    fn stacked(number: u64, author: &str, title: &str, (name, at): (&str, u64), days: i64) -> QueueMr {
-        let branch = |at: u64| if at == 0 { "main".to_owned() } else { format!("{name}-{at}") };
-        let mr = crate::track::fixture::mr(number, author, &branch(at), &branch(at - 1));
-        QueueMr {
-            title: title.into(),
-            updated_at: today() - chrono::Duration::days(days),
-            size: Some(Size { files: 3, additions: 180, deletions: 31 }),
-            web_url: format!("https://gitlab.com/acme/widgets/-/merge_requests/{number}"),
-            ..mr
-        }
-    }
-
-    fn mergeable(mr: QueueMr) -> QueueMr {
-        QueueMr { merge_verdict: MergeVerdict::Mergeable, ..mr }
-    }
-
-    /// Three tracks: mine, whose base can merge; one with wide characters in a long name, whose top waits for my review;
-    /// one with nothing on me.
-    fn three_tracks() -> Sections {
-        let export = |at: u64, title: &str| stacked(410 + at, "nina", title, ("export", at), 2);
-        let sync = |at: u64| stacked(1520 + at, "lea", &format!("feat: sync the calendar, part {at}"), ("sync", at), 6);
-        Sections {
-            mine: vec![
-                mergeable(export(1, "feat: export a report of any size")),
-                mergeable(export(2, "feat: show the progress of the export")),
-                QueueMr { draft: true, ..export(3, "feat: send the export by mail") },
-                QueueMr { pipeline: Some(PipelineStatus::Failed), ..export(4, "feat: export to CSV") },
-            ],
-            to_review: vec![stacked(
-                72,
-                "omar",
-                "fix: retry the 請求書 upload when the network drops in the middle of it",
-                ("upload", 2),
-                1,
-            )],
-            open: [
-                vec![stacked(71, "omar", "fix: 請求書 upload keeps the 日本語 file name of every invoice sent", ("upload", 1), 4)],
-                (1..=9).map(sync).collect(),
-            ]
-            .concat(),
-            ..Sections::default()
-        }
-    }
-
-    fn on_tracks(sections: Sections) -> App {
-        let mut app = scoped_app();
-        app.apply(queue_answer(Some("acme/widgets"), sections, false));
-        press(&mut app, "-");
-        assert_eq!(app.focus, Focus::Tracks);
-        app
-    }
-
-    fn many_tracks(count: u64) -> Sections {
-        let pair =
-            |at: u64| [1, 2].map(|step| stacked(at * 10 + step, "lea", &format!("feat: part {at}"), (&format!("many{at}"), step), 3));
-        Sections { open: (1..=count).flat_map(pair).collect(), ..Sections::default() }
-    }
-
-    fn opened(key: MrKey) -> Incoming {
-        Incoming::Review { key, review: Box::new(review()), cached: None }
-    }
 
     /// The MR `enter` would open.
     fn next(app: &App) -> Option<u64> {
-        app.tracks.next_mr().map(|(mr, _)| mr.number)
+        app.listed_mr().map(|mr| mr.number)
     }
 
     #[test]
     fn all_tracks_at_every_width() {
         let mut app = on_tracks(three_tracks());
+        press(&mut app, "gj");
         insta::assert_snapshot!("tracks_60", render(&mut app, 60, 40));
         insta::assert_snapshot!("tracks_110", render(&mut app, 110, 28));
         insta::assert_snapshot!("tracks_170", render(&mut app, 170, 28));
@@ -436,19 +299,6 @@ mod tests {
         assert_eq!((colour("!411"), colour("!412"), colour("!1521")), (theme.warn, theme.faded, theme.accent));
         assert_eq!(cell_of(&buffer, "▒▒▒▒").fg, theme.warn);
         assert!(cell_of(&buffer, "export a report").modifier.contains(Modifier::BOLD), "the cursor's track");
-    }
-
-    const PLAN: &str = "docs/plans/bulk-export-plan.md";
-
-    /// The bulk export plan, with an MR of mine that does its step B and can merge.
-    fn on_plan() -> App {
-        let plan = crate::track::Plan::parse(PLAN, include_str!("../../track/fixtures/bulk-export-plan.md")).unwrap();
-        let rows =
-            QueueMr { description: format!("Plan: {PLAN}#B"), ..mergeable(stacked(420, "nina", "feat: stream the rows", ("rows", 1), 1)) };
-        let mut app = on_tracks(Sections { mine: vec![rows], open: many_tracks(1).open, ..Sections::default() });
-        app.apply(Incoming::Plans(Box::new(Plans { project: "acme/widgets".into(), plans: vec![plan] })));
-        press(&mut app, "g");
-        app
     }
 
     #[test]
@@ -566,99 +416,6 @@ mod tests {
     }
 
     #[test]
-    fn esc_from_a_diff_opened_here_comes_back_to_the_same_row_then_to_the_queue() {
-        let mut app = on_tracks(three_tracks());
-        press(&mut app, "GG");
-        let row = app.tracks.selected();
-        let key = app.listed_mr().unwrap().key();
-        app.handle_key(code(KeyCode::Enter));
-        app.apply(opened(key));
-        app.handle_key(code(KeyCode::Esc));
-        assert_eq!((app.focus, app.tracks.selected()), (Focus::Tracks, row));
-        app.handle_key(code(KeyCode::Esc));
-        assert_eq!(app.focus, Focus::Queue);
-    }
-
-    #[test]
-    fn up_from_a_diff_and_back_goes_to_the_diff_then_to_the_queue() {
-        let mut app = with_review();
-        press(&mut app, "-");
-        assert_eq!(app.focus, Focus::Tracks);
-        app.handle_key(code(KeyCode::Esc));
-        assert_eq!(app.focus, Focus::Review);
-        app.handle_key(code(KeyCode::Esc));
-        assert_eq!(app.focus, Focus::Queue);
-    }
-
-    #[test]
-    fn up_from_a_diff_opened_here_never_makes_esc_go_in_a_circle() {
-        let mut app = on_tracks(three_tracks());
-        app.handle_key(code(KeyCode::Enter));
-        press(&mut app, "-");
-        assert_eq!(app.focus, Focus::Tracks);
-        app.handle_key(code(KeyCode::Esc));
-        assert_eq!(app.focus, Focus::Queue);
-    }
-
-    #[test]
-    fn an_mr_opened_from_the_queue_after_the_tracks_goes_back_to_the_queue() {
-        let mut app = on_tracks(three_tracks());
-        app.handle_key(code(KeyCode::Enter));
-        press(&mut app, "h");
-        assert_eq!(app.focus, Focus::Queue);
-        app.handle_key(code(KeyCode::Enter));
-        app.handle_key(code(KeyCode::Esc));
-        assert_eq!(app.focus, Focus::Queue);
-    }
-
-    #[test]
-    fn left_from_a_diff_with_no_queue_beside_it_goes_back_to_the_tracks() {
-        let mut app = on_tracks(three_tracks());
-        render(&mut app, 60, 40);
-        app.handle_key(code(KeyCode::Enter));
-        press(&mut app, "h");
-        assert_eq!(app.focus, Focus::Tracks);
-    }
-
-    #[test]
-    fn a_stop_on_the_queue_forgets_the_diff_was_opened_from_the_tracks() {
-        let mut app = on_tracks(three_tracks());
-        render(&mut app, 170, 40);
-        let key = app.listed_mr().unwrap().key();
-        app.handle_key(code(KeyCode::Enter));
-        app.apply(opened(key));
-        press(&mut app, "h");
-        assert_eq!(app.focus, Focus::Queue);
-        press(&mut app, "zz");
-        app.handle_key(code(KeyCode::Esc));
-        app.handle_key(code(KeyCode::Esc));
-        assert_eq!(app.focus, Focus::Queue);
-    }
-
-    #[test]
-    fn up_lands_on_the_track_of_the_mr_under_the_keys() {
-        let selected = |app: &App| match app.tracks.rows()[app.tracks.selected()] {
-            TrackRow::Track(track) => track.steps[0].id.to_string(),
-            TrackRow::Waiting(_) | TrackRow::Startable(_) => panic!("a track"),
-        };
-        let mut app = scoped_app();
-        app.apply(queue_answer(Some("acme/widgets"), three_tracks(), false));
-        app.queue_selected = stack_row_of(&app, 1521);
-        press(&mut app, "-");
-        assert_eq!(selected(&app), "!1521", "from its folded stack in the queue");
-        app.open_key(MrKey::new("acme/widgets", 72));
-        press(&mut app, "-");
-        assert_eq!(selected(&app), "!71", "from a diff");
-        app.open_key(MrKey::new("acme/widgets", 999));
-        press(&mut app, "-");
-        assert_eq!(selected(&app), "!71", "an MR in no track leaves the cursor");
-    }
-
-    fn stack_row_of(app: &App, number: u64) -> usize {
-        app.queue_rows().iter().position(|row| matches!(row, QueueRow::Stack { mrs, .. } if mrs[0].number == number)).unwrap()
-    }
-
-    #[test]
     fn the_cursor_stays_on_its_step_when_a_refresh_moves_the_rows() {
         let mut app = on_tracks(three_tracks());
         press(&mut app, "G");
@@ -771,34 +528,22 @@ mod tests {
     }
 
     #[test]
-    fn the_command_opens_the_tracks_from_a_diff() {
-        let mut app = with_review();
-        press(&mut app, ":tracks");
-        app.handle_key(code(KeyCode::Enter));
-        assert_eq!(app.focus, Focus::Tracks);
-    }
-
-    #[test]
-    fn up_from_zen_leaves_zen() {
-        let mut app = with_review();
-        press(&mut app, "zz-");
-        assert!(!app.layout.zen && app.focus == Focus::Tracks);
-    }
-
-    #[test]
-    fn worktrees_have_no_tracks() {
-        let mut app = local_app();
-        let before = app.focus;
-        press(&mut app, "-");
-        assert_eq!(app.focus, before);
-    }
-
-    #[test]
     fn keys_that_act_on_an_mr_take_the_one_of_the_row_and_never_the_hidden_diff() {
         let mut app = with_review();
         app.apply(Incoming::Queue { scope: None, me: "nina".into(), sections: three_tracks(), opened: HashMap::new(), cached: false });
         app.share_targets = vec![share_target(None)];
         press(&mut app, "-Y");
+        assert_eq!(app.sharing.take().unwrap().fields.reference, "!411");
+    }
+
+    #[test]
+    fn share_takes_the_mr_of_the_row_and_not_the_commit_the_tracks_hide() {
+        let mut app = with_commit_diff();
+        app.apply(Incoming::Queue { scope: None, me: "nina".into(), sections: three_tracks(), opened: HashMap::new(), cached: false });
+        app.share_targets = vec![share_target(None)];
+        app.show_all_tracks();
+        press(&mut app, ":share");
+        app.handle_key(code(KeyCode::Enter));
         assert_eq!(app.sharing.take().unwrap().fields.reference, "!411");
     }
 

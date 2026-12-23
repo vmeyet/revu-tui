@@ -176,7 +176,7 @@ impl App {
         let released = if self.focus == Focus::Review { self.leave_zen() } else { vec![] };
         match self.focus {
             Focus::Side => self.focus = Focus::Review,
-            Focus::Review if self.layout.is_narrow() => self.leave_diff(),
+            Focus::Review if self.layout.is_narrow() => self.go_back(),
             Focus::Review | Focus::Queue => self.focus = Focus::Queue,
             Focus::Tracks => self.did_nothing(),
         }
@@ -302,7 +302,7 @@ impl App {
         if self.open.is_none() {
             if act::act_in(Pane::Diff, key) == Some(Act::Back) {
                 self.did(Act::Back);
-                self.leave_diff();
+                self.go_back();
             }
             return vec![];
         }
@@ -370,7 +370,7 @@ impl App {
                 self.close_pane();
             }
             Act::Back if self.layout.zen => return self.leave_zen_on_a_screen(),
-            Act::Back => self.leave_diff(),
+            Act::Back => self.go_back(),
             Act::Refresh => return self.refresh_open(),
             Act::Description => self.open_brief_from_review(),
             Act::ViewFile => return self.view_here(crate::review::Side::New),

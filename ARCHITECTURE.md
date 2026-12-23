@@ -34,7 +34,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `act.rs` | Every action in one table: name, default keys, palette verb, panes, usage group; the lines of the `?` help in a table beside it |
 | `keymap.rs` | The user's `[keys]` on top of the defaults |
 | `tui/mod.rs` | The event loop: terminal events, answers and ticks in, frames out; one session after another as `:local` and `:forge` switch space |
-| `tui/app/` | `App`, the pure state machine: keys in, `Action`s out, `Incoming` answers applied; `follow.rs` keeps every cursor on its note or draft, by id, while drafts change order; `tracks.rs` holds All tracks, its cursor by id, and the way there and back (`Route`) |
+| `tui/app/` | `App`, the pure state machine: keys in, `Action`s out, `Incoming` answers applied; `follow.rs` keeps every cursor on its note or draft, by id, while drafts change order; `tracks.rs` holds all tracks and the cursor over them, by id; `trail.rs` holds the zoom, `-` `enter` `esc`, between them and a diff |
 | `tui/actions.rs` | The action runner: one task per `Action`, answers sent back as `Incoming` |
 | `tui/backend/mod.rs` | `Backend`: the parts behind the runner, one per concern, and `Homes`, each host's forge and cache: `forge_of` and `cache_of` find them by `MrKey::host` (`forge::Where`: the main host, another one logged in, or a worktree) through `ctx::home_of`, and a host with no login fails there, never falling back to the main one |
 | `tui/backend/saves.rs`, `queue.rs`, `reviews.rs` | What the reader keeps (`state.json`, pins, queue view); the queue of every host; opening an MR and loading ahead, and `Reviews::commit_diff`, one commit's diff built into a `Review`, from the cache when it holds it |
@@ -129,7 +129,8 @@ Showing them, `-` or `:tracks`:
    `Action::LoadQueue` reads the plans beside the queue, off the loop, and they land as `Incoming::Plans`.
 2. `Tracks::replace` keeps the cursor on its track or step by id; when that row left, the row that took its place gets it.
 3. `Focus::Tracks` shows the page alone, over the queue, the diff and the right pane, so a key, a command or an answer that concerns the hidden diff leaves it alone; `App::listed_mr` is the MR `o`, `y`, `Y`, `a` and `K` act on there.
-4. `Route` remembers how the reader came to the diff or to the page, so `esc` goes back one stop and never in a circle.
+4. `Trail` holds the stops behind the reader (queue, all tracks, diff), each once at most, so `esc` goes back one stop and never in a circle.
+   `enter` adds the stop it leaves; `-` up to a stop already behind the reader is back to it.
 
 Handling a key:
 

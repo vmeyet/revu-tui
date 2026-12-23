@@ -1,4 +1,5 @@
 use super::order::{self, ViewChange};
+use super::trail::Zoom;
 use super::{Action, App};
 use crate::diff::fold::{Fold, FoldMove};
 use crate::forge::{MergeVerdict, PipelineStatus, ProjectPath, QueueMr, Sections};
@@ -353,11 +354,11 @@ impl App {
     pub(super) fn open_key(&mut self, key: crate::forge::MrKey) -> Vec<Action> {
         if self.open.as_ref().is_some_and(|o| o.key == key) {
             self.back_on_the_mr();
-            self.go_to_diff();
+            self.go_in(Zoom::Diff);
             return vec![];
         }
         self.opening = Some(key.clone());
-        self.go_to_diff();
+        self.go_in(Zoom::Diff);
         vec![Action::Open(key)]
     }
 }

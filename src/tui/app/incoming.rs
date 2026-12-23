@@ -316,7 +316,7 @@ impl App {
                     let held = self.leave_zen();
                     self.composed.extend(held);
                     if self.focus != super::Focus::Tracks {
-                        self.leave_diff();
+                        self.go_back();
                     }
                     self.warn(format!("{message} · enter to retry"));
                 }

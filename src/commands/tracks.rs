@@ -12,8 +12,6 @@ use serde::Serialize;
 const NAME_W: usize = 48;
 /// Room for what a plan says blocks a step.
 const BLOCKER_W: usize = 80;
-/// How many freed steps a row names before it only counts them.
-const MOST_NAMED: usize = 3;
 
 /// What `--json` prints.
 #[derive(Serialize)]
@@ -106,7 +104,7 @@ fn startable_row(startable: &Startable<'_>) -> Vec<Cell> {
         cell(format!("  {}", step.id), Style::Accent),
         cell(render::truncate(&step.name, NAME_W), Style::Plain),
         cell(render::truncate(&track.name, NAME_W), Style::Dim),
-        cell(frees_text(step), Style::Plain),
+        cell(step.frees_words(), Style::Plain),
     ]
 }
 
@@ -127,7 +125,7 @@ fn waiting_row(waiting: &Waiting<'_>, now: DateTime<Utc>) -> Vec<Cell> {
         cell(step.id.to_string(), Style::Accent),
         cell(render::truncate(&step.name, NAME_W), Style::Plain),
         cell(render::truncate(&track.name, NAME_W), Style::Dim),
-        cell(frees_text(step), Style::Plain),
+        cell(step.frees_words(), Style::Plain),
         right(render::age(turn.since, now), Style::Dim),
     ]
 }
@@ -152,9 +150,8 @@ fn step_row(track: &Track, step: &Step, now: DateTime<Utc>) -> Vec<Cell> {
         }
         (None, _) => (cell("waits", Style::Dim), String::new(), String::new()),
     };
-    let open = |need: &&StepId| track.steps.iter().any(|step| step.id == **need && step.stage != Stage::Merged);
-    let below: Vec<StepId> = step.needs.iter().filter(open).cloned().collect();
-    let needs = if below.is_empty() { String::new() } else { format!("on {}", join_ids(&below)) };
+    let below = track.open_needs(step);
+    let needs = if below.is_empty() { String::new() } else { format!("on {}", track::join_ids(below)) };
     vec![
         cell(format!("  {}", step.id), Style::Accent),
         cell(render::truncate(&step.name, NAME_W), Style::Plain),
@@ -184,18 +181,6 @@ fn who_cell(who: &Who) -> Cell {
         Who::Step { id } => cell(id.to_string(), Style::Plain),
         Who::Nobody => cell("nobody", Style::Dim),
     }
-}
-
-fn frees_text(step: &Step) -> String {
-    match step.frees.len() {
-        0 => String::new(),
-        1..=MOST_NAMED => format!("frees {}", join_ids(&step.frees)),
-        many => format!("frees {many} steps"),
-    }
-}
-
-fn join_ids(steps: &[StepId]) -> String {
-    steps.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]
@@ -239,7 +224,7 @@ mod tests {
         let above = |number: u64| mr(number, "nina", &format!("pdf-{number}"), &format!("pdf-{}", number - 1));
         let sections = Sections { mine: (1..=5).map(above).collect(), ..Sections::default() };
         let tracks = track::from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), None);
-        let freed: Vec<String> = tracks[0].steps.iter().map(frees_text).collect();
+        let freed: Vec<String> = tracks[0].steps.iter().map(Step::frees_words).collect();
         assert_eq!(freed, ["frees 4 steps", "frees !3 !4 !5", "frees !4 !5", "frees !5", ""]);
     }
 
