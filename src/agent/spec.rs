@@ -4,7 +4,7 @@ use super::quick_review::{NamedLine, fenced};
 use super::subject::shortened;
 use super::{Run, worktree};
 use crate::forge::{Issue, Mr, Position, Sha};
-use crate::named_files::markdown_files_in;
+use crate::named_files::{NamedFile, markdown_files_in};
 use crate::review::Draft;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -53,11 +53,16 @@ impl Spec {
 
     /// The file at `path` in the commit `head` of `repo`; none when it is not there. git reads it from the commit and
     /// never from the disk, so no path and no symlink leads out of the repository.
-    fn from_file(run: &dyn Run, repo: &Path, head: &Sha, path: &str) -> Option<Self> {
-        let text = worktree::file_at(run, repo, head, path)
-            .inspect_err(|error| tracing::warn!("the quick review goes on without the spec {path}: {error:#}"))
-            .ok()?;
-        Some(Self::new(format!("`{path}`"), &crate::sanitize::text(&text)))
+    fn from_file(run: &dyn Run, repo: &Path, head: &Sha, path: &str) -> anyhow::Result<Self> {
+        Ok(Self::new(format!("`{path}`"), &crate::sanitize::text(&worktree::file_at(run, repo, head, path)?)))
+    }
+
+    /// The first path of `file` that the commit has and that reads as a plan or a spec.
+    fn from_named(run: &dyn Run, repo: &Path, head: &Sha, file: &NamedFile<'_>) -> Option<Self> {
+        let read = |path: &str| {
+            Self::from_file(run, repo, head, path).inspect_err(|error| tracing::warn!("no spec is read at {path}: {error:#}")).ok()
+        };
+        file.paths().filter(|path| is_spec(path)).find_map(read)
     }
 
     /// It fenced as data.
@@ -70,16 +75,21 @@ impl Spec {
 pub(super) fn read_specs(run: &dyn Run, repo: &Path, issues: &[Issue], mr: &Mr) -> Vec<Spec> {
     let of_issues = issues.iter().take(MOST_ISSUES).map(Spec::from_issue);
     let named = specs_named_in(&mr.description, &mr.web_url);
-    let of_files = named.into_iter().filter_map(|path| Spec::from_file(run, repo, &mr.refs.head, path));
-    of_issues.chain(of_files).collect()
+    let mut specs: Vec<Spec> = of_issues.collect();
+    for spec in named.iter().filter_map(|file| Spec::from_named(run, repo, &mr.refs.head, file)) {
+        if !specs.contains(&spec) {
+            specs.push(spec);
+        }
+    }
+    specs
 }
 
 /// The first Markdown files `description` names, in text or by a link, whose path reads as a plan or a spec.
-fn specs_named_in<'a>(description: &'a str, mr_url: &str) -> Vec<&'a str> {
-    let mut named = vec![];
+fn specs_named_in<'a>(description: &'a str, mr_url: &str) -> Vec<NamedFile<'a>> {
+    let mut named: Vec<NamedFile<'a>> = vec![];
     for file in markdown_files_in(description, mr_url).filter(|file| is_spec(file.path)) {
-        if !named.contains(&file.path) {
-            named.push(file.path);
+        if !named.contains(&file) {
+            named.push(file);
         }
     }
     named.truncate(MOST_FILES);
@@ -231,7 +241,7 @@ pub(super) mod tests {
     }
 
     fn named_in(description: &str) -> Vec<&str> {
-        specs_named_in(description, MR_URL)
+        specs_named_in(description, MR_URL).into_iter().map(|file| file.path).collect()
     }
 
     /// How `found` compares with the issue, in a diff that only has line 12.
@@ -252,6 +262,18 @@ pub(super) mod tests {
         assert_eq!(named_in(description), ["docs/specs/refunds.md", "plans/2026-retries.md", "docs/SPEC.md"]);
         let link = "Step C of [the plan](https://gitlab.com/acme/widgets/-/blob/main/docs/plans/export.md#L12).";
         assert_eq!(named_in(link), ["docs/plans/export.md"]);
+    }
+
+    #[test]
+    fn a_link_through_a_branch_with_a_slash_reads_the_spec_once() {
+        let link = "[the plan](https://gitlab.com/acme/widgets/-/blob/feat/export/docs/plans/export.md#C) docs/plans/export.md";
+        let repo = Repo::new();
+        std::fs::create_dir_all(repo.path().join("docs/plans")).unwrap();
+        repo.write("docs/plans/export.md", "Stream the rows.");
+        repo.commit("a plan");
+        let mut at_head = mr_saying(link);
+        at_head.refs.head = Sha::parse(repo.git(&["rev-parse", "HEAD"]).trim()).unwrap();
+        assert_eq!(sources(&read_specs(&Programs, &repo.path(), &[], &at_head)), ["`docs/plans/export.md`"]);
     }
 
     #[test]

@@ -6,7 +6,7 @@ pub(super) struct Line<'a> {
     /// From 1.
     pub(super) number: usize,
     pub(super) text: &'a str,
-    is_code: bool,
+    pub(super) is_code: bool,
 }
 
 impl<'a> Line<'a> {

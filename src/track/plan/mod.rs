@@ -146,6 +146,11 @@ impl Plan {
         named.or_else(|| self.steps.iter().position(|step| step.id.0.eq_ignore_ascii_case(id)))
     }
 
+    /// Whether `id` names a part of a step rather than the step: `A1` where the plan lists `A`.
+    pub(super) fn is_slice(&self, id: &str) -> bool {
+        self.step_named(id).is_some_and(|at| !self.steps[at].id.0.eq_ignore_ascii_case(id))
+    }
+
     pub(super) fn has_step(&self, id: &str) -> bool {
         self.steps.iter().any(|step| step.id.0 == id)
     }
@@ -156,9 +161,10 @@ impl Plan {
     }
 }
 
-/// The lines of `text` its readers see: a comment, such as the example of an MR template, is left out.
+/// The lines of `text` that say something of its MR: a comment, such as the example of an MR template, and a block of code
+/// are left out.
 pub(super) fn seen_lines(text: &str) -> impl Iterator<Item = &str> {
-    lines::numbered(text).into_iter().map(|line| line.text)
+    lines::numbered(text).into_iter().filter(|line| !line.is_code).map(|line| line.text)
 }
 
 fn slug_of(path: &str) -> &str {

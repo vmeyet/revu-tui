@@ -4,6 +4,7 @@ mod dates;
 #[cfg(test)]
 pub(crate) mod fixture;
 mod graph;
+mod links;
 mod order;
 mod plan;
 mod planned;
@@ -80,7 +81,8 @@ pub(crate) enum Role {
 pub(crate) enum Stage {
     /// No MR of it is open, and one is merged or the plan ticks it.
     Merged,
-    /// An MR of it is open and not a draft, or it merged into the branch of an MR still open.
+    /// An MR of it is open and not a draft, or what merged is not all of it on `main`: a slice, or an MR that merged into the
+    /// branch of one still open.
     InReview,
     Draft,
     /// Nobody opened an MR, and every step it needs is merged.
@@ -140,6 +142,9 @@ pub(crate) struct Member {
     pub(crate) mr: QueueMr,
     pub(crate) state: MrState,
     pub(crate) matched_by: MatchedBy,
+    /// It does a part of its step only, so merging it does not end the step.
+    #[serde(skip)]
+    is_slice: bool,
     /// The MR of the track it builds on, which stays known once that one merged.
     #[serde(skip)]
     builds_on: Option<MrKey>,
@@ -307,7 +312,13 @@ impl Track {
             knows_open: reader.knows_open,
         };
         let frees: Vec<Vec<StepId>> = frees(&steps, &merged);
-        let steps = steps.into_iter().zip(frees).map(|(step, frees)| Step::new(step, frees, &progress, reader)).collect();
+        let mut on_me: HashSet<MrKey> = HashSet::new();
+        let step = |(step, frees): (OutlineStep, Vec<StepId>)| {
+            let step = Step::new(step, frees, &progress, reader, &on_me);
+            on_me.extend(step.turn.iter().filter(|turn| turn.is_mine()).map(|turn| turn.mr.clone()));
+            step
+        };
+        let steps = steps.into_iter().zip(frees).map(step).collect();
         let description = plan.as_ref().and_then(|plan| plan.goal.lines().next()).map(str::to_owned);
         Self { id, name, description, project, plan, steps }
     }
@@ -351,6 +362,9 @@ impl Track {
             (Stage::Merged, _) if step.mrs.is_empty() => "the plan ticks it".to_owned(),
             (Stage::Merged, _) => "nothing is left to do on it".to_owned(),
             (Stage::CanStart, _) => "nobody started it".to_owned(),
+            (Stage::InReview, _) if has_only_slices(&step.mrs) && step.open_mrs().next().is_none() => {
+                "a part of it merged, and the plan does not tick it yet".to_owned()
+            }
             (Stage::InReview, _) if step.open_mrs().next().is_none() => "it merged into a branch whose MR is still open".to_owned(),
             (Stage::Blocked, _) => step.blocked_by().unwrap_or_default().to_owned(),
             (_, []) if step.role == Role::After => "a follow-up, for when the track is done".to_owned(),
@@ -423,7 +437,8 @@ impl Track {
 }
 
 impl Step {
-    fn new(outline: OutlineStep, frees: Vec<StepId>, progress: &Progress<'_>, reader: &Reader<'_>) -> Self {
+    /// `on_me` are the MRs that already wait on me on another step: one that waits for this step alone goes first.
+    fn new(outline: OutlineStep, frees: Vec<StepId>, progress: &Progress<'_>, reader: &Reader<'_>, on_me: &HashSet<MrKey>) -> Self {
         let stage = progress.stage_of(&outline);
         let drift = outline.drift(stage);
         let OutlineStep { id, name, role, needs, mrs, notes } = outline;
@@ -431,7 +446,7 @@ impl Step {
             .iter()
             .filter(|member| member.is_open())
             .map(|member| Turn::next(&member.mr, reader, member.waits_for.iter().find(|id| !progress.merged.contains(id))))
-            .min_by_key(Turn::rank);
+            .min_by_key(|turn| (!turn.is_mine(), on_me.contains(&turn.mr), turn.rank()));
         Self { id, name, role, stage, needs, frees, turn, drift, notes, mrs }
     }
 
@@ -506,12 +521,18 @@ impl Progress<'_> {
     }
 }
 
-/// The steps that are done. One merged into the branch of an MR still open is not, unless the plan ticks it.
+/// Every MR of a step does a part of it only.
+fn has_only_slices(mrs: &[Member]) -> bool {
+    mrs.iter().all(|member| member.is_slice)
+}
+
+/// The steps that are done. One merged in part, or into the branch of an MR still open, is not, unless the plan ticks it.
 fn merged_steps(steps: &[OutlineStep]) -> HashSet<StepId> {
     let members = steps.iter().flat_map(|step| &step.mrs).filter(|member| !stack::is_long_lived(&member.mr));
     let by_branch: HashMap<&str, &Member> = members.map(|member| (member.mr.source_branch.as_str(), member)).collect();
     let is_in_an_open_one = |step: &OutlineStep| step.mrs.iter().any(|member| merged_into_an_open_mr(member, &by_branch));
-    let is_done = |step: &&OutlineStep| step.has_no_open_work() && (step.is_ticked() || !is_in_an_open_one(step));
+    let is_done =
+        |step: &&OutlineStep| step.has_no_open_work() && (step.is_ticked() || !(has_only_slices(&step.mrs) || is_in_an_open_one(step)));
     steps.iter().filter(is_done).map(|step| step.id.clone()).collect()
 }
 

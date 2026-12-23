@@ -1,0 +1,346 @@
+//! Which plan and which of its steps an MR's description links. Only a few fixed forms put the MR on a step: prose such as
+//! `Depends on export.md#A` names the plan and no step, since revu does not understand it.
+use super::plan::{LeadingIds, Plan, seen_lines};
+use crate::mrref::is_url;
+use crate::named_files::{NamedFile, markdown_files_in};
+use std::collections::HashMap;
+
+/// How many links of one description are read: anyone may write one, as long as they like.
+const MOST_LINKS: usize = 20;
+/// A list of steps longer than this is no list.
+const MOST_LIST_CHARS: usize = 120;
+/// What Markdown puts before a word or a link.
+const MARKS: [char; 6] = ['*', '_', '`', '<', '(', ' '];
+
+/// A step an MR says it does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Claim {
+    /// Its place in the plan.
+    pub(super) step: usize,
+    /// It does a part of the step only: it says `A1` where the plan has `A`.
+    pub(super) is_slice: bool,
+}
+
+/// What a description links: a plan, and its steps when it says which.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct LinkedPlan {
+    /// Its place in the plans.
+    pub(super) plan: usize,
+    pub(super) claims: Vec<Claim>,
+}
+
+/// The plans, found by their path.
+pub(super) struct PlanLinks<'p> {
+    plans: &'p [Plan],
+    by_path: HashMap<&'p str, usize>,
+}
+
+/// A plan a text starts with the path of, or a link to.
+struct LinkStart<'t> {
+    plan: usize,
+    /// From its `#` when it has one: `#B and #C`.
+    after: &'t str,
+}
+
+impl<'p> PlanLinks<'p> {
+    pub(super) fn new(plans: &'p [Plan]) -> Self {
+        Self { plans, by_path: plans.iter().enumerate().map(|(at, plan)| (plan.notes.path.as_str(), at)).collect() }
+    }
+
+    /// The plan `description` links steps of, on a line `Plan: export.md#C`, else in a sentence of their own; else the first
+    /// plan it names, with no step.
+    pub(super) fn read(&self, description: &str, mr_url: &str) -> Option<LinkedPlan> {
+        let lines: Vec<&str> = seen_lines(description).collect();
+        let on_plan_lines = lines.iter().filter_map(|line| self.after_plan_mark(line, mr_url));
+        let on_plan_lines: Vec<LinkedPlan> = on_plan_lines.take(MOST_LINKS).collect();
+        let alone = || openings(&lines).iter().filter_map(|sentence| self.alone_in(sentence, mr_url)).take(MOST_LINKS).collect();
+        let named = || lines.iter().flat_map(|line| markdown_files_in(line, mr_url)).find_map(|file| self.plan_at(&file));
+        let plan = on_plan_lines.first().map(|linked| linked.plan);
+        let without_step = || Some(LinkedPlan { plan: plan.or_else(named)?, claims: vec![] });
+        of_one_plan(on_plan_lines).or_else(|| of_one_plan(alone())).or_else(without_step)
+    }
+
+    /// `Plan: export.md#C`, whatever marks stand around the word.
+    fn after_plan_mark(&self, line: &str, mr_url: &str) -> Option<LinkedPlan> {
+        let (word, link) = line.trim_start_matches(['*', '_', '-', '+', ' ']).split_once(':')?;
+        let is_plan = word.trim_end_matches(MARKS).eq_ignore_ascii_case("plan");
+        let LinkStart { plan, after } = self.start_of(link, mr_url).filter(|_| is_plan)?;
+        Some(LinkedPlan { plan, claims: claims_in(&self.plans[plan], after) })
+    }
+
+    /// The steps of `sentence` when it is their link and nothing else: `export.md#C`, or `Step C of export.md`.
+    fn alone_in(&self, sentence: &str, mr_url: &str) -> Option<LinkedPlan> {
+        let sentence = sentence.trim_start_matches(MARKS);
+        let steps_and_link = without_step_word(sentence).and_then(|rest| rest.split_once(" of "));
+        let LinkStart { plan, after } = self.start_of(steps_and_link.map_or(sentence, |(_, link)| link), mr_url)?;
+        let (steps, rest) = match steps_and_link {
+            Some((steps, _)) => (steps, after.split_once(char::is_whitespace).map_or("", |(_, rest)| rest)),
+            None => (after, ""),
+        };
+        (is_only_steps(steps) && !has_words(rest)).then(|| LinkedPlan { plan, claims: claims_in(&self.plans[plan], steps) })
+    }
+
+    fn start_of<'t>(&self, text: &'t str, mr_url: &str) -> Option<LinkStart<'t>> {
+        let text = text.trim_start_matches(MARKS);
+        let text = text.strip_prefix('[').and_then(|text| text.split_once("](")).map_or(text, |(_, link)| link);
+        self.path_with_spaces(text).or_else(|| {
+            let word = text.split_whitespace().next()?;
+            let file = markdown_files_in(word, mr_url).next()?;
+            let starts = is_url(word) || word.trim_start_matches("./").starts_with(file.path);
+            let end = word.find('#').or_else(|| Some(word.find(file.path)? + file.path.len())).filter(|_| starts)?;
+            Some(LinkStart { plan: self.plan_at(&file)?, after: &text[end..] })
+        })
+    }
+
+    /// The path up to a `#`, whatever stands in it, as a brief writes it: `docs/plans/bulk export.md#C`.
+    fn path_with_spaces<'t>(&self, text: &'t str) -> Option<LinkStart<'t>> {
+        let mut ends = text.match_indices('#').take(MOST_LINKS);
+        ends.find_map(|(end, _)| Some(LinkStart { plan: *self.by_path.get(&text[..end])?, after: &text[end..] }))
+    }
+
+    fn plan_at(&self, file: &NamedFile<'_>) -> Option<usize> {
+        file.paths().find_map(|path| self.by_path.get(path)).copied()
+    }
+}
+
+/// The first sentence of each paragraph, but for the ones a `:` introduces: `Depends on:`.
+fn openings(lines: &[&str]) -> Vec<String> {
+    let paragraphs = lines.split(|line| line.trim().is_empty() || line.starts_with('#')).filter(|lines| !lines.is_empty());
+    let mut is_introduced = false;
+    let mut found = vec![];
+    for paragraph in paragraphs {
+        let text = paragraph.join(" ");
+        if !is_introduced {
+            found.extend(text.split(". ").next().map(str::to_owned));
+        }
+        is_introduced = text.trim_end().ends_with(':');
+    }
+    found
+}
+
+/// `Steps B and C of …` without its first word.
+fn without_step_word(sentence: &str) -> Option<&str> {
+    let (word, rest) = sentence.split_once(' ')?;
+    ["step", "steps"].iter().any(|step| word.eq_ignore_ascii_case(step)).then_some(rest)
+}
+
+/// The steps the first of `links` that has one links, with those the others link of the same plan.
+fn of_one_plan(links: Vec<LinkedPlan>) -> Option<LinkedPlan> {
+    let plan = links.iter().find(|link| !link.claims.is_empty())?.plan;
+    let claims = links.into_iter().filter(|link| link.plan == plan).flat_map(|link| link.claims);
+    Some(LinkedPlan { plan, claims: once_each(claims) })
+}
+
+/// A step claimed whole somewhere is claimed whole.
+fn once_each(claims: impl Iterator<Item = Claim>) -> Vec<Claim> {
+    let mut found: Vec<Claim> = vec![];
+    for claim in claims {
+        match found.iter_mut().find(|known| known.step == claim.step) {
+            Some(known) => known.is_slice &= claim.is_slice,
+            None => found.push(claim),
+        }
+    }
+    found
+}
+
+/// The steps of `plan` that `said` starts with: `#B, C`. Before other words, as in `#C A progress bar`, only the first one
+/// counts, since a word may read as a step.
+fn claims_in(plan: &Plan, said: &str) -> Vec<Claim> {
+    let first = first_id(said);
+    if is_line(first) && !plan.has_step(first) {
+        return vec![];
+    }
+    let list = list_in(said);
+    let is_list = list.is_whole && list.ids.first().is_some_and(|id| id == first);
+    let ids = if is_list { list.ids } else { vec![first.to_owned()] };
+    once_each(ids.iter().filter_map(|id| Some(Claim { step: plan.step_named(id)?, is_slice: plan.is_slice(id) })))
+}
+
+/// The list of steps `said` starts with, `#B and #C` or `B/C`. A sentence, a `:` and the total in `2/5` end it.
+fn list_in(said: &str) -> LeadingIds {
+    let end = said.char_indices().nth(MOST_LIST_CHARS).map_or(said.len(), |(end, _)| end);
+    let said = &said[..end];
+    let is_total =
+        |at: usize| said[..at].ends_with(|c: char| c.is_ascii_digit()) && said[at + 1..].starts_with(|c: char| c.is_ascii_digit());
+    let total = said.match_indices('/').map(|(at, _)| at).find(|&at| is_total(at));
+    let end = [said.find(". "), said.find(':'), total].into_iter().flatten().min().unwrap_or(said.len());
+    LeadingIds::read(&said[..end].replace('#', " "))
+}
+
+/// `C` in `#C, the bar`; also `+1` and `p1`, which no list holds.
+fn first_id(said: &str) -> &str {
+    let said = said.trim_start_matches('#');
+    let end = said.find(|c: char| c.is_whitespace() || ",;/)]*_`\">".contains(c)).unwrap_or(said.len());
+    said[..end].trim_end_matches(['.', ':', '!', '?'])
+}
+
+/// Whether `said` holds steps and no other word, not even a remark between brackets.
+fn is_only_steps(said: &str) -> bool {
+    let after_first = || said.split_once(first_id(said)).map_or("", |(_, rest)| rest);
+    !said.contains('(') && (LeadingIds::read(&said.replace('#', " ")).is_whole || !has_words(after_first()))
+}
+
+fn has_words(text: &str) -> bool {
+    text.contains(char::is_alphanumeric)
+}
+
+/// `L12` or `L12-L20`: a link to lines of the file, not to a step.
+fn is_line(part: &str) -> bool {
+    part.strip_prefix('L').is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PATH: &str = "docs/plans/export-plan.md";
+    const MR: &str = "https://gitlab.com/acme/widgets/-/merge_requests/42";
+    const FILES: &str = "https://gitlab.com/acme/widgets/-/blob";
+
+    fn plan(path: &str, steps: &str) -> Plan {
+        Plan::parse(path, &format!("## Steps\n\n{steps}")).unwrap()
+    }
+
+    fn lettered() -> Vec<Plan> {
+        vec![plan(PATH, "- [ ] **A. Job.**\n- [ ] **B. Rows.**\n- [ ] **C. Bar.**\n- [ ] **D. Link.**\n")]
+    }
+
+    /// What `description` links in `plans`: the steps with a space between them, `` for the plan alone and `-` for nothing.
+    fn linked(plans: &[Plan], description: &str) -> String {
+        let id = |plan: usize, claim: Claim| plans[plan].steps[claim.step].id.to_string();
+        let steps = |link: LinkedPlan| link.claims.iter().map(|&claim| id(link.plan, claim)).collect::<Vec<_>>().join(" ");
+        PlanLinks::new(plans).read(description, MR).map_or("-".to_owned(), steps)
+    }
+
+    #[test]
+    fn a_plan_line_links_its_steps_however_it_is_marked() {
+        let on_c = [
+            format!("Plan: {PATH}#C"),
+            format!("Adds the bar.\nPlan: {PATH}#C.\nMore words."),
+            format!("**Plan:** `{PATH}#C`"),
+            format!("- **Plan**: [the plan]({FILES}/main/{PATH}#C)"),
+            format!("Plan: {FILES}/feat/x/{PATH}?ref_type=heads#C"),
+            format!("Plan: {PATH}#C: A progress bar"),
+            format!("Plan: {PATH}#C A progress bar"),
+            format!("Plan: {PATH}#C, after step B"),
+            format!("Plan: {PATH}#c"),
+            format!("Follow-up of step A of {PATH}.\n\nPlan: {PATH}#C\n\n{PATH}#B"),
+        ];
+        for description in on_c {
+            assert_eq!(linked(&lettered(), &description), "C", "{description}");
+        }
+        for list in [format!("{PATH}#B, C"), format!("{PATH}#B and #C"), format!("{PATH}#B/C"), format!("{PATH}#B\nPlan: {PATH}#C")] {
+            assert_eq!(linked(&lettered(), &format!("Plan: {list}")), "B C", "{list}");
+        }
+    }
+
+    #[test]
+    fn a_sentence_that_is_only_the_link_of_a_step_links_it() {
+        let link = format!("[the plan]({FILES}/feat/x/{PATH})");
+        let on_c = [
+            format!("{PATH}#C"),
+            format!("## Context\n\n[the bar]({FILES}/main/{PATH}#C)."),
+            format!("Step C of {PATH}. It adds a bar."),
+            format!("The bar fills.\n\nStep C of {link}."),
+            format!("step C of `{PATH}`"),
+            format!("Step C of {FILES}/main/{PATH}#L12"),
+        ];
+        for description in on_c {
+            assert_eq!(linked(&lettered(), &description), "C", "{description}");
+        }
+        assert_eq!(linked(&lettered(), &format!("Steps B and C of {PATH}")), "B C");
+    }
+
+    #[test]
+    fn prose_that_names_a_step_names_only_the_plan() {
+        let prose = [
+            "Depends on PATH#B",
+            "Blocked by step B of PATH",
+            "Does not do step B of PATH",
+            "Follows step A, does step B of PATH",
+            "See PATH#B",
+            "Unlike PATH#A, PATH#B streams.",
+            "Step B of PATH comes later.",
+            "Step B of PATH\nmust merge first.",
+            "This change depends on\nPATH#B",
+            "This change waits. It depends on PATH#B",
+            "PATH#B (must merge first)",
+            "PATH#B: comes later",
+            "Depends on:\n\nPATH#B",
+            "Depends on:\n- PATH#B",
+            "- Step B of PATH",
+            "1. PATH#B",
+            "> Plan: PATH#B",
+            "> PATH#B",
+            "```\nPlan: PATH#B\n```\nPATH",
+            "Plan: PATH, not step B",
+            "Plan: PATH (blocked by step B)",
+            "Plan: PATH, closes #B",
+            "Plan: after PATH#B",
+            "Next plan: PATH#B",
+            "Step B or C of PATH",
+            "See PATH\n\nStep C comes next.",
+        ];
+        for said in prose {
+            assert_eq!(linked(&lettered(), &said.replace("PATH", PATH)), "", "{said}");
+        }
+        assert_eq!(linked(&lettered(), &format!("<!-- Plan: {PATH}#C -->")), "-");
+    }
+
+    #[test]
+    fn a_file_that_only_ends_like_the_plan_is_another_file() {
+        for start in ["gitlab.com/acme/gadgets/-/blob/main/", "acme/gadgets:", "gadgets/", &format!("{FILES}/main/archive/2024/")] {
+            assert_eq!(linked(&lettered(), &format!("Plan: {start}{PATH}#A")), "-", "{start}");
+        }
+    }
+
+    #[test]
+    fn a_step_goes_by_its_id_even_when_it_reads_as_a_line_or_a_decision() {
+        let plans =
+            [plan(PATH, "- [ ] **D. Rows.**\n- [ ] **L. Links.**\n- [ ] **L2. Lines.**\n\n## Decisions\n\n- **D1. CSV only.** Why.\n")];
+        for (part, step) in [("L2", "L2"), ("L12", ""), ("L3-L9", ""), ("D1", ""), ("D", "D"), ("c-progress-bar", "")] {
+            assert_eq!(linked(&plans, &format!("Plan: {PATH}#{part}")), step, "{part}");
+        }
+    }
+
+    #[test]
+    fn a_step_with_no_letter_goes_by_its_number_and_a_range_names_none() {
+        let plans = [plan(PATH, "- [ ] One\n- [ ] Two\n- [ ] Three\n\n## Follow-ups\n\n- [ ] Later\n")];
+        for (said, step) in
+            [("Plan: PATH#+1", "+1"), ("PATH#+1", "+1"), ("Plan: PATH#2/3", "2"), ("Step 2/3 of PATH", "2"), ("Steps 2-3 of PATH", "")]
+        {
+            assert_eq!(linked(&plans, &said.replace("PATH", PATH)), step, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_slice_claims_a_part_of_its_step_unless_the_whole_step_is_linked_too() {
+        let claims = |said: &str| PlanLinks::new(&lettered()).read(&said.replace("PATH", PATH), MR).unwrap().claims;
+        assert_eq!(claims("Plan: PATH#A1"), [Claim { step: 0, is_slice: true }]);
+        assert_eq!(claims("Plan: PATH#A1, A"), [Claim { step: 0, is_slice: false }]);
+    }
+
+    #[test]
+    fn the_steps_of_one_plan_only_are_linked() {
+        let plans = [plan("docs/plans/a.md", "- [ ] **A. a.**"), plan("docs/plans/b.md", "- [ ] **B. b.**\n- [ ] **C. c.**")];
+        assert_eq!(
+            linked(&plans, "Plan: docs/plans/a.md\nPlan: docs/plans/b.md#B\nPlan: docs/plans/a.md#A\nPlan: docs/plans/b.md#C"),
+            "B C"
+        );
+    }
+
+    #[test]
+    fn links_past_a_few_are_not_read() {
+        let plan_lines = format!("Plan: {PATH}#Z\n").repeat(MOST_LINKS);
+        assert_eq!(linked(&lettered(), &format!("{plan_lines}Plan: {PATH}#C")), "");
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn no_description_makes_reading_fail(
+            text in "(Plan: |docs/plans/export-plan\\.md|#|#C| step |Steps | of | and |B|é|🙂|/|2/5|\\. |:|\\*|,|\n|L12|\\?|\\(|\\)|\\[|\\]\\(|https://gitlab\\.com/acme/widgets/-/blob/|main/|`|>|\\+1)*"
+        ) {
+            linked(&lettered(), &text);
+        }
+    }
+}

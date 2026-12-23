@@ -543,3 +543,24 @@ fn a_record_with_no_date_or_a_later_one_counts_from_the_day_it_is_first_looked_a
     let dated = serde_json::from_str::<Records>(text).unwrap().without_old(today());
     assert_eq!([179, 180].map(|days| dated.clone().without_old(days_later(days)).0.len()), [2, 0]);
 }
+
+/// `mr` merged, saying it does `part` of the plan.
+fn merged_doing(part: &str, plans: &Plans) -> Track {
+    let mr = QueueMr { description: format!("Plan: {PATH}#{part}"), ..mr(1, "nina", "x", "main") };
+    let memory = landed(Memory::default(), &open([mr.clone()]), Some(plans)).with_found(vec![found(&mr, MrState::Merged)]);
+    tracks(&memory, &open([]), Some(plans)).remove(0)
+}
+
+#[test]
+fn a_step_merged_in_part_stays_in_review_until_the_plan_ticks_it() {
+    let sliced = |tick: &str| {
+        let text = format!("## Steps\n- [{tick}] **A. Job.**\n  - [x] A1 the table\n  - [ ] A2 the worker\n- [ ] **B. Rows.** Needs A.\n");
+        Plans { project: "acme/widgets".into(), plans: vec![Plan::parse(PATH, &text).unwrap()] }
+    };
+    let in_part = merged_doing("A1", &sliced(" "));
+    assert_eq!(stages(std::slice::from_ref(&in_part)), [step("A", Stage::InReview), step("B", Stage::Waits)]);
+    assert_eq!(in_part.reason(&in_part.steps[0]), "a part of it merged, and the plan does not tick it yet");
+    for whole in [merged_doing("A", &sliced(" ")), merged_doing("A1", &sliced("x"))] {
+        assert_eq!(stages(&[whole]), [step("A", Stage::Merged), step("B", Stage::CanStart)]);
+    }
+}
