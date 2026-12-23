@@ -49,7 +49,6 @@ mod search;
 mod selection;
 mod session;
 mod share;
-mod stack;
 mod state;
 mod sticky;
 mod switch;

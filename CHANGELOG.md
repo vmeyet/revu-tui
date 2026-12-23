@@ -7,6 +7,12 @@ Each entry says what changed, then where, then how to use it.
 
 ## Unreleased
 
+### New
+
+- **`revu tracks` shows your stacked MRs as tracks, and what waits on you first.**
+  On the command line, on GitLab and GitHub: two or more MRs of one author that build on each other make a track.
+  Run `revu tracks`, with `--all` for every project or `--json` for a script.
+
 ## 0.22.0 - 2026-12-23
 
 ### New

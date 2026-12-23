@@ -7,6 +7,7 @@ use super::ui::{Link, draw_empty, short_age};
 use crate::config::QueueLayout;
 use crate::forge::{QueueMr, Sections, WorktreeRow};
 use crate::people::Person;
+use crate::track::title;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -21,9 +22,6 @@ const SKELETON_ROWS: usize = 3;
 const BAR_W: usize = 2;
 /// The rule `│` and a space in front of an unfolded stack's MRs.
 const INDENT: usize = 2;
-
-/// Conventional-commit kinds shown as a chip in front of the title.
-const KINDS: [&str; 12] = ["feat", "fix", "docs", "refactor", "test", "chore", "perf", "ci", "build", "style", "tech", "revert"];
 
 pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     let theme = app.theme;
@@ -217,7 +215,7 @@ impl Tails {
 /// In the compact layout the marks end line two instead.
 fn comfortable(app: &App, mr: &QueueMr, selected: bool, indent: usize, width: usize) -> (Vec<Line<'static>>, Option<RowLink>) {
     let theme = app.theme;
-    let (kind, rest) = conventional(&mr.title);
+    let (kind, rest) = title::conventional(&mr.title);
     let chip = kind.map(|k| Span::styled(format!("{k} "), Style::default().fg(kind_colour(theme, k)).add_modifier(Modifier::BOLD)));
     let marks = right_marks(app, &Marks::for_row(app, mr));
     let Tails { title: tail, under } = Tails::for_layout(app, marks);
@@ -303,7 +301,7 @@ fn stack_lines(app: &App, mrs: &[&QueueMr], open: bool, selected: bool, width: u
     let dim = Style::default().fg(theme.faded);
     let Some(base) = mrs.first() else { return vec![] };
     let fold = Span::styled(if open { "▾ " } else { "▸ " }, Style::default().fg(theme.muted));
-    let (kind, title) = stack_title(mrs);
+    let (kind, title) = title::of_stack(mrs);
     let chip = kind.map(|k| Span::styled(format!("{k} "), Style::default().fg(kind_colour(theme, k)).add_modifier(Modifier::BOLD)));
     let tail = right_marks(app, &Marks::for_stack(app, mrs));
     let who = author_of(app, base);
@@ -345,20 +343,6 @@ fn stack_lines(app: &App, mrs: &[&QueueMr], open: bool, selected: bool, width: u
     }
 }
 
-/// What a stack is about: the words its titles share when they share two or more, else the
-/// base MR's title. The kind chip shows when every MR has the same one.
-fn stack_title<'m>(mrs: &[&'m QueueMr]) -> (Option<&'m str>, String) {
-    let parts: Vec<(Option<&str>, &str)> = mrs.iter().map(|mr| conventional(&mr.title)).collect();
-    let kind = parts.first().and_then(|(k, _)| *k).filter(|k| parts.iter().all(|(other, _)| *other == Some(*k)));
-    let words: Vec<Vec<&str>> = parts.iter().map(|(_, rest)| rest.split_whitespace().collect()).collect();
-    let shared = words.first().map_or(0, |first| (0..first.len()).take_while(|&i| words.iter().all(|w| w.get(i) == first.get(i))).count());
-    let title = match (shared, words.first()) {
-        (2.., Some(first)) => first[..shared].join(" "),
-        _ => parts.first().map_or_else(String::new, |(_, rest)| (*rest).to_owned()),
-    };
-    (kind, title)
-}
-
 /// Who wrote `mr`, short, as people read among every author of the queue.
 fn author_of(app: &App, mr: &QueueMr) -> String {
     app.people.short_name_of(author(mr), app.sections.iter().flat_map(Sections::all).map(author))
@@ -397,19 +381,6 @@ fn tail_w(tail: &[Span<'_>]) -> usize {
     tail.iter().map(Span::width).sum()
 }
 
-/// `feat(notion): sync users` is `feat` and `sync users`; a draft prefix goes, since the row's
-/// `D` already says it. A title in no known shape comes back whole.
-fn conventional(title: &str) -> (Option<&str>, &str) {
-    let title = ["Draft: ", "draft: ", "WIP: "].iter().find_map(|p| title.strip_prefix(p)).unwrap_or(title).trim_start();
-    let Some((head, rest)) = title.split_once(':') else { return (None, title) };
-    let kind = head.split('(').next().unwrap_or(head).trim_end_matches('!');
-    let well_formed = head.ends_with(')') == head.contains('(') && !head.contains(' ');
-    match KINDS.iter().find(|k| **k == kind) {
-        Some(known) if well_formed && !rest.trim().is_empty() => (Some(known), rest.trim_start()),
-        _ => (None, title),
-    }
-}
-
 fn kind_colour(theme: Theme, kind: &str) -> Color {
     match kind {
         "feat" => theme.success,
@@ -437,45 +408,6 @@ fn draw_skeleton(f: &mut Frame<'_>, theme: Theme, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_conventional_title_splits_into_its_kind_and_the_rest() {
-        let cases = [
-            ("feat(notion): sync users", Some("feat"), "sync users"),
-            ("fix: stop the leak", Some("fix"), "stop the leak"),
-            ("feat!: drop v1", Some("feat"), "drop v1"),
-            ("Draft: docs(agent): write it down", Some("docs"), "write it down"),
-            ("tech(slack): batch pages", Some("tech"), "batch pages"),
-            ("Update the README", None, "Update the README"),
-            ("Draft: Update the README", None, "Update the README"),
-            ("note: not a kind", None, "note: not a kind"),
-            ("feat:", None, "feat:"),
-            ("feat (spaced): nope", None, "feat (spaced): nope"),
-        ];
-        for (title, kind, rest) in cases {
-            assert_eq!(conventional(title), (kind, rest), "{title}");
-        }
-    }
-
-    fn titled(titles: &[&str]) -> Vec<QueueMr> {
-        let seed: QueueMr =
-            serde_json::from_value(serde_json::json!({"number": 1, "project": "a/b", "title": "", "draft": false, "web_url": "",
-                "updated_at": "2026-09-01T00:00:00Z", "created_at": "2026-09-01T00:00:00Z", "source_branch": "", "target_branch": "",
-                "conflicts": false, "author": "nina", "author_name": "Nina", "approved": false, "approved_by": [], "reviewers": [],
-                "pipeline": null, "additions": 0, "deletions": 0, "files": 0, "unresolved": 0, "labels": [], "notes": 0}))
-            .unwrap();
-        titles.iter().map(|t| QueueMr { title: (*t).to_owned(), ..seed.clone() }).collect()
-    }
-
-    #[test]
-    fn a_stack_is_named_by_the_words_its_titles_share_else_by_its_base() {
-        let shared = titled(&["feat: read shared PDFs from the drive", "feat: read shared PDFs page by page"]);
-        let refs: Vec<&QueueMr> = shared.iter().collect();
-        assert_eq!(stack_title(&refs), (Some("feat"), "read shared PDFs".to_owned()));
-        let apart = titled(&["feat: store the page", "fix: label PDFs"]);
-        let refs: Vec<&QueueMr> = apart.iter().collect();
-        assert_eq!(stack_title(&refs), (None, "store the page".to_owned()), "one shared word is not a name; mixed kinds show no chip");
-    }
 
     #[test]
     fn the_window_keeps_a_two_line_row_whole() {

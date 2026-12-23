@@ -39,6 +39,8 @@ pub enum Command {
     /// The merge requests waiting on you, yours, and the ones you watch.
     #[command(visible_alias = "ls")]
     List(ListArgs),
+    /// Your work as tracks: stacked merge requests, who moves next on each, and what waits on you.
+    Tracks(ListArgs),
     /// One merge request: header, files, unresolved threads.
     Show(RefArgs),
     /// The coloured diff of a merge request, through your pager.
@@ -120,7 +122,7 @@ pub struct LoginArgs {
     pub(crate) token: Option<String>,
 }
 
-/// Flags of `revu list`.
+/// Flags of `revu list` and `revu tracks`.
 #[derive(Args, Debug)]
 pub struct ListArgs {
     /// Print the last fetched queue without touching the network.

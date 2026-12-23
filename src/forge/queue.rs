@@ -385,7 +385,7 @@ impl QueueMr {
         self.approved_by.iter().any(|who| me.is(who))
     }
 
-    pub(super) fn my_state(&self, me: &Me) -> Option<ReviewState> {
+    pub(crate) fn my_state(&self, me: &Me) -> Option<ReviewState> {
         self.reviewers.iter().find(|r| me.is(&r.username)).map(|r| r.state)
     }
 

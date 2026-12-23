@@ -34,6 +34,7 @@ mod sizes;
 #[cfg(test)]
 mod sources;
 mod syntax;
+mod track;
 mod tui;
 mod update;
 mod usage;

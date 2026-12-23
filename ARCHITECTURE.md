@@ -25,6 +25,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `sanitize.rs` | Forge text made safe to show: every string of a forge's JSON answer and error body, cleaned with mrk's `sanitize` as the transport decodes it; code shown for review keeps its hidden characters as markers (`code`, `markers`, `unmarked`), and a suggestion revu sends gets them back (`outgoing`) |
 | `forge/queue.rs`, `rules.rs`, `checks.rs`, `budget.rs`, `image.rs` | The queue and its sections, the "needs me" rules, CI runs, the rate limit, pictures in notes |
 | `forge/identity.rs` | `Me`, my username on one host, compared without case, and `Identities`, one per host of the queue |
+| `track/` | Tracks, pure and derived from the queue: `mod.rs` holds the model (`Track`, `Step`) and `Outline`, what a source says a track is made of; `stack.rs` finds one author's stacked MRs, for the queue's stack rows and as the source of tracks; `turn.rs` says who moves an MR next and why; `title.rs` names an MR and a stack |
 | `review/` | `Review`: the value the TUI edits; `file.rs` (hunks and syntax colours), `rows.rs` (the pane in reading order), folds, drafts, where threads hang; `level.rs`, how serious a comment is, read from and written as the words it starts with; `markdown.rs`, the drafts as one message for an agent session |
 | `diff/` | Unified diff parsing, which lines are twins (`align.rs`), word highlighting inside them (`words.rs`), change labels (`label.rs`), fold state; `arbitrary.rs` builds diffs for property tests |
 | `syntax/` | Syntax colours from tree-sitter grammars, loaded on first use |
@@ -97,6 +98,14 @@ Loading the queue:
    "Is this mine" asks `App::me` for the name on the MR's or the row's host (`me.on(&key)`, `me.on_row(mr)`), then `Me::is`.
    A fresh name that differs from a held one goes out as `Action::RememberMe`, and `Config::correct_username` saves it under `[hosts."<host>"]`.
    The main host's name is never saved when its token came from the environment (`App::token`): it may be another account's.
+
+Building the tracks, `revu tracks`:
+
+1. `commands::list::read` reads the queue as `revu list` does; no other call is made.
+2. `track::from_queue` groups every row, whatever its section: a stack of two MRs or more is an `Outline`, a step per MR, base first.
+3. `Track::new` works out the rest from that outline: the stage of each step, the steps it frees, and its `Turn`, who moves next and the fact that says so.
+   READY and TO REVIEW decide which MRs wait for my review, so the "needs me" rules apply to tracks too.
+4. `track::waits_on_me` lists the steps I move next: merge, review, fix or answer, mark ready; then the step that frees the most, then the oldest.
 
 Handling a key:
 
@@ -304,6 +313,8 @@ The internals:
 - **A change to a published note**: `Forge` takes the `Note`, whose `NoteKind` tells the backend where the forge holds it; `tui/app/notes.rs` decides whether it is mine to change, a delete asks through `Confirm` and an edit is written as `Input::EditNote`, and the screen changes only once the forge answered.
 - **A forge field**: the field in `forge/model/`, filled by both backends in `forge/gitlab/` and `forge/github/`.
 - **A command**: a variant in `cli.rs`, a module in `commands/` with `run`, an arm in `main.rs`; run `UPDATE_DOCS=1 cargo test docs`.
+- **A source of tracks**: a function in `track/` that returns `Outline`s, each step after the ones it needs, called by `track::from_queue`.
+- **A move that waits on me**: a `Move` variant with its words and rank in `track/turn.rs`, and the rule that gives it.
 - **A queue mark**: its `Glyph` in `tui/marks.rs`, under the `Slot` the row keeps for it, set in `Marks::for_row`; run `UPDATE_DOCS=1 cargo test docs`.
 - **A config key**: the field in `config/` and a row in `docs::SETTINGS`; a test fails without it.
 - **A syntax language**: see `AGENTS.md`.
@@ -325,6 +336,10 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | hunk | One `@@` block inside a file |
 | spec | What an MR was supposed to do: an issue it closes, or a plan or spec file its description names; `agent::spec::Spec` |
 | gap | What an MR misses, adds or does another way than its spec; `agent::spec::Gap` |
+| stack | One author's MRs that build on each other, each targeting the branch of the one below; `track::stack::Stack` |
+| track | A body of work cut in steps; today, a stack; `track::Track` |
+| step | One piece of a track, with its MRs, the steps it needs and the steps it frees; `track::Step` |
+| turn | Who moves a step next, and the fact that says so; `track::Turn` |
 | commit diff | What one commit changed against its first parent, read in place of the MR's diff and read-only; `tui::app::OneCommit` |
 | commit | One commit of the MR's branch, as its forge lists it: a sha, its first parent, a message cut in title and description, the author's name as git holds it; `forge::Commit` |
 | change label | How much a hunk or file's change matters: `whitespace`, `formatting`, `edited` or `rewritten`, the worst run deciding; rows draw no word for `edited`, so no label means an ordinary edit; describes the text change only, not its effect, and is display only; `diff::label::ChangeLabel` |

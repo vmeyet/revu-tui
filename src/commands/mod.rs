@@ -27,6 +27,8 @@ pub mod share;
 /// `revu show`.
 pub mod show;
 mod target;
+/// `revu tracks`.
+pub mod tracks;
 /// `revu` and `revu <ref>`.
 pub mod tui;
 /// `revu update`.
