@@ -1,6 +1,6 @@
 //! What an MR was supposed to do, for the quick review to check it against: the issues it closes, and the plan or spec
 //! files of the repository its description names. Others wrote all of it, so it reaches the agent as data.
-use super::quick_review::{NamedLine, comment_text, fenced};
+use super::quick_review::{NamedLine, fenced};
 use super::subject::shortened;
 use super::{Run, worktree};
 use crate::forge::{Issue, Position, Sha};
@@ -14,6 +14,7 @@ use std::path::Path;
 const MOST_ISSUES: usize = 3;
 const MOST_FILES: usize = 3;
 const SPEC_CHARS: usize = 20_000;
+const GAP_CHARS: usize = 2_000;
 /// More gaps than this is noise the reader would delete: the rest are counted.
 const MOST_GAPS: usize = 10;
 /// A Markdown file the description names is a spec when its path holds one of these words: others are guides and logs.
@@ -133,7 +134,7 @@ enum GapKind {
 impl Gap {
     /// The comment it becomes, which names the spec: it is read far from it.
     fn comment(&self) -> String {
-        let (source, body) = (&self.source, comment_text(&self.body));
+        let (source, body) = (&self.source, shortened(self.body.trim(), GAP_CHARS));
         match self.kind {
             GapKind::Missing => format!("Missing ({source}): {body}"),
             GapKind::Extra => format!("Not asked for ({source}): {body}"),

@@ -360,7 +360,7 @@ pub(super) mod tests {
                 .mount(&server)
                 .await;
             let findings = serde_json::json!({"summary": "One risky line.", "findings": [
-                {"path": "a.rs", "line": 1, "level": "should_fix", "body": "Why b?"},
+                {"path": "a.rs", "line": 1, "level": "should_fix", "title": "Why b?"},
             ]});
             let (backend, _) = reviewing(&server, dir.path(), &findings);
             let reviewed = backend.quick_review(mr()).await.unwrap();
@@ -374,7 +374,7 @@ pub(super) mod tests {
                 .filter(|request| request.method == wiremock::http::Method::POST)
                 .map(|request| serde_json::from_slice(&request.body).unwrap())
                 .collect();
-            assert_eq!(posted[0]["note"], "One risky line.");
+            assert_eq!(posted[0]["note"], "**Summary:** One risky line.");
             assert_eq!((posted[1]["note"].as_str(), posted[1]["position"]["new_line"].as_u64()), (Some("**Should fix:** Why b?"), Some(1)));
         }
 

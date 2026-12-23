@@ -23,16 +23,15 @@ impl Level {
         }
     }
 
-    /// The comment `body` starting with this level, in place of any it already starts with.
-    pub(crate) fn prefixed_to(self, body: &str) -> String {
-        let text = Levelled::parse(body).text;
-        let gap = if BLOCK_STARTS.iter().any(|start| text.starts_with(start)) { "\n\n" } else { " " };
+    /// The one-line `title` starting with this level, in place of any it already starts with.
+    pub(crate) fn prefixed_to(self, title: &str) -> String {
+        let text = Levelled::parse(title).text;
         let prefix = match self {
             Self::MustFix => "**Must fix:**",
             Self::ShouldFix => "**Should fix:**",
             Self::Nit => "**Nit:**",
         };
-        format!("{prefix}{gap}{text}")
+        format!("{prefix} {text}")
     }
 
     /// The text of `body` after this level, when it starts with it.
@@ -45,8 +44,6 @@ impl Level {
 
 /// What a comment may have around the name of its level.
 const TYPED_AROUND: [(&str, &str); 3] = [("**", ":**"), ("**", "**:"), ("", ":")];
-/// What Markdown reads as a block only at the start of a line: a fence, a list, a quote, a heading, a table.
-const BLOCK_STARTS: [&str; 7] = ["```", "~~~", "- ", "* ", "> ", "#", "|"];
 
 /// A comment's text apart from the level it starts with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,14 +103,5 @@ mod tests {
     #[test]
     fn a_level_replaces_the_one_a_comment_already_starts_with() {
         assert_eq!(Level::Nit.prefixed_to("**Must fix:** a typo"), "**Nit:** a typo");
-    }
-
-    #[test]
-    fn a_comment_that_starts_with_a_block_keeps_it_at_the_start_of_a_line() {
-        for body in ["```suggestion:-0+0\nlet paid = 1;\n```", "- one\n- two"] {
-            let written = Level::Nit.prefixed_to(body);
-            assert_eq!(written, format!("**Nit:**\n\n{body}"));
-            assert_eq!(parsed(&written), (Some(Level::Nit), body));
-        }
     }
 }
