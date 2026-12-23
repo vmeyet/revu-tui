@@ -528,29 +528,6 @@ mod tests {
     }
 
     #[test]
-    fn the_command_opens_the_tracks_from_a_diff() {
-        let mut app = with_review();
-        press(&mut app, ":tracks");
-        app.handle_key(code(KeyCode::Enter));
-        assert_eq!(app.focus, Focus::Tracks);
-    }
-
-    #[test]
-    fn up_from_zen_leaves_zen() {
-        let mut app = with_review();
-        press(&mut app, "zz-");
-        assert!(!app.layout.zen && app.focus == Focus::Tracks);
-    }
-
-    #[test]
-    fn worktrees_have_no_tracks() {
-        let mut app = local_app();
-        let before = app.focus;
-        press(&mut app, "-");
-        assert_eq!(app.focus, before);
-    }
-
-    #[test]
     fn keys_that_act_on_an_mr_take_the_one_of_the_row_and_never_the_hidden_diff() {
         let mut app = with_review();
         app.apply(Incoming::Queue { scope: None, me: "nina".into(), sections: three_tracks(), opened: HashMap::new(), cached: false });

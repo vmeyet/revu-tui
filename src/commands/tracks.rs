@@ -151,7 +151,7 @@ fn step_row(track: &Track, step: &Step, now: DateTime<Utc>) -> Vec<Cell> {
         (None, _) => (cell("waits", Style::Dim), String::new(), String::new()),
     };
     let below = track.open_needs(step);
-    let needs = if below.is_empty() { String::new() } else { format!("on {}", track::join_ids(&below)) };
+    let needs = if below.is_empty() { String::new() } else { format!("on {}", track::join_ids(below)) };
     vec![
         cell(format!("  {}", step.id), Style::Accent),
         cell(render::truncate(&step.name, NAME_W), Style::Plain),

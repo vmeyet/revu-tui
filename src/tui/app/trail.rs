@@ -2,9 +2,9 @@
 //! stop, the way the reader came.
 use super::{Action, App, Focus, MrKey, QueueRow};
 
-/// Where the reader stands.
+/// How far the reader zoomed in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Stop {
+pub(super) enum Zoom {
     Queue,
     AllTracks,
     Diff,
@@ -12,16 +12,18 @@ pub(super) enum Stop {
 
 /// The stops `esc` goes back through, the last one first. Each is there once at most, so `esc` never goes in a circle.
 #[derive(Debug, Default)]
-pub(super) struct Trail(Vec<Stop>);
+pub(super) struct Trail(Vec<Zoom>);
 
 impl Trail {
-    fn go_in(&mut self, from: Stop, to: Stop) {
-        self.0.retain(|stop| ![from, to].contains(stop));
+    /// In again from a stop, or to one, the reader came through forgets what came after it.
+    fn go_in(&mut self, from: Zoom, to: Zoom) {
+        let kept = self.0.iter().position(|stop| [from, to].contains(stop)).unwrap_or(self.0.len());
+        self.0.truncate(kept);
         self.0.push(from);
     }
 
     /// Up to a stop the reader came through is back to it.
-    fn go_up(&mut self, from: Stop, to: Stop) {
+    fn go_up(&mut self, from: Zoom, to: Zoom) {
         match self.0.iter().position(|stop| *stop == to) {
             Some(at) => self.0.truncate(at),
             None => self.go_in(from, to),
@@ -30,24 +32,24 @@ impl Trail {
 }
 
 impl App {
-    pub(super) fn stop(&self) -> Stop {
+    pub(super) fn zoom_here(&self) -> Zoom {
         match self.focus {
-            Focus::Queue => Stop::Queue,
-            Focus::Tracks => Stop::AllTracks,
-            Focus::Review | Focus::Side => Stop::Diff,
+            Focus::Queue => Zoom::Queue,
+            Focus::Tracks => Zoom::AllTracks,
+            Focus::Review | Focus::Side => Zoom::Diff,
         }
     }
 
-    pub(super) fn go_in(&mut self, to: Stop) {
-        let from = self.stop();
+    pub(super) fn go_in(&mut self, to: Zoom) {
+        let from = self.zoom_here();
         if from != to {
             self.trail.go_in(from, to);
         }
         self.stand_at(to);
     }
 
-    fn go_up(&mut self, to: Stop) -> Vec<Action> {
-        let from = self.stop();
+    fn go_up(&mut self, to: Zoom) -> Vec<Action> {
+        let from = self.zoom_here();
         if from != to {
             self.trail.go_up(from, to);
         }
@@ -60,14 +62,14 @@ impl App {
     pub(super) fn go_back(&mut self) {
         while let Some(stop) = self.trail.0.pop() {
             let is_there = match stop {
-                Stop::Queue | Stop::AllTracks => true,
-                Stop::Diff => self.shown_key().is_some(),
+                Zoom::Queue | Zoom::AllTracks => true,
+                Zoom::Diff => self.shown_key().is_some(),
             };
             if is_there {
                 return self.stand_at(stop);
             }
         }
-        self.stand_at(Stop::Queue);
+        self.stand_at(Zoom::Queue);
     }
 
     /// The keys reached the queue, whichever way: there is nothing left to go back to.
@@ -77,11 +79,11 @@ impl App {
         }
     }
 
-    fn stand_at(&mut self, stop: Stop) {
+    fn stand_at(&mut self, stop: Zoom) {
         self.focus = match stop {
-            Stop::Queue => Focus::Queue,
-            Stop::AllTracks => Focus::Tracks,
-            Stop::Diff => Focus::Review,
+            Zoom::Queue => Focus::Queue,
+            Zoom::AllTracks => Focus::Tracks,
+            Zoom::Diff => Focus::Review,
         };
         if self.focus == Focus::Tracks {
             self.mention_note = None;
@@ -91,7 +93,7 @@ impl App {
 
     /// `-`: from an MR up to its track, or to the tracks as they were left when it is in none.
     pub(super) fn zoom_out(&mut self) -> Vec<Action> {
-        if self.stop() == Stop::AllTracks {
+        if self.zoom_here() == Zoom::AllTracks {
             self.did_nothing();
             return vec![];
         }
@@ -114,23 +116,23 @@ impl App {
     }
 
     pub(super) fn show_all_tracks(&mut self) -> Vec<Action> {
-        self.go_up(Stop::AllTracks)
+        self.go_up(Zoom::AllTracks)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Stop;
+    use super::Zoom;
     use crate::tui::app::TrackRow;
     use crate::tui::app::test_support::*;
     use crate::tui::app::track_fixtures::*;
 
     /// The stops after each key, `-`, `esc` or `enter`, from where `app` stands.
-    fn walk(app: &mut App, keys: &[KeyCode]) -> Vec<Stop> {
+    fn walk(app: &mut App, keys: &[KeyCode]) -> Vec<Zoom> {
         keys.iter()
             .map(|&key| {
                 app.handle_key(code(key));
-                app.stop()
+                app.zoom_here()
             })
             .collect()
     }
@@ -156,9 +158,12 @@ mod tests {
         let mut app = on_tracks(three_tracks());
         press(&mut app, "GG");
         let row = app.tracks.selected();
-        assert_eq!(walk(&mut app, &[KeyCode::Enter, KeyCode::Esc]), [Stop::Diff, Stop::AllTracks]);
+        assert_eq!(walk(&mut app, &[KeyCode::Enter]), [Zoom::Diff]);
+        let key = app.shown_key().cloned().unwrap();
+        app.apply(opened(key));
+        assert_eq!(walk(&mut app, &[KeyCode::Esc]), [Zoom::AllTracks]);
         assert_eq!(app.tracks.selected(), row);
-        assert_eq!(walk(&mut app, &[KeyCode::Esc]), [Stop::Queue]);
+        assert_eq!(walk(&mut app, &[KeyCode::Esc]), [Zoom::Queue]);
     }
 
     #[test]
@@ -175,25 +180,38 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_the_row_of_the_open_mr_starts_again_from_the_queue() {
+        let mut app = in_queue_on(1521);
+        walk(&mut app, &[KeyCode::Enter, KeyCode::Down, UP]);
+        app.show_all_tracks();
+        app.open_key(MrKey::new("acme/widgets", 1521));
+        app.select_in_queue(&MrKey::new("acme/widgets", 1521));
+        let row = app.queue_selected;
+        click_row(&mut app, List::Queue, row);
+        app.show_all_tracks();
+        assert_eq!(walk(&mut app, &[KeyCode::Esc; 2]), [Zoom::Diff, Zoom::Queue]);
+    }
+
+    #[test]
     fn esc_after_going_up_goes_back_down_the_same_way() {
         let mut app = with_review();
-        assert_eq!(walk(&mut app, &[UP, UP]), [Stop::AllTracks; 2]);
-        assert_eq!(walk(&mut app, &[KeyCode::Esc; 2]), [Stop::Diff, Stop::Queue]);
+        assert_eq!(walk(&mut app, &[UP, UP]), [Zoom::AllTracks; 2]);
+        assert_eq!(walk(&mut app, &[KeyCode::Esc; 2]), [Zoom::Diff, Zoom::Queue]);
     }
 
     #[test]
     fn up_from_a_diff_opened_from_the_tracks_never_makes_esc_go_in_a_circle() {
         let mut app = on_tracks(three_tracks());
-        assert_eq!(walk(&mut app, &[KeyCode::Enter, UP, KeyCode::Esc]), [Stop::Diff, Stop::AllTracks, Stop::Queue]);
+        assert_eq!(walk(&mut app, &[KeyCode::Enter, UP, KeyCode::Esc]), [Zoom::Diff, Zoom::AllTracks, Zoom::Queue]);
     }
 
     #[test]
     fn left_leaves_the_diff_for_the_queue_beside_it_else_for_where_it_was_opened() {
-        for (width, stop) in [(60, Stop::AllTracks), (170, Stop::Queue)] {
+        for (width, stop) in [(60, Zoom::AllTracks), (170, Zoom::Queue)] {
             let mut app = on_tracks(three_tracks());
             render(&mut app, width, 40);
             press(&mut app, "G");
-            assert_eq!(walk(&mut app, &[KeyCode::Enter, KeyCode::Char('h')]), [Stop::Diff, stop], "{width}");
+            assert_eq!(walk(&mut app, &[KeyCode::Enter, KeyCode::Char('h')]), [Zoom::Diff, stop], "{width}");
         }
     }
 
@@ -206,14 +224,14 @@ mod tests {
         let key = app.shown_key().cloned().unwrap();
         app.apply(opened(key));
         press(&mut app, "hzz");
-        assert_eq!(walk(&mut app, &[KeyCode::Esc; 2]), [Stop::Diff, Stop::Queue], "out of zen, then out of the diff");
+        assert_eq!(walk(&mut app, &[KeyCode::Esc; 2]), [Zoom::Diff, Zoom::Queue], "out of zen, then out of the diff");
     }
 
     #[test]
     fn the_command_opens_all_tracks_from_anywhere() {
         for mut app in [with_review(), with_queue()] {
             press(&mut app, ":tracks");
-            assert_eq!(walk(&mut app, &[KeyCode::Enter]), [Stop::AllTracks]);
+            assert_eq!(walk(&mut app, &[KeyCode::Enter]), [Zoom::AllTracks]);
         }
     }
 
@@ -221,13 +239,13 @@ mod tests {
     fn up_from_zen_leaves_zen() {
         let mut app = with_review();
         press(&mut app, "zz-");
-        assert!(!app.layout.zen && app.stop() == Stop::AllTracks);
+        assert!(!app.layout.zen && app.zoom_here() == Zoom::AllTracks);
     }
 
     #[test]
     fn worktrees_have_no_tracks() {
         let mut app = local_app();
-        let before = app.stop();
+        let before = app.zoom_here();
         assert_eq!(walk(&mut app, &[UP]), [before]);
     }
 }

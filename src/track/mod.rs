@@ -21,7 +21,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 /// How many freed steps a row names before it only counts them.
-const MOST_NAMED: usize = 3;
+const MOST_FREED: usize = 3;
 
 /// Which track, whatever its place on screen: the key of a stack's base MR, or a plan's project and path.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
@@ -348,7 +348,7 @@ impl Step {
     pub(crate) fn frees_words(&self) -> String {
         match self.frees.len() {
             0 => String::new(),
-            1..=MOST_NAMED => format!("frees {}", join_ids(&self.frees.iter().collect::<Vec<_>>())),
+            1..=MOST_FREED => format!("frees {}", join_ids(&self.frees)),
             many => format!("frees {many} steps"),
         }
     }
@@ -359,8 +359,8 @@ impl Step {
 }
 
 /// `B C`.
-pub(crate) fn join_ids(ids: &[&StepId]) -> String {
-    ids.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ")
+pub(crate) fn join_ids<'a>(ids: impl IntoIterator<Item = &'a StepId>) -> String {
+    ids.into_iter().map(ToString::to_string).collect::<Vec<_>>().join(" ")
 }
 
 /// How far the whole track went: what a step's own stage rests on.
