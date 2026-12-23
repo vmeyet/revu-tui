@@ -136,7 +136,6 @@ impl Client {
             authored: here,
             assigned: vec![],
             open: rest,
-            lacks_open: false,
         };
         Ok(Fetched { queue, missing: None })
     }
@@ -189,16 +188,7 @@ impl Client {
 pub(crate) async fn worktrees(dir: &Path) -> Result<Queue> {
     let git::Listing { repo, worktrees } = listing(&git::toplevel(dir).await?).await?;
     let open = worktrees.iter().map(|worktree| queue_row(&bare_mr(&repo, worktree, &"")?)).collect::<Result<_>>()?;
-    Ok(Queue {
-        host: Where::Main,
-        me: repo.into(),
-        project: None,
-        review_requested: vec![],
-        authored: vec![],
-        assigned: vec![],
-        open,
-        lacks_open: false,
-    })
+    Ok(Queue { host: Where::Main, me: repo.into(), project: None, review_requested: vec![], authored: vec![], assigned: vec![], open })
 }
 
 /// What `git worktree list` says, without the git folder a submodule's list names, the folder `here` always among it.

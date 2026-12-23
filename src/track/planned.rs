@@ -159,7 +159,6 @@ impl Board<'_, '_> {
             project: project.clone(),
             steps: order::steps_after_needs(steps),
             plan: Some(plan.notes.clone()),
-            has_needs: plan.has_needs,
         }
     }
 
@@ -338,7 +337,7 @@ impl<'p> Index<'p> {
         named.collect()
     }
 
-    /// The line a brief asks for, `Plan: docs/plans/bulk export.md#C`, whatever stands in the path.
+    /// The line of an MR that does a step, `Plan: docs/plans/bulk export.md#C`, whatever stands in the path.
     fn linked_by(&self, line: &str) -> Option<NamedPlan> {
         let link = line.trim().strip_prefix("Plan: ")?;
         let mut ends = link.match_indices('#').take(MOST_NAMED);
@@ -430,7 +429,7 @@ fn reference(written: &WrittenMr, here: &ProjectPath, hosts: &Hosts) -> Option<S
 #[cfg(test)]
 mod tests {
     use super::super::fixture::mr;
-    use super::super::{Drift, Stage, Track, can_start, from_queue, waits_on_me};
+    use super::super::{Drift, Stage, Track, from_queue, waits_on_me};
     use super::*;
     use crate::forge::{Kind, Sections, Where};
 
@@ -461,10 +460,6 @@ mod tests {
         let tracks = tracks(plans, vec![saying(description, mr(42, "nina", branch, "main"))]);
         let steps = tracks.iter().flat_map(|track| &track.steps);
         steps.flat_map(|step| step.mrs.iter().map(|mr| format!("{} by {:?}", step.id, mr.matched_by))).collect::<Vec<_>>().join(", ")
-    }
-
-    fn stages(track: &Track) -> Vec<(String, Stage)> {
-        track.steps.iter().map(|step| (step.id.to_string(), step.stage)).collect()
     }
 
     #[test]
@@ -565,24 +560,6 @@ mod tests {
     }
 
     #[test]
-    fn a_step_may_start_once_all_it_needs_is_merged() {
-        let found = tracks(&fork(), vec![]);
-        let expected = [("A", Stage::Merged), ("B", Stage::CanStart), ("C", Stage::CanStart), ("D", Stage::Waits)];
-        assert_eq!(stages(&found[0]), expected.map(|(id, stage)| (id.to_owned(), stage)));
-        let startable: Vec<_> =
-            can_start(&found).iter().map(|startable| (startable.step.id.0.clone(), startable.step.frees.len())).collect();
-        assert_eq!(startable, [("B".to_owned(), 1), ("C".to_owned(), 1)]);
-    }
-
-    #[test]
-    fn a_plan_that_writes_no_needs_offers_its_first_step_left_and_frees_nothing() {
-        let found = tracks(&plans("- [x] One\n- [ ] Two\n- [ ] Three\n\n## Follow-ups\n\n- [ ] Later\n"), vec![]);
-        let expected = [("1", Stage::Merged), ("2", Stage::CanStart), ("3", Stage::Waits), ("+1", Stage::Waits)];
-        assert_eq!(stages(&found[0]), expected.map(|(id, stage)| (id.to_owned(), stage)));
-        assert!(found[0].steps.iter().all(|step| step.frees.is_empty()));
-    }
-
-    #[test]
     fn a_ticked_step_whose_mr_is_open_is_not_merged_and_says_so() {
         let found = tracks(&fork(), vec![saying(&format!("{PATH}#A"), mr(42, "nina", "x", "main"))]);
         let a = &found[0].steps[0];
@@ -639,13 +616,11 @@ mod tests {
     }
 
     #[test]
-    fn the_line_of_a_brief_is_read_back_whatever_the_path() {
+    fn the_line_that_links_an_mr_is_read_whatever_the_path() {
         for path in ["docs/plans/bulk export.md", "docs/plans/export(v2).md", "docs/plans/a:b.md", "docs/plans/bob's.md"] {
             let plan = Plan::parse(path, "## Steps\n- [ ] **A. Job.**\n").unwrap().with_my_change(true);
             let plans = Plans { project: "acme/widgets".into(), plans: vec![plan] };
-            let found = tracks(&plans, vec![]);
-            let brief = found[0].brief(&found[0].steps[0]).unwrap();
-            assert_eq!(started(&plans, vec![saying(&brief, mr(42, "nina", "x", "main"))]), ["A"], "{path}");
+            assert_eq!(started(&plans, vec![saying(&format!("Plan: {path}#A"), mr(42, "nina", "x", "main"))]), ["A"], "{path}");
         }
     }
 
@@ -673,14 +648,6 @@ mod tests {
         let found = tracks(&plans, vec![named("Z", mr(1, "nina", "z", "main")), named("Y", mr(2, "nina", "y", "z"))]);
         let x = found[0].steps.iter().find(|step| step.id.0 == "X").unwrap();
         assert_eq!((x.needs.len(), x.stage), (1, Stage::Waits));
-    }
-
-    #[test]
-    fn a_stack_through_an_mr_no_step_lists_takes_no_need_out_of_the_plan_either() {
-        let plans = plans("- [ ] **Y. y.**\n- [ ] **X. x.** Needs Y.\n- [ ] **Z. z.** Needs X.\n");
-        let named = |id: &str, mr: QueueMr| saying(&format!("Plan: {PATH}#{id}"), mr);
-        let mrs = vec![named("Y", mr(3, "nina", "y", "mid")), mr(2, "nina", "mid", "z"), named("Z", mr(1, "nina", "z", "main"))];
-        assert_eq!(can_start(&tracks(&plans, mrs)), []);
     }
 
     fn mergeable(description: &str, mr: QueueMr) -> QueueMr {
@@ -730,13 +697,6 @@ mod tests {
     }
 
     #[test]
-    fn nothing_can_start_while_the_open_mrs_are_unknown() {
-        let sections = Sections { lacks_open: true, ..Sections::default() };
-        let found = from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), Some(&fork()));
-        assert_eq!((found.len(), can_start(&found)), (1, vec![]));
-    }
-
-    #[test]
     fn a_queue_of_every_project_does_not_tell_how_far_a_plan_went() {
         assert!(fork().is_told_by(Some(&"acme/widgets".into())));
         assert!(!fork().is_told_by(None) && !fork().is_told_by(Some(&"acme/gadgets".into())));
@@ -748,14 +708,5 @@ mod tests {
         assert_eq!(tracks(&idle(fork()), vec![]).len(), 0);
         assert_eq!(tracks(&idle(fork()), vec![saying(PATH, mr(42, "nina", "x", "main"))]).len(), 1);
         assert_eq!(tracks(&plans("- [x] **A. Job.**\n"), vec![]).len(), 0, "all merged");
-    }
-
-    #[test]
-    fn a_brief_says_all_a_builder_needs_and_links_their_mr_back() {
-        let plans = plans(
-            "- [ ] **A. Job.** Own one export (D1). Done when: it resumes.\n\n## Decisions\n\n- **D1. CSV only.** Excel opens it.\n\n## Out of scope\n\n- Zip files.\n",
-        );
-        let found = tracks(&plans, vec![]);
-        insta::assert_snapshot!(found[0].brief(&found[0].steps[0]).unwrap());
     }
 }

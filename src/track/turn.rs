@@ -207,7 +207,7 @@ mod tests {
 
     fn turn(mr: &QueueMr, to_review: &[MrKey], below: Option<&StepId>) -> (Who, String) {
         let me = Identities::from("nina");
-        let reader = Reader { me: &me, to_review: to_review.iter().cloned().collect::<HashSet<_>>(), knows_open: true };
+        let reader = Reader { me: &me, to_review: to_review.iter().cloned().collect::<HashSet<_>>() };
         let turn = Turn::next(mr, &reader, below);
         (turn.who, turn.why)
     }

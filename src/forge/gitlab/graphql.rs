@@ -197,7 +197,6 @@ fn queue_from(asking: Lists<WireMr>, authored: Lists<WireMr>) -> Result<Queue> {
         authored: convert(mine.authored)?,
         assigned: convert(user.assigned)?,
         open: vec![],
-        lacks_open: false,
     })
 }
 
