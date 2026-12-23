@@ -5,7 +5,7 @@ use crate::forge::{AutoMerge, Kind, MergeVerdict, Mr, MrKey, ONLY_MINE};
 
 impl App {
     /// `M` in the diff, where `merge_refusal` lets it through: the question when the MR may merge as the forge last
-    /// said, else its fresh verdict is asked for.
+    /// said, else its fresh verdict is asked for. A `V` selection ends then: its `y` copies, and must not answer the question.
     pub(super) fn merge_here(&mut self) -> Vec<Action> {
         let Some(open) = &self.open else { return vec![] };
         match merge_question(&open.key, &open.review.mr, self.hosts.kind_of(&open.key)) {
@@ -13,7 +13,10 @@ impl App {
                 self.confirm = Some(question);
                 vec![]
             }
-            Err(_) => self.check_merge(),
+            Err(_) => {
+                self.drop_select();
+                self.check_merge()
+            }
         }
     }
 

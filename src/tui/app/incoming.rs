@@ -1,4 +1,3 @@
-use super::merge_check::AnsweredWrite;
 use super::search::SearchStart;
 use super::{App, Failure, Incoming, Open};
 use crate::auth::Source;
@@ -16,10 +15,10 @@ impl App {
             return self.apply_to_the_open(incoming);
         }
         self.apply_to_the_commit_diff(&incoming);
-        let answered = AnsweredWrite::from_incoming(&incoming);
+        let answered = self.merge_write_answered(&incoming);
         self.on_the_mr(|app| app.apply_to_the_open(incoming));
         if let Some(answered) = answered {
-            self.merge_write_answered(answered);
+            self.resume_merge_check(answered);
         }
     }
 
