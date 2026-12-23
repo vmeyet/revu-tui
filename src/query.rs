@@ -22,7 +22,7 @@ const LARGE: u32 = 500;
 pub(crate) struct Query {
     pub(crate) words: Vec<String>,
     authors: Vec<String>,
-    numbers: Vec<u64>,
+    pub(crate) numbers: Vec<u64>,
     labels: Vec<String>,
     draft: Option<bool>,
     size: Option<Size>,

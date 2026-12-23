@@ -36,7 +36,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `tui/backend/saves.rs`, `queue.rs`, `reviews.rs` | What the reader keeps (`state.json`, pins, queue view); the queue of every host; opening an MR and loading ahead, and `Reviews::commit_diff`, one commit's diff built into a `Review`, from the cache when it holds it |
 | `tui/backend/drafts.rs`, `local_drafts.rs`, `tui/lanes.rs` | Draft writes and publishing; a worktree's drafts, which the cache holds since no forge does; one lane per MR so they run one at a time |
 | `tui/backend/ai.rs`, `files.rs`, `prune.rs` | Jev's marks; files at a commit and pictures; the daily cache prune |
-| `tui/backend/finished.rs` | The merged and closed MRs the palette asks for |
+| `tui/backend/finished.rs` | The merged and closed MRs the palette asks for, from every host the queue asks |
 | `tui/backend/other_space.rs` | What the palette lists of the other space: the worktrees from the forge, the forge's cached queue from the worktrees |
 | `tui/backend/cache_shapes.rs` | Tests only: one fixture per type written to the cache, so a change that stops reading an older file fails (the cache would drop it, and the reader's pins, viewed files and drafts with it); a new cached type adds its fixture here |
 | `tui/ui.rs`, `tui/*_view.rs` | Drawing: layout in `ui.rs`, one view module per pane or modal |
@@ -199,10 +199,11 @@ Switching space, `:local`, `:forge` and the palette:
 
 Finding a merged or closed MR in the palette:
 
-1. After every key or paste, `App::follow_finished_search` reads what the typed text needs, a `FinishedAsk`: the words of a title.
-   Under three characters, on commands, on the queue of every project and in `revu local`, it needs nothing.
-2. `App::tick` sends `Action::FindFinished` once typing rested, and waits while the rate limit is low; the palette's spinner keeps the ticks close enough.
-3. `backend::Homes::find_finished` asks `Forge::finished_titled`, sorts what it found newest first and names the host when it failed.
+1. After every key or paste, `App::follow_finished_search` reads what the typed text needs, a `FinishedAsk`: words of a title, or the numbers the queue does not hold.
+   Under three characters, on commands and in `revu local`, it needs nothing.
+2. `App::tick` sends `Action::FindFinished` once typing rested, and waits while the main host's rate limit is low, unless several hosts are asked: `Homes::find_finished` then skips and names one that is; the palette's spinner keeps the ticks close enough.
+3. `backend::Homes::find_finished` asks the hosts the queue of that scope asks, through `Forge::finished_titled`, or `Forge::mr` for a number; it sorts them newest first and names the host that failed.
+   Over every project, GitHub searches `involves:@me` and `reviewed-by:@me`, and GitLab my own lists: gitlab.com gives up on a title search over all of them.
 4. `Incoming::FinishedFound` carries its ask back, and an answer to anything but the text typed now is dropped.
 5. `App::palette_candidates` lists what was found after the queue's rows, so the row picked does not move.
 
