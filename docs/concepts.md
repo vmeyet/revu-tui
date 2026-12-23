@@ -8,6 +8,7 @@ revu shows the MRs you care about, lets you read them, and turns your comments i
 
 A merge request on GitLab, or a pull request on GitHub.
 revu calls both an MR.
+It is open, `merged` or `closed`: a finished one still opens with [`:go`](guides/search-and-views.md#open-any-mr), to read and to comment.
 `acme/widgets!42` is MR 42 of the GitLab project `acme/widgets`, and `acme/widgets#42` is PR 42 on GitHub.
 
 ### Forge

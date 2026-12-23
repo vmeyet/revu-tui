@@ -158,7 +158,7 @@ fn thread_row(discussion: &Discussion, now: DateTime<Utc>) -> Option<Vec<Cell>> 
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::auth::{Credentials, HostOrigin, Source};
     use crate::cache::Cache;
@@ -217,7 +217,7 @@ mod tests {
         assert!(out.contains("UNRESOLVED 1\n  src/pay/charge.rs  lea"), "{out}");
     }
 
-    fn ctx(forge: Forge, host_origin: HostOrigin) -> Ctx {
+    pub(in crate::commands) fn ctx(forge: Forge, host_origin: HostOrigin) -> Ctx {
         Ctx {
             credentials: Credentials { host: forge.host().into(), token: "ghp_xxxx".into() },
             forge,
@@ -247,7 +247,7 @@ mod tests {
         (server, ctx(forge, host_origin))
     }
 
-    fn gitlab_on(server: &MockServer) -> Forge {
+    pub(in crate::commands) fn gitlab_on(server: &MockServer) -> Forge {
         let credentials = Credentials { host: "gitlab.com".into(), token: "glpat-xxxx".into() };
         Forge::GitLab(crate::forge::gitlab::Client::with_base(&credentials, &format!("{}/api/v4/", server.uri())).unwrap())
     }

@@ -37,11 +37,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &App, publish: &Publish, area: Rect) 
     let stranded = open.review.stranded();
     lines.extend(drafts.iter().enumerate().map(|(i, draft)| draft_line(draft, i == publish.selected, stranded.contains(&i), room, theme)));
     lines.push(Line::default());
-    let tick = if publish.approve { "[x]" } else { "[ ]" };
-    lines.push(Line::from(vec![
-        Span::styled(format!("{tick} approve"), Style::default().fg(if publish.approve { theme.success } else { theme.muted })),
-        Span::styled("  a to toggle", Style::default().fg(theme.faded)),
-    ]));
+    lines.push(approve_line(publish, app.finished_reason(), theme));
     lines.push(Line::default());
     let footer = if publish.busy {
         Line::from(vec![Span::styled(app.spinner(), Style::default().fg(theme.accent)), Span::styled(" publishing", muted)])
@@ -56,6 +52,18 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &App, publish: &Publish, area: Rect) 
     lines.push(footer);
     f.render_widget(Clear, popup);
     f.render_widget(Paragraph::new(lines).block(block).style(Style::default().bg(theme.surface)), popup);
+}
+
+/// The approval tick, or why this MR takes none.
+fn approve_line<'a>(publish: &Publish, finished: Option<String>, theme: super::theme::Theme) -> Line<'a> {
+    if let Some(reason) = finished {
+        return Line::from(Span::styled(format!("no approval: {reason}"), Style::default().fg(theme.faded)));
+    }
+    let tick = if publish.approve { "[x]" } else { "[ ]" };
+    Line::from(vec![
+        Span::styled(format!("{tick} approve"), Style::default().fg(if publish.approve { theme.success } else { theme.muted })),
+        Span::styled("  a to toggle", Style::default().fg(theme.faded)),
+    ])
 }
 
 /// One draft: where it hangs and its first line; `✗` when its line left the diff.

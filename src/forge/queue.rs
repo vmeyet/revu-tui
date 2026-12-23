@@ -322,7 +322,7 @@ impl Sections {
 }
 
 impl QueueMr {
-    /// Why I may not change this row's MR from revu; the queue holds only MRs that were open when it was read.
+    /// Why I may not change this row's MR from revu, taking it as open: only a row its mention brings is not, see `App::finished`.
     pub(crate) fn change_refusal(&self, me: &Me) -> Option<String> {
         Standing { mine: me.is(&self.author), state: MrState::Open }.change_refusal()
     }

@@ -73,6 +73,27 @@ mod tests {
     use super::*;
     use crate::tui::backend::test_support::homes_on;
 
+    /// The start of `revu acme/widgets!42` on a merged MR: the prune may drop its folder after it was painted from it.
+    #[tokio::test]
+    async fn an_mr_dropped_while_on_screen_still_polls_and_keeps_what_is_saved_after() {
+        use crate::forge::Sha;
+        use crate::tui::app::Incoming;
+        use crate::tui::backend::{MrState, test_support};
+        let server = wiremock::MockServer::start().await;
+        test_support::mount_mr(&server, "2026-09-22T09:12:00Z", [2, 2, 1, 1, 1]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let backend = crate::tui::backend::tests::backend(homes_on(&server, dir.path()), crate::auth::HostOrigin::Named);
+        let key = crate::forge::MrKey::new("acme/widgets", 42);
+        backend.reviews.fetch_review(key.clone()).await.unwrap();
+        backend.homes.cache.forget_kept(&backend.homes.cache.kept_mrs()[0]).unwrap();
+        assert_eq!(backend.homes.cache.kept_mrs().len(), 0);
+        let polled = backend.reviews.poll_review(key.clone(), &Sha::from("bbbb")).await.unwrap();
+        assert!(matches!(polled, Incoming::Mr { .. }));
+        let chosen = MrState { side_by_side: true, ..MrState::default() };
+        backend.saves.save_state(&key, 1, chosen).unwrap();
+        assert!(backend.saves.state(&key).side_by_side);
+    }
+
     #[tokio::test]
     async fn pruning_drops_the_merged_mrs_keeps_the_open_ones_and_runs_twice_without_harm() {
         use wiremock::matchers::{method, path};

@@ -59,7 +59,7 @@ impl App {
         self.composed.push(Action::Read {
             key: open.key.clone(),
             head,
-            waits: triage::waits_state(&open.review, self.me.on(&open.key)),
+            waits: triage::waits_state(&open.review, self.me.on(&open.key)).filter(|_| !self.is_finished()),
             files: triage::file_states(&open.review),
         });
     }

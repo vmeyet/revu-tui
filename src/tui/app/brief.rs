@@ -59,6 +59,8 @@ pub(crate) struct ReviewLine {
     pub(crate) reviewers: Vec<(User, Option<ReviewState>)>,
     pub(crate) i_approved: bool,
     pub(crate) i_review: bool,
+    /// Merged or closed: it waits on nobody.
+    pub(crate) finished: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,6 +97,7 @@ impl Brief {
                 reviewers,
                 i_approved: mr.approved_by_me(me),
                 i_review: mr.reviewers.iter().any(|r| me.is(&r.username)),
+                finished: false,
             },
             threads: None,
             deployments: vec![],
@@ -126,11 +129,12 @@ impl Brief {
             checks: Checks { status: mr.pipeline.as_ref().map(|p| p.status), failed },
             review: ReviewLine {
                 approved_by: mr.approvals.approved_by.clone(),
-                approvals_left: Some(mr.approvals.approvals_left),
+                approvals_left: Some(mr.approvals_left()),
                 left_precision: kind.left_precision(),
                 reviewers: mr.reviewers.iter().map(|u| (u.clone(), None)).collect(),
                 i_approved: mr.approvals.user_has_approved,
                 i_review: mr.reviewers.iter().any(|u| me.is(&u.username)),
+                finished: mr.state.is_finished(),
             },
             selected: (!threads.is_empty()).then_some(0),
             unresolved: threads.len(),

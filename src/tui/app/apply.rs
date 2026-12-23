@@ -67,11 +67,32 @@ fn plan_words(plan: MergePlan) -> String {
 impl App {
     /// `S`: the note's suggestion, anchored where its thread is, waits for `y`.
     pub(super) fn apply_here(&mut self) {
+        if self.refuses_to_apply() {
+            return;
+        }
         let Some(open) = &self.open else { return };
         match suggestion_here(open, self.stop_here(), self.hosts.kind_of(&open.key).suggestion_span()) {
             Ok(suggestion) => self.confirm = Some(Confirm::Apply { suggestion, branch: open.review.mr.source_branch.clone() }),
             Err(reason) => self.toast(reason),
         }
+    }
+
+    /// Says why the open MR takes no commit, when it is merged or closed.
+    fn refuses_to_apply(&mut self) -> bool {
+        let reason = self.finished_reason();
+        if let Some(reason) = &reason {
+            self.toast(format!("not applied: {reason}"));
+        }
+        reason.is_some()
+    }
+
+    /// The MR may have merged while the question was on screen.
+    fn apply_confirmed(&mut self, suggestion: Suggestion, branch: String) -> Vec<Action> {
+        if self.refuses_to_apply() {
+            return vec![];
+        }
+        let Some(open) = &self.open else { return vec![] };
+        vec![Action::Apply { key: open.key.clone(), branch, suggestion: Box::new(suggestion) }]
     }
 
     pub(super) fn handle_confirm_key(&mut self, key: KeyEvent) -> Vec<Action> {
@@ -81,10 +102,7 @@ impl App {
             return vec![];
         }
         match confirm {
-            Confirm::Apply { suggestion, branch } => match &self.open {
-                Some(open) => vec![Action::Apply { key: open.key.clone(), branch, suggestion: Box::new(suggestion) }],
-                None => vec![],
-            },
+            Confirm::Apply { suggestion, branch } => self.apply_confirmed(suggestion, branch),
             Confirm::Merge { key, head, plan, .. } => vec![Action::Merge { key, head, plan }],
             Confirm::AutoMerge { key, head, plan, .. } => vec![Action::AutoMerge { key, change: AutoMerge::Set { head, plan } }],
             Confirm::CancelAutoMerge { key, .. } => vec![Action::AutoMerge { key, change: AutoMerge::Cancel }],

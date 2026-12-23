@@ -11,6 +11,8 @@ use vtui::field::Field;
 const QUEUE_EVERY: Duration = Duration::from_secs(60);
 const MR_EVERY: Duration = Duration::from_secs(60);
 const DISCUSSIONS_EVERY: Duration = Duration::from_secs(30);
+/// How many times slower a merged or closed MR is read again: little but comments still changes it.
+const FINISHED_SLOWER: u32 = 5;
 /// How often a local diff looks at its head: asking `git` costs no request, and the reader works beside it.
 const LOCAL_EVERY: Duration = Duration::from_secs(2);
 const BACKOFF: Duration = Duration::from_secs(300);
@@ -482,12 +484,18 @@ impl App {
             self.poll.mr_due = Some(self.now + LOCAL_EVERY);
             return;
         }
-        self.poll.mr_due = Some(self.now + self.paced(MR_EVERY));
-        self.poll.discussions_due = Some(self.now + self.paced(DISCUSSIONS_EVERY));
+        self.poll.mr_due = Some(self.now + self.paced_for_the_mr(MR_EVERY));
+        self.schedule_discussions();
     }
 
     pub(super) fn schedule_discussions(&mut self) {
-        self.poll.discussions_due = Some(self.now + self.paced(DISCUSSIONS_EVERY));
+        self.poll.discussions_due = Some(self.now + self.paced_for_the_mr(DISCUSSIONS_EVERY));
+    }
+
+    /// `paced`, slower still on an MR that is merged or closed.
+    fn paced_for_the_mr(&self, every: Duration) -> Duration {
+        let every = if self.is_finished() { every * FINISHED_SLOWER } else { every };
+        self.paced(every)
     }
 
     /// Polls five times slower while the forge says few requests are left, so the window lasts.

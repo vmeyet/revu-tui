@@ -7,7 +7,7 @@ expression: "render(&mut app, 100, 24)"
 │   1 of 2 approvals╭ search · commands ───────────────────────────────────────╮                   │
 │  ◆ 1 on the MR  en│ > go !42                                                 │                   │
 │                   │                                                          │                   │
-│ ▎▾ src/pay/charge.│   go       open an MR: :go !42 · :go acme/widgets!42     │2  ✓1 · 1 outdated │
+│ ▎▾ src/pay/charge.│   go       open an MR: !42, acme/widgets!42, a link      │2  ✓1 · 1 outdated │
 │     ▾ @@ -12,4 +12│   ↑↓ pick · ↑ history · tab completes · esc              │                   │
 │      12  pub async│                                                          │                   │
 │  ✓   13 -    let c│                                                          │                   │

@@ -61,7 +61,7 @@ pub(crate) struct Candidate {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Command {
-    /// Open an MR: `!42`, `#42`, `42`, `group/project!42`, `owner/repo#42`.
+    /// Open an MR: `!42`, `#42`, `42`, `group/project!42`, `owner/repo#42`, or its link.
     Go(String),
     /// `:copy`: the link `o` would open, on the clipboard.
     Copy,

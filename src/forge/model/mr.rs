@@ -63,10 +63,7 @@ impl Mr {
         if !self.mine {
             return Some(ONLY_MINE.to_owned());
         }
-        if self.state != MrState::Open {
-            return Some(format!("this MR is {}", self.state.word()));
-        }
-        self.merge_verdict.refusal(self.approvals.approvals_left, left_precision)
+        self.state.finished_reason().or_else(|| self.merge_verdict.refusal(self.approvals.approvals_left, left_precision))
     }
 
     /// My open MR that only waits on its pipeline: the forge can merge it once the pipeline passes.
@@ -77,6 +74,11 @@ impl Mr {
     /// Why I may not change this MR from revu, its readiness or its title, or `None` when I may.
     pub(crate) fn change_refusal(&self) -> Option<String> {
         Standing { mine: self.mine, state: self.state }.change_refusal()
+    }
+
+    /// The approvals still missing; none once the MR is merged or closed, as nobody waits on them.
+    pub(crate) fn approvals_left(&self) -> u32 {
+        if self.state.is_finished() { 0 } else { self.approvals.approvals_left }
     }
 
     pub(crate) fn readiness(&self) -> Readiness {
@@ -94,11 +96,7 @@ pub(crate) struct Standing {
 impl Standing {
     /// Why I may not change the MR from revu, or `None` when I may: it is mine and open.
     pub(crate) fn change_refusal(self) -> Option<String> {
-        match () {
-            () if !self.mine => Some("it is not yours".to_owned()),
-            () if self.state != MrState::Open => Some(format!("this MR is {}", self.state.word())),
-            () => None,
-        }
+        if self.mine { self.state.finished_reason() } else { Some("it is not yours".to_owned()) }
     }
 }
 
@@ -119,6 +117,16 @@ impl MrState {
             MrState::Merged => "merged",
             MrState::Closed => "closed",
         }
+    }
+
+    /// Merged or closed.
+    pub(crate) fn is_finished(self) -> bool {
+        self != MrState::Open
+    }
+
+    /// Why an MR in this state takes no approval, no merge and no other change: `this MR is merged`; `None` while open.
+    pub(crate) fn finished_reason(self) -> Option<String> {
+        self.is_finished().then(|| format!("this MR is {}", self.word()))
     }
 }
 

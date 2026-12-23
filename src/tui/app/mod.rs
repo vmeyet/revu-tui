@@ -10,6 +10,7 @@ mod feedback;
 mod file_lines;
 mod file_reference;
 mod filter;
+mod finished;
 mod inbox;
 mod incoming;
 mod input;

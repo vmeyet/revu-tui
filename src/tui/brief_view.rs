@@ -226,6 +226,7 @@ fn review_lines<'a>(brief: &Brief, look: Look, width: usize) -> Vec<Line<'a>> {
     let approvals = approvals_in_words(count, review.approvals_left.unwrap_or(0), review.left_precision);
     let me = match (review.i_approved, review.i_review) {
         (true, _) => ("you approved", theme.success),
+        (false, true) if review.finished => ("you did not approve", theme.faded),
         (false, true) => ("waits on your review", theme.warn),
         (false, false) => ("you are not a reviewer", theme.faded),
     };

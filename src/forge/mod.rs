@@ -194,6 +194,15 @@ impl Hosts {
         }
     }
 
+    /// Which of these hosts `host` is, whatever its case; `None` for one revu holds no token of.
+    pub(crate) fn where_is(&self, host: &Host) -> Option<Where> {
+        let is_it = |name: &str| name.eq_ignore_ascii_case(host.as_str());
+        if is_it(&self.main.0) {
+            return Some(Where::Main);
+        }
+        self.others.iter().find(|(name, _)| is_it(name)).and_then(|(name, _)| Host::parse(name)).map(Where::Other)
+    }
+
     /// `gitlab`, `github`: the first name of the host `key` lives on. Callers show it only when
     /// the rows on screen come from several hosts (`Sections::mixes_hosts`).
     pub(crate) fn tag(&self, key: &MrKey) -> Option<String> {

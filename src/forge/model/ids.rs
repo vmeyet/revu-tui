@@ -71,6 +71,11 @@ impl Host {
         (whole && !dotted).then(|| Self(text.into()))
     }
 
+    /// The host that serves `url`, its port kept when it is not the scheme's own.
+    pub(crate) fn of_url(url: &url::Url) -> Option<Self> {
+        Self::parse(&authority(url)?)
+    }
+
     /// `parse`, failing with the text it refused.
     pub(crate) fn named(text: &str) -> anyhow::Result<Self> {
         Self::parse(text).ok_or_else(|| anyhow::anyhow!("not a host name: {text:?}"))

@@ -195,6 +195,17 @@ Switching space, `:local`, `:forge` and the palette:
    A space it cannot read is logged and lists nothing.
 9. Picking one of those rows sets `App::switch` with the MR in it, `Switch::open`, and the next session starts on it.
 
+Opening a merged or closed MR:
+
+1. `:go` (`App::resolve` in `tui/app/commands.rs`) takes a bare number from the queue, else from the checkout's project; the forge answers whether it is there.
+2. A link is read by `mrref::MrLink`, and `Hosts::where_is` gives the host it names: one revu holds no token of is refused there, so no request leaves.
+3. `MrState::finished_reason` is the one place that says such an MR takes no approval, merge, title, readiness or suggestion: the keys, the help, the publish box, `revu approve` and `revu merge` all ask it.
+   Comments, replies, resolving and reactions ask the forge as on any MR, and its refusal shows.
+4. It is read again five times slower (`App::schedule_review`), and its header shows no missing approval and no conflict.
+5. Its files are read at commits, never at its branch, so they load once the branch is deleted.
+   What needs a branch or a ref in git may fail in git's words: `a` with no worktree on it, and `K` on GitLab once the MR's head ref is gone.
+   The daily prune may drop it from the cache while it is on screen: a poll, a save or the next open writes it again.
+
 ## Boundaries
 
 - Only `src/forge/<backend>/` sees a GitLab or GitHub field; everything else uses `forge/model/`.

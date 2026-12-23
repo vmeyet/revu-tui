@@ -1,7 +1,8 @@
 //! The palette: MRs, the open MR's files, or commands, typed instead of walked to.
 use super::{Action, App, Focus};
 use crate::agent::Choice;
-use crate::forge::{MrKey, QueueMr};
+use crate::forge::{MrKey, ProjectPath, QueueMr};
+use crate::mrref::{self, MrLink};
 use crate::query::Query;
 use crate::tui::palette::{self, Candidate, Command, Mode, Palette, Slot, Target};
 use crate::tui::theme::Theme;
@@ -243,22 +244,42 @@ impl App {
         }
     }
 
-    /// `!42`, `#42` or `42` pick the MR of that number in the queue; `group/project!42` names one anywhere.
     fn open_reference(&mut self, reference: &str) -> Vec<Action> {
-        let Some(key) = self.resolve(reference) else {
-            self.warn(format!("no MR {reference} in the queue · name it in full: group/project!42"));
-            return vec![];
-        };
-        self.open_key(key)
+        match self.resolve(reference.trim()) {
+            Ok(key) => self.open_key(key),
+            Err(reason) => {
+                self.warn(reason);
+                vec![]
+            }
+        }
     }
 
-    fn resolve(&self, reference: &str) -> Option<MrKey> {
-        let reference = reference.trim();
-        if let Some((project, number)) = reference.rsplit_once(['!', '#']).filter(|(p, _)| !p.is_empty()) {
-            return Some(MrKey::new(crate::forge::ProjectPath::parse(project)?, number.parse().ok()?));
+    /// `!42`, `#42` or `42` name the MR of that number in the queue, the checkout's own first, else in its project; `group/project!42`
+    /// and a link name one anywhere. Fails with what to type instead.
+    fn resolve(&self, reference: &str) -> Result<MrKey, String> {
+        let unread = || format!("not an MR: {reference} · try !42, group/project!42 or its link");
+        if mrref::is_url(reference) {
+            return self.key_of_link(MrLink::parse(reference).ok_or_else(unread)?);
         }
-        let number: u64 = reference.trim_start_matches(['!', '#']).parse().ok()?;
-        self.queue_mrs().into_iter().find(|mr| mr.number == number).map(QueueMr::key)
+        if let Some((project, number)) = reference.rsplit_once(['!', '#']).filter(|(p, _)| !p.is_empty()) {
+            let project = ProjectPath::parse(project).ok_or_else(unread)?;
+            return Ok(MrKey::new(project, number.parse().ok().ok_or_else(unread)?));
+        }
+        let number: u64 = reference.trim_start_matches(['!', '#']).parse().ok().ok_or_else(unread)?;
+        let of_the_checkout = |mr: &QueueMr| self.project.as_ref() == Some(&mr.project);
+        let numbered = self.queue_mrs().into_iter().filter(|mr| mr.number == number);
+        let queued = numbered.min_by_key(|mr| !of_the_checkout(mr)).map(QueueMr::key);
+        let in_the_checkout = || self.project.clone().map(|project| MrKey::new(project, number));
+        queued.or_else(in_the_checkout).ok_or_else(|| format!("no MR {reference} in the queue · name it in full: group/project!42"))
+    }
+
+    /// The MR of `link` when its host is one revu holds a token of: a link never makes revu ask another host.
+    fn key_of_link(&self, link: MrLink) -> Result<MrKey, String> {
+        if self.is_local() {
+            return Err("a link opens on the forge only · :forge goes there".to_owned());
+        }
+        let host = self.hosts.where_is(&link.host).ok_or_else(|| format!("not logged in to {0}: run `revu login {0}`", link.host))?;
+        Ok(MrKey { host, project: link.project, number: link.number })
     }
 
     /// The page of the line under the cursor in an open MR, else of the MR selected in the queue.
@@ -310,8 +331,74 @@ mod tests {
             matches!(actions.as_slice(), [Action::Open(key)] if key.project.as_str() == "other/thing" && key.number == 7),
             "{actions:?}"
         );
+    }
+
+    #[test]
+    fn go_with_a_number_no_row_has_opens_it_in_the_project_of_the_checkout() {
+        let mut app = scoped_app();
+        app.apply(queue_answer(Some("acme/widgets"), scoped_sections(), false));
+        for typed in ["go !999", "go #999", "go 999"] {
+            assert_eq!(run_line(&mut app, typed), vec![Action::Open(MrKey::new("acme/widgets", 999))], "{typed}");
+        }
+    }
+
+    #[test]
+    fn go_with_a_number_two_projects_have_opens_the_one_of_the_checkout() {
+        let mut app = scoped_app();
+        let ours = with_queue().queue_mrs()[0].clone();
+        let theirs = QueueMr { project: "acme/billing".into(), ..ours.clone() };
+        app.sections = Some(Sections { to_review: vec![theirs, ours.clone()], ..Sections::default() });
+        assert_eq!(run_line(&mut app, &format!("go !{}", ours.number)), vec![Action::Open(ours.key())]);
+    }
+
+    #[test]
+    fn go_with_a_number_no_row_has_outside_a_checkout_asks_for_the_full_name() {
+        let mut app = with_queue();
         assert_eq!(run_line(&mut app, "go !999"), vec![]);
-        assert!(app.live_toast().unwrap().text.contains("no MR !999"));
+        assert_eq!(toast(&app), "no MR !999 in the queue · name it in full: group/project!42");
+    }
+
+    #[test]
+    fn go_with_something_else_than_an_mr_says_what_to_type() {
+        for typed in ["nonsense", "acme!42", "https://gitlab.com/acme/widgets/-/issues/42"] {
+            let mut app = scoped_app();
+            assert_eq!(run_line(&mut app, &format!("go {typed}")), vec![]);
+            assert_eq!(toast(&app), format!("not an MR: {typed} · try !42, group/project!42 or its link"));
+        }
+    }
+
+    /// revu on gitlab.com, logged in to github.com too.
+    fn on_two_hosts() -> App {
+        let mut app = with_queue();
+        app.hosts.others = vec![("github.com".into(), Kind::GitHub)];
+        app
+    }
+
+    #[test]
+    fn go_with_a_link_opens_its_mr_on_the_main_host() {
+        let actions = run_line(&mut on_two_hosts(), "go https://gitlab.com/acme/tools/-/merge_requests/7/diffs#note_9");
+        assert_eq!(actions, vec![Action::Open(MrKey::new("acme/tools", 7))]);
+    }
+
+    #[test]
+    fn go_with_a_link_of_another_host_i_am_logged_in_to_opens_it_there() {
+        let actions = run_line(&mut on_two_hosts(), "go https://github.com/acme/tools/pull/7/files");
+        let host = crate::forge::Where::Other("github.com".into());
+        assert_eq!(actions, vec![Action::Open(MrKey { host, ..MrKey::new("acme/tools", 7) })]);
+    }
+
+    #[test]
+    fn go_with_a_link_of_a_host_revu_does_not_use_opens_nothing_and_says_so() {
+        let links = [
+            ("https://gl.example/acme/widgets/-/merge_requests/42", "gl.example"),
+            ("https://gitlab.com@gl.example/acme/widgets/-/merge_requests/42", "gl.example"),
+            ("https://gitlab.com:8443/acme/widgets/-/merge_requests/42", "gitlab.com:8443"),
+        ];
+        for (link, host) in links {
+            let mut app = on_two_hosts();
+            assert_eq!(run_line(&mut app, &format!("go {link}")), vec![]);
+            assert_eq!(toast(&app), format!("not logged in to {host}: run `revu login {host}`"));
+        }
     }
 
     #[test]
