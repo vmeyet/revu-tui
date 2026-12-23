@@ -1,5 +1,6 @@
-//! Plans joined with the open MRs of the queue: which MR does which step, and the facts that say so.
+//! Plans joined with the MRs of the queue: which MR does which step, and the facts that say so.
 use super::plan::{LeadingIds, Plan, PlanStep, WrittenMr, seen_lines};
+use super::record::History;
 use super::{MatchedBy, Member, Outline, OutlineStep, Role, StepId, TrackId, order, stack};
 use crate::forge::{Hosts, MrKey, ProjectPath, QueueMr};
 use crate::named_files::{NamedFile, markdown_files_in};
@@ -54,11 +55,11 @@ enum Seat {
     Own(Role),
 }
 
-/// One outline per plan that has an open MR, or that I changed lately with work left.
-pub(super) fn outlines<'a>(plans: &Plans, rows: &[&'a QueueMr], hosts: &Hosts) -> Planned<'a> {
+/// One outline per plan that has an MR, or that I changed lately with work left.
+pub(super) fn outlines<'a>(plans: &Plans, rows: &[&'a QueueMr], history: &History<'_>, hosts: &Hosts) -> Planned<'a> {
     let index = Index::new(plans, hosts);
     let below: Vec<Option<usize>> =
-        stack::parents(rows).into_iter().map(|below| below.filter(|&below| !stack::is_long_lived(rows[below]))).collect();
+        history.parents(rows).into_iter().map(|below| below.filter(|&below| !stack::is_long_lived(rows[below]))).collect();
     let places = with_stacked(rows.iter().map(|mr| index.place(mr)).collect(), &below);
     let mut members: Vec<Vec<usize>> = vec![vec![]; plans.plans.len()];
     for (row, place) in places.iter().enumerate() {
@@ -66,7 +67,7 @@ pub(super) fn outlines<'a>(plans: &Plans, rows: &[&'a QueueMr], hosts: &Hosts) -
             members[place.plan].push(row);
         }
     }
-    let board = Board { rows, below: &below, places: &places, hosts, plans: &plans.plans };
+    let board = Board { rows, history, below: &below, places: &places, hosts, plans: &plans.plans };
     let tracked = plans
         .plans
         .iter()
@@ -119,6 +120,7 @@ fn with_ones_above(mut places: Vec<Option<Place>>, below: &[Option<usize>]) -> V
 /// The queue's MRs once each has its place.
 struct Board<'b, 'a> {
     rows: &'b [&'a QueueMr],
+    history: &'b History<'b>,
     below: &'b [Option<usize>],
     places: &'b [Option<Place>],
     hosts: &'b Hosts,
@@ -139,7 +141,13 @@ impl Board<'_, '_> {
         let mut steps: Vec<OutlineStep> = plan.steps.iter().map(listed).collect();
         for &row in members {
             let Some(place) = &self.places[row] else { continue };
-            let member = Member { mr: self.rows[row].clone(), matched_by: place.matched_by, waits_for: self.waits_for(row, place) };
+            let member = Member {
+                mr: self.rows[row].clone(),
+                state: self.history.state_of(self.rows[row]),
+                matched_by: place.matched_by,
+                builds_on: self.below[row].map(|below| self.rows[below].key()),
+                waits_for: self.waits_for(row, place),
+            };
             match &place.seat {
                 Seat::Steps(done) => {
                     for &at in done {
@@ -169,13 +177,25 @@ impl Board<'_, '_> {
             Seat::Steps(done) => done.iter().map(|&at| &self.plans[place.plan].steps[at]).collect(),
             Seat::Own(_) => vec![],
         };
-        let needs = own.iter().flat_map(|step| &step.needs).filter(|need| own.iter().all(|step| step.id != **need));
+        let is_left = |need: &&StepId| own.iter().all(|step| step.id != **need) && !self.has_merged_into(row, place.plan, need);
+        let needs = own.iter().flat_map(|step| &step.needs).filter(is_left);
         self.targeted(row, place).into_iter().chain(needs.cloned()).collect()
+    }
+
+    /// Whether an MR of the step `id` merged into the branch of the MR at `row`.
+    fn has_merged_into(&self, row: usize, plan: usize, id: &StepId) -> bool {
+        let is_of_step = |place: &Place| match &place.seat {
+            Seat::Steps(done) => place.plan == plan && done.iter().any(|&at| self.plans[plan].steps[at].id == *id),
+            Seat::Own(_) => false,
+        };
+        self.rows.iter().zip(self.places).any(|(mr, place)| {
+            mr.target_branch == self.rows[row].source_branch && self.history.is_merged(mr) && place.as_ref().is_some_and(is_of_step)
+        })
     }
 
     /// The open MR that the one at `row` targets, by the name the reader finds it under.
     fn targeted(&self, row: usize, place: &Place) -> Option<StepId> {
-        let below = self.below[row]?;
+        let below = self.below[row].filter(|&below| !self.history.is_merged(self.rows[below]))?;
         let step = match (&self.places[below], &place.seat) {
             (Some(Place { plan, seat: Seat::Steps(steps), .. }), Seat::Steps(own)) if *plan == place.plan => {
                 steps.iter().find(|step| !own.contains(step))
@@ -463,7 +483,7 @@ fn reference(written: &WrittenMr, here: &ProjectPath, hosts: &Hosts) -> Option<S
 #[cfg(test)]
 mod tests {
     use super::super::fixture::mr;
-    use super::super::{Drift, Stage, Track, can_start, from_queue, waits_on_me};
+    use super::super::{Drift, Memory, Stage, Track, can_start, from_queue, waits_on_me};
     use super::*;
     use crate::forge::{Kind, Sections, Where};
 
@@ -486,7 +506,7 @@ mod tests {
 
     fn tracks(plans: &Plans, mrs: Vec<QueueMr>) -> Vec<Track> {
         let sections = Sections { mine: mrs, ..Sections::default() };
-        from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), Some(plans))
+        from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), Some(plans), &Memory::default())
     }
 
     /// Where the MR of `description` and `branch` goes, as `C by Description`.
@@ -792,7 +812,7 @@ mod tests {
     #[test]
     fn nothing_can_start_while_the_open_mrs_are_unknown() {
         let sections = Sections { lacks_open: true, ..Sections::default() };
-        let found = from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), Some(&fork()));
+        let found = from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), Some(&fork()), &Memory::default());
         assert_eq!((found.len(), can_start(&found)), (1, vec![]));
     }
 

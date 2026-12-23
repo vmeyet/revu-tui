@@ -2,7 +2,7 @@
 //! and with it the reader's pins, viewed files and drafts.
 use super::MrState;
 use crate::cache::Entry;
-use crate::forge::{DiffFile, Discussion, Draft as HeldDraft, MergeVerdict, Mr, MrKey, Queue, Size};
+use crate::forge::{DiffFile, Discussion, Draft as HeldDraft, FoundMr, MergeVerdict, Mr, MrKey, Queue, Size};
 use crate::tui::app::QueueView;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -59,6 +59,16 @@ fn cached_plan_files_read_back_unchanged() {
 #[test]
 fn pins_read_back_unchanged() {
     reads_back::<BTreeSet<MrKey>>(include_str!("fixtures/pins.json"));
+}
+
+#[test]
+fn the_tracks_read_back_unchanged() {
+    reads_back::<crate::track::Records>(include_str!("fixtures/tracks.json"));
+}
+
+#[test]
+fn the_mrs_of_tracks_that_left_the_queue_read_back_unchanged() {
+    reads_back::<Vec<FoundMr>>(include_str!("fixtures/unlisted_mrs.json"));
 }
 
 #[test]

@@ -7,7 +7,7 @@ use super::zen::Walk;
 use super::{Action, App, Focus, List, MrKey, TrackPage};
 use crate::act::{Act, Pane};
 use crate::forge::{QueueMr, SizeAt};
-use crate::track::{self, GraphRow, Plans, Startable, Step, StepId, Track, TrackId};
+use crate::track::{self, GraphRow, Memory, Plans, Startable, Step, StepId, Track, TrackId};
 use crossterm::event::KeyEvent;
 use std::collections::HashSet;
 use vtui::toward::Toward;
@@ -253,7 +253,8 @@ impl App {
     pub(super) fn rebuild_tracks(&mut self) {
         let sections = self.sections.as_ref().filter(|_| !self.is_local());
         let plans = self.tracks.plans.as_deref().filter(|plans| plans.is_told_by(self.scope().as_ref()));
-        let tracks = sections.map(|sections| track::from_queue(sections, &self.hosts, &self.me, plans)).unwrap_or_default();
+        let tracks =
+            sections.map(|sections| track::from_queue(sections, &self.hosts, &self.me, plans, &Memory::default())).unwrap_or_default();
         self.tracks.replace(tracks);
         if self.focus == Focus::Tracks {
             self.tracks.rest_cursor();

@@ -82,8 +82,9 @@ pub(crate) struct QueueMr {
 /// How many MRs one search asks the forge for, newest first.
 pub(super) const MOST_FOUND: usize = 20;
 
-/// An MR a search of the forge found, outside the queue.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// An MR with where it stands, for one the queue does not list: found by a search, or read by its number. The cache keeps
+/// those of tracks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct FoundMr {
     pub(crate) mr: QueueMr,
     pub(crate) state: MrState,

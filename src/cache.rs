@@ -330,6 +330,16 @@ pub(crate) mod keys {
         scoped(&forge_text("plans"), Some(project))
     }
 
+    /// The tracks of one scope's queue and the MRs of each: keys only, no forge text.
+    pub(crate) fn tracks(project: Option<&ProjectPath>) -> String {
+        scoped("tracks", project)
+    }
+
+    /// The MRs of those tracks the queue no longer lists, as the forge last described them.
+    pub(crate) fn unlisted_mrs(project: Option<&ProjectPath>) -> String {
+        scoped(&forge_text("unlisted_mrs"), project)
+    }
+
     /// How the queue of one scope is sorted and grouped, next to its list.
     pub(crate) fn queue_view(project: Option<&ProjectPath>) -> String {
         scoped("queue_view", project)

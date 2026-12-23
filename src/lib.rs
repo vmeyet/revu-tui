@@ -37,6 +37,7 @@ mod sizes;
 mod sources;
 mod syntax;
 mod track;
+mod track_store;
 mod tui;
 mod update;
 mod usage;

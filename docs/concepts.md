@@ -47,7 +47,7 @@ MRs by one author that build on each other fold into one stack row.
 
 A body of work cut in steps: a plan file with `## Steps`, or a stack of MRs by one author.
 Press `-` to [go up](guides/tracks.md) from an MR to its track, then to all of them.
-Each step says who moves next; `revu tracks` prints them.
+Each step says who moves next, and stays when its MR merges; `revu tracks` prints them.
 
 ### Draft
 
@@ -152,8 +152,9 @@ flowchart LR
 | Cache | `~/Library/Caches/revu/` on macOS, `~/.cache/revu/` (or `$XDG_CACHE_HOME/revu/`) on Linux |
 | Log | `revu.log` in the cache folder |
 
-The cache keeps each MR's diff and threads, and the size of each MR in the queue.
+The cache keeps each MR's diff and threads, the size of each MR in the queue, and the MRs of each track.
 Once a day revu drops what it keeps for merged or closed MRs, and for MRs you have not opened in 30 days.
+The merged MRs of your tracks stay.
 `revu local` keeps what you read of each worktree, its viewed files, folds and cursor, and the agent session of each branch.
 It also keeps your drafts on each worktree.
 `revu logout` wipes it too.

@@ -1,7 +1,8 @@
 //! Stacked MRs: one author's MRs that build on each other, each targeting the branch of the one
 //! below. The queue shows such a chain as one row that unfolds, base first, and it is a track of its own.
+use super::record::History;
 use super::{MatchedBy, Member, Outline, OutlineStep, StepId, TrackId, title};
-use crate::forge::{Hosts, QueueMr};
+use crate::forge::{Hosts, MrKey, QueueMr};
 use std::collections::HashMap;
 
 /// A section's rows once chains are found: lone MRs, and stacks of two or more.
@@ -28,20 +29,33 @@ pub(super) fn is_long_lived(mr: &QueueMr) -> bool {
 }
 
 /// Every stack of `rows` as a track to be: a step per MR, which needs the MR it targets.
-pub(super) fn outlines(rows: &[&QueueMr], hosts: &Hosts) -> Vec<Outline> {
+pub(super) fn outlines(rows: &[&QueueMr], history: &History<'_>, hosts: &Hosts) -> Vec<Outline> {
     let rows: Vec<&QueueMr> = rows.iter().copied().filter(|mr| !is_long_lived(mr)).collect();
-    let stacks = group(&rows).into_iter().filter_map(|item| if let Item::Stack(stack) = item { Some(stack) } else { None });
-    stacks.filter_map(|stack| outline(&stack, hosts)).collect()
+    let parents = history.parents(&rows);
+    let parents_by_key: HashMap<MrKey, MrKey> =
+        rows.iter().zip(&parents).filter_map(|(mr, below)| Some((mr.key(), rows[(*below)?].key()))).collect();
+    let stacks = grouped(&rows, &parents).into_iter().filter_map(|item| if let Item::Stack(stack) = item { Some(stack) } else { None });
+    stacks.filter_map(|stack| outline(&stack, &parents_by_key, history, hosts)).collect()
 }
 
-fn outline(stack: &Stack<'_>, hosts: &Hosts) -> Option<Outline> {
+fn outline(stack: &Stack<'_>, parents_by_key: &HashMap<MrKey, MrKey>, history: &History<'_>, hosts: &Hosts) -> Option<Outline> {
     let project = stack.mrs.first()?.project.clone();
     let id = |mr: &QueueMr| StepId::of_mr(mr, hosts);
-    let below = |at: usize| stack.mrs[..at].iter().find(|low| low.source_branch == stack.mrs[at].target_branch);
+    let parent_at = |at: usize| {
+        let key = parents_by_key.get(&stack.mrs[at].key())?;
+        stack.mrs[..at].iter().find(|low| low.key() == *key)
+    };
     let step = |(at, mr): (usize, &&QueueMr)| {
-        let below = below(at).map(|low| id(low));
-        let member = Member { mr: (*mr).clone(), matched_by: MatchedBy::Stack, waits_for: below.iter().cloned().collect() };
-        OutlineStep::of_mr(id(mr), member, below)
+        let below = parent_at(at);
+        let needed = below.map(|low| id(low));
+        let member = Member {
+            mr: (*mr).clone(),
+            state: history.state_of(mr),
+            matched_by: MatchedBy::Stack,
+            builds_on: below.map(|low| low.key()),
+            waits_for: needed.iter().cloned().collect(),
+        };
+        OutlineStep::of_mr(id(mr), member, needed)
     };
     let steps = stack.mrs.iter().enumerate().map(step).collect();
     let name = title::of_stack(&stack.mrs).text;
@@ -51,8 +65,11 @@ fn outline(stack: &Stack<'_>, hosts: &Hosts) -> Option<Outline> {
 /// `mrs` with every chain folded into one item, at the place its first member held. A chain only
 /// joins MRs of one author in one project; a fork (two MRs on one base) stays one stack.
 pub(crate) fn group<'a>(mrs: &[&'a QueueMr]) -> Vec<Item<'a>> {
-    let parents = parents(mrs);
-    let roots: Vec<usize> = (0..mrs.len()).map(|i| root(&parents, i)).collect();
+    grouped(mrs, &parents(mrs))
+}
+
+fn grouped<'a>(mrs: &[&'a QueueMr], parents: &[Option<usize>]) -> Vec<Item<'a>> {
+    let roots: Vec<usize> = (0..mrs.len()).map(|i| root(parents, i)).collect();
     let mut sizes: HashMap<usize, usize> = HashMap::new();
     for root in &roots {
         *sizes.entry(*root).or_default() += 1;
@@ -65,7 +82,7 @@ pub(crate) fn group<'a>(mrs: &[&'a QueueMr]) -> Vec<Item<'a>> {
             items.push(Item::Single(mr));
         } else if !emitted[root] {
             emitted[root] = true;
-            items.push(Item::Stack(stack(mrs, &parents, &roots, root)));
+            items.push(Item::Stack(stack(mrs, parents, &roots, root)));
         }
     }
     items
