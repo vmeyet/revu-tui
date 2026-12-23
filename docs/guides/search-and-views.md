@@ -41,7 +41,7 @@ Merged and closed MRs then show below the queue's matches, the ones changed last
 Each says `(merged)` or `(closed)`, and `enter` opens it.
 The search covers the project of the queue, or with `*` the MRs you took part in, on every host.
 On GitLab these are the ones you wrote, are assigned to or review.
-Other terms, like `@nina`, only narrow the newest ones the forge found: 20 on GitHub, 20 of each kind and list on GitLab.
+Other terms, like `@nina`, only narrow the newest ones the forge found, 20 for each search it runs.
 GitLab gives no size nor pipeline in this search, so `size:` keeps none of them there.
 GitHub finds whole words only, so `widget` does not find `widgets`.
 The line under the list says when the search runs, finds nothing or fails.

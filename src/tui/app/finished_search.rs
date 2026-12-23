@@ -379,6 +379,7 @@ mod tests {
     #[test]
     fn few_requests_left_hold_the_search_until_there_are_more() {
         let mut app = typing("zyx");
+        app.hosts.others = vec![("gl.acme.test".into(), Kind::GitLab)];
         app.rate = RateLimit { remaining: Some(12), wait: None };
         assert_eq!((asks_after_the_pause(&mut app), status(&app)), (vec![], Some(FinishedStatus::FewRequestsLeft)));
         app.rate = RateLimit::default();
