@@ -273,12 +273,12 @@ impl App {
         queued.ok_or_else(|| format!("no MR {reference} in the queue · name it in full: group/project!42"))
     }
 
-    /// What `:go` takes to open `mr`: its number, or its full name when the number alone means one of the checkout's.
+    /// What `:go` takes to open `mr`: its number, or its full name when the number alone means another MR.
     fn name_for_go(&self, mr: &QueueMr) -> String {
-        let by_number = self.is_local() || self.project.as_ref().is_none_or(|project| mr.host.is_main() && mr.project == *project);
+        let number = self.hosts.reference(&mr.key());
         match &mr.host {
-            _ if by_number => self.hosts.reference(&mr.key()),
-            Where::Main | Where::Local => format!("{}{}", mr.project, self.hosts.reference(&mr.key())),
+            _ if self.resolve(&number).is_ok_and(|key| key == mr.key()) => number,
+            Where::Main | Where::Local => format!("{}{number}", mr.project),
             Where::Other(_) => mr.web_url.clone(),
         }
     }
@@ -366,6 +366,15 @@ mod tests {
     fn go_with_a_number_in_a_checkout_opens_its_mr_even_when_the_queue_holds_that_number_elsewhere() {
         let (mut app, theirs) = beside_another_project(Where::Main);
         assert_eq!(run_line(&mut app, &format!("go !{}", theirs.number)), vec![Action::Open(MrKey::new("acme/widgets", theirs.number))]);
+    }
+
+    #[test]
+    fn go_completes_two_mrs_of_one_number_to_two_names_outside_a_checkout() {
+        let mut app = with_queue();
+        let first = app.queue_mrs()[0].clone();
+        let second = QueueMr { project: "acme/billing".into(), ..first.clone() };
+        app.sections = Some(Sections { to_review: vec![first, second], ..Sections::default() });
+        assert_eq!(app.completions_for("go "), ["!42", "acme/billing!42"]);
     }
 
     #[test]

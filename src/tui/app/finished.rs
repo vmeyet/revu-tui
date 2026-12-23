@@ -17,7 +17,7 @@ impl App {
     pub(super) fn finished_reason_of(&self, key: &MrKey) -> Option<String> {
         let open = self.open.as_ref().filter(|open| open.key == *key).map(|open| open.review.mr.state);
         let mentioned = self.mentions().iter().find(|mention| mention.mr.key() == *key).map(|mention| mention.state);
-        open.into_iter().chain(mentioned).find_map(MrState::finished_reason)
+        open.or(mentioned).and_then(MrState::finished_reason)
     }
 }
 

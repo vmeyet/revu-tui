@@ -215,7 +215,21 @@ struct Permissions {
 
 #[derive(Deserialize)]
 struct PullHead {
+    /// `open`, or `closed` for a merged one too.
+    state: String,
+    #[serde(default)]
+    merged: bool,
     head: HeadRef,
+}
+
+impl PullHead {
+    fn mr_state(&self) -> forge::MrState {
+        match (self.state.as_str(), self.merged) {
+            ("open", _) => forge::MrState::Open,
+            (_, true) => forge::MrState::Merged,
+            (_, false) => forge::MrState::Closed,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -241,6 +255,9 @@ impl Client {
         let repo = repo_path(&key.project);
         let pull_path = format!("{repo}/pulls/{}", key.number);
         let (access, pull) = tokio::try_join!(self.http.get::<RepoAccess>(&repo), self.http.get::<PullHead>(&pull_path))?;
+        if let Some(reason) = pull.mr_state().finished_reason() {
+            bail!(reason);
+        }
         let own_branch = pull.head.repo.is_some_and(|r| r.full_name == key.project);
         if !own_branch || !access.permissions.is_some_and(|p| p.push) {
             bail!("GitHub has no API to apply this suggestion here: o opens it on the web");
@@ -742,7 +759,10 @@ mod tests {
             .await;
         Mock::given(method("GET"))
             .and(path("/repos/acme/widgets/pulls/42"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"head": {"sha": "beef", "repo": {"full_name": head_repo}}})))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"state": "open", "head": {"sha": "beef", "repo": {"full_name": head_repo}}})),
+            )
             .mount(server)
             .await;
     }
@@ -786,6 +806,21 @@ mod tests {
             .await;
         let marked = forge::Suggestion { text: "B⟨U+202E⟩".into(), ..suggestion() };
         client(&server).apply(&key(), "main", &marked).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_suggestion_of_a_pr_merged_meanwhile_is_refused_and_nothing_is_written() {
+        let server = MockServer::start().await;
+        let pull = json!({"state": "closed", "merged": true, "head": {"sha": "beef", "repo": {"full_name": "acme/widgets"}}});
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/widgets/pulls/42"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(pull))
+            .mount(&server)
+            .await;
+        repo_and_pull(&server, true, "acme/widgets").await;
+        Mock::given(method("PUT")).respond_with(ResponseTemplate::new(200).set_body_json(json!({}))).expect(0).mount(&server).await;
+        let err = client(&server).apply(&key(), "feat/sum", &suggestion()).await.unwrap_err().to_string();
+        assert_eq!(err, "this MR is merged");
     }
 
     #[tokio::test]
