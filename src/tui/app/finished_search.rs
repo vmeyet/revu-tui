@@ -85,9 +85,15 @@ impl App {
         (words.chars().count() >= FEWEST_TYPED).then(|| FinishedAsk::Titled { scope: self.scope(), words })
     }
 
+    /// The main host has few requests left and `ask` needs it alone; over several hosts, each is asked or skipped by itself.
+    fn is_held(&self, ask: &FinishedAsk) -> bool {
+        let several_hosts = matches!(ask, FinishedAsk::Titled { scope: None, .. }) && !self.hosts.others.is_empty();
+        self.rate.is_scarce() && !several_hosts
+    }
+
     /// Asks once the typing rested, and waits longer while the forge has few requests left.
     pub(super) fn finished_search_tick(&mut self) -> Option<Action> {
-        let held = self.rate.is_scarce();
+        let held = self.finished_search.as_ref().is_some_and(|search| self.is_held(&search.ask));
         let search = self.finished_search.as_mut()?;
         let Step::Due(due) = search.step else { return None };
         if held || self.now < due {
@@ -116,22 +122,32 @@ impl App {
 
     /// What the forge found that the other terms typed keep too, without the queue's own rows.
     fn rows_found(&self, typed: &str) -> Vec<&FoundMr> {
-        let Some(FinishedSearch { step: Step::Answered(found), .. }) = &self.finished_search else { return vec![] };
+        let Some(FinishedSearch { ask, step: Step::Answered(found) }) = &self.finished_search else { return vec![] };
         let query = Query::lenient(typed);
-        let is_new = |mr: &QueueMr| self.queue_mr(&mr.key()).is_none() && query.keeps(mr, self.me.on_row(mr));
+        let is_new = |mr: &QueueMr| self.queue_mr(&mr.key()).is_none() && self.passes_the_other_terms(ask, &query, mr);
         found.mrs.iter().filter(|found| is_new(&found.mr)).take(MOST_SHOWN).collect()
+    }
+
+    /// `mr` found for `ask` passes what `query` says beyond it: the forge already matched the words of a title, but
+    /// not those typed beside a number.
+    fn passes_the_other_terms(&self, ask: &FinishedAsk, query: &Query, mr: &QueueMr) -> bool {
+        match ask {
+            FinishedAsk::Titled { .. } => query.keeps(mr, self.me.on_row(mr)),
+            FinishedAsk::Numbered(_) => query.matches(mr, self.me.on_row(mr)),
+        }
     }
 
     /// Where the search stands; `None` when the rows found say it, or nothing is asked.
     pub(crate) fn finished_status(&self, palette: &Palette) -> Option<FinishedStatus> {
-        match &self.finished_search.as_ref()?.step {
-            Step::Due(_) if self.rate.is_scarce() => Some(FinishedStatus::FewRequestsLeft),
+        let FinishedSearch { ask, step } = self.finished_search.as_ref()?;
+        match step {
+            Step::Due(_) if self.is_held(ask) => Some(FinishedStatus::FewRequestsLeft),
             Step::Due(_) | Step::Asked => Some(FinishedStatus::Searching),
             Step::Answered(FinishedAnswer { failure: Some(failure), .. }) => Some(FinishedStatus::Failed(failure.clone())),
             Step::Answered(answer) if answer.mrs.is_empty() => Some(FinishedStatus::Nothing),
             Step::Answered(answer) => {
                 let query = Query::lenient(palette.input());
-                let kept = answer.mrs.iter().any(|found| query.keeps(&found.mr, self.me.on_row(&found.mr)));
+                let kept = answer.mrs.iter().any(|found| self.passes_the_other_terms(ask, &query, &found.mr));
                 (!kept).then_some(FinishedStatus::LeftOut)
             }
         }
@@ -141,7 +157,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forge::{MrState, RateLimit};
+    use crate::forge::{Kind, MrState, RateLimit};
     use crate::tui::app::test_support::*;
 
     /// An app on the project of its checkout, its palette open on `typed`.
@@ -367,6 +383,22 @@ mod tests {
         assert_eq!((asks_after_the_pause(&mut app), status(&app)), (vec![], Some(FinishedStatus::FewRequestsLeft)));
         app.rate = RateLimit::default();
         assert_eq!(asks(&mut app), vec![titled("zyx")]);
+    }
+
+    #[test]
+    fn few_requests_left_on_the_main_host_do_not_hold_the_search_of_several_hosts() {
+        let mut app = with_queue();
+        app.hosts.others = vec![("gl.acme.test".into(), Kind::GitLab)];
+        let mut app = typing_in(app, "zyx");
+        app.rate = RateLimit { remaining: Some(12), wait: None };
+        assert_eq!(status(&app), Some(FinishedStatus::Searching));
+        assert_eq!(asks_after_the_pause(&mut app), vec![FinishedAsk::Titled { scope: None, words: "zyx".into() }]);
+    }
+
+    #[test]
+    fn a_word_beside_a_number_leaves_out_an_mr_without_it() {
+        let app = answered("!901 zebra", vec![found(901, "Count the widgets", MrState::Merged)]);
+        assert_eq!((rows(&app), status(&app)), (vec![], Some(FinishedStatus::LeftOut)));
     }
 
     #[test]

@@ -201,9 +201,9 @@ Finding a merged or closed MR in the palette:
 
 1. After every key or paste, `App::follow_finished_search` reads what the typed text needs, a `FinishedAsk`: words of a title, or the numbers the queue does not hold.
    Under three characters, on commands and in `revu local`, it needs nothing.
-2. `App::tick` sends `Action::FindFinished` once typing rested, and waits while the rate limit is low; the palette's spinner keeps the ticks close enough.
+2. `App::tick` sends `Action::FindFinished` once typing rested, and waits while the main host's rate limit is low, unless several hosts are asked: `Homes::find_finished` then skips and names one that is; the palette's spinner keeps the ticks close enough.
 3. `backend::Homes::find_finished` asks the hosts the queue of that scope asks, through `Forge::finished_titled`, or `Forge::mr` for a number; it sorts them newest first and names the host that failed.
-   Over every project, GitHub searches `involves:@me` and GitLab my own lists: gitlab.com gives up on a title search over all of them.
+   Over every project, GitHub searches `involves:@me` and `reviewed-by:@me`, and GitLab my own lists: gitlab.com gives up on a title search over all of them.
 4. `Incoming::FinishedFound` carries its ask back, and an answer to anything but the text typed now is dropped.
 5. `App::palette_candidates` lists what was found after the queue's rows, so the row picked does not move.
 

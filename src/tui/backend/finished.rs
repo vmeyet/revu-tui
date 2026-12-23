@@ -68,7 +68,7 @@ mod tests {
     use crate::forge::MrState;
     use crate::forge::gitlab::fixture::{hit, key};
     use crate::tui::backend::test_support::{homes_on, mount_mr};
-    use wiremock::matchers::method;
+    use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const LATER: &str = "2026-09-23T10:00:00Z";
@@ -159,6 +159,33 @@ mod tests {
         mount_mr(&server, LATER, [1, 1, 0, 0, 0]).await;
         let found = homes_on(&server, dir.path()).find_finished(&FinishedAsk::Numbered(vec![key()])).await;
         assert_eq!(found.mrs.iter().map(|f| (f.mr.key(), f.state)).collect::<Vec<_>>(), [(key(), MrState::Open)]);
+    }
+
+    #[tokio::test]
+    async fn a_number_finds_a_merged_mr() {
+        let (server, dir) = (MockServer::start().await, tempfile::tempdir().unwrap());
+        let mr = serde_json::json!({
+            "id": 1042, "iid": 42, "project_id": 7, "title": "Count the widgets", "state": "merged", "draft": false,
+            "author": {"id": 5, "username": "omar", "name": "Omar"}, "source_branch": "feat/count", "target_branch": "main",
+            "web_url": "https://gitlab.com/acme/widgets/-/merge_requests/42", "updated_at": LATER, "sha": "bbbb", "diff_refs": {"base_sha": "aaaa", "head_sha": "bbbb", "start_sha": "aaaa"}
+        });
+        Mock::given(path("/api/v4/projects/acme%2Fwidgets/merge_requests/42"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(mr))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        mount_mr(&server, LATER, [0, 1, 0, 0, 0]).await;
+        let found = homes_on(&server, dir.path()).find_finished(&FinishedAsk::Numbered(vec![key()])).await;
+        assert_eq!(found.mrs.iter().map(|f| (f.mr.key(), f.state)).collect::<Vec<_>>(), [(key(), MrState::Merged)]);
+    }
+
+    #[tokio::test]
+    async fn a_number_the_forge_refuses_to_look_up_is_a_failure() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET")).respond_with(ResponseTemplate::new(401)).mount(&server).await;
+        let dir = tempfile::tempdir().unwrap();
+        let found = homes_on(&server, dir.path()).find_finished(&FinishedAsk::Numbered(vec![key()])).await;
+        assert!(found.mrs.is_empty() && found.failure.is_some());
     }
 
     #[tokio::test]
