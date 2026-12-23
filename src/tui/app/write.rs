@@ -557,7 +557,7 @@ mod tests {
         assert!(after.user_has_approved && after.approved_by.iter().any(|u| u.username == "nina"));
         assert_eq!(after.approvals_left, before.approvals_left.saturating_sub(1));
         let screen = render(&mut app, 150, 30);
-        assert!(screen.contains(&format!("{} of", before.approved_by.len() + 1)), "the header counts it:\n{screen}");
+        assert!(screen.contains("2 approvals"), "the header counts it:\n{screen}");
         let asked = app.take_actions();
         assert!(asked.contains(&Action::RefreshMr(mr_key())), "then the forge's count replaces the guess: {asked:?}");
         app.apply(Incoming::Approved { key: mr_key(), change: ApprovalChange::Unapprove });

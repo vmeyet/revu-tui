@@ -16,10 +16,10 @@ pub(crate) use budget::RateLimit;
 pub(crate) use identity::{Identities, Me, Renamed};
 pub(crate) use model::{
     Applicable, Approval, ApprovalChange, Approvals, AutoMerge, Commit, CommitMessage, Deployment, DiffFile, Discussion, Draft, Emoji,
-    FileKind, HeldDraftId, Host, LineRef, Mention, MentionId, MergeMethod, MergePlan, MergeVerdict, MergeableNow, Mr, MrKey, MrState,
-    NewDraft, Note, NoteId, NoteKind, NoteLines, ONLY_MINE, Pipeline, PipelineStatus, Position, ProjectId, ProjectPath, Reaction,
+    FileKind, HeldDraftId, Host, LeftPrecision, LineRef, Mention, MentionId, MergeMethod, MergePlan, MergeVerdict, MergeableNow, Mr, MrKey,
+    MrState, NewDraft, Note, NoteId, NoteKind, NoteLines, ONLY_MINE, Pipeline, PipelineStatus, Position, ProjectId, ProjectPath, Reaction,
     ReactionChange, Readiness, Refs, ReviewKind, Sha, Side, Standing, Suggestion, SuggestionId, SuggestionSpan, ThreadId, Title, User,
-    Where, tally, toggled,
+    Where, approvals_in_words, tally, toggled,
 };
 pub(crate) use queue::{Fetched, MrHead, Queue, QueueMr, ReviewState, ReviewerState, Sections, Size, SizeAt, WorktreeRow};
 
@@ -83,6 +83,14 @@ impl Kind {
         match self {
             Kind::GitLab | Kind::Local => SuggestionSpan::InBlock,
             Kind::GitHub => SuggestionSpan::LinesOfNote,
+        }
+    }
+
+    /// Whether this forge says how many approvals are missing; GitHub only says that some are.
+    pub(crate) fn left_precision(self) -> LeftPrecision {
+        match self {
+            Kind::GitLab | Kind::Local => LeftPrecision::Exact,
+            Kind::GitHub => LeftPrecision::AtLeast,
         }
     }
 

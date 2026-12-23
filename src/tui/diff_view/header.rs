@@ -1,6 +1,6 @@
 //! The review header: the MR's title link, its author, size, pipeline, approvals, progress and review app; or the
 //! one commit whose diff shows in its place.
-use crate::forge::{Approvals, Deployment, Kind, Mr, PipelineStatus};
+use crate::forge::{Approvals, Deployment, Kind, Mr, PipelineStatus, approvals_in_words};
 use crate::people::{People, Person};
 use crate::review::{Review, Side};
 use crate::tui::app::{OneCommit, Open, progress_bar};
@@ -40,7 +40,7 @@ pub(super) fn mr_ref(review: &Review, kind: Kind) -> String {
     format!("{}{}", review.mr.project, kind.reference(review.mr.number))
 }
 
-pub(super) fn header_lines<'a>(open: &Open, people: People, theme: Theme, today: DateTime<Utc>, width: usize) -> Vec<Line<'a>> {
+pub(super) fn header_lines<'a>(open: &Open, kind: Kind, people: People, theme: Theme, today: DateTime<Utc>, width: usize) -> Vec<Line<'a>> {
     let mr = &open.review.mr;
     let muted = Style::default().fg(theme.muted);
     let dot = || Span::styled(" · ", Style::default().fg(theme.faded));
@@ -72,13 +72,13 @@ pub(super) fn header_lines<'a>(open: &Open, people: People, theme: Theme, today:
     ]);
     let first = Line::from(first);
     let approvals = &mr.approvals;
-    let wanted = approvals.approved_by.len() as u32 + approvals.approvals_left;
+    let given = approvals.approved_by.len();
     let threads = open.review.threads.len();
     let unresolved = open.review.unresolved();
     let mut second = vec![Span::raw("  ")];
-    if wanted > 0 {
+    if given > 0 || approvals.approvals_left > 0 {
         second.push(Span::styled(
-            format!("{} of {wanted} approvals", approvals.approved_by.len()),
+            approvals_in_words(given, approvals.approvals_left, kind.left_precision()),
             Style::default().fg(if approvals.approved { theme.success } else { theme.muted }),
         ));
     }

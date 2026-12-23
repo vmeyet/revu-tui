@@ -397,6 +397,31 @@ impl Readiness {
     }
 }
 
+/// Whether a forge's number of approvals left is exact, or only says that some are missing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum LeftPrecision {
+    #[default]
+    Exact,
+    AtLeast,
+}
+
+/// The approvals given, and those still missing, in words: a total shows only when some are missing and the forge says how many.
+pub(crate) fn approvals_in_words(given: usize, left: u32, left_precision: LeftPrecision) -> String {
+    let given_in_words = match given {
+        0 => "no approvals yet".to_owned(),
+        1 => "1 approval".to_owned(),
+        _ => format!("{given} approvals"),
+    };
+    if left == 0 {
+        return given_in_words;
+    }
+    match left_precision {
+        LeftPrecision::Exact => format!("{given} of {} approvals", given + left as usize),
+        LeftPrecision::AtLeast if given == 0 => "approval needed".to_owned(),
+        LeftPrecision::AtLeast => format!("{given_in_words}, more needed"),
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Approvals {
     pub(crate) approved: bool,
@@ -439,6 +464,25 @@ mod tests {
         assert_eq!(mine.with_mine(ApprovalChange::Approve, &"nina".into()), mine, "approving twice counts once");
         let taken_back = Approvals { user_has_approved: false, user_can_approve: true, ..before };
         assert_eq!(mine.with_mine(ApprovalChange::Unapprove, &"nina".into()), taken_back, "and I may approve it again");
+    }
+
+    #[test]
+    fn a_total_shows_only_when_approvals_are_missing_and_the_forge_says_how_many() {
+        let cases = [
+            ((0, 0, LeftPrecision::Exact), "no approvals yet"),
+            ((1, 0, LeftPrecision::Exact), "1 approval"),
+            ((2, 0, LeftPrecision::Exact), "2 approvals"),
+            ((0, 2, LeftPrecision::Exact), "0 of 2 approvals"),
+            ((1, 1, LeftPrecision::Exact), "1 of 2 approvals"),
+            ((0, 0, LeftPrecision::AtLeast), "no approvals yet"),
+            ((2, 0, LeftPrecision::AtLeast), "2 approvals"),
+            ((0, 1, LeftPrecision::AtLeast), "approval needed"),
+            ((1, 1, LeftPrecision::AtLeast), "1 approval, more needed"),
+            ((2, 1, LeftPrecision::AtLeast), "2 approvals, more needed"),
+        ];
+        for ((given, left, left_precision), words) in cases {
+            assert_eq!(approvals_in_words(given, left, left_precision), words);
+        }
     }
 
     fn mergeable() -> Mr {

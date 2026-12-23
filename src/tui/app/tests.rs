@@ -56,6 +56,20 @@ fn the_header_names_every_approver_when_they_all_fit() {
 }
 
 #[test]
+fn the_header_leaves_out_the_approvals_while_none_is_given_or_missing() {
+    let mut app = with_mr(|mr| Mr { approvals: crate::forge::Approvals::default(), ..mr });
+    let screen = render(&mut app, 120, 24);
+    assert!(!screen.contains("approval"), "{screen}");
+}
+
+#[test]
+fn the_header_shows_no_total_once_no_approval_is_missing() {
+    let mut app = with_mr(approved_and_mine);
+    let screen = render(&mut app, 120, 24);
+    assert!(screen.contains("1 approval · lea ✓"), "{screen}");
+}
+
+#[test]
 fn snapshot_thread_open() {
     let mut app = with_review();
     walk_to_any_thread(&mut app, Toward::Next);

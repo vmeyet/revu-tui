@@ -6,7 +6,7 @@ use super::prose::Drawn;
 use super::theme::Theme;
 use super::thread_view::body_lines;
 use super::ui::{DEPLOYED, Link, centred, short_age};
-use crate::forge::{Me, ReviewState, User};
+use crate::forge::{Me, ReviewState, User, approvals_in_words};
 use crate::people::{People, Person};
 use chrono::{DateTime, Utc};
 use ratatui::Frame;
@@ -223,10 +223,7 @@ fn review_lines<'a>(brief: &Brief, look: Look, width: usize) -> Vec<Line<'a>> {
     let Look { theme, people } = look;
     let review = &brief.review;
     let count = review.approved_by.len();
-    let approvals = match review.approvals_left {
-        Some(left) => format!("{count} of {} approvals", count + left as usize),
-        None => format!("{count} approval{}", if count == 1 { "" } else { "s" }),
-    };
+    let approvals = approvals_in_words(count, review.approvals_left.unwrap_or(0), review.left_precision);
     let me = match (review.i_approved, review.i_review) {
         (true, _) => ("you approved", theme.success),
         (false, true) => ("waits on your review", theme.warn),
