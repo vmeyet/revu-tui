@@ -25,7 +25,7 @@ use vtui::field::Field;
 
 use body::Anchor;
 pub(super) use body::{body_lines, inline};
-pub(super) use conversation::{InlineLayout, shown_ages};
+pub(super) use conversation::{InlineLayout, level_spans, shown_ages};
 
 /// The compose box grows with its text up to this many rows, then scrolls.
 const COMPOSE_ROWS: usize = 8;

@@ -1,5 +1,6 @@
 //! A note that is written but not published: one the forge holds as a draft, or one the reviewer just typed.
 use super::thread::{Anchor, Side, anchor_of};
+use super::{Level, Levelled};
 use crate::forge::{self, HeldDraftId, Position, ThreadId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,6 +100,11 @@ impl Draft {
             reply_to: self.reply_to().cloned(),
             resolve: self.resolve,
         }
+    }
+
+    /// The level its text starts with.
+    pub(crate) fn level(&self) -> Option<Level> {
+        Levelled::parse(&self.body).level
     }
 
     /// The line it starts a thread on; None on the MR itself or in a reply.

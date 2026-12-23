@@ -23,13 +23,13 @@ When a boundary or a flow changes, change this page in the same MR.
 | `sanitize.rs` | Forge text made safe to show: every string of a forge's JSON answer and error body, cleaned with mrk's `sanitize` as the transport decodes it; code shown for review keeps its hidden characters as markers (`code`, `markers`, `unmarked`), and a suggestion revu sends gets them back (`outgoing`) |
 | `forge/queue.rs`, `rules.rs`, `checks.rs`, `budget.rs`, `image.rs` | The queue and its sections, the "needs me" rules, CI runs, the rate limit, pictures in notes |
 | `forge/identity.rs` | `Me`, my username on one host, compared without case, and `Identities`, one per host of the queue |
-| `review/` | `Review`: the value the TUI edits; `file.rs` (hunks and syntax colours), `rows.rs` (the pane in reading order), folds, drafts, where threads hang; `markdown.rs`, the drafts as one message for an agent session |
+| `review/` | `Review`: the value the TUI edits; `file.rs` (hunks and syntax colours), `rows.rs` (the pane in reading order), folds, drafts, where threads hang; `level.rs`, how serious a comment is, read from and written as the words it starts with; `markdown.rs`, the drafts as one message for an agent session |
 | `diff/` | Unified diff parsing, which lines are twins (`align.rs`), word highlighting inside them (`words.rs`), change labels (`label.rs`), fold state; `arbitrary.rs` builds diffs for property tests |
 | `syntax/` | Syntax colours from tree-sitter grammars, loaded on first use |
 | `act.rs` | Every action in one table: name, default keys, palette verb, panes, usage group; the lines of the `?` help in a table beside it |
 | `keymap.rs` | The user's `[keys]` on top of the defaults |
 | `tui/mod.rs` | The event loop: terminal events, answers and ticks in, frames out; one session after another as `:local` and `:forge` switch space |
-| `tui/app/` | `App`, the pure state machine: keys in, `Action`s out, `Incoming` answers applied |
+| `tui/app/` | `App`, the pure state machine: keys in, `Action`s out, `Incoming` answers applied; `follow.rs` keeps every cursor on its note or draft, by id, while drafts change order |
 | `tui/actions.rs` | The action runner: one task per `Action`, answers sent back as `Incoming` |
 | `tui/backend/mod.rs` | `Backend`: the parts behind the runner, one per concern, and `Homes`, each host's forge and cache: `forge_of` and `cache_of` find them by `MrKey::host` (`forge::Where`: the main host, another one logged in, or a worktree) through `ctx::home_of`, and a host with no login fails there, never falling back to the main one |
 | `tui/backend/saves.rs`, `queue.rs`, `reviews.rs` | What the reader keeps (`state.json`, pins, queue view); the queue of every host; opening an MR and loading ahead, and `Reviews::commit_diff`, one commit's diff built into a `Review`, from the cache when it holds it |
@@ -109,7 +109,7 @@ A quick review, `K`:
 1. `App::start_quick_review` sends `Action::QuickReview` for the MR under the cursor, unless one runs for it (`App::quick_reviews`, which the queue row shows as `✎`).
 2. `Backend::quick_review` refuses an MR that holds drafts, so a second run never doubles them; then it reads the MR and its diff.
 3. `Agent::quick_review` runs `claude -p` on the blocking pool, in a new detached worktree at the commit its diff was read at, fetched from the ref the forge keeps the MR's head under (`forge::Kind::head_ref`), so a fork's branch too (`worktree::fresh`: a `.review+<number>` folder no branch can name, symlinks off, removed after), with `Read`, `Grep` and `Glob` only, `dontAsk`, `--safe-mode`, the user's settings alone and no MCP server; the MR reaches it on stdin, fenced as data.
-4. Its JSON is decoded through `sanitize::json`; each finding becomes a draft on its line (`review::position::for_anchor`), and the summary and the findings off the diff one draft on the MR.
+4. Its JSON is decoded through `sanitize::json`; the 20 most serious findings are kept, each becomes a draft on its line (`review::position::for_anchor`) that starts with its level (`Level::prefixed_to`), should fix when the agent named none revu knows, and the summary and the findings off the diff one draft on the MR.
 5. `Drafts::save` writes each draft; nothing publishes. `Incoming::QuickReviewed` toasts the count and reads the open MR again.
 
 Sending a worktree's drafts, `P` or `:send` on `revu local`:
@@ -310,6 +310,7 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | outside the diff, outdated | A thread whose line no hunk shows: `outside the diff` while its code is unchanged, `outdated` once it changed; `Thread::off_diff`. GitHub says which (`Note::lines`); on GitLab a position left behind the MR's head means outdated (`Note::lines_state_at`). `off the diff` covers both |
 | note | One comment inside a thread |
 | draft | A note not yet published, written locally or held by the forge |
+| level | How much a comment asks of the author: must fix, should fix or nit; the words it starts with on the forge (`**Must fix:** …`), so it survives a sync and one typed by hand counts; `review::Level` |
 | destination | Where a draft goes once published: the MR, a line, or the end of a thread; `review::Destination` |
 | auto-merge | The forge merging my MR on its own once its pipeline passes; set and cancelled with `M`, read back as `Mr::auto_merge`; `forge::AutoMerge` |
 | merge verdict | What the forge answers to "would you merge this MR now, for me", its project's rules applied; `forge::MergeVerdict` |

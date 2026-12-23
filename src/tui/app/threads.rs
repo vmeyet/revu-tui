@@ -150,7 +150,7 @@ impl App {
         let Some(open) = self.open.take_if(|open| self.focus == Focus::Review && open.writes_in_diff(input)) else {
             return false;
         };
-        let left = open.row().cloned();
+        let left = open.bookmark(open.selected);
         let shown = open.with_thread_shown(input);
         let row = shown.compose_row(input);
         self.open = Some(match row {
@@ -165,7 +165,7 @@ impl App {
     pub(super) fn back_from_compose(&mut self) {
         self.focus = self.compose_from;
         let Some(left) = self.compose_left.take() else { return };
-        self.update_open(|open| match open.rows.iter().position(|row| super::relaid::same_place(row, &left)) {
+        self.update_open(|open| match open.find(&left) {
             Some(index) => open.move_to(index),
             None => open,
         });

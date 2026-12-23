@@ -49,6 +49,12 @@ A comment only you can see.
 Every comment you write in revu starts as a draft.
 Drafts survive a restart.
 
+### Level
+
+How much a comment asks of the author: `must fix`, `should fix` or `nit`.
+It is the word a comment starts with, so it works the same on GitLab, on GitHub and in the browser.
+See [Say how serious a comment is](guides/review-and-publish.md#say-how-serious-a-comment-is).
+
 ### Review
 
 All your drafts on one MR, made public at once with `P`.

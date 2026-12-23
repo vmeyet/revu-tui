@@ -9,6 +9,9 @@ Each entry says what changed, then where, then how to use it.
 
 ### New
 
+- **Comments carry a level: must fix, should fix or nit.**
+  In the diff, the threads and the list of `P`, on drafts and published comments; `K` gives one to each finding.
+  Start a comment with `must fix:`, `should fix:` or `nit:`; `P` lists the most serious first, and `!` marks a line with a must fix.
 - **Open a merged or closed MR to read its diff and comments.**
   In `:go`, on GitLab and GitHub: its header says `merged` or `closed`, you can still comment, and approving and merging are off.
   Type `:go !42` for any MR of your checkout's project, or paste a link: `:go https://gitlab.com/acme/widgets/-/merge_requests/42`.
@@ -34,6 +37,9 @@ Each entry says what changed, then where, then how to use it.
 - **A link to another host is refused instead of naming an MR of the same number here.**
   On `revu <link>`, `show`, `approve`, `publish` and every command that takes an MR.
   It says which host the link is on, and `--host` asks that one.
+- **A push no longer moves the cursor from one of your drafts to another, or crashes the thread pane.**
+  In the thread pane, and under the diff's lines in zen or a narrow window.
+  The cursor stays on its draft when lines, hunks or files come and go; the pane closes once its file left the diff.
 - **`M` right after you resolve the last thread or approve no longer says the MR cannot merge.**
   In the diff and the queue, on GitLab and GitHub.
   It shows `checking !42…` while the forge catches up, then the question opens by itself.

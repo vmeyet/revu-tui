@@ -183,6 +183,34 @@ fn snapshot_publish_modal() {
     insta::assert_snapshot!("publish_modal", render(&mut app, 120, 24));
 }
 
+/// A teammate's nit and my must fix on the same line, the pane open on them.
+fn with_levels_on_a_line() -> App {
+    let nit = thread_on_line_13("aaa", 1);
+    let note = nit.notes[0].id;
+    let review = review().with_discussions(vec![nit]).with_note_body(&"aaa".into(), note, "nit: name the client");
+    let mut app = with_opened(review);
+    walk_to_any_thread(&mut app, Toward::Next);
+    press(&mut app, "c");
+    let save = type_text(&mut app, "Must fix: this drops the idempotency key");
+    app.apply(saved(&save, HeldDraftId(9)));
+    app.handle_key(code(KeyCode::Enter));
+    app
+}
+
+#[test]
+fn snapshot_levels_beside_the_comments_and_on_the_line() {
+    insta::assert_snapshot!("comment_levels", render(&mut with_levels_on_a_line(), 140, 24));
+}
+
+#[test]
+fn a_level_is_painted_in_its_colour_over_its_name() {
+    let mut app = with_levels_on_a_line();
+    let (x, y) = spot(&mut app, "must fix", 140, 24);
+    assert_eq!(cells(&mut app, 140, 24)[(x, y)].fg, app.theme.danger);
+    let (x, y) = spot(&mut app, "nit", 140, 24);
+    assert_eq!(cells(&mut app, 140, 24)[(x, y)].fg, app.theme.muted);
+}
+
 #[test]
 fn snapshot_thread_with_a_draft_reply() {
     let mut app = with_review();

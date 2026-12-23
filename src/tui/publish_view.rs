@@ -1,7 +1,7 @@
 //! The publish modal: every draft on one screen, the approval tick, one key to send them all.
 use super::app::{App, Publish};
 use super::ui::centred;
-use crate::review::{Destination, Draft, Side};
+use crate::review::{Destination, Draft, Levelled, Side};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -35,7 +35,8 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &App, publish: &Publish, area: Rect) 
         Line::default(),
     ];
     let stranded = open.review.stranded();
-    lines.extend(drafts.iter().enumerate().map(|(i, draft)| draft_line(draft, i == publish.selected, stranded.contains(&i), room, theme)));
+    let rows = open.review.drafts_by_level().into_iter().enumerate();
+    lines.extend(rows.map(|(row, (index, draft))| draft_line(draft, row == publish.selected, stranded.contains(&index), room, theme)));
     lines.push(Line::default());
     lines.push(approve_line(publish, app.finished_reason(), theme));
     lines.push(Line::default());
@@ -66,7 +67,7 @@ fn approve_line<'a>(publish: &Publish, finished: Option<String>, theme: super::t
     ])
 }
 
-/// One draft: where it hangs and its first line; `✗` when its line left the diff.
+/// One draft: where it hangs, its level and its first line; `✗` when its line left the diff.
 fn draft_line<'a>(draft: &Draft, selected: bool, stranded: bool, room: usize, theme: super::theme::Theme) -> Line<'a> {
     let place = match (&draft.destination, draft.anchor()) {
         (Destination::Reply { .. }, _) => "reply".to_owned(),
@@ -78,11 +79,14 @@ fn draft_line<'a>(draft: &Draft, selected: bool, stranded: bool, room: usize, th
         (_, None) => "MR".to_owned(),
     };
     let place = format!("{place:<21}");
-    let body = truncate(draft.body.lines().next().unwrap_or_default(), room.saturating_sub(place.width() + 2));
+    let Levelled { level, text } = Levelled::parse(&draft.body);
+    let level = level.map(|level| Span::styled(format!("{}  ", level.name()), Style::default().fg(theme.level(level)))).unwrap_or_default();
+    let body = truncate(text.lines().next().unwrap_or_default(), room.saturating_sub(place.width() + level.width() + 2));
     Line::from(vec![
         Span::styled(if selected { "▎" } else { " " }, Style::default().fg(theme.accent)),
         Span::styled(if stranded { "✗" } else { " " }, Style::default().fg(theme.danger)),
         Span::styled(place, Style::default().fg(theme.muted)),
+        level,
         Span::styled(body, if selected { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() }),
     ])
 }

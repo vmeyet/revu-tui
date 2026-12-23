@@ -1,5 +1,5 @@
 //! A discussion as the review sees it: where it hangs in the diff, and whether it still can.
-use super::Spot;
+use super::{Level, Levelled, Spot};
 pub(crate) use crate::forge::Side;
 use crate::forge::{Discussion, Note, NoteLines, Position, ThreadId};
 
@@ -40,6 +40,11 @@ impl Thread {
 
     pub(crate) fn first(&self) -> &Note {
         &self.notes[0]
+    }
+
+    /// The level its first note gives it.
+    pub(crate) fn level(&self) -> Option<Level> {
+        Levelled::parse(&self.first().body).level
     }
 
     /// Where it hangs: its whole file, its line, its line off the diff, else the MR.

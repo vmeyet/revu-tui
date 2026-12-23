@@ -4,7 +4,7 @@ use super::app::{App, Brief};
 use super::diff_view::pipeline_glyph;
 use super::prose::Drawn;
 use super::theme::Theme;
-use super::thread_view::body_lines;
+use super::thread_view::{body_lines, level_spans};
 use super::ui::{DEPLOYED, Link, centred, short_age};
 use crate::forge::{Me, ReviewState, User, approvals_in_words};
 use crate::people::{People, Person};
@@ -266,13 +266,12 @@ fn review_lines<'a>(brief: &Brief, look: Look, width: usize) -> Vec<Line<'a>> {
 
 /// The comment first, on the whole width; where it sits comes second, short and quiet.
 fn thread_lines<'a>(thread: &super::app::ThreadRow, author: &str, selected: bool, theme: Theme, width: usize) -> [Line<'a>; 2] {
-    let author = format!("{author} · ");
-    let room = width.saturating_sub(2 + author.width());
-    let what = Line::from(vec![
-        bar(selected, theme),
-        Span::styled(author, Style::default().fg(if selected { theme.accent } else { theme.user(&thread.author.username) })),
-        Span::raw(truncate(&thread.first_words, room)),
-    ]);
+    let faded = Style::default().fg(theme.faded);
+    let author =
+        Span::styled(author.to_owned(), Style::default().fg(if selected { theme.accent } else { theme.user(&thread.author.username) }));
+    let mut what: Line<'a> = [bar(selected, theme), author].into_iter().chain(level_spans(thread.level, theme)).collect();
+    what.push_span(Span::styled(" · ", faded));
+    what.push_span(Span::raw(truncate(&thread.first_words, width.saturating_sub(what.width()))));
     let replies = match thread.replies {
         0 => String::new(),
         1 => " · 1 reply".to_owned(),
@@ -280,10 +279,7 @@ fn thread_lines<'a>(thread: &super::app::ThreadRow, author: &str, selected: bool
     };
     let place = truncate(&format!("{}{replies}", thread.short_place), width.saturating_sub(2));
     let bar_style = Style::default().fg(theme.accent);
-    let r#where = Line::from(vec![
-        Span::styled(if selected { "▎ " } else { "  " }, bar_style),
-        Span::styled(place, Style::default().fg(theme.faded)),
-    ]);
+    let r#where = Line::from(vec![Span::styled(if selected { "▎ " } else { "  " }, bar_style), Span::styled(place, faded)]);
     [what, r#where]
 }
 

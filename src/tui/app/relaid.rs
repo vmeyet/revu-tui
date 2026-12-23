@@ -1,4 +1,5 @@
 //! The diff laid out again, after a refresh, a fold or another view of it: every row the reader was on is found again.
+use super::follow::Bookmark;
 use super::search::SearchStart;
 use super::selection::{end_of_selection, hunks_unchanged};
 use super::{Open, SelectionStart};
@@ -7,26 +8,28 @@ use std::sync::Arc;
 
 impl Open {
     /// The review changed by `change` and laid out again, the cursor kept on what it pointed at: the same file by
-    /// its path, whatever files came or went before it; once that file is gone, the nearest row of a file.
+    /// its path, whatever files came or went before it, and the same note or draft, in the pane too; once that file is
+    /// gone, the nearest row of a file.
     /// The row a search started on moves the same way; a selection stays only while both its ends still show,
     /// in files whose hunks did not change.
     pub(super) fn relaid(self, change: impl FnOnce(Review) -> Review) -> Self {
         let before = Arc::clone(&self.review.files);
+        let cursor = self.bookmark(self.selected);
+        let selection = self.select_from.and_then(|start| self.bookmark(start.row));
+        let search = self.search_from.as_ref().and_then(|from| self.bookmark(from.row));
+        let pane = self.pane_stops();
         let review = change(self.review);
         let rows = review.rows();
-        let moved = |at: usize| {
-            let row = self.rows.get(at).filter(|row| **row != Row::Gap)?;
-            row_after_refresh(row, &before, &review.files)
-        };
+        let moved = |bookmark: &Option<Bookmark>| bookmark.as_ref()?.row_in(&review, &rows);
         let closest =
-            |at: usize| moved(at).and_then(|row| find_again(&review, &rows, &row)).unwrap_or_else(|| nearest_of_a_file(&rows, at));
+            |bookmark, at| moved(bookmark).and_then(|row| find_again(&review, &rows, &row)).unwrap_or_else(|| nearest_of_a_file(&rows, at));
         let same_hunks = |row: &Row| hunks_unchanged(&before, &review.files, row);
-        let still_shown = |at: usize| moved(at).filter(same_hunks).and_then(|row| end_of_selection(&rows, &row));
-        let ends = self.select_from.and_then(|start| Some((still_shown(start.row)?, still_shown(self.selected)?)));
+        let still_shown = |bookmark| moved(bookmark).filter(same_hunks).and_then(|row| end_of_selection(&rows, &row));
+        let ends = still_shown(&selection).zip(still_shown(&cursor));
         let select_from = self.select_from.zip(ends).map(|(start, (row, _))| SelectionStart { row, ..start });
-        let selected = ends.map_or_else(|| closest(self.selected), |(_, cursor)| cursor);
-        let search_from = self.search_from.map(|from| SearchStart { row: closest(from.row), ..from });
-        Self { review, rows, selected, select_from, search_from, ..self }
+        let selected = ends.map_or_else(|| closest(&cursor, self.selected), |(_, cursor)| cursor);
+        let search_from = self.search_from.map(|from| SearchStart { row: closest(&search, from.row), ..from });
+        Self { review, rows, selected, select_from, search_from, ..self }.with_pane_followed(pane)
     }
 }
 
@@ -44,7 +47,7 @@ pub(super) fn same_place(before: &Row, after: &Row) -> bool {
 }
 
 /// `row` as it reads over the files `after`, its file found by path; `None` once that file is gone.
-fn row_after_refresh(row: &Row, before: &[File], after: &[File]) -> Option<Row> {
+pub(super) fn row_after_refresh(row: &Row, before: &[File], after: &[File]) -> Option<Row> {
     let Some(file) = row.file() else { return Some(row.clone()) };
     let path = &before.get(file)?.new_path;
     after.iter().position(|f| f.new_path == *path).map(|moved| row.in_file(moved))
@@ -60,7 +63,7 @@ fn nearest_of_a_file(rows: &[Row], at: usize) -> usize {
 
 /// Where `row` sits in `rows`: itself or its pair, a thread row that went the stop before it or its line, the hunk it
 /// sat in, else its file's own row.
-fn find_again(review: &Review, rows: &[Row], row: &Row) -> Option<usize> {
+pub(super) fn find_again(review: &Review, rows: &[Row], row: &Row) -> Option<usize> {
     let hunk = row.hunk();
     let in_hunk = |r: &Row| hunk.is_some() && matches!(r, Row::Hunk { .. }) && r.hunk() == hunk;
     let file_row = |r: &Row| matches!(r, Row::File { .. }) && r.file() == row.file();

@@ -10,6 +10,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 /// The publish modal: the cursor walks the drafts and ends on the publish row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Publish {
+    /// A row of `Review::drafts_by_level`, not an index into `Review::drafts`; past the last one, the publish row.
     pub(crate) selected: usize,
     pub(crate) approve: bool,
     /// Sent, waiting for GitLab: keys are ignored until it answers.
@@ -126,6 +127,7 @@ impl App {
         let input = Input::EditDraft { draft: id };
         let body = if self.is_unsent(&input) { String::new() } else { draft.body.clone() };
         self.open_input(input, &body);
+        self.rest_pane_on(id);
         true
     }
 
@@ -225,7 +227,8 @@ impl App {
         if publish.busy {
             return vec![];
         }
-        let last = self.draft_count();
+        let listed = self.open.as_ref().map(|open| open.review.drafts_by_level()).unwrap_or_default();
+        let (last, picked) = (listed.len(), listed.get(publish.selected).map(|(index, _)| *index));
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => self.publish = None,
             KeyCode::Char('j') | KeyCode::Down => self.publish = Some(Publish { selected: (publish.selected + 1).min(last), ..publish }),
@@ -234,11 +237,13 @@ impl App {
                 Some(reason) => self.warn(format!("cannot approve: {reason}")),
                 None => self.publish = Some(Publish { approve: !publish.approve, ..publish }),
             },
-            KeyCode::Char('d') if publish.selected < last => return self.delete_draft(publish.selected),
-            KeyCode::Char('m') if publish.selected < last => return self.move_to_the_mr(publish.selected),
-            KeyCode::Char('e') if publish.selected < last => {
-                self.publish = None;
-                self.edit_draft(publish.selected);
+            KeyCode::Char('d') => return picked.map(|index| self.delete_draft(index)).unwrap_or_default(),
+            KeyCode::Char('m') => return picked.map(|index| self.move_to_the_mr(index)).unwrap_or_default(),
+            KeyCode::Char('e') => {
+                if let Some(index) = picked {
+                    self.publish = None;
+                    self.edit_draft(index);
+                }
             }
             KeyCode::Char('p') | KeyCode::Enter => return self.publish_now(),
             _ => {}
@@ -268,9 +273,11 @@ impl App {
             self.warn(why);
             return vec![];
         }
-        if let Some(&index) = open.review.stranded().first() {
-            let place = open.review.drafts[index].anchor().map(|a| format!("{}:{}", a.path.rsplit('/').next().unwrap_or(&a.path), a.line));
-            self.publish = Some(Publish { selected: index, ..publish.clone() });
+        let stranded = open.review.stranded();
+        let mut shown = open.review.drafts_by_level().into_iter().enumerate();
+        if let Some((row, (_, draft))) = shown.find(|(_, (index, _))| stranded.contains(index)) {
+            let place = draft.anchor().map(|a| format!("{}:{}", a.path.rsplit('/').next().unwrap_or(&a.path), a.line));
+            self.publish = Some(Publish { selected: row, ..publish.clone() });
             self.warn(format!("the line of the draft on {} left the diff · m moves it to the MR", place.unwrap_or_default()));
             return vec![];
         }
@@ -323,7 +330,9 @@ impl App {
         }
         let resolved = !thread.resolved;
         let action = Action::Resolve { key: open.key.clone(), thread: thread.id.clone(), resolved };
-        self.update_open(|open| open.relaid(|review| review.with_resolved(&thread.id, resolved)));
+        self.update_open(|open| {
+            if resolved { open.with_thread_resolved(&thread.id) } else { open.relaid(|review| review.with_resolved(&thread.id, false)) }
+        });
         vec![action]
     }
 
@@ -738,6 +747,26 @@ mod tests {
         assert_eq!(app.live_toast().unwrap().text, "published 2 comments and approved");
     }
 
+    /// Three drafts on the MR held as 1, 2 and 3: a nit, one with no level and a must fix.
+    fn with_levels() -> App {
+        let held = |id: u64, body: &str| Draft::new(Destination::Mr, body).with_id(HeldDraftId(id));
+        let drafts = vec![held(1, "**Nit:** a typo"), held(2, "Looks good overall."), held(3, "**Must fix:** the card is charged twice")];
+        with_opened(review().with_drafts(drafts))
+    }
+
+    #[test]
+    fn the_publish_modal_lists_the_most_serious_drafts_first_and_its_keys_act_on_the_row_shown() {
+        let mut app = with_levels();
+        press(&mut app, "P");
+        let screen = render(&mut app, 120, 24);
+        let row = |text: &str| screen.lines().position(|line| line.contains(text)).expect(&screen);
+        let (must, nit, none) = (row("must fix  the card is charged twice"), row("nit  a typo"), row("Looks good overall."));
+        assert!(must < nit && nit < none, "{screen}");
+        assert_eq!(deletes(&press(&mut app, "d")), [HeldDraftId(3)], "the first row is the must fix");
+        press(&mut app, "je");
+        assert_eq!(app.buffer.text(), "Looks good overall.");
+    }
+
     #[test]
     fn a_publish_whose_approval_is_refused_clears_the_drafts_and_says_why_it_is_not_approved() {
         let mut app = with_saved_draft();
@@ -921,14 +950,14 @@ mod tests {
         let mut app = with_saved_draft();
         let open = app.open.clone().unwrap();
         let path = open.review.drafts[0].anchor().unwrap().path;
-        let gone = Draft::at(crate::review::Anchor { path, side: crate::review::Side::New, line: 9_999 }, "nit")
+        let gone = Draft::at(crate::review::Anchor { path, side: crate::review::Side::New, line: 9_999 }, "must fix: it leaks")
             .with_id(HeldDraftId(5))
             .with_local_id(LocalDraftId(99));
         let drafts = vec![open.review.drafts[0].clone(), gone];
         app.open = Some(open.relaid(|review| review.with_drafts(drafts)));
         press(&mut app, "P");
         assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![], "nothing is sent while a draft hangs on a missing line");
-        assert_eq!(app.publish.as_ref().unwrap().selected, 1, "the cursor lands on the stranded draft");
+        assert_eq!(app.publish.as_ref().unwrap().selected, 0, "the cursor lands on the stranded draft, listed first as a must fix");
         assert!(app.live_toast().unwrap().text.contains("m moves it to the MR"));
         let actions = press(&mut app, "m");
         let [Action::DeleteDraft { id: HeldDraftId(5), .. }, Action::SaveDraft { draft, .. }] = actions.as_slice() else {
