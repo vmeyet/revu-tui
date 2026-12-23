@@ -1,7 +1,7 @@
 //! A discussion as the review sees it: where it hangs in the diff, and whether it still can.
 use super::Spot;
 pub(crate) use crate::forge::Side;
-use crate::forge::{Discussion, Note, Position, ThreadId};
+use crate::forge::{Discussion, Note, NoteLines, Position, ThreadId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Anchor {
@@ -16,8 +16,8 @@ pub(crate) struct Thread {
     pub(crate) resolvable: bool,
     pub(crate) resolved: bool,
     pub(crate) anchor: Option<Anchor>,
-    /// Anchored, but its line is not in the current diff.
-    pub(crate) outdated: bool,
+    /// Anchored, but its line is not in the current diff: whether the code there is still what it was written on.
+    pub(crate) off_diff: Option<NoteLines>,
     /// On a whole file of the diff rather than a line: that file's index in `Review::files`. A file the diff does not
     /// have leaves it `None`, so the thread reads on the MR.
     pub(crate) file: Option<usize>,
@@ -30,7 +30,7 @@ impl Thread {
         let notes: Vec<Note> = discussion.notes.into_iter().filter(|n| !n.system).collect();
         let first = notes.first()?;
         let anchor = first.position.as_ref().and_then(anchor_of);
-        Some(Self { id: discussion.id, resolvable: first.resolvable, resolved: first.resolved, anchor, outdated: false, file: None, notes })
+        Some(Self { id: discussion.id, resolvable: first.resolvable, resolved: first.resolved, anchor, off_diff: None, file: None, notes })
     }
 
     /// Still waits on someone: resolvable and not resolved yet.
@@ -42,14 +42,22 @@ impl Thread {
         &self.notes[0]
     }
 
-    /// Where it hangs: its whole file, its line, the line the diff no longer has, else the MR.
+    /// Where it hangs: its whole file, its line, its line off the diff, else the MR.
     pub(crate) fn spot(&self) -> Spot {
-        match (self.file, &self.anchor) {
-            (Some(file), _) => Spot::File(file),
-            (None, Some(anchor)) if self.outdated => Spot::Outdated(anchor.clone()),
-            (None, Some(anchor)) => Spot::Line(anchor.clone()),
-            (None, None) => Spot::Mr,
+        match (self.file, &self.anchor, self.off_diff) {
+            (Some(file), ..) => Spot::File(file),
+            (None, Some(anchor), Some(lines)) => Spot::OffDiff(anchor.clone(), lines),
+            (None, Some(anchor), None) => Spot::Line(anchor.clone()),
+            (None, None, _) => Spot::Mr,
         }
+    }
+}
+
+/// How a thread whose line is not in the diff reads, wherever revu says its place.
+pub(crate) fn off_diff_label(lines: NoteLines) -> &'static str {
+    match lines {
+        NoteLines::Current => "outside the diff",
+        NoteLines::Outdated => "outdated",
     }
 }
 

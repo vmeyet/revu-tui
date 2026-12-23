@@ -6,7 +6,8 @@ use super::{ANCHOR_W, Gutter, Overflow, UNCUT};
 use crate::diff::label::ChangeLabel;
 use crate::diff::words::same_but_whitespace;
 use crate::diff::{Line as DiffLine, LineKind};
-use crate::review::{File, FileKind, Mark, Place, Review, Row};
+use crate::forge::NoteLines;
+use crate::review::{File, FileKind, Mark, Place, Review, Row, off_diff_label};
 use crate::syntax;
 use crate::tui::table::{self, TableLine};
 use crate::tui::theme::Theme;
@@ -135,14 +136,18 @@ fn file_spans<'a>(review: &Review, index: usize, open: bool, gutter: Gutter, wid
     let counts = format!("+{} −{}", file.additions, file.deletions);
     let in_file = |a: &crate::review::Anchor| review.hangs_in(a, index);
     let on_lines: Vec<&crate::review::Thread> =
-        review.threads.iter().filter(|t| !t.outdated && t.anchor.as_ref().is_some_and(in_file)).collect();
+        review.threads.iter().filter(|t| t.off_diff.is_none() && t.anchor.as_ref().is_some_and(in_file)).collect();
     let resolved = on_lines.iter().filter(|t| t.resolved).count();
     let unresolved = on_lines.len() - resolved;
     let drafts = review.drafts.iter().filter(|d| d.anchor().is_some_and(|a| in_file(&a))).count();
-    let outdated = review.outdated(index).len();
+    let (warn, faded) = (Style::default().fg(theme.warn), Style::default().fg(theme.faded));
+    let off_diff = review.off_diff(index);
+    let off_diff_counts = [NoteLines::Current, NoteLines::Outdated].map(|lines| {
+        let count = off_diff.iter().filter(|t| t.off_diff == Some(lines)).count();
+        (count > 0).then(|| (format!(" · {count} {}", off_diff_label(lines)), warn))
+    });
     let whole_file = Place::File { file: index };
     let on_file = review.conversations(&whole_file).len();
-    let (warn, faded) = (Style::default().fg(theme.warn), Style::default().fg(theme.faded));
     let on_file_style = if review.mark_at(&whole_file) == Some(Mark::Unresolved) { warn } else { faded };
     let anchors: Vec<(String, Style)> = [
         (unresolved > 0).then(|| (format!("◆{unresolved}"), warn)),
@@ -154,7 +159,7 @@ fn file_spans<'a>(review: &Review, index: usize, open: bool, gutter: Gutter, wid
     .enumerate()
     .map(|(i, (text, style))| (format!("{}{text}", if i == 0 { "  " } else { " " }), style))
     .chain((on_file > 0).then(|| (format!(" · {on_file} on the file"), on_file_style)))
-    .chain((outdated > 0).then(|| (format!(" · {outdated} outdated"), warn)))
+    .chain(off_diff_counts.into_iter().flatten())
     .collect();
     let anchors_w: usize = anchors.iter().map(|(text, _)| text.width()).sum();
     let state = file_state(file, review, open);
@@ -250,7 +255,7 @@ mod tests {
     /// The fixture review with its first file's line threads replaced by `resolved` flags, one thread each.
     fn with_line_threads(resolved: &[bool]) -> Review {
         let base = crate::review::tests::review();
-        let sample = base.threads.iter().find(|t| t.anchor.is_some() && !t.outdated).cloned().expect("a line thread");
+        let sample = base.threads.iter().find(|t| t.anchor.is_some() && t.off_diff.is_none()).cloned().expect("a line thread");
         let others = base.threads.iter().filter(|t| t.id != sample.id).cloned();
         let made =
             resolved.iter().enumerate().map(|(i, &r)| crate::review::Thread { id: format!("t{i}").into(), resolved: r, ..sample.clone() });
@@ -471,5 +476,11 @@ mod tests {
     fn the_row_of_a_renamed_file_counts_its_outdated_threads() {
         let drawn = spans_text(&file_row(&crate::review::tests::with_threads_outdated(crate::review::tests::renamed())));
         assert!(drawn.contains("2 outdated"), "{drawn}");
+    }
+
+    #[test]
+    fn a_file_row_counts_the_threads_outside_the_diff_apart_from_the_outdated_ones() {
+        let row = file_row(&crate::review::tests::review_with_both_off_the_diff());
+        assert!(spans_text(&row).contains(" · 1 outside the diff · 1 outdated"), "{}", spans_text(&row));
     }
 }

@@ -1,7 +1,7 @@
 //! Where conversations live: the anchor column's marks per line, and what the right pane lists
-//! for one place (a line, the MR itself, a whole file, a file's outdated threads, or all of them).
+//! for one place (a line, the MR itself, a whole file, a file's threads off the diff, or all of them).
 use super::{Anchor, Draft, File, Review, Row, Side, Thread};
-use crate::forge::{Position, ThreadId};
+use crate::forge::{NoteLines, Position, ThreadId};
 use std::collections::BTreeMap;
 
 /// The most pressing thing on a line, in rising order: an unresolved thread outranks my draft,
@@ -45,24 +45,24 @@ impl Markers {
 }
 
 /// Where the pane looks: a line of a file (both numbers of a context line), the MR, a whole file, a file's
-/// outdated threads, or every conversation of the MR.
+/// threads whose line is not in the diff, or every conversation of the MR.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
     Line { file: usize, new: Option<u32>, old: Option<u32> },
     Mr,
     File { file: usize },
-    Outdated { file: usize },
+    OffDiff { file: usize },
     All,
 }
 
 /// Where one conversation hangs: on the MR, on a whole file of the diff by its index, on a line of the diff, or on a
-/// line the diff no longer has.
+/// line the diff does not have.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Spot {
     Mr,
     File(usize),
     Line(Anchor),
-    Outdated(Anchor),
+    OffDiff(Anchor, NoteLines),
 }
 
 /// One entry of the pane: a thread with my replies to it, or a draft that starts a new thread.
@@ -112,7 +112,7 @@ impl Review {
     /// Every line carrying a thread or one of my drafts, with what its anchor column shows.
     pub(crate) fn markers(&self) -> Markers {
         let mut markers = Markers::default();
-        for thread in self.threads.iter().filter(|t| !t.outdated) {
+        for thread in self.threads.iter().filter(|t| t.off_diff.is_none()) {
             let Some(anchor) = &thread.anchor else { continue };
             markers.add(anchor, self.marker_of_thread(thread));
         }
@@ -182,7 +182,7 @@ impl Review {
     }
 
     /// The MR's own conversations first, then files as the diff lists them: those on the whole file, its lines in
-    /// order, then its outdated threads.
+    /// order, then its threads off the diff.
     fn in_diff_order(&self, group: Vec<Conversation>) -> Vec<Conversation> {
         let rank = |anchor: &Anchor| self.file_of(anchor).map_or(usize::MAX, |file| file + 1);
         let mut sorted = group;
@@ -190,7 +190,7 @@ impl Review {
             Spot::Mr => (0, false, 0),
             Spot::File(file) => (file + 1, false, 0),
             Spot::Line(anchor) => (rank(&anchor), false, anchor.line),
-            Spot::Outdated(anchor) => (rank(&anchor), true, anchor.line),
+            Spot::OffDiff(anchor, _) => (rank(&anchor), true, anchor.line),
         });
         sorted
     }
@@ -212,7 +212,7 @@ impl Review {
         }
     }
 
-    /// The file the anchor hangs in, on its line or among its outdated threads, also when it was renamed since.
+    /// The file the anchor hangs in, on its line or among its threads off the diff, also when it was renamed since.
     pub(crate) fn file_of(&self, anchor: &Anchor) -> Option<usize> {
         self.file_named(anchor.side, &anchor.path)
     }
@@ -267,7 +267,7 @@ impl Review {
         let here: Vec<&str> = self.threads_in(place).iter().map(|t| t.id.as_str()).collect();
         self.threads
             .iter()
-            .filter(|t| !t.outdated && !here.contains(&t.id.as_str()))
+            .filter(|t| t.off_diff.is_none() && !here.contains(&t.id.as_str()))
             .filter(|t| t.anchor.as_ref().is_some_and(|a| self.hangs_in(a, *file)))
             .count()
     }
@@ -304,7 +304,7 @@ impl Review {
             }
             Place::Mr => self.threads.iter().filter(|t| t.anchor.is_none() && t.file.is_none()).collect(),
             Place::File { file } => self.threads.iter().filter(|t| t.file == Some(*file)).collect(),
-            Place::Outdated { file } => self.outdated(*file),
+            Place::OffDiff { file } => self.off_diff(*file),
             Place::All => self.threads.iter().collect(),
         }
     }
@@ -321,7 +321,7 @@ impl Review {
                 self.drafts.iter().enumerate().filter(|(_, d)| d.anchor().is_none() && d.reply_to().is_none()).map(|(i, _)| i).collect()
             }
             Place::All => self.drafts.iter().enumerate().filter(|(_, d)| d.reply_to().is_none()).map(|(i, _)| i).collect(),
-            Place::File { .. } | Place::Outdated { .. } => vec![],
+            Place::File { .. } | Place::OffDiff { .. } => vec![],
         }
     }
 
@@ -370,11 +370,11 @@ mod tests {
     }
 
     #[test]
-    fn outdated_and_mr_level_threads_never_mark_a_line() {
+    fn off_diff_and_mr_level_threads_never_mark_a_line() {
         let review = review();
         let markers = review.markers();
         assert_eq!(markers.0.values().map(BTreeMap::len).sum::<usize>(), 1, "only the live thread on old line 13: {markers:?}");
-        assert_eq!(review.conversations(&Place::Outdated { file: 0 }).len(), 1);
+        assert_eq!(review.conversations(&Place::OffDiff { file: 0 }).len(), 1);
         assert_eq!(review.conversations(&Place::Mr).len(), 1);
     }
 
@@ -438,7 +438,7 @@ mod tests {
             draft(2),
             draft(0),
         ];
-        assert_eq!(listed, expected, "the MR, then charge.rs's line, then its outdated thread; the lock file last");
+        assert_eq!(listed, expected, "the MR, then charge.rs's line, then its thread off the diff; the lock file last");
         let resolved = review.with_resolved(&"c0ffee00c0ffee00".into(), true).conversations(&Place::All);
         assert_eq!(resolved.last(), Some(&thread("c0ffee00c0ffee00", vec![1])), "a resolved thread goes last");
     }
@@ -458,12 +458,12 @@ mod tests {
     }
 
     #[test]
-    fn a_conversation_hangs_on_the_mr_a_line_or_an_outdated_line() {
+    fn a_conversation_hangs_on_the_mr_a_line_or_a_line_off_the_diff() {
         let review = review().with_drafts(vec![Draft::at(old_13(), "nit")]);
         let on = |id: &str| review.spot(&Conversation { thread: Some(id.into()), drafts: vec![] });
         assert_eq!(on("6a9c1750b2d6e4f0"), Spot::Mr);
         assert_eq!(on("c0ffee00c0ffee00"), Spot::Line(old_13()));
-        assert!(matches!(on("9f2c0aa1d4e5b6c7"), Spot::Outdated(anchor) if anchor.line == 57));
+        assert!(matches!(on("9f2c0aa1d4e5b6c7"), Spot::OffDiff(anchor, NoteLines::Outdated) if anchor.line == 57));
         assert_eq!(review.spot(&Conversation { thread: None, drafts: vec![0] }), Spot::Line(old_13()), "a new draft hangs on its line");
         assert_eq!(review.line_text(&old_13()), Some("    let client = Client::new();"));
         assert!(review.row_holds(&removed_line(), &old_13()));
@@ -505,7 +505,7 @@ mod tests {
         let review = review_with_file_thread("src/pay/charge.rs");
         let threads: Vec<Option<ThreadId>> = review.conversations(&Place::All).into_iter().map(|c| c.thread).collect();
         let ids = ["6a9c1750b2d6e4f0", ON_FILE, "9f2c0aa1d4e5b6c7", "c0ffee00c0ffee00"];
-        assert_eq!(threads, ids.map(|id| Some(id.into())), "the MR, the file, its outdated line; the resolved thread last");
+        assert_eq!(threads, ids.map(|id| Some(id.into())), "the MR, the file, its line off the diff; the resolved thread last");
     }
 
     #[test]
@@ -560,7 +560,7 @@ mod tests {
     #[test]
     fn the_outdated_threads_of_a_renamed_file_are_listed_under_its_new_path() {
         let review = with_threads_outdated(renamed());
-        let listed = review.conversations(&Place::Outdated { file: 0 });
+        let listed = review.conversations(&Place::OffDiff { file: 0 });
         let on = |id: &str| Conversation { thread: Some(id.into()), drafts: vec![] };
         assert_eq!(listed, [on("added"), on("moved")], "one on each side of a.rs");
     }
@@ -570,7 +570,7 @@ mod tests {
         for review in path_taken_again().map(with_threads_outdated) {
             for (file, changed) in review.files.iter().enumerate() {
                 let id = if changed.new_path == "a.rs" { "added" } else { "moved" };
-                let listed = review.conversations(&Place::Outdated { file });
+                let listed = review.conversations(&Place::OffDiff { file });
                 assert_eq!(listed, [Conversation { thread: Some(id.into()), drafts: vec![] }]);
             }
         }

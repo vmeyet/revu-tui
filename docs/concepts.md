@@ -59,6 +59,15 @@ You can approve in the same step.
 | `P` sends | every draft note | the pending review |
 | Approve with it | yes | yes |
 
+### Outside the diff, outdated
+
+A file row counts apart the threads whose line the diff does not show.
+
+| Word | Means |
+|---|---|
+| `outside the diff` | The comment is on a line the diff does not show, and the code there is unchanged |
+| `outdated` | The code changed since the comment |
+
 ### Change label
 
 The word at the end of a file row or a hunk row, saying how much the change matters; an ordinary edit shows none.

@@ -14,7 +14,7 @@ pub(crate) use draft::{Destination, Draft, DraftId, LocalDraftId};
 pub(crate) use file::File;
 pub(crate) use place::{Conversation, Entry, EntryKind, Mark, Marker, Markers, Place, Spot};
 pub(crate) use rows::{LineAt, Row};
-pub(crate) use thread::{Anchor, Side, Thread, anchor_of};
+pub(crate) use thread::{Anchor, Side, Thread, anchor_of, off_diff_label};
 
 use crate::diff::Hunk;
 use crate::diff::fold::{FileMeta, FoldGlob, FoldState};
@@ -289,7 +289,7 @@ impl Review {
     pub(crate) fn threads_at(&self, path: &str, side: Side, line: u32) -> Vec<&Thread> {
         self.threads
             .iter()
-            .filter(|t| !t.outdated)
+            .filter(|t| t.off_diff.is_none())
             .filter(|t| t.anchor.as_ref().is_some_and(|a| a.path == path && a.side == side && a.line == line))
             .collect()
     }
@@ -309,17 +309,18 @@ impl Review {
             .collect()
     }
 
-    /// The outdated threads of the file at this index.
-    pub(crate) fn outdated(&self, file: usize) -> Vec<&Thread> {
-        self.threads.iter().filter(|t| t.outdated && t.anchor.as_ref().is_some_and(|a| self.hangs_in(a, file))).collect()
+    /// The threads of the file at this index whose line is not in the diff.
+    pub(crate) fn off_diff(&self, file: usize) -> Vec<&Thread> {
+        self.threads.iter().filter(|t| t.off_diff.is_some() && t.anchor.as_ref().is_some_and(|a| self.hangs_in(a, file))).collect()
     }
 
     /// The threads of `discussions` hung in this diff, oldest first.
     fn threads_of(&self, discussions: Vec<Discussion>) -> Vec<Thread> {
         let hung = |thread: Thread| {
-            let outdated = thread.anchor.as_ref().is_some_and(|a| !self.files.iter().any(|f| f.line_at(a).is_some()));
+            let not_in_diff = thread.anchor.as_ref().is_some_and(|a| self.line_text(a).is_none());
+            let off_diff = not_in_diff.then(|| thread.first().lines_state_at(&self.mr.refs.head));
             let file = thread.first().file_path.as_deref().and_then(|path| self.file_named(Side::New, path));
-            Thread { outdated, file, ..thread }
+            Thread { off_diff, file, ..thread }
         };
         let mut threads: Vec<Thread> = discussions.into_iter().filter_map(Thread::from_discussion).map(hung).collect();
         threads.sort_by_key(|t| t.first().created_at);
@@ -332,7 +333,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::diff::fold::Fold;
     use crate::forge::gitlab::fixture;
-    use crate::forge::{LineRef, Position};
+    use crate::forge::{LineRef, NoteLines, Position};
     use serde_json::json;
 
     pub(crate) fn mr() -> Mr {
@@ -400,7 +401,8 @@ pub(crate) mod tests {
     /// Every thread moved to line 90 of its file, which the diff does not show.
     pub(crate) fn with_threads_outdated(review: Review) -> Review {
         let far = |anchor: &Anchor| Anchor { line: 90, ..anchor.clone() };
-        let threads = review.threads.iter().map(|t| Thread { anchor: t.anchor.as_ref().map(far), outdated: true, ..t.clone() });
+        let threads =
+            review.threads.iter().map(|t| Thread { anchor: t.anchor.as_ref().map(far), off_diff: Some(NoteLines::Outdated), ..t.clone() });
         Review { threads: threads.collect(), ..review }
     }
 
@@ -502,14 +504,62 @@ pub(crate) mod tests {
         assert_eq!(review.unresolved(), 1);
     }
 
+    /// A thread on new line `line` of charge.rs, its position at `head`, its forge saying `lines` of the code.
+    fn on_line(line: u32, head: &str, lines: Option<NoteLines>) -> Discussion {
+        let mut thread = fixture::discussion(include_str!("../forge/gitlab/fixtures/diff_note.json"));
+        thread.id = format!("line-{line}").into();
+        let position = thread.notes[0].position.as_mut().unwrap();
+        position.line.new = Some(line);
+        position.refs.head = head.into();
+        thread.notes[0].lines = lines;
+        thread
+    }
+
+    /// Two open threads off the diff of charge.rs: line 57, outdated, and line 90, whose code is unchanged.
+    pub(crate) fn review_with_both_off_the_diff() -> Review {
+        Review::new(mr(), &[charge(), lock()], vec![on_line(57, "aaaa", None), on_line(90, "bbbb", None)], &["*.lock".into()])
+    }
+
+    /// How a thread on `line` of a review at head `bbbb` stands to its diff.
+    fn off_diff_of(line: u32, head: &str, lines: Option<NoteLines>) -> Option<NoteLines> {
+        Review::new(mr(), &[charge()], vec![on_line(line, head, lines)], &[]).threads[0].off_diff
+    }
+
     #[test]
-    fn a_thread_whose_line_left_the_diff_is_outdated() {
-        let review = review();
-        let far = review.thread(&"9f2c0aa1d4e5b6c7".into()).unwrap();
-        assert!(far.outdated, "line 57 is not in the diff");
-        assert!(!review.thread(&"c0ffee00c0ffee00".into()).unwrap().outdated);
-        assert_eq!(review.outdated(0).len(), 1);
-        assert!(review.threads_at("src/pay/charge.rs", Side::New, 57).is_empty(), "outdated threads never hang on a line");
+    fn on_gitlab_a_thread_off_the_diff_is_outdated_once_its_position_stays_behind_the_head() {
+        assert_eq!(off_diff_of(57, "bbbb", None), Some(NoteLines::Current), "moved to the head: its line is unchanged");
+        assert_eq!(off_diff_of(57, "aaaa", None), Some(NoteLines::Outdated));
+    }
+
+    #[test]
+    fn on_github_a_thread_off_the_diff_is_outdated_when_the_forge_says_so_whatever_its_position() {
+        for lines in [NoteLines::Current, NoteLines::Outdated] {
+            assert_eq!(off_diff_of(57, "bbbb", Some(lines)), Some(lines));
+        }
+    }
+
+    #[test]
+    fn a_thread_whose_line_is_in_the_diff_stays_on_it_even_when_its_code_changed() {
+        for (head, lines) in [("bbbb", None), ("aaaa", None), ("bbbb", Some(NoteLines::Outdated))] {
+            assert_eq!(off_diff_of(13, head, lines), None);
+        }
+    }
+
+    #[test]
+    fn a_thread_cached_before_its_forge_said_its_lines_reads_by_its_position_until_the_refresh() {
+        let mut older = serde_json::to_value(on_line(57, "bbbb", Some(NoteLines::Outdated))).unwrap();
+        older["notes"][0].as_object_mut().unwrap().remove("lines");
+        let cached = Review::new(mr(), &[charge()], vec![serde_json::from_value(older).unwrap()], &[]);
+        assert_eq!(cached.threads[0].off_diff, Some(NoteLines::Current));
+        let refreshed = cached.with_discussions(vec![on_line(57, "bbbb", Some(NoteLines::Outdated))]);
+        assert_eq!(refreshed.threads[0].off_diff, Some(NoteLines::Outdated));
+    }
+
+    #[test]
+    fn a_thread_off_the_diff_is_listed_on_its_file_and_never_hangs_on_a_line() {
+        let review = review_with_both_off_the_diff();
+        assert_eq!((review.off_diff(0).len(), review.off_diff(1).len()), (2, 0));
+        assert!([57, 90].iter().all(|&line| review.threads_at("src/pay/charge.rs", Side::New, line).is_empty()));
     }
 
     #[test]

@@ -38,7 +38,8 @@ pub(crate) struct Note {
     /// None on a note cached by a revu that did not read it yet: the next refresh brings it.
     #[serde(default)]
     pub(crate) kind: Option<NoteKind>,
-    /// None on GitLab, whose `Applicable` says it, off the diff, and on a note cached by a revu that did not read it yet.
+    /// None on GitLab, which never says it, off the diff, and on a note cached by a revu that did not read it yet:
+    /// `Note::lines_state_at` answers for all of them.
     #[serde(default)]
     pub(crate) lines: Option<NoteLines>,
 }
@@ -55,6 +56,13 @@ impl Note {
     /// Whether I wrote it: only its author edits or deletes a note.
     pub(crate) fn written_by(&self, me: &Me) -> bool {
         me.is(&self.author.username)
+    }
+
+    /// What `lines` says, else what the position tells: GitLab moves it to each new head while its line is unchanged,
+    /// and leaves it on the last head that had the line once it changed. `head` is the one read with the note.
+    pub(crate) fn lines_state_at(&self, head: &Sha) -> NoteLines {
+        let on_head = self.position.as_ref().is_some_and(|position| position.refs.head == *head);
+        self.lines.unwrap_or(if on_head { NoteLines::Current } else { NoteLines::Outdated })
     }
 
     /// Note `id` of `kind`, written by nina, for tests.
