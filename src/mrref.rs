@@ -122,7 +122,11 @@ fn local_project(dir: &Path, asked: &PickedHost) -> Result<Option<ProjectPath>> 
 
 /// How to have revu ask `host`, the one of the checkout, when `origin` picked another.
 fn way_to_ask(host: &str, origin: HostOrigin) -> String {
-    if origin == HostOrigin::Named { "drop --host and GITLAB_HOST".to_owned() } else { format!("pass --host {host}") }
+    if origin == HostOrigin::Named {
+        "drop --host and GITLAB_HOST".to_owned()
+    } else {
+        format!("pass --host {host} if its web pages are there")
+    }
 }
 
 /// The host of `remote` when it is not `asked`. revu asks over https, so only an https remote has a port to compare.
@@ -131,12 +135,15 @@ fn other_host(remote: &str, asked: &Host, ssh_host_name: impl Fn(&str) -> Option
     let written = remote_host(remote)?;
     let url = Url::parse(remote).ok();
     let is_asked = |name: &str| name.eq_ignore_ascii_case(without_port(asked.as_str()));
-    match url.as_ref().map(Url::scheme) {
-        Some("https") => {
-            let host = url.as_ref().and_then(Host::of_url).map_or_else(|| written.to_owned(), |host| host.to_string());
+    match url {
+        Some(url) if url.scheme() == "https" => {
+            let host = Host::of_url(&url).map_or_else(|| written.to_owned(), |host| host.to_string());
             (!host.eq_ignore_ascii_case(asked.as_str())).then_some(host)
         }
-        Some("http") => (!is_asked(written)).then(|| written.to_owned()),
+        Some(url) if url.scheme() == "http" => {
+            let host = url.host_str().unwrap_or(written);
+            (!is_asked(host)).then(|| host.to_owned())
+        }
         _ => {
             let serves_asked = |name: &str| is_asked(name) || is_asked(web_name(name));
             if serves_asked(written) {
@@ -153,15 +160,23 @@ fn web_name(ssh_host: &str) -> &str {
     ssh_host.strip_prefix("altssh.").or_else(|| ssh_host.strip_prefix("ssh.")).unwrap_or(ssh_host)
 }
 
-/// The host `ssh` connects to for `name`, aliases of `~/.ssh/config` followed; it prints it without connecting.
-/// Only a plain name is handed over: one starting with `-` would read as an option, and the config may run commands on it.
+/// The host `ssh` connects to for `name`, aliases of `~/.ssh/config` followed; it prints it and opens no
+/// connection to it.
 fn ssh_host_name(name: &str) -> Option<String> {
-    let plain = !name.starts_with('-') && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
-    if !plain {
+    if !is_plain_name(name) {
         return None;
     }
-    let printed = printed_text(Command::new("ssh").args(["-G", name]).output().ok()?)?;
-    printed.lines().find_map(|line| line.strip_prefix("hostname ")).map(str::to_owned)
+    host_name_in(&printed_text(Command::new("ssh").args(["-G", name]).output().ok()?)?)
+}
+
+/// Safe to hand to `ssh`: a name starting with `-` would read as an option, and the config may run commands on it.
+fn is_plain_name(name: &str) -> bool {
+    !name.starts_with('-') && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+}
+
+/// The `hostname` line of what `ssh -G` printed.
+fn host_name_in(ssh_settings: &str) -> Option<String> {
+    ssh_settings.lines().find_map(|line| line.strip_prefix("hostname ")).map(str::to_owned)
 }
 
 /// The host of the checkout's `origin` remote under `dir`.
@@ -333,7 +348,7 @@ mod tests {
         let dir = checkout_of(ELSEWHERE);
         for origin in [HostOrigin::Config, HostOrigin::Default] {
             let refused = Target::from_arg(Some("42"), dir.path(), &picked("gitlab.com", origin)).unwrap_err().to_string();
-            assert!(refused.ends_with("or pass --host git.acme.test"), "{refused}");
+            assert!(refused.ends_with("or pass --host git.acme.test if its web pages are there"), "{refused}");
         }
     }
 
@@ -422,6 +437,7 @@ mod tests {
             "https://git.acme.test@evil.test/acme/widgets",
             "git@git.acme.test.evil.test:acme/widgets",
             "https://ssh.git.acme.test/acme/widgets",
+            "http://evil.test\\@git.acme.test/acme/widgets",
             "ssh://git@[::1]:22/acme/widgets",
         ] {
             assert!(elsewhere(remote, "git.acme.test").is_some(), "{remote}");
@@ -429,9 +445,22 @@ mod tests {
     }
 
     #[test]
-    fn a_name_ssh_would_read_as_an_option_or_a_command_is_not_handed_to_it() {
-        for name in ["-oProxyCommand=id", "-V", "a$(id)", "a;id", "a b"] {
-            assert_eq!(ssh_host_name(name), None, "{name}");
+    fn a_name_that_reads_as_an_option_or_a_command_is_not_plain() {
+        for name in ["-oProxyCommand=id", "-V", "a$(id)", "a`id`", "a;id", "a b"] {
+            assert!(!is_plain_name(name), "{name}");
         }
+    }
+
+    #[test]
+    fn an_alias_or_a_host_is_a_plain_name() {
+        for name in ["work", "work_443", "git-ssh.acme.test"] {
+            assert!(is_plain_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_host_of_an_alias_is_read_from_the_settings_ssh_prints() {
+        let printed = "host work\nuser git\nhostname git.acme.test\nport 22\nhostkeyalias other";
+        assert_eq!(host_name_in(printed).as_deref(), Some("git.acme.test"));
     }
 }
