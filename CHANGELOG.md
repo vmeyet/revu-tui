@@ -21,6 +21,9 @@ Each entry says what changed, then where, then how to use it.
 
 ### Fixed
 
+- **The approvals show a total only when some are missing and the forge says how many.**
+  In the diff's header and the cover `i`: `1 of 2 approvals` while one is missing, `2 approvals` once none is.
+  On GitHub, which never says how many are missing, it reads `1 approval, more needed`.
 - **A jump no longer lands its line on the last row, with the comments under it off the screen.**
   In the diff, on `]n`, `]c`, `]f`, `n`, `gg`, a search and a thread opened from a list.
   The line lands a third down, higher under a long thread, and the view stays put when both already show.

@@ -158,7 +158,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, gutter: Gutter)
         _ if zen => vec![zen_header(open, &app.hosts.reference(&open.key), people, theme, inner.width as usize), Line::default()],
         _ if short => vec![],
         _ if local => local_header(open, theme, today, inner.width as usize),
-        _ => header_lines(open, people, theme, today, inner.width as usize),
+        _ => header_lines(open, app.hosts.kind_of(&open.key), people, theme, today, inner.width as usize),
     };
     app.drawn.diff_header = header.len() as u16;
     let body = Rect { y: inner.y + header.len() as u16, height: inner.height.saturating_sub(header.len() as u16), ..inner };

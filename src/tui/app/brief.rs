@@ -4,7 +4,7 @@
 use super::{Action, App, Focus};
 use crate::act::{self, Act, Pane};
 use crate::forge::checks::JobState;
-use crate::forge::{Me, MrKey, PipelineStatus, QueueMr, ReviewState, ThreadId, User};
+use crate::forge::{Kind, LeftPrecision, Me, MrKey, PipelineStatus, QueueMr, ReviewState, ThreadId, User};
 use crate::review::{Place, Review, Row, Spot};
 use chrono::{DateTime, Utc};
 use crossterm::event::KeyEvent;
@@ -54,6 +54,7 @@ pub(crate) struct Checks {
 pub(crate) struct ReviewLine {
     pub(crate) approved_by: Vec<User>,
     pub(crate) approvals_left: Option<u32>,
+    pub(crate) left_precision: LeftPrecision,
     /// Reviewers with their state when the forge gave it (the queue does, one MR's page does not).
     pub(crate) reviewers: Vec<(User, Option<ReviewState>)>,
     pub(crate) i_approved: bool,
@@ -73,11 +74,11 @@ pub(crate) struct ThreadRow {
 }
 
 impl Brief {
-    fn of_queue(mr: &QueueMr, reference: String, me: &Me) -> Self {
+    fn of_queue(mr: &QueueMr, kind: Kind, me: &Me) -> Self {
         let reviewers = mr.reviewers.iter().map(|r| (unnamed(&r.username), Some(r.state))).collect();
         Self {
             key: mr.key(),
-            reference,
+            reference: kind.reference(mr.number),
             title: mr.title.clone(),
             author: User { id: 0, username: mr.author.clone(), name: mr.author_name.clone() },
             source_branch: mr.source_branch.clone(),
@@ -90,6 +91,7 @@ impl Brief {
             review: ReviewLine {
                 approved_by: mr.approved_by.iter().map(|username| unnamed(username)).collect(),
                 approvals_left: mr.approvals_left,
+                left_precision: kind.left_precision(),
                 reviewers,
                 i_approved: mr.approved_by_me(me),
                 i_review: mr.reviewers.iter().any(|r| me.is(&r.username)),
@@ -104,15 +106,15 @@ impl Brief {
     }
 
     /// `checks` are the jobs when the pipeline pane already fetched them.
-    fn of_review(key: MrKey, review: &Review, reference: String, me: &Me, checks: Option<&crate::forge::checks::Checks>) -> Self {
+    fn of_review(key: MrKey, review: &Review, kind: Kind, me: &Me, checks: Option<&crate::forge::checks::Checks>) -> Self {
         let mr = &review.mr;
         let failed = checks.map_or_else(Vec::new, |c| {
             c.jobs().filter(|j| j.state == JobState::Failed && !j.allowed_to_fail).map(|j| j.name.clone()).collect()
         });
         let threads = open_threads(review);
         Self {
+            reference: kind.reference(key.number),
             key,
-            reference,
             title: mr.title.clone(),
             author: mr.author.clone(),
             source_branch: mr.source_branch.clone(),
@@ -125,6 +127,7 @@ impl Brief {
             review: ReviewLine {
                 approved_by: mr.approvals.approved_by.clone(),
                 approvals_left: Some(mr.approvals.approvals_left),
+                left_precision: kind.left_precision(),
                 reviewers: mr.reviewers.iter().map(|u| (u.clone(), None)).collect(),
                 i_approved: mr.approvals.user_has_approved,
                 i_review: mr.reviewers.iter().any(|u| me.is(&u.username)),
@@ -203,7 +206,7 @@ fn open_threads(review: &Review) -> Vec<ThreadRow> {
 impl App {
     /// `i` in the queue: the cover from what the queue row knows.
     pub(super) fn open_brief_from_queue(&mut self) {
-        self.brief = self.selected_mr().map(|mr| Brief::of_queue(mr, self.hosts.reference(&mr.key()), self.me.on_row(mr)));
+        self.brief = self.selected_mr().map(|mr| Brief::of_queue(mr, self.hosts.kind_of(&mr.key()), self.me.on_row(mr)));
     }
 
     /// `i` in the review: the cover with its threads and, once fetched, failed jobs.
@@ -213,8 +216,8 @@ impl App {
             super::pipeline::Run::Ready(checks) => Some(checks),
             _ => None,
         });
-        let reference = self.hosts.reference(&open.key);
-        let brief = Brief::of_review(open.key.clone(), &open.review, reference, self.me.on(&open.key), checks);
+        let kind = self.hosts.kind_of(&open.key);
+        let brief = Brief::of_review(open.key.clone(), &open.review, kind, self.me.on(&open.key), checks);
         let to_try = open.deployments.as_deref().and_then(crate::forge::Deployment::to_try).cloned();
         self.brief = Some(Brief { deployments: to_try.into_iter().collect(), ..brief });
     }
@@ -346,6 +349,25 @@ mod tests {
         };
         app.brief = app.brief.take().map(|b| Brief { review, ..b });
         app
+    }
+
+    #[test]
+    fn the_cover_says_so_when_nobody_approved_and_no_approval_is_missing() {
+        let mut app = with_mr(|mr| Mr { approvals: crate::forge::Approvals::default(), ..mr });
+        press(&mut app, "i");
+        let screen = render(&mut app, 100, 30);
+        assert!(screen.contains("no approvals yet"), "{screen}");
+    }
+
+    #[test]
+    fn on_github_the_header_and_the_cover_show_no_total_while_an_approval_is_missing() {
+        let mut app = with_review();
+        app.hosts = crate::forge::Hosts::one("github.com", Kind::GitHub);
+        let header = render(&mut app, 120, 24);
+        assert!(header.contains("1 approval, more needed · lea ✓"), "{header}");
+        press(&mut app, "i");
+        let cover = render(&mut app, 120, 30);
+        assert!(cover.contains("1 approval, more needed  ·  you are not a reviewer"), "{cover}");
     }
 
     #[test]
