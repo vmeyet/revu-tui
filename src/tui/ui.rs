@@ -329,11 +329,12 @@ fn draw_filter(f: &mut Frame<'_>, app: &App, area: Rect) {
 
 const PICKER_LABEL: &str = " react ";
 
-fn picker_hint(prompt: &Prompt) -> &'static str {
+/// The key hints for what the picker shows, the longest first: the row takes the first that fits.
+fn picker_hints(prompt: &Prompt) -> &'static [&'static str] {
     match &prompt.search {
-        Some(_) if prompt.choices.is_empty() => "  no emoji by that name · esc",
-        Some(_) => "  ← → enter · esc",
-        None => "  type to search · ← → enter · esc",
+        Some(_) if prompt.choices.is_empty() => &["  no emoji by that name · esc"],
+        Some(_) => &["  ← → enter · esc"],
+        None => &["  type to search · ← → enter · esc", "  type to search · esc"],
     }
 }
 
@@ -362,18 +363,18 @@ fn wrap_choices(label: Line<'static>, choices: Vec<Line<'static>>, width: usize)
     rows
 }
 
-/// The picker on one row while it fits in `width`; else without its key hint, its choices on as many rows as they need.
+/// The picker on one row while it fits in `width` with a key hint; else without one, its choices on as many rows as they need.
 fn picker_lines(theme: Theme, prompt: &Prompt, width: u16) -> Vec<Line<'static>> {
     let mut label = vec![Span::styled(PICKER_LABEL, Style::default().fg(theme.accent).add_modifier(Modifier::BOLD))];
     if let Some(query) = &prompt.search {
         label.push(Span::styled(format!("/{query}▏"), Style::default().fg(theme.accent)));
     }
     let choices = picker_choices(theme, prompt);
-    let hint = Span::styled(picker_hint(prompt), Style::default().fg(theme.muted));
-    let one_row: Vec<Span<'_>> = label.iter().cloned().chain(choices.iter().flat_map(|c| c.spans.clone())).chain([hint]).collect();
-    let one_row = Line::from(one_row);
-    if one_row.width() <= usize::from(width) {
-        return vec![one_row];
+    let mut row = Line::from(label.iter().chain(choices.iter().flat_map(|c| &c.spans)).cloned().collect::<Vec<_>>());
+    let room = usize::from(width).saturating_sub(row.width());
+    if let Some(hint) = picker_hints(prompt).iter().find(|hint| hint.width() <= room) {
+        row.push_span(Span::styled(*hint, Style::default().fg(theme.muted)));
+        return vec![row];
     }
     wrap_choices(Line::from(label), choices, usize::from(width))
 }

@@ -590,14 +590,38 @@ mod tests {
         }
     }
 
+    /// The one row the open picker takes.
+    fn only_row(app: &mut App, width: u16) -> String {
+        let row = picker_rows(app, width, 24);
+        assert_eq!(row.lines().count(), 1, "{row}");
+        row
+    }
+
     #[test]
-    fn the_key_hint_goes_before_the_choices_wrap() {
+    fn a_wide_screen_shows_the_full_key_hint() {
         let mut app = with_reactions();
         press(&mut app, "+");
-        assert!(picker_rows(&mut app, 150, 24).contains("type to search · ← → enter · esc"), "a wide screen keeps the hint");
-        let rows = picker_rows(&mut app, 80, 24);
-        assert_eq!(rows.lines().count(), 1, "{rows}");
-        assert!(shows_every_choice(&rows) && !rows.contains("esc"), "{rows}");
+        assert!(only_row(&mut app, 150).ends_with("type to search · ← → enter · esc"));
+    }
+
+    #[test]
+    fn at_80_columns_a_shorter_key_hint_still_says_to_type() {
+        for mut app in [with_reactions(), on_github()] {
+            press(&mut app, "+");
+            for ascii in [false, true] {
+                app.ascii = ascii;
+                let row = only_row(&mut app, 80);
+                assert!(row.ends_with("type to search · esc"), "{row}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_key_hint_shows_when_the_shorter_one_does_not_fit() {
+        let mut app = with_reactions();
+        press(&mut app, "+");
+        let row = only_row(&mut app, 60);
+        assert!(shows_every_choice(&row) && !row.contains("esc"), "{row}");
         let rows = picker_rows(&mut app, 40, 24);
         assert!(rows.lines().count() > 1 && !rows.contains("esc"), "{rows}");
     }
