@@ -52,40 +52,10 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App) {
     let tap_rows = u16::from(app.shows_taps());
     let rows = [Constraint::Min(3), Constraint::Length(input_rows), Constraint::Length(status_rows), Constraint::Length(tap_rows)];
     let [main, input, status, taps] = Layout::vertical(rows).areas(screen);
-    app.fit_threads();
-    let opened = match &app.open {
-        None => Opened::Nothing,
-        Some(open) if open.side_open() => Opened::MrWithPane,
-        Some(_) => Opened::Mr,
-    };
-    let shown = columns(main.width, app.layout.widths, opened, app.focus, app.layout.zen);
-    let diff = if shown.diff { Constraint::Min(1) } else { Constraint::Length(0) };
-    let side_width = if shown.diff { Constraint::Length(shown.side) } else { Constraint::Min(0) };
-    let [queue, review, side] = Layout::horizontal([Constraint::Length(shown.queue), diff, side_width]).areas(main);
-    let (shown, review, side) = if app.layout.zen { zen_areas(app, main, shown, [review, side]) } else { (shown, review, side) };
-    let side_open = opened == Opened::MrWithPane && shown.side > 0;
-    let seat = shown.thread_pane_seat(app.layout.zen);
-    let hidden = Rect::default();
-    app.areas = super::app::Areas {
-        queue: if shown.queue > 0 { queue } else { hidden },
-        review: if shown.diff { review } else { hidden },
-        side: if side_open { side } else { hidden },
-    };
-    if shown.queue > 0 {
-        super::queue_view::draw(f, app, queue);
-    }
-    if shown.diff {
-        diff_view::draw(f, app, review, gutter(app));
-    }
-    let mut pictures = vec![];
-    if app.open.as_ref().is_some_and(|o| o.pipeline.is_some()) && side_open {
-        super::pipeline_view::draw(f, app, side);
-    } else if app.open.as_ref().is_some_and(|o| o.commits.is_some()) && side_open {
-        super::commits_view::draw(f, app, side);
-    } else if app.open.as_ref().is_some_and(|o| o.tree.is_some()) && side_open {
-        super::tree_view::draw(f, app, side);
-    } else if side_open {
-        pictures = thread_view::draw(f, app, side, seat);
+    if app.focus == Focus::Tracks {
+        super::tracks_view::draw(f, app, main);
+    } else {
+        draw_panes(f, app, main);
     }
     if app.filtering {
         draw_filter(f, app, input);
@@ -95,22 +65,6 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App) {
     }
     if tap_rows > 0 {
         super::taps_view::draw(f, app, taps);
-    }
-    let modal = app.modal();
-    if modal {
-        app.drawn.links.clear();
-    }
-    if app.focus != Focus::Queue || modal {
-        fade(f, queue, app.theme, app.theme.faded);
-    }
-    if app.focus != Focus::Review || modal {
-        fade(f, review, app.theme, if modal { app.theme.faded } else { app.theme.muted });
-    }
-    if side_open && (app.focus != Focus::Side || modal) {
-        fade(f, side, app.theme, app.theme.faded);
-    }
-    if !modal {
-        draw_pictures(f, app, &pictures);
     }
     if let Some(drag) = app.drag {
         drag.paint(&app.drawn.text_rows, f.buffer_mut());
@@ -138,6 +92,62 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App) {
     }
     if let Some(help) = app.help {
         super::help::draw(f, app, main, help);
+    }
+}
+
+/// The queue, the diff and the right pane, as many as fit `main`; the ones without the keys fade.
+fn draw_panes(f: &mut Frame<'_>, app: &mut App, main: Rect) {
+    app.fit_threads();
+    let opened = match &app.open {
+        None => Opened::Nothing,
+        Some(open) if open.side_open() => Opened::MrWithPane,
+        Some(_) => Opened::Mr,
+    };
+    let shown = columns(main.width, app.layout.widths, opened, app.focus, app.layout.zen);
+    let diff = if shown.diff { Constraint::Min(1) } else { Constraint::Length(0) };
+    let side_width = if shown.diff { Constraint::Length(shown.side) } else { Constraint::Min(0) };
+    let [queue, review, side] = Layout::horizontal([Constraint::Length(shown.queue), diff, side_width]).areas(main);
+    let (shown, review, side) = if app.layout.zen { zen_areas(app, main, shown, [review, side]) } else { (shown, review, side) };
+    let side_open = opened == Opened::MrWithPane && shown.side > 0;
+    let seat = shown.thread_pane_seat(app.layout.zen);
+    let hidden = Rect::default();
+    app.areas = super::app::Areas {
+        queue: if shown.queue > 0 { queue } else { hidden },
+        review: if shown.diff { review } else { hidden },
+        side: if side_open { side } else { hidden },
+        ..super::app::Areas::default()
+    };
+    if shown.queue > 0 {
+        super::queue_view::draw(f, app, queue);
+    }
+    if shown.diff {
+        diff_view::draw(f, app, review, gutter(app));
+    }
+    let mut pictures = vec![];
+    if app.open.as_ref().is_some_and(|o| o.pipeline.is_some()) && side_open {
+        super::pipeline_view::draw(f, app, side);
+    } else if app.open.as_ref().is_some_and(|o| o.commits.is_some()) && side_open {
+        super::commits_view::draw(f, app, side);
+    } else if app.open.as_ref().is_some_and(|o| o.tree.is_some()) && side_open {
+        super::tree_view::draw(f, app, side);
+    } else if side_open {
+        pictures = thread_view::draw(f, app, side, seat);
+    }
+    let modal = app.modal();
+    if modal {
+        app.drawn.links.clear();
+    }
+    if app.focus != Focus::Queue || modal {
+        fade(f, queue, app.theme, app.theme.faded);
+    }
+    if app.focus != Focus::Review || modal {
+        fade(f, review, app.theme, if modal { app.theme.faded } else { app.theme.muted });
+    }
+    if side_open && (app.focus != Focus::Side || modal) {
+        fade(f, side, app.theme, app.theme.faded);
+    }
+    if !modal {
+        draw_pictures(f, app, &pictures);
     }
 }
 
@@ -423,7 +433,8 @@ fn draw_status(f: &mut Frame<'_>, app: &App, area: Rect) {
         f.render_widget(Paragraph::new(picker_lines(theme, &prompt, area.width)), area);
         return;
     }
-    if let Some(search) = &app.search {
+    let on_tracks = app.focus == Focus::Tracks;
+    if let Some(search) = app.search.as_ref().filter(|_| !on_tracks) {
         let count = app.search_count().map(|c| format!("  {c}")).unwrap_or_default();
         let (cursor, hint) = if search.typing { ("▏", "  enter keep · esc back") } else { ("", "  n N next, previous · esc") };
         let line = Line::from(vec![
@@ -439,7 +450,8 @@ fn draw_status(f: &mut Frame<'_>, app: &App, area: Rect) {
         f.render_widget(Paragraph::new(line), area);
         return;
     }
-    let left = match (app.live_toast(), app.offline, &app.open) {
+    let shown = app.open.as_ref().filter(|_| !on_tracks);
+    let left = match (app.live_toast(), app.offline, shown) {
         (None, None, Some(_)) if app.news.is_some() => {
             Line::from(Span::styled(format!(" {}", app.news.clone().unwrap_or_default()), Style::default().fg(theme.accent)))
         }
@@ -451,11 +463,16 @@ fn draw_status(f: &mut Frame<'_>, app: &App, area: Rect) {
         _ => {
             let marks = if app.focus == Focus::Queue { Marks::under_cursor(app).explained(app) } else { vec![] };
             let mut spans = if marks.is_empty() { whoami(app, muted, &dot) } else { vec![] };
-            if let Some(reason) = app.selected_reason().filter(|_| app.focus == Focus::Queue) {
+            let reason = match app.focus {
+                Focus::Queue => app.selected_reason(),
+                Focus::Tracks => app.turn_reason(),
+                Focus::Review | Focus::Side => None,
+            };
+            if let Some(reason) = reason {
                 spans.push(dot.clone());
                 spans.push(Span::styled(reason, Style::default().fg(theme.faded)));
             }
-            if let Some(open) = &app.open {
+            if let Some(open) = shown {
                 let unresolved = open.review.unresolved();
                 if unresolved > 0 {
                     spans.push(dot.clone());

@@ -353,11 +353,11 @@ impl App {
     pub(super) fn open_key(&mut self, key: crate::forge::MrKey) -> Vec<Action> {
         if self.open.as_ref().is_some_and(|o| o.key == key) {
             self.back_on_the_mr();
-            self.focus = super::Focus::Review;
+            self.go_to_diff();
             return vec![];
         }
         self.opening = Some(key.clone());
-        self.focus = super::Focus::Review;
+        self.go_to_diff();
         vec![Action::Open(key)]
     }
 }

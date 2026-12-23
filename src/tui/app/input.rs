@@ -141,9 +141,10 @@ impl App {
         self.reopen_input(key, input);
     }
 
-    /// The box comes back with the text left unsent when nothing else is being written on that MR.
+    /// The box comes back with the text left unsent when nothing else is being written on that MR; not under the tracks,
+    /// which hide it: the text waits there for the box to open again.
     pub(super) fn reopen_input(&mut self, key: &MrKey, input: Input) {
-        if self.input.is_none() && self.open.as_ref().is_some_and(|o| &o.key == key) {
+        if self.input.is_none() && self.focus != super::Focus::Tracks && self.open.as_ref().is_some_and(|o| &o.key == key) {
             self.open_input(input, "");
         }
     }

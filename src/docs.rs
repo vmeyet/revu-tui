@@ -397,8 +397,8 @@ fn marks_page() -> String {
         GENERATED.to_owned(),
         "# Marks".to_owned(),
         String::new(),
-        "The marks a queue row carries at its right edge, in the order a row draws them.".to_owned(),
-        "Press `?` on the queue to see the ones it shows now.".to_owned(),
+        "The marks a queue row carries at its right edge, in the order a row draws them, then those of All tracks.".to_owned(),
+        "Press `?` on either to see the ones it shows now.".to_owned(),
     ];
     for slot in SLOTS {
         page.extend([String::new(), format!("## {}", slot.title()), String::new(), slot.shown_when().to_owned(), String::new()]);

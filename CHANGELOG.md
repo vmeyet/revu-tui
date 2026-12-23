@@ -9,6 +9,9 @@ Each entry says what changed, then where, then how to use it.
 
 ### New
 
+- **See all your tracks on one page, each step coloured by who moves it, and what waits on you.**
+  In the queue and the diff, on GitLab and GitHub: a track is two or more stacked MRs of one author.
+  Press `-` to go up to the track of the MR, or type `:tracks`; `enter` opens the MR to act on, and `esc` goes back.
 - **`revu tracks` shows your stacked MRs as tracks, and what waits on you first.**
   On the command line, on GitLab and GitHub: two or more MRs of one author that build on each other make a track.
   Run `revu tracks`, with `--all` for every project or `--json` for a script.

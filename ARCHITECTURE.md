@@ -33,7 +33,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `act.rs` | Every action in one table: name, default keys, palette verb, panes, usage group; the lines of the `?` help in a table beside it |
 | `keymap.rs` | The user's `[keys]` on top of the defaults |
 | `tui/mod.rs` | The event loop: terminal events, answers and ticks in, frames out; one session after another as `:local` and `:forge` switch space |
-| `tui/app/` | `App`, the pure state machine: keys in, `Action`s out, `Incoming` answers applied; `follow.rs` keeps every cursor on its note or draft, by id, while drafts change order |
+| `tui/app/` | `App`, the pure state machine: keys in, `Action`s out, `Incoming` answers applied; `follow.rs` keeps every cursor on its note or draft, by id, while drafts change order; `tracks.rs` holds All tracks, its cursor by id, and the way there and back (`Route`) |
 | `tui/actions.rs` | The action runner: one task per `Action`, answers sent back as `Incoming` |
 | `tui/backend/mod.rs` | `Backend`: the parts behind the runner, one per concern, and `Homes`, each host's forge and cache: `forge_of` and `cache_of` find them by `MrKey::host` (`forge::Where`: the main host, another one logged in, or a worktree) through `ctx::home_of`, and a host with no login fails there, never falling back to the main one |
 | `tui/backend/saves.rs`, `queue.rs`, `reviews.rs` | What the reader keeps (`state.json`, pins, queue view); the queue of every host; opening an MR and loading ahead, and `Reviews::commit_diff`, one commit's diff built into a `Review`, from the cache when it holds it |
@@ -47,7 +47,8 @@ When a boundary or a flow changes, change this page in the same MR.
 | `tui/thread_view/` | The thread pane and the compose box in `mod.rs`; notes, drafts and the rows under a diff line in `conversation.rs`; bodies in `body.rs`: revu draws fenced code, suggestions and pictures, `prose.rs` draws the Markdown between them with mrk |
 | `tui/theme.rs` | revu's colours over vtui's palette: the fills of a changed line; code colours come from vtui's `Syntax` |
 | `tui/palette.rs`, `palette_view.rs`, `help.rs` | revu's side of the `ctrl-k` palette (its modes, commands and what it lists) and of the `?` overlay (its groups of keys per pane, and from the queue the legend of its marks, `App::legend`) |
-| `tui/marks.rs` | Every mark a queue row carries, one `Glyph` each (glyph, colour, motion, meaning) in the `Slot` the row keeps for it, and `Marks`, what one row holds in each; the rows, the `?` legend, the status row and `docs/reference/marks.md` read it |
+| `tui/tracks_view.rs` | All tracks, `-`: a page over the panes, a card per track, then the steps that wait on the reader |
+| `tui/marks.rs` | Every mark a queue row or a track's step carries, one `Glyph` each (glyph, colour, motion, meaning) in the `Slot` the row keeps for it, and `Marks`, what one row holds in each; the rows, the `?` legend, the status row and `docs/reference/marks.md` read it |
 | `tui/prose.rs`, `table.rs`, `images.rs` | Markdown drawn by mrk (files block by block, note bodies), the tables of a Markdown file in the diff, pictures in the thread pane |
 | `tui/drag.rs` | Text selection by drag; `$EDITOR` for a comment is `vtui::editor` |
 | `cache.rs`, `blocking.rs` | JSON files under the cache folder; `cache::keys` spells the path of every entry; `blocking::run`, blocking work on tokio's blocking pool |
@@ -107,6 +108,13 @@ Building the tracks, `revu tracks`:
 3. `Track::new` works out the rest from that outline: the stage of each step, the steps it frees, and its `Turn`, who moves next and the fact that says so.
    READY and TO REVIEW decide which MRs wait for my review, so the "needs me" rules apply to tracks too.
 4. `track::waits_on_me` lists the steps I move next: merge, review, fix or answer, mark ready; then the step that frees the most, then the one untouched for longest.
+
+Showing them, `-` or `:tracks`:
+
+1. `App::rebuild_tracks` calls `track::from_queue` when a queue lands or the scope changes, never per frame; sizes land in place through `Tracks::take_sizes`, and `revu local` has no track.
+2. `Tracks::replace` keeps the cursor on its track or step by id; when that row left, the row that took its place gets it.
+3. `Focus::Tracks` shows the page alone, over the queue, the diff and the right pane, so a key, a command or an answer that concerns the hidden diff leaves it alone; `App::listed_mr` is the MR `o`, `y`, `Y`, `a` and `K` act on there.
+4. `Route` remembers how the reader came to the diff or to the page, so `esc` goes back one stop and never in a circle.
 
 Handling a key:
 
@@ -316,6 +324,7 @@ The internals:
 - **A command**: a variant in `cli.rs`, a module in `commands/` with `run`, an arm in `main.rs`; run `UPDATE_DOCS=1 cargo test docs`.
 - **A source of tracks**: a function in `track/` that returns `Outline`s from values already read, each step after the ones it needs; `track::from_queue` turns every outline into a `Track`.
 - **A move that waits on me**: a `Move` variant with its words and rank in `track/turn.rs`, and the rule that gives it.
+- **A look for a step**: a `StepMark` in `tui/app/tracks.rs`, given by `StepMark::from_step`, and its `Glyph` in `tui/marks.rs`; run `UPDATE_DOCS=1 cargo test docs`.
 - **A queue mark**: its `Glyph` in `tui/marks.rs`, under the `Slot` the row keeps for it, set in `Marks::for_row`; run `UPDATE_DOCS=1 cargo test docs`.
 - **A config key**: the field in `config/` and a row in `docs::SETTINGS`; a test fails without it.
 - **A syntax language**: see `AGENTS.md`.
@@ -339,6 +348,7 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | gap | What an MR misses, adds or does another way than its spec; `agent::spec::Gap` |
 | stack | One author's MRs that build on each other, each targeting the branch of the one below; `track::stack::Stack` |
 | track | A body of work cut in steps; today, a stack; `track::Track` |
+| all tracks | The page over the queue that shows every track, and the steps that wait on me; `tui::app::Tracks` |
 | step | One piece of a track, with its MRs, the steps it needs and the steps it frees; `track::Step` |
 | turn | Who moves a step next, and the fact that says so; `track::Turn` |
 | commit diff | What one commit changed against its first parent, read in place of the MR's diff and read-only; `tui::app::OneCommit` |

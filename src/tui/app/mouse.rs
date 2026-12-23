@@ -18,6 +18,7 @@ const NOTCH_ROWS: usize = 3;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Areas {
     pub(crate) queue: Rect,
+    pub(crate) tracks: Rect,
     pub(crate) review: Rect,
     pub(crate) side: Rect,
 }
@@ -29,7 +30,7 @@ impl Areas {
     }
 
     fn under(self, at: Position) -> Option<Focus> {
-        [(self.queue, Focus::Queue), (self.review, Focus::Review), (self.side, Focus::Side)]
+        [(self.queue, Focus::Queue), (self.tracks, Focus::Tracks), (self.review, Focus::Review), (self.side, Focus::Side)]
             .into_iter()
             .find_map(|(area, pane)| area.contains(at).then_some(pane))
     }
@@ -39,6 +40,7 @@ impl Areas {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum List {
     Queue,
+    Tracks,
     Tree,
     Threads,
 }
@@ -150,6 +152,7 @@ impl App {
         let open = self.open.as_ref();
         match list {
             List::Queue => Some(self.queue_selected),
+            List::Tracks => Some(self.tracks.selected()),
             List::Tree => open?.tree.as_ref().map(|tree| tree.selected),
             List::Threads => open?.pane.as_ref().map(|pane| pane.note),
         }
@@ -158,6 +161,7 @@ impl App {
     fn pick(&mut self, list: List, index: usize) {
         match list {
             List::Queue => self.queue_selected = index,
+            List::Tracks => self.tracks.select(index),
             List::Tree => self.update_open(|open| {
                 let tree = open.tree.clone().map(|tree| Tree { selected: index, ..tree });
                 open.with_tree(tree)
@@ -190,6 +194,7 @@ impl App {
     fn pane_key(&mut self, pane: Focus, key: KeyEvent) -> Vec<Action> {
         match pane {
             Focus::Queue => self.handle_queue_key(key),
+            Focus::Tracks => self.handle_tracks_key(key),
             Focus::Review => self.handle_review_key(key),
             Focus::Side => self.handle_side_key(key),
         }
@@ -219,6 +224,7 @@ impl List {
     fn pane(self) -> Focus {
         match self {
             Self::Queue => Focus::Queue,
+            Self::Tracks => Focus::Tracks,
             Self::Tree | Self::Threads => Focus::Side,
         }
     }

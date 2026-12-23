@@ -30,7 +30,7 @@ revu usage --json       # for a script
 | NEVER USED | Every action you did not use, grouped like the help |
 | RARELY USED | Actions used twice or less |
 | MOST USED | Your top 10 actions |
-| TIME | Time on each screen: queue, diff, pane, cover, zen, palette, help |
+| TIME | Time on each screen: queue, tracks, diff, pane, cover, zen, palette, help |
 
 A key counts as what it did where you pressed it: `q` that closes a pane counts as `close_pane`, not `quit`.
 A key that does nothing where you pressed it is not counted.

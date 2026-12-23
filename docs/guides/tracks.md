@@ -1,6 +1,34 @@
 # See what waits on you, track by track
 
-`revu tracks` groups stacked MRs into tracks and says who moves next on each.
+revu groups stacked MRs into tracks and says who moves next on each.
+
+## On screen
+
+Press `-` in the queue or in a diff, or type `:tracks`.
+All tracks opens on the track of the MR you were on.
+
+Each track shows a block per step, with its MR under it.
+
+| Block | The step |
+|---|---|
+| Amber `▒▒▒` | Waits on you |
+| Accent colour `▒▒▒` | Waits on someone else, or on a pipeline |
+| Faded `░░░` | Waits for the step below to merge |
+
+`WAITS ON YOU` lists your steps under the tracks, the most pressing first.
+The status row says why.
+
+| Key | Does |
+|---|---|
+| `j` `k` `g` `G` | Move |
+| `enter` | Open the MR of the row: on a track, the step that waits on you first, else the first open one |
+| `esc` | Back where you came from; from a diff opened here, back to the same row |
+| `o` `y` | Open that MR in the browser, copy its link |
+| `r` | Refresh |
+
+A click picks a row, a second click opens it, and the wheel moves the cursor.
+
+## On the command line
 
 ```sh
 revu tracks            # the checkout's project

@@ -105,6 +105,7 @@ impl App {
         }
         match self.focus {
             Focus::Queue => self.handle_queue_key(key),
+            Focus::Tracks => self.handle_tracks_key(key),
             Focus::Review => self.handle_review_key(key),
             Focus::Side => self.handle_side_key(key),
         }
@@ -112,7 +113,7 @@ impl App {
 
     /// The keys every pane shares; `q` closes a right pane first.
     fn handle_anywhere(&mut self, key: KeyEvent) -> Option<Vec<Action>> {
-        let closes_a_pane = self.focus != Focus::Queue && self.open.as_ref().is_some_and(super::Open::side_open);
+        let closes_a_pane = matches!(self.focus, Focus::Review | Focus::Side) && self.open.as_ref().is_some_and(super::Open::side_open);
         let act = act::act_in(Pane::Anywhere, key)?;
         self.did(act);
         let actions = match act {
@@ -133,6 +134,7 @@ impl App {
             }
             Act::Session if !self.key_is_held() => self.open_session(crate::agent::Choice::Find),
             Act::QuickReview if !self.key_is_held() => self.start_quick_review(),
+            Act::ZoomOut => self.zoom_out(),
             Act::FocusLeft => self.focus_left(),
             Act::FocusRight => self.focus_right(),
             _ => {
@@ -159,17 +161,25 @@ impl App {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             return None;
         }
-        let is_read = matches!(c, 'z' | '[' | ']') && (self.focus != Focus::Side || self.tree_open());
+        let is_read = matches!(c, 'z' | '[' | ']')
+            && match self.focus {
+                Focus::Queue | Focus::Review => true,
+                Focus::Side => self.tree_open(),
+                Focus::Tracks => false,
+            };
         is_read.then_some(c)
     }
 
-    /// Left, toward the queue; from the diff it also leaves zen, which hides the queue.
+    /// Left, toward the queue; from the diff it also leaves zen, which hides the queue. Where the diff has the window to
+    /// itself, left is the page it was opened from.
     fn focus_left(&mut self) -> Vec<Action> {
         let released = if self.focus == Focus::Review { self.leave_zen() } else { vec![] };
-        self.focus = match self.focus {
-            Focus::Side => Focus::Review,
-            _ => Focus::Queue,
-        };
+        match self.focus {
+            Focus::Side => self.focus = Focus::Review,
+            Focus::Review if self.layout.is_narrow() => self.leave_diff(),
+            Focus::Review | Focus::Queue => self.focus = Focus::Queue,
+            Focus::Tracks => self.did_nothing(),
+        }
         released
     }
 
@@ -178,6 +188,9 @@ impl App {
     /// In the diff, a marked line or file (or a file's threads off the diff) opens the pane on it, unless the pane
     /// lists every thread: the reader goes back to the list, which `enter` on the line would replace.
     fn focus_right(&mut self) -> Vec<Action> {
+        if self.focus == Focus::Tracks {
+            return self.open_from_tracks();
+        }
         let keeps_list = self.open.as_ref().is_some_and(super::Open::lists_every_thread);
         if self.focus == Focus::Review && !keeps_list && (self.open_pane_here() || self.open_off_diff_here()) {
             return vec![];
@@ -279,6 +292,7 @@ impl App {
         self.sections = None;
         self.queue_selected = 0;
         self.queue_scroll = 0;
+        self.rebuild_tracks();
         self.queue_loading = true;
         self.queue_failed = false;
         vec![Action::LoadQueue { scope: self.scope(), from_cache: true }]
@@ -288,7 +302,7 @@ impl App {
         if self.open.is_none() {
             if act::act_in(Pane::Diff, key) == Some(Act::Back) {
                 self.did(Act::Back);
-                self.focus = Focus::Queue;
+                self.leave_diff();
             }
             return vec![];
         }
@@ -356,7 +370,7 @@ impl App {
                 self.close_pane();
             }
             Act::Back if self.layout.zen => return self.leave_zen_on_a_screen(),
-            Act::Back => self.focus = Focus::Queue,
+            Act::Back => self.leave_diff(),
             Act::Refresh => return self.refresh_open(),
             Act::Description => self.open_brief_from_review(),
             Act::ViewFile => return self.view_here(crate::review::Side::New),
