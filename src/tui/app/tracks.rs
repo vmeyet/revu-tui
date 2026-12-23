@@ -15,9 +15,13 @@ use vtui::toward::Toward;
 /// The tracks of the queue on screen, built again only when a queue or the plans land, and the cursor over their rows.
 #[derive(Debug, Default)]
 pub(crate) struct Tracks {
-    all: Vec<Track>,
+    pub(super) all: Vec<Track>,
     /// Those of the checkout, once read; boxed since every `App` carries them.
     plans: Option<Box<Plans>>,
+    /// What the cache remembers of them; `None` until it was read.
+    pub(super) memory: Option<Box<Memory>>,
+    /// The queue they are made of came from the forge, not from the cache.
+    pub(super) is_fresh: bool,
     /// Kept by identity, so the rows may move under it; `None` until the page shows a row.
     cursor: Option<RowId>,
     pub(crate) scroll: usize,
@@ -37,6 +41,11 @@ pub(super) enum Level {
 }
 
 impl Tracks {
+    /// Before another queue takes the place of this one: it has a memory of its own.
+    pub(super) fn forget(&mut self) {
+        (self.memory, self.is_fresh) = (None, false);
+    }
+
     /// The tracks, then the steps that wait on me, the most pressing first, then the ones that can start.
     pub(crate) fn rows(&self) -> Vec<TrackRow<'_>> {
         let waiting = track::waits_on_me(&self.all).into_iter().map(TrackRow::Waiting);
@@ -156,14 +165,16 @@ impl Tracks {
         true
     }
 
-    /// The way through the track beside the diff, in the order its graph draws the MRs, each once; `None` with no track there.
-    /// It starts at the step under the cursor, which takes the place of an MR that merged.
-    pub(super) fn walk_beside_the_diff(&self) -> Option<Walk> {
+    /// The way through the track beside the diff, in the order its graph draws the open MRs, each once, and the one that shows
+    /// even once it merged; `None` with no track there. It starts at the step under the cursor.
+    pub(super) fn walk_beside_the_diff(&self, shown: Option<&MrKey>) -> Option<Walk> {
         let (track, page) = self.page().filter(|_| self.is_beside_the_diff())?;
         let mrs_of = |rows: &[GraphRow]| {
             let mut seen = HashSet::new();
-            let keys = rows.iter().flat_map(|row| track.steps[row.step].open_mrs()).map(QueueMr::key);
-            keys.filter(|key| seen.insert(key.clone())).collect::<Vec<_>>()
+            let members = rows.iter().flat_map(|row| &track.steps[row.step].mrs);
+            let keys = members.map(|member| (member.mr.key(), member.is_open()));
+            let walked = keys.filter(|(key, is_open)| *is_open || Some(key) == shown).map(|(key, _)| key);
+            walked.filter(|key| seen.insert(key.clone())).collect::<Vec<_>>()
         };
         let rows = &page.graph.rows;
         Some(Walk { list: "track", start: mrs_of(&rows[..page.selected(track)]).len(), order: mrs_of(rows) })
@@ -202,7 +213,7 @@ impl Tracks {
         }
         let was = before.iter().find(|track| track.id == *id)?;
         let first = was.steps.iter().find(|was| Some(&was.id) == step);
-        let mut keys = first.into_iter().chain(&was.steps).flat_map(Step::open_mrs).map(QueueMr::key);
+        let mut keys = first.into_iter().chain(&was.steps).flat_map(Step::every_mr).map(QueueMr::key);
         keys.find_map(|key| self.all.iter().find(|track| track.steps.iter().any(|step| step.has_mr(&key))))
     }
 
@@ -249,13 +260,20 @@ impl App {
         }
     }
 
+    /// The plans as last read, when the queue on screen is of their project.
+    pub(super) fn plans_told(&self) -> Option<&Plans> {
+        self.tracks.plans.as_deref().filter(|plans| plans.is_told_by(self.scope().as_ref()))
+    }
+
     /// After anything the tracks are made of changed: the queue, the plans, the scope, or who I am.
     pub(super) fn rebuild_tracks(&mut self) {
         let sections = self.sections.as_ref().filter(|_| !self.is_local());
-        let plans = self.tracks.plans.as_deref().filter(|plans| plans.is_told_by(self.scope().as_ref()));
-        let tracks =
-            sections.map(|sections| track::from_queue(sections, &self.hosts, &self.me, plans, &Memory::default())).unwrap_or_default();
+        let plans = self.plans_told();
+        let nothing = Memory::default();
+        let memory = self.tracks.memory.as_deref().unwrap_or(&nothing);
+        let tracks = sections.map(|sections| track::from_queue(sections, &self.hosts, &self.me, plans, memory)).unwrap_or_default();
         self.tracks.replace(tracks);
+        self.remember_tracks();
         if self.focus == Focus::Tracks {
             self.tracks.rest_cursor();
         }

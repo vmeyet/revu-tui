@@ -121,7 +121,7 @@ impl Placed<'_> {
 
     pub(super) fn why_no_mr(self) -> String {
         match self.step.stage {
-            Stage::Merged => format!("{} is merged: the queue holds only open MRs", self.step.id),
+            Stage::Merged => format!("{} is merged, and revu knows no MR of it", self.step.id),
             _ => format!("no MR on {} yet · y copies its brief", self.step.id),
         }
     }

@@ -112,7 +112,7 @@ mod tests {
     fn enter_on_a_step_opens_its_mr_and_says_when_it_has_none() {
         let mut app = on_step("B");
         assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![Action::Open(MrKey::new("acme/widgets", 420))]);
-        for (step, why) in [("C", "no MR on C yet · y copies its brief"), ("A", "A is merged: the queue holds only open MRs")] {
+        for (step, why) in [("C", "no MR on C yet · y copies its brief"), ("A", "A is merged, and revu knows no MR of it")] {
             let mut app = on_step(step);
             assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![]);
             assert_eq!((toast(&app), step_here(&app)), (why, step.to_owned()));

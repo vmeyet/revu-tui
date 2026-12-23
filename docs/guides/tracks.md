@@ -68,7 +68,7 @@ On a narrow screen it sits under the steps.
 |---|---|
 | `j` `k` `g` `G` | Move from step to step |
 | `space` `^d` `^u` | Scroll the story of the step; the wheel over it too |
-| `enter` | Open the diff of the step's MR, the one that waits on you first when it has several |
+| `enter` | Open the diff of the step's MR, merged or not: the one that waits on you first when it has several |
 | `esc` | Back where you came from, one stop at a time |
 | `-` | All tracks |
 | `o` `y` | Open that MR in the browser, copy its link |
@@ -102,15 +102,21 @@ revu tracks --cached   # the last queue revu read, with no network
 ## What makes a track
 
 A track is a plan file of the repository, or a stack of open MRs.
-revu reads the same queue as `revu list`, so an MR the queue does not hold is in no track.
+revu reads the same queue as `revu list`, so an open MR the queue never held is in no track.
+revu remembers the MRs of each track: when one leaves the queue, it asks the forge whether it merged.
+A merged MR stays in its track and its step is merged; a closed one leaves it.
+An MR that merged into the branch of another one, still open, stays in review with that one.
+An MR that merged before revu saw it in a track is not there.
+revu does not read a merged MR again: write the `Plan:` line of its description before it merges.
 An MR that merges `main`, `master`, `develop`, `dev`, `staging` or `production` elsewhere is in no stack.
 
 A **stack** is two or more open MRs by one author, where each targets the branch of the one below.
 Each MR is a step, and the base comes first.
+It stays one track as its MRs merge.
 
 A **plan** is a Markdown file of `docs/plans`, at any depth, with checkboxes under `## Steps`.
 revu reads it in the checkout, from the default branch as you last fetched it, and never writes it.
-It shows when an open MR belongs to it.
+It shows when it has an open MR, or one revu saw merge.
 It shows too when you committed to it in the last 30 days and it has steps left.
 It shows on the list of its project only: with `--all`, revu does not see every open MR, so it cannot say what is left.
 `[tracks] plans` in the [config](../reference/config.md) names another folder.
@@ -148,7 +154,7 @@ Only `## Steps` is required, and a box with no letter goes by its place in the l
 
 | You write | revu reads |
 |---|---|
-| `- [x]` | The step is merged, unless an MR of it is still open |
+| `- [x]` | The step is merged, unless an MR of it is still open; so is one not ticked whose MR merged |
 | `Needs A, B` or `Depends on A` | The steps to merge first |
 | `Blocked by ...` | Steps to merge first, or something no step holds |
 | `Done when: ...`, `(D1)` | What ends the step, and the decision it follows |
@@ -156,8 +162,10 @@ Only `## Steps` is required, and a box with no letter goes by its place in the l
 | `## Follow-ups` | Boxes to do after them, marked `after` |
 
 A plan with no `Needs` says no order, so only the first step nobody started can start.
-`TO CHECK` lists what revu could not use in a plan, and the steps ticked while their MR is still open.
-It ends the page of the track, and `revu tracks`.
+`TO CHECK` lists what revu could not use in a plan, and where its boxes and your MRs disagree.
+A step is there when it is ticked with an MR still open, or not ticked though its MR merged.
+revu reads the plan as you last fetched it, so a box ticked since shows after a fetch.
+`TO CHECK` ends the page of the track, and `revu tracks`.
 
 ## Link an MR to its step
 
@@ -197,8 +205,7 @@ A stack holds one author's MRs: revu does not see that yours builds on someone e
 
 `CAN START` lists the steps nobody started whose needs are all merged, the one that frees the most first.
 revu reads the 100 open MRs changed last, so in a busy project check that nobody started the step.
-An MR ticks the box of its step, as the brief asks: a merged step nobody ticked reads as not started.
-revu sees the tick once you fetch.
+A step whose MR revu never saw reads as not started until its box is ticked and you fetch.
 It stays empty when the open MRs of the project did not load.
 
 ## Who moves the other steps

@@ -203,8 +203,8 @@ impl Steps<'_> {
             rail(theme, row, step, rail_w),
             vec![Span::styled(column(&step.id.to_string(), id_w), Style::default().fg(theme.muted)), Span::styled(step.name.clone(), name)],
         ];
-        let mr = step.next_mr();
-        let marks = mr.map(|mr| Marks::for_row(self.app, mr)).unwrap_or_default();
+        let open = step.next_mr().filter(|_| step.turn.is_some());
+        let marks = open.map(|mr| Marks::for_row(self.app, mr)).unwrap_or_default();
         let badge = slot(self.app, marks.badge.or(marks.approval));
         let next = next_move(theme, self.track, step);
         let facts = Span::styled(self.facts(step), faded);
@@ -290,7 +290,7 @@ fn rail(theme: Theme, row: &GraphRow, step: &Step, width: usize) -> Spans {
 /// A step whose open MR waits for another step has the shape of an open MR, in the colour of one that waits.
 fn dot(theme: Theme, step: &Step) -> Span<'static> {
     let mark = StepMark::from_step(step);
-    let shape = if mark == StepMark::Waits && !step.mrs.is_empty() { StepMark::Others } else { mark };
+    let shape = if mark == StepMark::Waits && step.open_mrs().next().is_some() { StepMark::Others } else { mark };
     Span::styled(marks::dot(shape).symbol, marks::dot(mark).style(&theme))
 }
 
@@ -379,10 +379,15 @@ fn neighbours(theme: Theme, track: &Track, ids: &[StepId], width: usize) -> Vec<
 fn mr_card(app: &App, member: &Member, width: usize) -> [Line<'static>; 3] {
     let theme = app.theme;
     let faded = Style::default().fg(theme.faded);
-    let marks = Marks::for_row(app, &member.mr);
+    let state = if member.is_open() {
+        let marks = Marks::for_row(app, &member.mr);
+        slot(app, marks.badge.or(marks.approval))
+    } else {
+        Span::styled("merged", marks::step(StepMark::Merged).style(&theme))
+    };
     let number = Span::styled(format!("{} ", app.hosts.reference(&member.mr.key())), Style::default().fg(theme.link));
     [
-        spread(vec![number, Span::raw(member.mr.title.clone())], vec![slot(app, marks.badge.or(marks.approval))], width),
+        spread(vec![number, Span::raw(member.mr.title.clone())], vec![state], width),
         spread(vec![Span::styled(mr_facts(app, &member.mr), faded)], vec![], width),
         spread(vec![Span::styled(format!("here: {}", member.matched_by.words()), faded)], vec![], width),
     ]

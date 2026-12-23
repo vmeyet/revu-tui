@@ -70,6 +70,10 @@ impl Homes {
         std::iter::once((Where::Main, &self.forge)).chain(others.iter().map(|home| (Where::Other(home.host.clone()), &home.forge)))
     }
 
+    pub(super) fn track_asker(&self) -> crate::track_store::Asker<'_> {
+        crate::track_store::Asker { forge: &self.forge, cache: &self.cache, others: &self.others }
+    }
+
     fn home_of(&self, key: &MrKey) -> Result<Option<&crate::ctx::Home>> {
         crate::ctx::home_of(&self.forge, &self.others, key)
     }

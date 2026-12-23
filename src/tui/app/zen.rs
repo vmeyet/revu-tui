@@ -54,9 +54,9 @@ impl App {
     /// `]m` `[m`: the next or previous MR of the track beside the diff, else of the queue, opened without leaving zen.
     pub(super) fn step_mr(&mut self, toward: Toward) -> Vec<Action> {
         let of_queue = || Walk { list: "queue", order: self.zen_order(), start: 0 };
-        let Walk { list, order, start } = self.tracks.walk_beside_the_diff().unwrap_or_else(of_queue);
-        let current = self.shown_key().cloned();
-        let at = current.and_then(|key| order.iter().position(|k| *k == key));
+        let shown = self.shown_key();
+        let Walk { list, order, start } = self.tracks.walk_beside_the_diff(shown).unwrap_or_else(of_queue);
+        let at = shown.and_then(|key| order.iter().position(|k| k == key));
         let next = match (at, toward) {
             (None, Toward::Next) => start,
             (None, Toward::Previous) => start.saturating_sub(1),
