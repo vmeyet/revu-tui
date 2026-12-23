@@ -49,7 +49,7 @@ pub(super) struct StepDetails {
     pub(super) has_unread_needs: bool,
     pub(super) blocked_by: Option<String>,
     pub(super) mrs: Vec<WrittenMr>,
-    /// The MRs written on a box inside the step.
+    /// The MRs written on a box inside the step, or under it.
     pub(super) slice_mrs: Vec<WrittenMr>,
 }
 
@@ -81,7 +81,7 @@ impl UnresolvedStep {
             is_ticked,
             id: id.map(str::to_owned),
             name: conventional(title.replace('`', "").trim().trim_end_matches(['.', ':'])).text.to_owned(),
-            blocks: std::iter::once(Block { text: rest.trim_start_matches([',', '.', ':', ' ']).to_owned(), is_code: false })
+            blocks: std::iter::once(Block { text: rest.trim_start_matches([',', '.', ':', ' ']).to_owned(), indent: 0, is_code: false })
                 .chain(blocks)
                 .collect(),
         };
@@ -93,11 +93,13 @@ impl UnresolvedStep {
         let mut details = StepDetails::default();
         let mut kept: Vec<String> = vec![];
         let mut lists_needs = false;
+        let mut slice_indent: Option<usize> = None;
         details.mrs.extend(mrs_in(&self.name));
         for block in &self.blocks {
             let text = without_bullet(&block.text).unwrap_or(&block.text);
             let bullet = &block.text[..block.text.len() - text.len()];
             let is_slice = !bullet.is_empty() && text.starts_with('[') && text[1..].chars().nth(1) == Some(']');
+            slice_indent = if is_slice { Some(block.indent) } else { slice_indent.filter(|&slice| block.indent > slice) };
             if is_slice {
                 details.slice_mrs.extend(mrs_in(text));
             }
@@ -119,7 +121,8 @@ impl UnresolvedStep {
                     prose.push(sentence);
                 }
             }
-            details.mrs.extend(prose.iter().flat_map(|sentence| mrs_in(sentence)));
+            let mrs = if slice_indent.is_some() { &mut details.slice_mrs } else { &mut details.mrs };
+            mrs.extend(prose.iter().flat_map(|sentence| mrs_in(sentence)));
             if !prose.is_empty() {
                 kept.push(format!("{bullet}{}", prose.join(" ")));
             }
@@ -206,7 +209,8 @@ pub(super) fn is_id(word: &str) -> bool {
 pub(super) fn is_slice(id: &str, step: &str) -> bool {
     let next = id.strip_prefix(step).and_then(|rest| rest.chars().next());
     let is_digit = |c: char| c.is_ascii_digit();
-    let is_range = id[step.len().min(id.len())..].strip_prefix('-').is_some_and(|end| end.starts_with(|c: char| c.is_ascii_uppercase()));
+    let end = id.strip_prefix(step).and_then(|rest| rest.strip_prefix('-'));
+    let is_range = end.is_some_and(|end| end.starts_with(|c: char| c.is_ascii_uppercase()));
     let is_new_kind =
         |next| if next == '-' { !is_range && !step.chars().all(is_digit) } else { step.ends_with(is_digit) != is_digit(next) };
     is_id(id) && next.is_some_and(is_new_kind)

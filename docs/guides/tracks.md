@@ -196,6 +196,7 @@ The first of these that fits decides:
 A link to the plan on the forge does as well as its path.
 Any other wording, such as `Depends on docs/plans/export.md#B`, puts the MR on no step, and so does a range such as `#B-D`.
 Prefer the `Plan:` line: it works anywhere in the description.
+After several steps, put `:` or `;` before any other word, else only the first one counts.
 `#C2` is a part of step `C` when the plan has no step `C2`.
 An MR written on a box inside the step does a part of it too.
 Such a step is merged once the plan ticks it, or once an MR of the whole step merges.

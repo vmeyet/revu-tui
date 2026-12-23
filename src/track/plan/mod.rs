@@ -399,12 +399,22 @@ mod tests {
 
     #[test]
     fn a_step_writes_its_mr_between_marks_and_that_of_a_slice_apart() {
-        let sliced = &plan("- [ ] **A. One.**\n  - [x] A1 the reader !42").steps[0];
-        assert_eq!((sliced.mrs.len(), sliced.slice_mrs.len()), (0, 1));
+        for under in [" !42", "\n    - !42", "\n\n    Done in !42", "\n    Done when: it reads. !42"] {
+            let sliced = &plan(&format!("- [ ] **A. One.**\n  - [x] A1 the reader{under}\n\n  Then !43.")).steps[0];
+            assert_eq!((sliced.mrs.len(), sliced.slice_mrs.len()), (1, 1), "{under}");
+        }
         for text in ["**!42**", "`!42`", "<https://gitlab.com/acme/widgets/-/merge_requests/42>"] {
             assert_eq!(plan(&format!("- [ ] **A. One.** {text}")).steps[0].mrs.len(), 1, "{text}");
         }
         assert_eq!(plan("- [ ] **A. One.** Blocked by !42.").steps[0].mrs, []);
+    }
+
+    #[test]
+    fn an_arrow_further_down_closes_no_comment_a_sentence_names() {
+        for (name, after) in [("Drop <!-- in titles.", "\n```mermaid\nA --> B\n```\n"), ("Drop <!-- now", "- [ ] **C. csv --> xlsx.**")] {
+            let steps = plan(&format!("- [ ] **A. One.** {name}\n- [ ] **B. Two.**\n{after}")).steps;
+            assert_eq!(steps.iter().take(2).map(|step| step.id.0.as_str()).collect::<Vec<_>>(), ["A", "B"], "{name}");
+        }
     }
 
     #[test]

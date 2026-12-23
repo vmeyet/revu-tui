@@ -1,6 +1,9 @@
 //! A plan file cut in sections, list items and paragraphs. Code blocks are kept whole and never read.
 use super::step::is_fact;
 
+/// A comment opened after words is looked for its end in this many lines: anyone may write as many openings as they like.
+const MOST_COMMENT_LINES: usize = 50;
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Line<'a> {
     /// From 1.
@@ -24,14 +27,14 @@ impl<'a> Line<'a> {
 pub(super) fn numbered(text: &str) -> Vec<Line<'_>> {
     let mut open: Option<&str> = None;
     let mut is_comment = false;
-    let last_end = text.lines().enumerate().filter(|(_, text)| text.contains("-->")).last().map_or(0, |(at, _)| at);
-    let cut = text.lines().enumerate().filter_map(|(at, text)| {
+    let lines: Vec<&str> = text.lines().collect();
+    let cut = lines.iter().copied().enumerate().filter_map(|(at, text)| {
         is_comment |= open.is_none() && text.trim_start().starts_with("<!--");
         if is_comment {
             is_comment = !text.contains("-->");
             return None;
         }
-        is_comment = open.is_none() && at < last_end && leaves_comment_open(text);
+        is_comment = open.is_none() && leaves_comment_open(text, &lines[at + 1..]);
         let fence = fence(text);
         let is_code = open.is_some() || fence.is_some();
         open = match open {
@@ -43,10 +46,15 @@ pub(super) fn numbered(text: &str) -> Vec<Line<'_>> {
     cut.collect()
 }
 
-/// Whether a comment starts after the words of `text` and goes on under it.
-fn leaves_comment_open(text: &str) -> bool {
+/// Whether a comment starts after the words of `text` and ends in the lines `under` it, before their paragraph does: a page
+/// shows any other `<!--` as it is written.
+fn leaves_comment_open(text: &str, under: &[&str]) -> bool {
     let is_code = |before: &str| before.matches('`').count() % 2 == 1;
-    text.rfind("<!--").is_some_and(|at| !text[at..].contains("-->") && !is_code(&text[..at]))
+    let starts = text.rfind("<!--").is_some_and(|at| !text[at..].contains("-->") && !is_code(&text[..at]));
+    let goes_on = |line: &&&str| {
+        !line.trim().is_empty() && !line.starts_with('#') && without_bullet(line.trim_start()).is_none() && fence(line).is_none()
+    };
+    starts && under.iter().take(MOST_COMMENT_LINES).take_while(goes_on).any(|line| line.contains("-->"))
 }
 
 /// The backticks or tildes that open or close a code block, after the bullet when an item starts with it.
@@ -104,6 +112,8 @@ pub(super) fn without_bullet(text: &str) -> Option<&str> {
 /// A paragraph, a nested bullet, a table row, a line of code, or a line that opens on a fact, its wrapped lines joined.
 pub(super) struct Block {
     pub(super) text: String,
+    /// The spaces before its first line.
+    pub(super) indent: usize,
     pub(super) is_code: bool,
 }
 
@@ -122,6 +132,7 @@ pub(super) fn blocks(lines: &[Line<'_>]) -> Vec<Block> {
     let mut is_open = false;
     for line in lines {
         let text = line.text.trim();
+        let indent = line.text.len() - line.text.trim_start().len();
         let starts = !is_open || line.is_code || text.starts_with('|') || without_bullet(text).is_some() || is_fact(text);
         match blocks.last_mut() {
             _ if line.is_blank() && !line.is_code => {}
@@ -129,8 +140,8 @@ pub(super) fn blocks(lines: &[Line<'_>]) -> Vec<Block> {
                 block.text.push(' ');
                 block.text.push_str(text);
             }
-            _ if line.is_code => blocks.push(Block { text: line.text.trim_end().to_owned(), is_code: true }),
-            _ => blocks.push(Block { text: text.to_owned(), is_code: false }),
+            _ if line.is_code => blocks.push(Block { text: line.text.trim_end().to_owned(), indent, is_code: true }),
+            _ => blocks.push(Block { text: text.to_owned(), indent, is_code: false }),
         }
         is_open = !line.is_blank() && !line.is_code;
     }

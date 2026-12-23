@@ -74,11 +74,12 @@ impl<'p> PlanLinks<'p> {
     /// The steps of `sentence` when it is their link and nothing else: `export.md#C`, or `Step C of export.md`. The label of a
     /// link says nothing else either: `[Depends on the rows](export.md#B)` does.
     fn alone_in(&self, sentence: &str, mr_url: &str) -> Option<LinkedPlan> {
-        let sentence = Some(sentence).filter(|sentence| !sentence.starts_with("* "))?.trim_start_matches(MARKS);
+        let sentence =
+            Some(sentence).filter(|sentence| !["* ", "    "].iter().any(|start| sentence.starts_with(start)))?.trim_start_matches(MARKS);
         let steps_and_link = without_step_word(sentence).and_then(|rest| rest.split_once(" of "));
         let LinkStart { plan, after, label } = self.start_of(steps_and_link.map_or(sentence, |(_, link)| link), mr_url)?;
         let (steps, rest) = match steps_and_link {
-            Some((steps, _)) => (steps, after.split_once(char::is_whitespace).map_or("", |(_, rest)| rest)),
+            Some((steps, _)) => (steps, after_place(after)),
             None => (after, ""),
         };
         let is_plain = |label: &str| !label.contains(' ') || is_only_steps(label);
@@ -156,14 +157,16 @@ fn claims_in(plan: &Plan, said: &str) -> Vec<Claim> {
     once_each(ids.iter().filter_map(|id| Some(Claim { step: plan.step_named(id)?, is_slice: plan.is_slice(id) })))
 }
 
-/// The list of steps `said` starts with, `#B and #C` or `B/C`. A sentence, a `:`, a remark in brackets and the total in `2/5` end it.
+/// The list of steps `said` starts with, `#B and #C` or `B/C`. A sentence, a `:`, a dash, a remark in brackets and the
+/// total in `2/5` end it.
 fn list_in(said: &str) -> LeadingIds {
     let end = said.char_indices().nth(MOST_LIST_CHARS).map_or(said.len(), |(end, _)| end);
     let said = &said[..end].replace(" / ", "/");
     let is_total =
         |at: usize| said[..at].ends_with(|c: char| c.is_ascii_digit()) && said[at + 1..].starts_with(|c: char| c.is_ascii_digit());
     let total = said.match_indices('/').map(|(at, _)| at).find(|&at| is_total(at));
-    let end = [said.find(". "), said.find([':', '(']), total].into_iter().flatten().min().unwrap_or(said.len());
+    let end =
+        [said.find(". "), said.find(" - "), said.find([':', '(', ';', '–', '—']), total].into_iter().flatten().min().unwrap_or(said.len());
     LeadingIds::read(&said[..end].replace('#', " "))
 }
 
@@ -183,6 +186,16 @@ fn is_only_steps(said: &str) -> bool {
 /// Whether `text` holds more than what closes a sentence or a mark: `PATH#C?` asks, and `PATH#C ❌` says no.
 fn has_words(text: &str) -> bool {
     text.contains(|c: char| !c.is_whitespace() && !".!,;*_`>)]".contains(c))
+}
+
+/// What follows the place a link leads to in its file, `#L12`, or how the forge shows it, `?plain=1`.
+fn after_place(after: &str) -> &str {
+    let line = after.strip_prefix('#').map(|part| (first_id(part), part)).filter(|(id, _)| is_line(id));
+    if let Some((id, part)) = line {
+        return part.strip_prefix(id).unwrap_or(part);
+    }
+    let query = after.strip_prefix('?').and_then(|query| query.split_once('='));
+    query.map_or(after, |(_, value)| value.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || "/_-.%&=".contains(c)))
 }
 
 /// `L12` or `L12-L20`: a link to lines of the file, not to a step.
@@ -230,7 +243,14 @@ mod tests {
         for description in on_c {
             assert_eq!(linked(&lettered(), &description), "C", "{description}");
         }
-        for list in [format!("{PATH}#B, C"), format!("{PATH}#B and #C"), format!("{PATH}#B/C"), format!("{PATH}#B\nPlan: {PATH}#C")] {
+        for list in [
+            format!("{PATH}#B, C"),
+            format!("{PATH}#B and #C"),
+            format!("{PATH}#B/C"),
+            format!("{PATH}#B, C - the rows"),
+            format!("{PATH}#B, C; after A"),
+            format!("{PATH}#B\nPlan: {PATH}#C"),
+        ] {
             assert_eq!(linked(&lettered(), &format!("Plan: {list}")), "B C", "{list}");
         }
     }
@@ -246,6 +266,8 @@ mod tests {
             format!("Step C of {link}."),
             format!("step C of `{PATH}`"),
             format!("Step C of {FILES}/main/{PATH}#L12"),
+            format!("Step C of [the plan]({FILES}/main/{PATH}?ref_type=heads#L12-L20)."),
+            format!("Step C of {FILES}/main/{PATH}?plain=1."),
         ];
         for description in on_c {
             assert_eq!(linked(&lettered(), &description), "C", "{description}");
@@ -291,6 +313,11 @@ mod tests {
             "* [ ] Wait for [the rows](PATH#B)",
             "* PATH#B",
             "PATH#B?",
+            "    PATH#B",
+            "Step B of PATH?",
+            "Step B of PATH(blocked)",
+            "Step B of PATH,not-done",
+            "Step B of PATH#C",
             "PATH#B ❌",
             "An example:\n\n    Plan: PATH#B",
             "Fixes it. <!-- template\nPlan: PATH#B\n-->\nPATH",
@@ -329,6 +356,14 @@ mod tests {
             ("Plan: PATH#2 / 3", "2"),
         ] {
             assert_eq!(linked(&plans, &said.replace("PATH", PATH)), step, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_step_followed_by_any_letter_or_dash_is_read_to_its_end() {
+        let plans = [plan(PATH, "- [ ] **A1. One.**\n- [ ] **10. Ten.**\n")];
+        for (said, step) in [("A1–A3", ""), ("10–14", ""), ("10…", ""), ("é", ""), ("A1é", ""), ("A1 — the rows", "A1")] {
+            assert_eq!(linked(&plans, &format!("Plan: {PATH}#{said}")), step, "{said}");
         }
     }
 
@@ -372,9 +407,10 @@ mod tests {
     proptest::proptest! {
         #[test]
         fn no_description_makes_reading_fail(
-            text in "(Plan: |docs/plans/export-plan\\.md|#|#C| step |Steps | of | and |B|é|🙂|/|2/5|\\. |:|\\*|,|\n|L12|\\?|\\(|\\)|\\[|\\]\\(|https://gitlab\\.com/acme/widgets/-/blob/|main/|`|>|\\+1)*"
+            text in "(Plan: |docs/plans/export-plan\\.md|#|#C|#A1|#10|–|—| step |Steps | of | and |B|é|🙂|/|2/5|\\. |:|\\*|,|\n|L12|\\?|\\(|\\)|\\[|\\]\\(|https://gitlab\\.com/acme/widgets/-/blob/|main/|`|>|\\+1)*"
         ) {
             linked(&lettered(), &text);
+            linked(&[plan(PATH, "- [ ] **A1. One.**\n- [ ] **B1. Two.**\n- [ ] **10. Ten.**\n")], &text);
         }
     }
 }
