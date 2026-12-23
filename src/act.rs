@@ -63,6 +63,7 @@ pub(crate) enum Act {
     Quit,
     MentionDone,
     EditTitle,
+    ZoomOut,
     MoveDown,
     MoveUp,
     PageDown,
@@ -91,6 +92,7 @@ pub(crate) enum Act {
     PublishCommand,
     ThreadsCommand,
     CommitsCommand,
+    TracksCommand,
     SetCommand,
     ViewCommand,
     AiCommand,
@@ -183,6 +185,8 @@ pub(crate) enum Pane {
     /// Wherever the keys go to a pane, before the pane gets them.
     Anywhere,
     Queue,
+    /// All tracks, the page over the queue.
+    Tracks,
     Diff,
     /// A thread, note or draft under the diff's cursor, before the diff's own keys.
     ThreadRow,
@@ -200,7 +204,8 @@ pub(crate) enum Pane {
 }
 
 /// Every pane with a cursor or a scroll: where the moving keys work.
-const MOVES: &[Pane] = &[Pane::Queue, Pane::Diff, Pane::Threads, Pane::Tree, Pane::Pipeline, Pane::Commits, Pane::Page, Pane::Cover];
+const MOVES: &[Pane] =
+    &[Pane::Queue, Pane::Tracks, Pane::Diff, Pane::Threads, Pane::Tree, Pane::Pipeline, Pane::Commits, Pane::Page, Pane::Cover];
 
 /// What an action is called, and who uses the name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -374,11 +379,11 @@ pub(crate) const ROWS: &[Row] = &[
     bound(Act::QuickReview, "quick_review", &["K"]).panes(&[Pane::Anywhere]).report(Group::App).reach(Reach::Forge),
     bound(Act::React, "react", &["+"]).panes(&[Pane::Diff, Pane::ThreadRow]).report(Group::Thread),
     bound(Act::OpenBrowser, "open_browser", &["o"])
-        .panes(&[Pane::Queue, Pane::Diff, Pane::ThreadRow, Pane::Pipeline, Pane::Cover])
+        .panes(&[Pane::Queue, Pane::Tracks, Pane::Diff, Pane::ThreadRow, Pane::Pipeline, Pane::Cover])
         .report(Group::App)
         .reach(Reach::Forge),
     bound(Act::CopyLink, "copy_link", &["y"])
-        .panes(&[Pane::Queue, Pane::Diff, Pane::ThreadRow, Pane::Pipeline, Pane::Cover])
+        .panes(&[Pane::Queue, Pane::Tracks, Pane::Diff, Pane::ThreadRow, Pane::Pipeline, Pane::Cover])
         .report(Group::App)
         .reach(Reach::Forge),
     bound(Act::Scope, "scope", &["*"]).panes(&[Pane::Queue]).report(Group::Queue).reach(Reach::Forge),
@@ -391,6 +396,7 @@ pub(crate) const ROWS: &[Row] = &[
     bound(Act::Quit, "quit", &["q", "ctrl-c"]).panes(&[Pane::Anywhere, Pane::Cover, Pane::Page]).report(Group::App),
     bound(Act::MentionDone, "mention_done", &["x"]).panes(&[Pane::Queue]).report(Group::Queue).reach(Reach::Forge),
     bound(Act::EditTitle, "edit_title", &["e"]).panes(&[Pane::Queue]).report(Group::Queue).reach(Reach::Forge),
+    bound(Act::ZoomOut, "zoom_out", &["-"]).panes(&[Pane::Anywhere]).report(Group::Move).reach(Reach::Hosted),
     listed(Act::MoveDown, "move_down", &["j", "down"]).panes(MOVES).report(Group::Move),
     listed(Act::MoveUp, "move_up", &["k", "up"]).panes(MOVES).report(Group::Move),
     listed(Act::PageDown, "page_down", &["ctrl-d"]).panes(MOVES).report(Group::Move),
@@ -401,15 +407,15 @@ pub(crate) const ROWS: &[Row] = &[
     listed(Act::Bottom, "bottom", &["G"]).panes(MOVES).report(Group::Move),
     listed(Act::Scroll, "scroll", &[]).report(Group::Move),
     listed(Act::Open, "open", &["enter"])
-        .panes(&[Pane::Queue, Pane::Diff, Pane::Threads, Pane::Tree, Pane::Commits, Pane::Cover])
+        .panes(&[Pane::Queue, Pane::Tracks, Pane::Diff, Pane::Threads, Pane::Tree, Pane::Commits, Pane::Cover])
         .report(Group::Move),
     listed(Act::Back, "back", &["esc"])
-        .panes(&[Pane::Queue, Pane::Diff, Pane::Tree, Pane::Pipeline, Pane::Commits, Pane::Prose, Pane::Cover, Pane::Page])
+        .panes(&[Pane::Queue, Pane::Tracks, Pane::Diff, Pane::Tree, Pane::Pipeline, Pane::Commits, Pane::Prose, Pane::Cover, Pane::Page])
         .report(Group::Move),
     listed(Act::FocusLeft, "focus_left", &["h", "left"]).panes(&[Pane::Anywhere]).report(Group::Move),
     listed(Act::FocusRight, "focus_right", &["l", "right"]).panes(&[Pane::Anywhere]).report(Group::Move),
     listed(Act::Refresh, "refresh", &["r"])
-        .panes(&[Pane::Queue, Pane::Diff, Pane::Pipeline, Pane::Commits, Pane::Prose])
+        .panes(&[Pane::Queue, Pane::Tracks, Pane::Diff, Pane::Pipeline, Pane::Commits, Pane::Prose])
         .report(Group::Queue),
     listed(Act::Reply, "reply", &["r", "c"]).panes(&[Pane::ThreadRow]).report(Group::Thread),
     listed(Act::ApplySuggestion, "apply_suggestion", &["S"]).panes(&[Pane::ThreadRow]).report(Group::Thread),
@@ -428,6 +434,7 @@ pub(crate) const ROWS: &[Row] = &[
     command!(Act::PublishCommand, "publish", "publish every draft, in the publish modal").reach(Reach::Forge),
     command!(Act::ThreadsCommand, "threads", "every thread of the MR in the right pane").reach(Reach::Whole),
     command!(Act::CommitsCommand, "commits", "the commits of the MR in the right pane").reach(Reach::Hosted),
+    command!(Act::TracksCommand, "tracks", "all tracks: your stacked MRs, and what waits on you").reach(Reach::Hosted),
     command!(Act::SetCommand, "set", "change and save a setting: :set theme=nord"),
     command!(Act::ViewCommand, "view", "the file in your program: :view · :view old · :view src/a.rs:42"),
     command!(Act::AiCommand, "ai", "switch AI off or back on for this session: :ai off, :ai on"),
@@ -458,6 +465,7 @@ const HELP: &[Line] = &[
     line(Group::Move, "h l", "pane to the left, to the right"),
     line(Group::Move, "enter", "open, or toggle the fold or the thread"),
     line(Group::Move, "esc x", "close the pane, back to the queue"),
+    line(Group::Move, "-", "up: all tracks, on the track of the MR").reach(Reach::Hosted),
     line(Group::Move, "tab S-tab", "next, previous file"),
     line(Group::Move, "]c [c", "next, previous hunk"),
     line(Group::Move, "]n [n", "next, previous open conversation"),

@@ -65,8 +65,8 @@ impl App {
 
     fn share_fields(&self) -> Option<(String, Fields)> {
         let (key, fields) = match (self.focus, &self.open) {
-            (Focus::Queue, _) | (_, None) => {
-                let mr = self.selected_mr()?;
+            (Focus::Queue | Focus::Tracks, _) | (_, None) => {
+                let mr = self.listed_mr()?;
                 (mr.key(), Fields::from_queue(mr, self.hosts.kind_of(&mr.key())))
             }
             (_, Some(open)) => (open.key.clone(), Fields::from_mr(&open.review.mr, self.hosts.kind_of(&open.key))),

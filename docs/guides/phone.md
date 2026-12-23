@@ -17,6 +17,7 @@ It fits a phone held upright, about 50 columns wide, reaching revu on your Mac t
 
 `enter` or `l` on a queue row opens the diff as the page.
 `h` goes back one page: from the right pane to the diff, from the diff to the queue.
+From a diff you opened on All tracks, it goes back there.
 Every key works as it does on a wide screen.
 
 ## Tap instead of typing
@@ -26,13 +27,14 @@ The bottom row is a tap bar: each label presses a key for you.
 | Page | Labels | Keys they press |
 |---|---|---|
 | Queue | open, filter, refresh, copy, more | `enter` `/` `r` `y` `:` |
+| All tracks | open, refresh, copy, back, more | `enter` `r` `y` `esc` `:` |
 | Diff | file, thread, viewed, comment, back, more | `tab` `]n` `m` `c` `h` `:` |
 | A thread, in the diff or in the pane | reply, resolve, react, copy, back, more | `r` `R` `+` `y` `h` `:` |
 | Another right pane | back, more | `h` `:` |
 
 `more` opens the commands, where `approve`, `publish` and `copy` are.
 `copy` puts the link of the MR or the thread on the phone's clipboard.
-On a thread in the diff, `back` goes to the queue, as it does one row above.
+On a thread in the diff, `back` leaves the diff, as it does one row above.
 A tap on a row picks it, and a second tap opens it.
 A swipe scrolls the page under your finger.
 The bar hides while revu asks a question or you type, and comes back after.

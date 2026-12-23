@@ -116,6 +116,8 @@ pub(crate) struct App {
     pub(crate) opened: HashMap<MrKey, DateTime<Utc>>,
     pub(crate) queue_selected: usize,
     pub(crate) queue_scroll: usize,
+    pub(crate) tracks: super::Tracks,
+    pub(super) route: super::tracks::Route,
     pub(crate) filter: Filter,
     /// The saved view the filter came from, named in the queue title until the filter changes.
     pub(crate) view: Option<String>,
@@ -242,7 +244,7 @@ pub(crate) struct App {
     /// Per MR, my writes that bear on merging it.
     pub(crate) merge_writes: HashMap<MrKey, super::merge_check::MergeWrites>,
     /// The sessions `a` found for an MR, which the search box lists.
-    pub(crate) session_pick: Option<super::SessionPick>,
+    pub(crate) session_pick: Option<Box<super::SessionPick>>,
     /// An agent session ready for the terminal; the loop takes it and hands the terminal over.
     pub(crate) handoff: Option<crate::agent::Handoff>,
     /// What the editor's text turned into; the loop drains it after `apply`.
@@ -316,6 +318,8 @@ impl App {
             opened: HashMap::new(),
             queue_selected: 0,
             queue_scroll: 0,
+            tracks: super::Tracks::default(),
+            route: super::tracks::Route::default(),
             filter: Filter::default(),
             view: None,
             share_targets: settings.share,

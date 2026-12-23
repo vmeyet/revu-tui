@@ -1,6 +1,6 @@
-//! The marks a queue row carries, in one table: what each looks like and what it means. The rows draw from it, and
+//! The marks a queue row and a track carry, in one table: what each looks like and what it means. The rows draw from it, and
 //! the `?` help and `docs/reference/marks.md` explain it, so a new mark shows in all of them.
-use super::app::{AgentMark, App, Badge, Mark, QueueRow};
+use super::app::{AgentMark, App, Badge, Mark, QueueRow, StepMark};
 use super::theme::Theme;
 use crate::forge::QueueMr;
 use ratatui::style::{Color, Modifier, Style};
@@ -54,9 +54,11 @@ pub(crate) enum Slot {
     Approval,
     Badge,
     Uncommitted,
+    /// The block of a step on All tracks, three columns wide or more.
+    Step,
 }
 
-pub(crate) const SLOTS: [Slot; 6] = [Slot::Session, Slot::Jev, Slot::Mention, Slot::Approval, Slot::Badge, Slot::Uncommitted];
+pub(crate) const SLOTS: [Slot; 7] = [Slot::Session, Slot::Jev, Slot::Mention, Slot::Approval, Slot::Badge, Slot::Uncommitted, Slot::Step];
 
 impl Slot {
     /// Every mark the slot can hold, most pressing first.
@@ -70,6 +72,7 @@ impl Slot {
             Self::Approval => vec![MERGEABLE, APPROVED],
             Self::Badge => [Badge::Failed, Badge::Running, Badge::Activity, Badge::Draft].map(badge).to_vec(),
             Self::Uncommitted => vec![UNCOMMITTED],
+            Self::Step => [StepMark::Me, StepMark::Others, StepMark::StepBelow].map(step).to_vec(),
         }
     }
 
@@ -83,6 +86,7 @@ impl Slot {
             Self::Approval => "Approval and merge",
             Self::Badge => "Badge",
             Self::Uncommitted => "Worktree",
+            Self::Step => "Track step",
         }
     }
 
@@ -96,6 +100,7 @@ impl Slot {
             Self::Approval => "On every MR row.",
             Self::Badge => "On every MR row, the most pressing one alone.",
             Self::Uncommitted => "On `revu local`, on a worktree's row.",
+            Self::Step => "On All tracks, `-`: a block per step of a track, its MR under it.",
         }
     }
 }
@@ -193,6 +198,14 @@ pub(crate) fn badge(badge: Badge) -> Glyph {
         Badge::Running => Glyph { animation: Animation::Spin, ..still("⠋", |t| t.muted, "pipeline running") },
         Badge::Activity => Glyph { animation: Animation::Pulse, ..still("●", |t| t.accent, "new activity since you opened it") },
         Badge::Draft => still("D", |t| t.muted, "draft"),
+    }
+}
+
+pub(crate) fn step(mark: StepMark) -> Glyph {
+    match mark {
+        StepMark::Me => still("▒", |t| t.warn, "you move the step next"),
+        StepMark::Others => still("▒", |t| t.accent, "someone else, or a pipeline, moves the step next"),
+        StepMark::StepBelow => still("░", |t| t.faded, "a step below merges first"),
     }
 }
 

@@ -55,14 +55,14 @@ impl App {
         Some(target)
     }
 
-    /// The open MR when the review has the focus, else the queue's row, with why I may not change it.
+    /// The open MR when the review has the focus, else the row a list has, with why I may not change it.
     fn title_target_under_cursor(&self) -> Option<(TitleTarget, Option<String>)> {
         if let (Some(open), Focus::Review | Focus::Side) = (&self.open, self.focus) {
             let (key, mr) = (&open.key, &open.review.mr);
             let title = self.hosts.kind_of(key).bare_title(&mr.title).to_owned();
             return Some((TitleTarget { key: key.clone(), title, readiness: mr.readiness() }, mr.change_refusal()));
         }
-        let mr = self.selected_mr()?;
+        let mr = self.listed_mr()?;
         let key = mr.key();
         let title = self.hosts.kind_of(&key).bare_title(&mr.title).to_owned();
         let refusal = mr.change_refusal(self.me.on_row(mr)).or_else(|| self.finished_reason_of(&key));

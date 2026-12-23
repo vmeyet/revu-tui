@@ -46,7 +46,7 @@ MRs by one author that build on each other fold into one stack row.
 ### Track
 
 A body of work cut in steps, such as a stack of MRs by one author.
-[`revu tracks`](guides/tracks.md) lists them, and says who moves next on each step.
+Press `-` to [see them all](guides/tracks.md), with who moves next on each step; `revu tracks` prints them.
 
 ### Draft
 

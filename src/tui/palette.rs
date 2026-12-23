@@ -79,6 +79,8 @@ pub(crate) enum Command {
     Threads,
     /// `:commits`: the commits of the MR in the right pane, as `L` does.
     Commits,
+    /// `:tracks`: all tracks, as `-` does.
+    Tracks,
     Set {
         key: String,
         value: String,
@@ -120,6 +122,7 @@ impl Command {
             Self::Publish => Act::PublishCommand,
             Self::Threads => Act::ThreadsCommand,
             Self::Commits => Act::CommitsCommand,
+            Self::Tracks => Act::TracksCommand,
             Self::Set { .. } => Act::SetCommand,
             Self::View(_) => Act::ViewCommand,
             Self::AiOff | Self::AiOn => Act::AiCommand,
@@ -154,6 +157,7 @@ pub(crate) fn parse(line: &str) -> Result<Command, String> {
         "publish" | "p" => Ok(Command::Publish),
         "threads" => Ok(Command::Threads),
         "commits" => Ok(Command::Commits),
+        "tracks" => Ok(Command::Tracks),
         "set" => {
             let Some(Setting { key, value }) = typed.setting() else { return Err(":set needs key=value, e.g. theme=nord".into()) };
             Ok(Command::Set { key: key.to_owned(), value: value.to_owned() })

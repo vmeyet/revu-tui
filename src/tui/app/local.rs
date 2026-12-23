@@ -33,7 +33,7 @@ impl App {
     /// Which diff a key pressed in `pane` acts on: an MR's on the queue, whose rows are MRs whatever shows beside it.
     pub(crate) fn diff_kind_in(&self, pane: Focus) -> DiffKind {
         match self.open_diff() {
-            DiffKind::Commit if pane == Focus::Queue => DiffKind::Mr,
+            DiffKind::Commit if matches!(pane, Focus::Queue | Focus::Tracks) => DiffKind::Mr,
             open => open,
         }
     }
@@ -58,6 +58,7 @@ impl App {
     pub(crate) fn refusal_in(&self, pane: Focus, act: Act) -> Option<String> {
         match act {
             Act::Merge => self.merge_refusal(pane).map(|reason| format!("cannot merge: {reason}")),
+            Act::Approve | Act::ApproveCommand if pane == Focus::Tracks => Some("open the MR to approve it".to_owned()),
             Act::Approve | Act::ApproveCommand => self.approval_refusal(),
             _ => None,
         }
@@ -82,6 +83,7 @@ impl App {
     pub(super) fn out_of_reach(&self, key: KeyEvent) -> Option<Act> {
         let pane = match self.focus {
             Focus::Queue => Pane::Queue,
+            Focus::Tracks => Pane::Tracks,
             Focus::Review => Pane::Diff,
             Focus::Side => Pane::Threads,
         };

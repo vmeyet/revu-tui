@@ -1,8 +1,8 @@
 <!-- Written from the code by `src/docs.rs`. Edit the code, then run `UPDATE_DOCS=1 cargo test docs`. -->
 # Marks
 
-The marks a queue row carries at its right edge, in the order a row draws them.
-Press `?` on the queue to see the ones it shows now.
+The marks a queue row carries at its right edge, in the order a row draws them, then those of All tracks.
+Press `?` on either to see the ones it shows now.
 
 ## Agent session
 
@@ -61,3 +61,13 @@ On `revu local`, on a worktree's row.
 | Mark | Means |
 |---|---|
 | `●` | uncommitted work |
+
+## Track step
+
+On All tracks, `-`: a block per step of a track, its MR under it.
+
+| Mark | Means |
+|---|---|
+| `▒` | you move the step next |
+| `▒` | someone else, or a pipeline, moves the step next |
+| `░` | a step below merges first |

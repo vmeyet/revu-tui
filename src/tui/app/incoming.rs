@@ -53,6 +53,7 @@ impl App {
                     self.opened = opened;
                     self.queue_settle();
                 }
+                self.rebuild_tracks();
             }
             Incoming::Queue { me, sections, opened, .. } => {
                 self.correct_me(&me);
@@ -64,6 +65,7 @@ impl App {
                 self.offline = None;
                 self.keep_cursor(folded_header);
                 self.queue_settle();
+                self.rebuild_tracks();
                 if self.shown_worktree_left() {
                     let follow = self.follow_the_row();
                     self.composed.extend(follow);
@@ -76,7 +78,10 @@ impl App {
                 self.notice(notice);
                 self.prefetch();
             }
-            Incoming::Sizes(sizes) => self.sections = self.sections.take().map(|sections| sections.with_sizes(&sizes)),
+            Incoming::Sizes(sizes) => {
+                self.sections = self.sections.take().map(|sections| sections.with_sizes(&sizes));
+                self.rebuild_tracks();
+            }
             Incoming::Review { key, review, cached } => self.apply_review(key, *review, cached),
             Incoming::Threads { key, mr, discussions, drafts } => self.apply_threads(key, *mr, discussions, drafts),
             Incoming::Mr { key, mr } => self.apply_mr(&key, *mr),
@@ -309,7 +314,9 @@ impl App {
                 } else {
                     let held = self.leave_zen();
                     self.composed.extend(held);
-                    self.focus = super::Focus::Queue;
+                    if self.focus != super::Focus::Tracks {
+                        self.leave_diff();
+                    }
                     self.warn(format!("{message} · enter to retry"));
                 }
                 self.back_off();

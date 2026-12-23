@@ -92,7 +92,7 @@ fn height_of(layout: QueueLayout, row: &QueueRow<'_>, first: bool) -> usize {
 
 /// The first row to draw so the selected one shows whole: the window only moves when the
 /// selection leaves it, rows being one or two lines tall.
-fn settle(scroll: usize, selected: usize, heights: &[usize], height: usize) -> usize {
+pub(super) fn settle(scroll: usize, selected: usize, heights: &[usize], height: usize) -> usize {
     if heights.is_empty() || height == 0 {
         return 0;
     }
@@ -185,7 +185,7 @@ fn project_line(theme: Theme, path: &str, count: usize, open: bool, selected: bo
     Line::from(vec![bar(theme, selected), Span::styled(label, Style::default().fg(theme.muted).add_modifier(Modifier::BOLD))])
 }
 
-fn bar(theme: Theme, selected: bool) -> Span<'static> {
+pub(super) fn bar(theme: Theme, selected: bool) -> Span<'static> {
     Span::styled(if selected { "▎ " } else { "  " }, Style::default().fg(theme.accent))
 }
 
@@ -344,7 +344,7 @@ fn stack_lines(app: &App, mrs: &[&QueueMr], open: bool, selected: bool, width: u
 }
 
 /// Who wrote `mr`, short, as people read among every author of the queue.
-fn author_of(app: &App, mr: &QueueMr) -> String {
+pub(super) fn author_of(app: &App, mr: &QueueMr) -> String {
     app.people.short_name_of(author(mr), app.sections.iter().flat_map(Sections::all).map(author))
 }
 
