@@ -66,6 +66,7 @@ mod title;
 #[cfg(test)]
 mod track_fixtures;
 mod track_page;
+mod track_rows;
 mod tracks;
 mod trail;
 mod tree;
@@ -106,8 +107,9 @@ pub(crate) use sticky::{MIN_HEIGHT as STICKY_MIN_HEIGHT, StickyRows, scroll_afte
 pub(crate) use switch::{OtherRows, Space, Switch};
 pub(crate) use taps::{Tap, TapSpot};
 pub(crate) use track_page::TrackPage;
+pub(crate) use track_rows::{StepMark, TrackRow};
 use tracks::Level;
-pub(crate) use tracks::{StepMark, TrackRow, Tracks};
+pub(crate) use tracks::Tracks;
 pub(crate) use tree::Tree;
 pub(crate) use triage::Mark;
 pub(crate) use whats_new::WhatsNew;
