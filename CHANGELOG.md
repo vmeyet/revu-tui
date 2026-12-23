@@ -15,9 +15,9 @@ Each entry says what changed, then where, then how to use it.
 - **`revu tracks` shows your stacked MRs as tracks, and what waits on you first.**
   On the command line, on GitLab and GitHub: two or more MRs of one author that build on each other make a track.
   Run `revu tracks`, with `--all` for every project or `--json` for a script.
-- **`revu tracks` shows how far your plan files went, and what each step left waits for.**
+- **`revu tracks` reads your plan files: which steps are merged, which can start, and what each one waits for.**
   In a checkout: every Markdown file of `docs/plans` with checkboxes under `## Steps`, on the default branch.
-  Tick merged steps and write `Needs A` in one that waits; a plan shows for 30 days after you last commit to it.
+  Write `Plan: docs/plans/export.md#C` in an MR's description to join its step.
 
 ### Fixed
 

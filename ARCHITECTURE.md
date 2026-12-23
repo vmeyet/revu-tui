@@ -25,9 +25,9 @@ When a boundary or a flow changes, change this page in the same MR.
 | `sanitize.rs` | Forge text made safe to show: every string of a forge's JSON answer and error body, cleaned with mrk's `sanitize` as the transport decodes it; code shown for review keeps its hidden characters as markers (`code`, `markers`, `unmarked`), and a suggestion revu sends gets them back (`outgoing`) |
 | `forge/queue.rs`, `rules.rs`, `checks.rs`, `budget.rs`, `image.rs` | The queue and its sections, the "needs me" rules, CI runs, the rate limit, pictures in notes |
 | `forge/identity.rs` | `Me`, my username on one host, compared without case, and `Identities`, one per host of the queue |
-| `named_files.rs` | The Markdown files an MR's description names, by path or by link, for the specs of a quick review |
-| `track/` | Tracks, pure and derived from the queue and the plans: `mod.rs` holds the model (`Track`, `Step`) and `Outline`, what a source says a track is made of; `plan/` reads a plan file (`lines.rs` cuts it, `step.rs` reads one step) and `planned.rs` makes tracks of plans; `stack.rs` finds one author's stacked MRs, for the queue's stack rows and as the other source of tracks; `order.rs` puts steps after the ones they need; `turn.rs` says who moves an MR next and why; `title.rs` names an MR and a stack |
+| `track/` | Tracks, pure and derived from the queue and the plans: `mod.rs` holds the model (`Track`, `Step`) and `Outline`, what a source says a track is made of; `plan/` reads a plan file (`lines.rs` cuts it, `step.rs` reads one step); `planned.rs` joins plans with the open MRs; `stack.rs` finds one author's stacked MRs, for the queue's stack rows and as the other source of tracks; `order.rs` puts steps after the ones they need; `turn.rs` says who moves an MR next and why; `title.rs` names an MR and a stack |
 | `plans.rs` | The plan files of the checkout, read with `git` from the default branch of `origin` and kept in the cache by the id of their folder |
+| `named_files.rs` | The Markdown files an MR's description names, by path or by link: the specs of a quick review and the plan of an MR |
 | `review/` | `Review`: the value the TUI edits; `file.rs` (hunks and syntax colours), `rows.rs` (the pane in reading order), folds, drafts, where threads hang; `level.rs`, how serious a comment is, read from and written as the words it starts with; `markdown.rs`, the drafts as one message for an agent session |
 | `diff/` | Unified diff parsing, which lines are twins (`align.rs`), word highlighting inside them (`words.rs`), change labels (`label.rs`), fold state; `arbitrary.rs` builds diffs for property tests |
 | `syntax/` | Syntax colours from tree-sitter grammars, loaded on first use |
@@ -108,12 +108,20 @@ Building the tracks, `revu tracks`:
 2. `plans::read` asks git for the id of the `docs/plans` folder on `origin`'s default branch, as last fetched.
    While that id and my git name are the ones in the cache, nothing else is read; else every Markdown file of the folder is, from git's objects and never from the disk, and cleaned with `sanitize::text`.
    `Plan::parse` never fails: a line it cannot use becomes a `Problem`, and a step with needs it cannot read is blocked.
-   A plan is a track while it has work left and I committed to its file in the last 30 days.
-3. `track::from_queue` groups every row, whatever its section: a stack of two MRs or more is an `Outline`, a step per MR, base first.
-4. `Track::new` works out the rest from the outlines: the stage of each step, the steps it frees, and its `Turn`, who moves next and the fact that says so.
+3. `track::from_queue` first gives the plans their MRs (`planned.rs`), of the checkout's project only.
+   Plans join a queue scoped to that project and no other (`Plans::is_told_by`): a queue of every project lacks the MRs that do not concern me.
+   Anyone writes a description, so what is read of it is bounded: `MOST_NAMED` plans and steps, and no path past `MOST_PATH_BYTES`.
+   The step is the one the description names (`plan.md#C`, or `Step C` on the line that names the plan), else the one that writes the MR's number, else the one the branch ends with.
+   An MR that names the plan and no step is `Beside`; the MRs a plan's MR builds on are `Before`, the others of its stack `Beside`.
+   A plan with no open MR is a track only while it has work left and I committed to its file in the last 30 days.
+4. The MRs left are grouped by stack: two or more are an `Outline`, a step per MR, base first.
+5. `Track::new` works out the rest from the outlines: the stage of each step, the steps it frees, where the plan and the forge disagree (`Drift`), and its `Turn`, who moves next and the fact that says so.
    READY and TO REVIEW decide which MRs wait for my review, so the "needs me" rules apply to tracks too.
-   The queue holds no merged MR, so a step is merged when its plan ticks it.
-5. `track::waits_on_me` lists the steps I move next: merge, review, fix or answer, mark ready; then the step that frees the most, then the one untouched for longest.
+   The queue holds no merged MR, so a step is merged when the plan ticks it and no MR of it is open.
+   When the project's open MRs did not load (`Sections::lacks_open`), no step can start.
+   In a plan that writes no needs the order is unknown: only the first step nobody started may start, and no step frees another.
+6. `track::waits_on_me` lists the steps I move next: merge, review, fix or answer, mark ready; then the step that frees the most, then the one untouched for longest.
+   `track::can_start` lists the steps nobody started whose needs are all merged; `Track::brief` is such a step as text for whoever builds it.
 
 Showing them, `-` or `:tracks`:
 
@@ -359,6 +367,8 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | plan | A Markdown file of the repository whose `## Steps` lists the steps of a track; `track::Plan` |
 | all tracks | The page over the queue that shows every track, and the steps that wait on me; `tui::app::Tracks` |
 | step | One piece of a track, with its MRs, the steps it needs and the steps it frees; `track::Step` |
+| drift | Where the plan of a track and the forge disagree on a step; `track::Drift` |
+| brief | A step of a plan as text for whoever builds it; `Track::brief` |
 | turn | Who moves a step next, and the fact that says so; `track::Turn` |
 | commit diff | What one commit changed against its first parent, read in place of the MR's diff and read-only; `tui::app::OneCommit` |
 | commit | One commit of the MR's branch, as its forge lists it: a sha, its first parent, a message cut in title and description, the author's name as git holds it; `forge::Commit` |

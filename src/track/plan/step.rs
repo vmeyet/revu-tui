@@ -1,5 +1,6 @@
 //! One step of a plan: its box, its name, and the sentences revu understands. The rest is its text.
 use super::lines::{Block, Item, without_bullet};
+use crate::mrref::{MrLink, is_url};
 use crate::track::title::conventional;
 use std::collections::HashSet;
 
@@ -29,6 +30,13 @@ pub(super) enum ItemKind {
     NoBox,
 }
 
+/// An MR a step writes: `!42`, or a link to it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum WrittenMr {
+    Reference(String),
+    Link(MrLink),
+}
+
 /// What the sentences of a step say.
 #[derive(Debug, Default)]
 pub(super) struct StepDetails {
@@ -40,6 +48,7 @@ pub(super) struct StepDetails {
     /// A sentence says needs in words revu does not understand.
     pub(super) has_unread_needs: bool,
     pub(super) blocked_by: Option<String>,
+    pub(super) mrs: Vec<WrittenMr>,
 }
 
 impl UnresolvedStep {
@@ -82,10 +91,14 @@ impl UnresolvedStep {
         let mut details = StepDetails::default();
         let mut kept: Vec<String> = vec![];
         let mut lists_needs = false;
+        details.mrs.extend(mrs_in(&self.name));
         for block in &self.blocks {
             let text = without_bullet(&block.text).unwrap_or(&block.text);
             let bullet = &block.text[..block.text.len() - text.len()];
             let is_slice = !bullet.is_empty() && text.starts_with('[') && text[1..].chars().nth(1) == Some(']');
+            if is_slice {
+                details.mrs.extend(mrs_in(text));
+            }
             if block.is_code || is_slice {
                 kept.push(block.text.clone());
                 continue;
@@ -104,6 +117,7 @@ impl UnresolvedStep {
                     prose.push(sentence);
                 }
             }
+            details.mrs.extend(prose.iter().flat_map(|sentence| mrs_in(sentence)));
             if !prose.is_empty() {
                 kept.push(format!("{bullet}{}", prose.join(" ")));
             }
@@ -178,12 +192,19 @@ fn without_brackets(text: &str) -> String {
 }
 
 /// `A`, `B2`, `A6c-2`, `12`: one or two capitals, or a digit among letters. A word or a name is never a step.
-pub(super) fn is_id(word: &str) -> bool {
+pub(in crate::track) fn is_id(word: &str) -> bool {
     let is_short = !word.is_empty() && word.len() <= MOST_ID_CHARS && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     let is_capitals = word.len() <= 2 && word.chars().all(|c| c.is_ascii_uppercase());
     let has_digit = word.starts_with(|c: char| c.is_ascii_uppercase() || c.is_ascii_digit()) && word.contains(|c: char| c.is_ascii_digit());
     let has_word = word.as_bytes().windows(2).any(|pair| pair.iter().all(u8::is_ascii_lowercase));
     is_short && !has_word && (is_capitals || has_digit)
+}
+
+/// Whether `id` numbers a slice of `step`, as `I2b` does for `I2`; `A10` is no slice of `A1`.
+pub(super) fn is_slice(id: &str, step: &str) -> bool {
+    let next = id.strip_prefix(step).and_then(|rest| rest.chars().next());
+    let is_new_kind = |next: char| next == '-' || step.ends_with(|c: char| c.is_ascii_digit()) != next.is_ascii_digit();
+    is_id(id) && next.is_some_and(is_new_kind)
 }
 
 /// `C. Title` or `C: Title` as its id and its title.
@@ -233,4 +254,28 @@ fn sentences(text: &str) -> Vec<&str> {
         found.push(&sentence[start..]);
     }
     found.into_iter().map(str::trim).filter(|sentence| !sentence.is_empty()).collect()
+}
+
+/// The MRs `text` writes. In `[!42](link)` only the link counts, as it says of which project.
+fn mrs_in(text: &str) -> Vec<WrittenMr> {
+    let (mut found, mut rest) = (vec![], text);
+    while let Some((before, after)) = rest.split_once("](") {
+        found.extend(plain_mrs(before.rsplit_once('[').map_or(before, |(before, _)| before)));
+        let (link, after) = after.split_once(')').unwrap_or((after, ""));
+        found.extend(MrLink::parse(link).map(WrittenMr::Link));
+        rest = after;
+    }
+    found.extend(plain_mrs(rest));
+    found
+}
+
+fn plain_mrs(text: &str) -> impl Iterator<Item = WrittenMr> {
+    text.split(|c: char| c.is_whitespace() || "()[]<>*`,;".contains(c)).filter_map(|word| {
+        let word = word.trim_end_matches(['.', ':']);
+        if is_url(word) {
+            return MrLink::parse(word).map(WrittenMr::Link);
+        }
+        let number = word.strip_prefix(['!', '#'])?;
+        (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then(|| WrittenMr::Reference(word.to_owned()))
+    })
 }

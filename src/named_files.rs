@@ -15,15 +15,20 @@ const PAGES: [(&str, &str); 2] = [("/-/merge_requests/", "/-/blob/"), ("/pull/",
 pub(crate) struct NamedFile<'a> {
     pub(crate) path: &'a str,
     pub(crate) part: Option<&'a str>,
+    /// A link says it, so the path may start with the end of a branch's name.
+    pub(crate) is_link: bool,
 }
 
 impl<'a> NamedFile<'a> {
-    fn new(word: &'a str) -> Option<Self> {
+    fn new(word: &'a str, is_link: bool) -> Option<Self> {
         let (path, part) = word.split_once('#').map_or((word, None), |(path, part)| (path, Some(part)));
         let path = path.split('?').next().unwrap_or(path).trim_end_matches('.').trim_start_matches("./");
         let is_markdown = Path::new(path).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
-        (is_markdown && path.len() <= MOST_PATH_BYTES && safe_path(path).is_ok())
-            .then_some(Self { path, part: part.map(|part| part.trim_end_matches(['.', '?', '!'])) })
+        (is_markdown && path.len() <= MOST_PATH_BYTES && safe_path(path).is_ok()).then_some(Self {
+            path,
+            part: part.map(|part| part.trim_end_matches(['.', '?', '!'])),
+            is_link,
+        })
     }
 }
 
@@ -34,9 +39,9 @@ pub(crate) fn markdown_files_in<'a>(text: &'a str, mr_url: &str) -> impl Iterato
     let words = text.split(|c: char| c.is_whitespace() || AROUND.contains(c));
     words.filter_map(move |word| {
         let linked = blobs.as_deref().and_then(|blobs| word.strip_prefix(blobs)?.split_once('/'));
-        let linked = linked.and_then(|(_, path)| NamedFile::new(path.trim_end_matches(':')));
+        let linked = linked.and_then(|(_, path)| NamedFile::new(path.trim_end_matches(':'), true));
         let as_written = if is_url(word) { None } else { word.split(':').find(|part| part.contains(['/', '.'])) };
-        linked.or_else(|| NamedFile::new(as_written?))
+        linked.or_else(|| NamedFile::new(as_written?, false))
     })
 }
 

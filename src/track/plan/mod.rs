@@ -3,12 +3,14 @@
 mod lines;
 mod step;
 
+pub(super) use step::{WrittenMr, is_id};
+
 use super::order::{self, Need};
 use super::{Role, StepId};
 use lines::{Block, Line};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
-use step::{ItemKind, StepDetails, UnresolvedStep, is_id};
+use step::{ItemKind, StepDetails, UnresolvedStep};
 
 /// A list longer than this is cut: no reader follows it, and the file is not revu's own.
 const MOST_STEPS: usize = 200;
@@ -20,14 +22,18 @@ pub(crate) struct Plan {
     pub(super) name: String,
     pub(super) notes: PlanNotes,
     pub(super) steps: Vec<PlanStep>,
-    /// I changed its file lately, so it is a track of mine.
+    /// The ids of its decisions, which name no step though they may read as a slice of one: `D1`.
+    decisions: HashSet<String>,
+    /// Some step says what it needs. When none does, only the place of the steps in the file says their order.
+    pub(super) has_needs: bool,
+    /// I changed its file lately, so it is a track before any MR names it.
     pub(super) changed_by_me_lately: bool,
 }
 
 /// What a plan says beside its steps.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct PlanNotes {
-    /// `docs/plans/export.md`.
+    /// `docs/plans/export.md`, as an MR names it.
     pub(crate) path: String,
     pub(crate) goal: String,
     pub(crate) out_of_scope: Vec<String>,
@@ -48,6 +54,8 @@ pub(super) struct PlanStep {
     pub(super) name: String,
     pub(super) role: Role,
     pub(super) needs: Vec<StepId>,
+    /// The MRs its text writes.
+    pub(super) mrs: Vec<WrittenMr>,
     pub(super) notes: StepNotes,
 }
 
@@ -101,7 +109,8 @@ impl Plan {
         let before = steps_in(&read("Prerequisites"), Role::Before, &mut problems);
         let after = steps_in(&read("Follow-ups"), Role::After, &mut problems);
         let decisions: Vec<Decision> = lines::blocks(&read("Decisions")).iter().filter_map(decision).take(MOST_DECISIONS).collect();
-        let steps = with_needs(&[before, steps, after].into_iter().flatten().collect::<Vec<_>>(), &decisions, &mut problems);
+        let (steps, has_needs) = with_needs(&[before, steps, after].into_iter().flatten().collect::<Vec<_>>(), &decisions, &mut problems);
+        let decisions = decisions.into_iter().map(|decision| decision.id).collect();
         problems.sort_by_key(|problem| problem.line);
         problems.truncate(MOST_PROBLEMS);
         let title = lines.iter().find_map(|line| line.heading("# ")).filter(|title| !title.is_empty());
@@ -115,11 +124,29 @@ impl Plan {
             problems,
         };
         let name = title.map_or_else(|| slug_of(path).to_owned(), |title| title.replace('`', ""));
-        Some(Self { name, notes, steps, changed_by_me_lately: false })
+        Some(Self { name, notes, steps, decisions, has_needs, changed_by_me_lately: false })
     }
 
     pub(crate) fn with_my_change(self, changed_by_me_lately: bool) -> Self {
         Self { changed_by_me_lately, ..self }
+    }
+
+    /// `export` in `docs/plans/export.md` and in `docs/plans/export-plan.md`: what the branch of a step starts with.
+    pub(super) fn slugs(&self) -> impl Iterator<Item = &str> {
+        let slug = slug_of(&self.notes.path);
+        std::iter::once(slug).chain(slug.strip_suffix("-plan"))
+    }
+
+    /// The step `id` names: itself, else the one it is a slice of, `B` for `B6b-1`.
+    pub(super) fn step_named(&self, id: &str) -> Option<usize> {
+        let is_decision = self.decisions.contains(id);
+        let names = |step: &PlanStep| step.id.0 == id || (!is_decision && step::is_slice(id, &step.id.0));
+        let named = (0..self.steps.len()).filter(|&at| names(&self.steps[at])).max_by_key(|&at| self.steps[at].id.0.len());
+        named.or_else(|| self.steps.iter().position(|step| step.id.0.eq_ignore_ascii_case(id)))
+    }
+
+    pub(super) fn has_step(&self, id: &str) -> bool {
+        self.steps.iter().any(|step| step.id.0 == id)
     }
 
     /// Follow-ups do not count: a track is done without them.
@@ -165,7 +192,7 @@ fn free_id(role: Role, place: usize, taken: &mut HashSet<String>) -> String {
     let start = match role {
         Role::Before => "p",
         Role::After => "+",
-        Role::Main => "",
+        Role::Main | Role::Beside => "",
     };
     let last = place + taken.len();
     let id = (place..=last).map(|place| format!("{start}{place}")).find(|id| !taken.contains(id)).unwrap_or_default();
@@ -173,8 +200,8 @@ fn free_id(role: Role, place: usize, taken: &mut HashSet<String>) -> String {
     id
 }
 
-/// The steps with their needs looked up.
-fn with_needs(listed: &[LetteredStep], decisions: &[Decision], problems: &mut Vec<Problem>) -> Vec<PlanStep> {
+/// The steps with their needs looked up, and whether any of them says what it needs.
+fn with_needs(listed: &[LetteredStep], decisions: &[Decision], problems: &mut Vec<Problem>) -> (Vec<PlanStep>, bool) {
     let mut places: HashMap<&str, usize> = HashMap::new();
     let mut unique: Vec<&LetteredStep> = vec![];
     for step in listed {
@@ -189,6 +216,7 @@ fn with_needs(listed: &[LetteredStep], decisions: &[Decision], problems: &mut Ve
     let said: Vec<StepDetails> = unique.iter().map(|step| step.head.details(&ids)).collect();
     let mut needs: Vec<Vec<usize>> =
         said.iter().map(|said| said.needs.iter().filter_map(|id| places.get(id.as_str()).copied()).collect()).collect();
+    let has_needs = needs.iter().any(|needs| !needs.is_empty());
     for Need { step, needed } in order::without_circles(&mut needs).circular {
         let (id, other) = (&unique[step].id, &unique[needed].id);
         let what = if id == other {
@@ -220,9 +248,9 @@ fn with_needs(listed: &[LetteredStep], decisions: &[Decision], problems: &mut Ve
             done_when: said.done_when,
         };
         let needs = needs.into_iter().map(|at| StepId(unique[at].id.clone())).collect();
-        PlanStep { id: StepId(step.id.clone()), name: step.head.name.clone(), role: step.role, needs, notes }
+        PlanStep { id: StepId(step.id.clone()), name: step.head.name.clone(), role: step.role, needs, mrs: said.mrs, notes }
     });
-    steps.collect()
+    (steps.collect(), has_needs)
 }
 
 /// `- **D1. CSV only.** Excel opens it`, or `| D1 | CSV only | Excel opens it |`. One with no id is left in the file,
@@ -275,6 +303,7 @@ mod tests {
         assert_eq!(plan.name, "Bulk export");
         assert_eq!(plan.notes.goal, "Anyone can export a report of any size, with no timeout.");
         assert_eq!(plan.notes.out_of_scope, ["Zip files.", "Exports by phone."]);
+        assert_eq!(plan.slugs().collect::<Vec<_>>(), ["bulk-export-plan", "bulk-export"]);
     }
 
     #[test]
@@ -296,7 +325,7 @@ mod tests {
         );
         assert_eq!(b.notes.decisions, [Decision { id: "D1".into(), text: "CSV only".into(), why: "Excel opens it.".into() }]);
         assert_eq!(step(&plan, "D").notes.decisions[0].text, "Links die after 7 days", "from a table too");
-        assert_eq!(step(&plan, "C").name, "Progress bar");
+        assert_eq!((step(&plan, "C").name.as_str(), step(&plan, "C").mrs.len()), ("Progress bar", 1));
     }
 
     #[test]
@@ -351,6 +380,14 @@ mod tests {
         for text in ["Needs A once deployed.", "Needs a new table.", "Needs nothing."] {
             assert_eq!(said(text), 0, "{text}");
         }
+    }
+
+    #[test]
+    fn a_step_writes_its_mr_in_a_slice_or_between_marks() {
+        for text in ["\n  - [x] A1 the reader !42", "**!42**", "`!42`", "<https://gitlab.com/acme/widgets/-/merge_requests/42>"] {
+            assert_eq!(plan(&format!("- [ ] **A. One.** {text}")).steps[0].mrs.len(), 1, "{text}");
+        }
+        assert_eq!(plan("- [ ] **A. One.** Blocked by !42.").steps[0].mrs, []);
     }
 
     #[test]
@@ -421,6 +458,7 @@ mod tests {
         let named: Vec<(String, &str)> = plan.steps.iter().map(|step| (step.id.to_string(), step.name.as_str())).collect();
         assert_eq!(named, [("1".into(), "Ship the page"), ("2".into(), "Tell support"), ("C".into(), "~~Dropped.~~ Later")]);
         assert_eq!((plan.steps[0].notes.text.as_str(), plan.steps[1].notes.is_ticked), ("With a header.", true));
+        assert!(!plan.has_needs);
     }
 
     #[test]
@@ -453,6 +491,25 @@ mod tests {
             (plan.steps.len(), problems(&plan)),
             (MOST_STEPS, vec![format!("{}: only the first 200 steps are read", MOST_STEPS + 5)])
         );
+    }
+
+    #[test]
+    fn a_slice_names_the_step_it_is_part_of() {
+        let plan = plan("- [ ] **A1. a.**\n- [ ] **A10. b.**\n- [ ] **B. c.**\n- [ ] **I2. d.**");
+        let named = |id: &str| plan.step_named(id).map(|at| plan.steps[at].id.to_string());
+        let cases = [
+            ("A10", Some("A10")),
+            ("A1b", Some("A1")),
+            ("A11", None),
+            ("B6b-1", Some("B")),
+            ("I2b", Some("I2")),
+            ("Beta", None),
+            ("B-goal", None),
+            ("a10", Some("A10")),
+        ];
+        for (id, step) in cases {
+            assert_eq!(named(id).as_deref(), step, "{id}");
+        }
     }
 
     proptest::proptest! {
