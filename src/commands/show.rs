@@ -2,7 +2,7 @@ use super::target;
 use crate::cache::keys;
 use crate::cli::RefArgs;
 use crate::ctx::Ctx;
-use crate::diff::{self, LineKind};
+use crate::diff::{self, Hunk, LineKind};
 use crate::forge::{DiffFile, Discussion, FileKind, Kind, Mr, MrKey, Note, Position};
 use crate::render::{self, Cell, Style, Theme, cell, right};
 use anyhow::Result;
@@ -49,7 +49,14 @@ pub(crate) struct FileStat {
 
 impl From<&DiffFile> for FileStat {
     fn from(file: &DiffFile) -> Self {
-        let lines = diff::parse(&file.diff).into_iter().flat_map(|h| h.lines);
+        Self::from_hunks(file, &diff::parse(&file.diff))
+    }
+}
+
+impl FileStat {
+    /// The counts of `file`, whose diff is already parsed into `hunks`.
+    pub(crate) fn from_hunks(file: &DiffFile, hunks: &[Hunk]) -> Self {
+        let lines = hunks.iter().flat_map(|h| &h.lines);
         let (additions, deletions) = lines.fold((0, 0), |(a, d), line| match line.kind {
             LineKind::Added => (a + 1, d),
             LineKind::Removed => (a, d + 1),

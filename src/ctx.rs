@@ -6,6 +6,7 @@ use crate::forge::{Forge, Host, Identities, Kind, Me, Mr, MrKey, NotFound, Proje
 use crate::log::OrWarn as _;
 use anyhow::{Context as _, Result};
 use serde::Serialize;
+use std::io::Write as _;
 
 /// Everything a command needs, opened once from the config, the environment and the keychain.
 #[derive(Debug)]
@@ -227,9 +228,9 @@ pub(crate) fn others(store: &dyn SecretStore, config: &Config, current: &Host) -
         .collect()
 }
 
-/// Prints `value` as pretty JSON, what every command does under `--json`.
+/// Prints `value` as pretty JSON, what every command does under `--json`; fails when the reader of a pipe is gone.
 pub(crate) fn emit<T: Serialize>(value: &T) -> Result<()> {
-    println!("{}", serde_json::to_string_pretty(value)?);
+    writeln!(std::io::stdout(), "{}", serde_json::to_string_pretty(value)?)?;
     Ok(())
 }
 
