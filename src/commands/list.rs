@@ -15,8 +15,8 @@ const TITLE_W: usize = 64;
 /// How long the list waits on the sizes its cache does not hold.
 const SIZE_PATIENCE: Duration = Duration::from_secs(4);
 
-/// The queue as `revu list` and `revu tracks` read it, before the sizes the cache does not hold are counted.
-pub(super) struct Listed {
+/// The queue as `revu list` and `revu tracks` read it, with the sizes the forge gave as it listed them.
+pub(super) struct ListedQueue {
     pub(super) sections: Sections,
     /// Who each host said I am.
     pub(super) me: Identities,
@@ -24,7 +24,7 @@ pub(super) struct Listed {
     others: Vec<Home>,
 }
 
-impl Listed {
+impl ListedQueue {
     pub(super) fn hosts(&self, ctx: &Ctx) -> Hosts {
         ctx.hosts(&self.others)
     }
@@ -32,10 +32,11 @@ impl Listed {
 
 /// Prints the queue, scoped to the checkout's project unless `--all`.
 pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
-    let listed = read(ctx, &args).await?;
+    let listed = read_queue(ctx, &args).await?;
     let hosts = listed.hosts(ctx);
     let counter = Counter { forge: &ctx.forge, cache: &ctx.cache, others: &listed.others };
-    let sections = if args.cached { listed.sections } else { with_counted_sizes(counter, listed.sections).await };
+    let sections = crate::sizes::with_cached(listed.sections, |key| counter.cache_of(key));
+    let sections = if args.cached { sections } else { with_counted_sizes(counter, sections).await };
     if ctx.json {
         return crate::ctx::emit(&sections);
     }
@@ -47,7 +48,7 @@ pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
 /// Outside a checkout (or with `--all`) the other hosts I am logged in to join the list; one that
 /// fails to answer is named on stderr and left out, never the whole list; so are the project's open
 /// MRs when they do not load.
-pub(super) async fn read(ctx: &Ctx, args: &ListArgs) -> Result<Listed> {
+pub(super) async fn read_queue(ctx: &Ctx, args: &ListArgs) -> Result<ListedQueue> {
     let queue = if args.cached { cached(ctx)? } else { fetched(ctx).await? };
     let (labels, rules, now) = (&ctx.config.queue.watch_labels, &ctx.config.queue.rules, Utc::now());
     let others = if ctx.project.is_none() { ctx.others() } else { vec![] };
@@ -61,9 +62,7 @@ pub(super) async fn read(ctx: &Ctx, args: &ListArgs) -> Result<Listed> {
         Some(source) => source.apply(sections, ctx.forge.host(), &others, ctx.project.as_ref(), &me, rules),
         None => sections,
     };
-    let counter = Counter { forge: &ctx.forge, cache: &ctx.cache, others: &others };
-    let sections = crate::sizes::with_cached(sections, |key| counter.cache_of(key));
-    Ok(Listed { sections, me, others })
+    Ok(ListedQueue { sections, me, others })
 }
 
 /// The ready command's answer: fresh, else (on `--cached`, or when it fails, said on stderr)
@@ -150,9 +149,8 @@ pub(crate) fn text(hosts: &Hosts, sections: &Sections, project: Option<&ProjectP
     let blocks: String = filled
         .iter()
         .map(|(name, mrs)| {
-            let header = format!("{} {}\n", theme.paint(name, Style::Bold), theme.paint(&mrs.len().to_string(), Style::Dim));
             let rows: Vec<Vec<Cell>> = mrs.iter().map(|mr| row(hosts, mr, mixed, now)).collect();
-            format!("{header}{}\n", theme.table(&rows))
+            theme.block(name, &mrs.len().to_string(), &rows)
         })
         .collect();
     format!("{scope}{blocks}")

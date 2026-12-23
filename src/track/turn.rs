@@ -1,5 +1,5 @@
 //! Who moves an open MR next, and the fact that says so. A rule reads only what the queue row holds.
-use super::{Inbox, StepId};
+use super::{Reader, StepId};
 use crate::forge::{LeftPrecision, Me, MergeVerdict, MrKey, PipelineStatus, QueueMr, ReviewState};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -75,9 +75,9 @@ impl Move {
 
 impl Turn {
     /// Who moves `mr` next; `below` is the open step it builds on.
-    pub(super) fn next(mr: &QueueMr, inbox: &Inbox<'_>, below: Option<&StepId>) -> Self {
-        let me = inbox.me.on_row(mr);
-        let (who, why) = if me.is(&mr.author) { on_my_mr(mr, me, below) } else { on_their_mr(mr, inbox) };
+    pub(super) fn next(mr: &QueueMr, reader: &Reader<'_>, below: Option<&StepId>) -> Self {
+        let me = reader.me.on_row(mr);
+        let (who, why) = if me.is(&mr.author) { next_on_my_mr(mr, me, below) } else { next_on_their_mr(mr, me, reader) };
         Self { who, why, mr: mr.key(), since: mr.updated_at }
     }
 
@@ -90,54 +90,52 @@ impl Turn {
     }
 }
 
-type Because = (Who, String);
+type WhoAndWhy = (Who, String);
 
-fn mine(act: Move, why: impl Into<String>) -> Because {
+fn my_move(act: Move, why: impl Into<String>) -> WhoAndWhy {
     (Who::Me { act }, why.into())
 }
 
-/// The first rule that applies. What a merge below would undo waits for it: one rebases or merges the bottom of a stack only.
-fn on_my_mr(mr: &QueueMr, me: &Me, below: Option<&StepId>) -> Because {
+/// The first rule that applies. While a step below is open, merging, rebasing and fixing conflicts wait for it.
+fn next_on_my_mr(mr: &QueueMr, me: &Me, below: Option<&StepId>) -> WhoAndWhy {
     let once_below_merged = |act: Move, why: &str| match below {
         Some(id) => (Who::Step { id: id.clone() }, format!("{why}, after {id}")),
-        None => mine(act, why),
+        None => my_move(act, why),
     };
     let verdict = mr.merge_verdict;
     let running = mr.pipeline.is_some_and(PipelineStatus::is_running);
     match () {
-        () if mr.pipeline == Some(PipelineStatus::Failed) => mine(Move::FixPipeline, "its pipeline failed"),
+        () if mr.pipeline == Some(PipelineStatus::Failed) => my_move(Move::FixPipeline, "its pipeline failed"),
         () if mr.conflicts || verdict == MergeVerdict::Conflicts => once_below_merged(Move::FixConflicts, "it has conflicts"),
-        () if changes_requested(mr) => mine(Move::AnswerChanges, "a reviewer requested changes"),
-        () if mr.unresolved > 0 => mine(Move::AnswerThreads, threads(mr.unresolved)),
-        () if mr.draft => mine(Move::MarkReady, "it is a draft"),
+        () if changes_requested(mr) => my_move(Move::AnswerChanges, "a reviewer requested changes"),
+        () if mr.unresolved > 0 => my_move(Move::AnswerThreads, threads(mr.unresolved)),
+        () if mr.draft => my_move(Move::MarkReady, "it is a draft"),
         () if verdict == MergeVerdict::Behind => once_below_merged(Move::Rebase, "it is behind its target branch"),
         () if verdict == MergeVerdict::Mergeable => once_below_merged(Move::Merge, "it can merge"),
-        () if lacks_approval(mr, me) => on_reviewers(mr, me),
+        () if lacks_approval(mr, me) => waits_on_reviewers(mr, me),
         () if running => (Who::Pipeline, "its pipeline is still running".to_owned()),
-        () if verdict == MergeVerdict::PipelineNotPassed => mine(Move::FixPipeline, "its pipeline must pass first"),
+        () if verdict == MergeVerdict::PipelineNotPassed => my_move(Move::FixPipeline, "its pipeline must pass first"),
         () => (Who::Nobody, verdict.refusal(0, LeftPrecision::AtLeast).unwrap_or_default()),
     }
 }
 
-fn on_their_mr(mr: &QueueMr, inbox: &Inbox<'_>) -> Because {
-    let me = inbox.me.on_row(mr);
-    let author = |why: String| (Who::People { usernames: vec![mr.author.clone()] }, why);
+fn next_on_their_mr(mr: &QueueMr, me: &Me, reader: &Reader<'_>) -> WhoAndWhy {
+    let author = |why: &str| (Who::People { usernames: vec![mr.author.clone()] }, why.to_owned());
     match () {
-        () if waits_for_my_review(mr, inbox) => mine(Move::Review, format!("{} waits for your review", mr.author)),
-        () if mr.draft => author("it is a draft".to_owned()),
-        () if mr.pipeline == Some(PipelineStatus::Failed) => author("its pipeline failed".to_owned()),
-        () if mr.conflicts => author("it has conflicts".to_owned()),
-        () if changes_requested(mr) => author("a reviewer requested changes".to_owned()),
-        () if mr.unresolved > 0 => author(threads(mr.unresolved)),
-        () if lacks_approval(mr, me) => on_reviewers(mr, me),
-        () => author("its review is done".to_owned()),
+        () if waits_for_my_review(mr, me, reader) => my_move(Move::Review, format!("{} waits for your review", mr.author)),
+        () if mr.draft => author("it is a draft"),
+        () if mr.pipeline == Some(PipelineStatus::Failed) => author("its pipeline failed"),
+        () if mr.conflicts => author("it has conflicts"),
+        () if changes_requested(mr) => author("a reviewer requested changes"),
+        () if mr.unresolved > 0 => author(&threads(mr.unresolved)),
+        () if lacks_approval(mr, me) => waits_on_reviewers(mr, me),
+        () => author("its review is done"),
     }
 }
 
 /// In READY or TO REVIEW, until I approve it or ask for changes.
-fn waits_for_my_review(mr: &QueueMr, inbox: &Inbox<'_>) -> bool {
-    let me = inbox.me.on_row(mr);
-    inbox.to_review.contains(&mr.key()) && !mr.approved_by_me(me) && mr.my_state(me) != Some(ReviewState::RequestedChanges)
+fn waits_for_my_review(mr: &QueueMr, me: &Me, reader: &Reader<'_>) -> bool {
+    reader.to_review.contains(&mr.key()) && !mr.approved_by_me(me) && mr.my_state(me) != Some(ReviewState::RequestedChanges)
 }
 
 fn changes_requested(mr: &QueueMr) -> bool {
@@ -150,7 +148,7 @@ fn lacks_approval(mr: &QueueMr, me: &Me) -> bool {
     asked_for || (!mr.approved && !awaited(mr, me).is_empty())
 }
 
-fn on_reviewers(mr: &QueueMr, me: &Me) -> Because {
+fn waits_on_reviewers(mr: &QueueMr, me: &Me) -> WhoAndWhy {
     match awaited(mr, me) {
         usernames if usernames.is_empty() => (Who::Nobody, "it needs an approval and no reviewer is left to give one".to_owned()),
         usernames => (Who::People { usernames }, "it needs an approval".to_owned()),
@@ -189,8 +187,8 @@ mod tests {
 
     fn turn(mr: &QueueMr, to_review: &[MrKey], below: Option<&StepId>) -> (Who, String) {
         let me = Identities::from("nina");
-        let inbox = Inbox { me: &me, to_review: to_review.iter().cloned().collect::<HashSet<_>>() };
-        let turn = Turn::next(mr, &inbox, below);
+        let reader = Reader { me: &me, to_review: to_review.iter().cloned().collect::<HashSet<_>>() };
+        let turn = Turn::next(mr, &reader, below);
         (turn.who, turn.why)
     }
 

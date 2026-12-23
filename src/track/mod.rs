@@ -9,6 +9,7 @@ mod turn;
 pub(crate) use turn::{Move, Turn, Who};
 
 use crate::forge::{Hosts, Identities, MrKey, ProjectPath, QueueMr, Sections};
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use std::cmp::Reverse;
 use std::collections::HashSet;
@@ -77,7 +78,7 @@ pub(crate) struct Step {
     pub(crate) name: String,
     pub(crate) role: Role,
     pub(crate) stage: Stage,
-    /// The steps that go first.
+    /// The steps it builds on directly.
     pub(crate) needs: Vec<StepId>,
     /// The steps that wait on it, near or far.
     pub(crate) frees: Vec<StepId>,
@@ -87,7 +88,7 @@ pub(crate) struct Step {
 }
 
 /// Who I am, and the MRs that wait for my review.
-struct Inbox<'a> {
+struct Reader<'a> {
     me: &'a Identities,
     to_review: HashSet<MrKey>,
 }
@@ -101,27 +102,37 @@ pub(crate) struct Waiting<'a> {
     pub(crate) turn: &'a Turn,
 }
 
-/// The tracks the queue holds, the ones waiting on me first, then the last changed first.
+/// The tracks the queue holds: the ones that wait on me in the order of `waits_on_me`, then the last changed first.
 pub(crate) fn from_queue(sections: &Sections, hosts: &Hosts, me: &Identities) -> Vec<Track> {
     let rows: Vec<&QueueMr> = sections.all().collect();
     let to_review = sections.ready.iter().chain(&sections.to_review).map(QueueMr::key).collect();
-    let inbox = Inbox { me, to_review };
-    let mut tracks: Vec<Track> = stack::outlines(&rows, hosts).into_iter().map(|outline| Track::new(outline, &inbox)).collect();
-    tracks.sort_by_key(|track| (track.waits_on_me().next().is_none(), Reverse(track.steps.iter().flat_map(Step::updated).max())));
+    let reader = Reader { me, to_review };
+    let mut tracks: Vec<Track> = stack::outlines(&rows, hosts).into_iter().map(|outline| Track::new(outline, &reader)).collect();
+    tracks.sort_by_cached_key(|track| {
+        let first = track.waits_on_me().map(|waiting| waiting.place()).min();
+        (first.is_none(), first, Reverse(track.steps.iter().flat_map(Step::updated).max()))
+    });
     tracks
 }
 
-/// Every step that waits on me: the most pressing move first, then the step that frees the most, then the oldest.
+/// Every step that waits on me, the most pressing first.
 pub(crate) fn waits_on_me(tracks: &[Track]) -> Vec<Waiting<'_>> {
     let mut waiting: Vec<Waiting<'_>> = tracks.iter().flat_map(Track::waits_on_me).collect();
-    waiting.sort_by_key(|w| (w.act.rank(), Reverse(w.step.frees.len()), w.turn.since));
+    waiting.sort_by_key(Waiting::place);
     waiting
 }
 
+impl Waiting<'_> {
+    /// Lowest first: the most pressing move, then the step that frees the most, then the oldest.
+    fn place(&self) -> (u8, Reverse<usize>, DateTime<Utc>) {
+        (self.act.rank(), Reverse(self.step.frees.len()), self.turn.since)
+    }
+}
+
 impl Track {
-    fn new(outline: Outline, inbox: &Inbox<'_>) -> Self {
+    fn new(outline: Outline, reader: &Reader<'_>) -> Self {
         let frees: Vec<Vec<StepId>> = (0..outline.steps.len()).map(|at| freed_by(&outline.steps, at)).collect();
-        let steps = outline.steps.into_iter().zip(frees).map(|(step, frees)| Step::new(step, frees, inbox)).collect();
+        let steps = outline.steps.into_iter().zip(frees).map(|(step, frees)| Step::new(step, frees, reader)).collect();
         Self { id: outline.id, name: outline.name, project: outline.project, steps }
     }
 
@@ -135,14 +146,14 @@ impl Track {
 }
 
 impl Step {
-    fn new(outline: OutlineStep, frees: Vec<StepId>, inbox: &Inbox<'_>) -> Self {
+    fn new(outline: OutlineStep, frees: Vec<StepId>, reader: &Reader<'_>) -> Self {
         let OutlineStep { id, name, role, needs, mrs } = outline;
-        let turn = mrs.iter().map(|mr| Turn::next(mr, inbox, needs.first())).min_by_key(Turn::rank);
+        let turn = mrs.iter().map(|mr| Turn::next(mr, reader, needs.first())).min_by_key(Turn::rank);
         let stage = if mrs.iter().all(|mr| mr.draft) { Stage::Draft } else { Stage::InReview };
         Self { id, name, role, stage, needs, frees, turn, mrs }
     }
 
-    fn updated(&self) -> impl Iterator<Item = chrono::DateTime<chrono::Utc>> {
+    fn updated(&self) -> impl Iterator<Item = DateTime<Utc>> {
         self.mrs.iter().map(|mr| mr.updated_at)
     }
 }

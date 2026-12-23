@@ -64,6 +64,11 @@ impl Theme {
         format!("\x1b[{on}m{text}\x1b[{off}m")
     }
 
+    /// A bold title and dim facts over `rows`, then an empty line.
+    pub(crate) fn block(self, title: &str, facts: &str, rows: &[Vec<Cell>]) -> String {
+        format!("{} {}\n{}\n", self.paint(title, Style::Bold), self.paint(facts, Style::Dim), self.table(rows))
+    }
+
     /// Rows as aligned lines; every column is padded to its widest cell, the last one is not.
     pub(crate) fn table(self, rows: &[Vec<Cell>]) -> String {
         let columns = rows.iter().map(Vec::len).max().unwrap_or(0);

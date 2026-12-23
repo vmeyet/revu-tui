@@ -17,28 +17,27 @@ pub(crate) struct Stack<'a> {
     pub(crate) id: String,
     /// Base first, each MR after the one it targets.
     pub(crate) mrs: Vec<&'a QueueMr>,
-    /// For each of `mrs`, the one it targets, always earlier in the list; `None` for the base.
-    below: Vec<Option<usize>>,
 }
 
 /// Every stack of `rows` as a track to be: a step per MR, which needs the MR it targets.
 pub(super) fn outlines(rows: &[&QueueMr], hosts: &Hosts) -> Vec<Outline> {
     let stacks = group(rows).into_iter().filter_map(|item| if let Item::Stack(stack) = item { Some(stack) } else { None });
-    stacks.filter_map(|stack| outline(stack, hosts)).collect()
+    stacks.filter_map(|stack| outline(&stack, hosts)).collect()
 }
 
-fn outline(stack: Stack<'_>, hosts: &Hosts) -> Option<Outline> {
+fn outline(stack: &Stack<'_>, hosts: &Hosts) -> Option<Outline> {
     let project = stack.mrs.first()?.project.clone();
     let id = |mr: &QueueMr| StepId(hosts.reference(&mr.key()));
-    let step = |(mr, below): (&&QueueMr, &Option<usize>)| OutlineStep {
+    let below = |at: usize| stack.mrs[..at].iter().find(|low| low.source_branch == stack.mrs[at].target_branch);
+    let step = |(at, mr): (usize, &&QueueMr)| OutlineStep {
         id: id(mr),
         name: title::conventional(&mr.title).1.to_owned(),
         role: Role::Main,
-        needs: below.iter().map(|&at| id(stack.mrs[at])).collect(),
+        needs: below(at).map(|low| id(low)).into_iter().collect(),
         mrs: vec![(*mr).clone()],
     };
-    let steps = stack.mrs.iter().zip(&stack.below).map(step).collect();
-    Some(Outline { name: title::of_stack(&stack.mrs).1, project, steps, id: TrackId(stack.id) })
+    let steps = stack.mrs.iter().enumerate().map(step).collect();
+    Some(Outline { name: title::of_stack(&stack.mrs).1, project, steps, id: TrackId(stack.id.clone()) })
 }
 
 /// `mrs` with every chain folded into one item, at the place its first member held. A chain only
@@ -100,10 +99,8 @@ fn stack<'a>(mrs: &[&'a QueueMr], parents: &[Option<usize>], roots: &[usize], ro
         depth
     };
     let mut members: Vec<usize> = (0..mrs.len()).filter(|&i| roots[i] == root).collect();
-    members.sort_by_key(|&i| (depth(i), mrs[i].created_at));
-    let place: HashMap<usize, usize> = members.iter().enumerate().map(|(at, &i)| (i, at)).collect();
-    let below = members.iter().map(|&i| parents[i].filter(|_| i != root).and_then(|parent| place.get(&parent).copied())).collect();
-    Stack { id: id_of(mrs[root]), mrs: members.into_iter().map(|i| mrs[i]).collect(), below }
+    members.sort_by_cached_key(|&i| (depth(i), mrs[i].created_at));
+    Stack { id: id_of(mrs[root]), mrs: members.into_iter().map(|i| mrs[i]).collect() }
 }
 
 fn id_of(mr: &QueueMr) -> String {

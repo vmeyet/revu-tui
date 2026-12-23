@@ -1,9 +1,9 @@
 use super::list;
 use crate::cli::ListArgs;
 use crate::ctx::Ctx;
-use crate::forge::{MrKey, ProjectPath};
+use crate::forge::ProjectPath;
 use crate::render::{self, Cell, Style, Theme, cell, right};
-use crate::track::{self, Move, Stage, Step, StepId, Track, TrackId, Waiting, Who};
+use crate::track::{self, Stage, Step, StepId, Track, TrackId, Turn, Waiting, Who};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -12,32 +12,31 @@ const NAME_W: usize = 48;
 
 /// What `--json` prints.
 #[derive(Serialize)]
-struct Page<'a> {
-    waits_on_you: Vec<WaitingStep<'a>>,
+struct TracksJson<'a> {
+    waits_on_you: Vec<WaitingJson<'a>>,
     tracks: &'a [Track],
 }
 
 /// A step of `tracks` that waits on me, by its ids.
 #[derive(Serialize)]
-struct WaitingStep<'a> {
+struct WaitingJson<'a> {
     track: &'a TrackId,
     step: &'a StepId,
-    act: Move,
-    why: &'a str,
-    mr: &'a MrKey,
-    since: DateTime<Utc>,
+    #[serde(flatten)]
+    turn: &'a Turn,
     frees: &'a [StepId],
 }
 
-impl<'a> From<Waiting<'a>> for WaitingStep<'a> {
-    fn from(Waiting { track, step, act, turn }: Waiting<'a>) -> Self {
-        Self { track: &track.id, step: &step.id, act, why: &turn.why, mr: &turn.mr, since: turn.since, frees: &step.frees }
+impl<'a> From<Waiting<'a>> for WaitingJson<'a> {
+    fn from(waiting: Waiting<'a>) -> Self {
+        let Waiting { track, step, turn, .. } = waiting;
+        Self { track: &track.id, step: &step.id, turn, frees: &step.frees }
     }
 }
 
 /// Prints the tracks of the queue `revu list` reads, what waits on me first.
 pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
-    let listed = list::read(ctx, &args).await?;
+    let listed = list::read_queue(ctx, &args).await?;
     let tracks = track::from_queue(&listed.sections, &listed.hosts(ctx), &listed.me);
     if ctx.json {
         return crate::ctx::emit(&page(&tracks));
@@ -46,8 +45,8 @@ pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
     Ok(())
 }
 
-fn page(tracks: &[Track]) -> Page<'_> {
-    Page { waits_on_you: track::waits_on_me(tracks).into_iter().map(WaitingStep::from).collect(), tracks }
+fn page(tracks: &[Track]) -> TracksJson<'_> {
+    TracksJson { waits_on_you: track::waits_on_me(tracks).into_iter().map(WaitingJson::from).collect(), tracks }
 }
 
 fn text(tracks: &[Track], project: Option<&ProjectPath>, theme: Theme, now: DateTime<Utc>) -> String {
@@ -60,7 +59,7 @@ fn text(tracks: &[Track], project: Option<&ProjectPath>, theme: Theme, now: Date
         [] => String::new(),
         waiting => {
             let rows: Vec<Vec<Cell>> = waiting.iter().map(|waiting| waiting_row(waiting, now)).collect();
-            block("WAITS ON YOU", &waiting.len().to_string(), &rows, theme)
+            theme.block("WAITS ON YOU", &waiting.len().to_string(), &rows)
         }
     };
     let blocks: String = tracks.iter().map(|track| track_block(track, project, theme, now)).collect();
@@ -74,7 +73,7 @@ fn waiting_row(waiting: &Waiting<'_>, now: DateTime<Utc>) -> Vec<Cell> {
         cell(step.id.to_string(), Style::Accent),
         cell(render::truncate(&step.name, NAME_W), Style::Plain),
         cell(render::truncate(&track.name, NAME_W), Style::Dim),
-        cell(frees(step), Style::Plain),
+        cell(frees_text(step), Style::Plain),
         right(render::age(turn.since, now), Style::Dim),
     ]
 }
@@ -85,20 +84,16 @@ fn track_block(track: &Track, scope: Option<&ProjectPath>, theme: Theme, now: Da
     let project = scope.is_none().then(|| track.project.to_string());
     let facts: Vec<String> = [Some(format!("· {} steps", track.steps.len())), on_me, project].into_iter().flatten().collect();
     let rows: Vec<Vec<Cell>> = track.steps.iter().map(|step| step_row(step, now)).collect();
-    block(&render::truncate(&track.name, NAME_W), &facts.join(" · "), &rows, theme)
-}
-
-fn block(title: &str, facts: &str, rows: &[Vec<Cell>], theme: Theme) -> String {
-    format!("{} {}\n{}\n", theme.paint(title, Style::Bold), theme.paint(facts, Style::Dim), theme.table(rows))
+    theme.block(&render::truncate(&track.name, NAME_W), &facts.join(" · "), &rows)
 }
 
 fn step_row(step: &Step, now: DateTime<Utc>) -> Vec<Cell> {
     let draft = if step.stage == Stage::Draft { "draft" } else { "" };
     let (who, why, age) = match &step.turn {
-        Some(turn) => (who(&turn.who), turn.why.as_str(), render::age(turn.since, now)),
+        Some(turn) => (who_cell(&turn.who), turn.why.as_str(), render::age(turn.since, now)),
         None => (cell("", Style::Plain), "", String::new()),
     };
-    let needs = if step.needs.is_empty() { String::new() } else { format!("on {}", joined(&step.needs)) };
+    let needs = if step.needs.is_empty() { String::new() } else { format!("on {}", join_ids(&step.needs)) };
     vec![
         cell(format!("  {}", step.id), Style::Accent),
         cell(render::truncate(&step.name, NAME_W), Style::Plain),
@@ -110,7 +105,7 @@ fn step_row(step: &Step, now: DateTime<Utc>) -> Vec<Cell> {
     ]
 }
 
-fn who(who: &Who) -> Cell {
+fn who_cell(who: &Who) -> Cell {
     match who {
         Who::Me { act } => cell(format!("you: {}", act.words()), Style::Warn),
         Who::People { usernames } => cell(usernames.join(", "), Style::Plain),
@@ -120,11 +115,11 @@ fn who(who: &Who) -> Cell {
     }
 }
 
-fn frees(step: &Step) -> String {
-    if step.frees.is_empty() { String::new() } else { format!("frees {}", joined(&step.frees)) }
+fn frees_text(step: &Step) -> String {
+    if step.frees.is_empty() { String::new() } else { format!("frees {}", join_ids(&step.frees)) }
 }
 
-fn joined(steps: &[StepId]) -> String {
+fn join_ids(steps: &[StepId]) -> String {
     steps.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ")
 }
 
@@ -174,7 +169,7 @@ mod tests {
         let tracks = tracks();
         let page = serde_json::to_value(page(&tracks)).unwrap();
         let first = serde_json::json!({
-            "track": "acme/widgets!61", "step": "!61", "act": "merge", "why": "it can merge",
+            "track": "acme/widgets!61", "step": "!61", "who": "me", "act": "merge", "why": "it can merge",
             "mr": {"project": "acme/widgets", "number": 61}, "since": "2026-09-01T00:00:00Z", "frees": ["!62"],
         });
         assert_eq!(page["waits_on_you"][0], first);
