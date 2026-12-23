@@ -40,6 +40,8 @@ Each entry says what changed, then where, then how to use it.
   In the MR search and after `:`, where a refresh could put another one under the highlight before you press `enter`.
 - **The `ctrl-k` search scrolls on a short terminal.**
   In the list of MRs and of sessions: it follows the highlight, and `↓ 3 more` says how many are below.
+- **The list of drafts to publish scrolls when it is longer than the screen.**
+  In the list of `P`: the selected draft, the approve tick and `enter publish` stay in sight, and `↓ 6 more` says how many drafts are below.
 - **A bare number is refused when your checkout is on another host than the one revu asks.**
   On `revu 42`, `show`, `approve` and every command that takes an MR, with `42`, `!42` or no argument.
   Name the MR in full, as `group/project!42`, or drop `--host` and `GITLAB_HOST`.

@@ -183,6 +183,123 @@ fn snapshot_publish_modal() {
     insta::assert_snapshot!("publish_modal", render(&mut app, 120, 24));
 }
 
+/// The publish list open over `count` drafts on the MR, held as 1 and up.
+fn with_drafts_to_publish(count: u64) -> App {
+    let drafts = (1..=count).map(|id| Draft::new(Destination::Mr, format!("note {id:02}")).with_id(HeldDraftId(id)));
+    let mut app = with_opened(review().with_drafts(drafts.collect()));
+    press(&mut app, "P");
+    app
+}
+
+/// The text of the draft the publish list shows under its cursor, on a screen 80 wide.
+fn draft_shown_selected(app: &mut App, height: u16) -> String {
+    let screen = render(app, 80, height);
+    let row =
+        screen.lines().find_map(|line| line.split_once("▎ MR")).unwrap_or_else(|| panic!("no selected draft at {height} rows:\n{screen}"));
+    row.1.trim_matches([' ', '│']).to_owned()
+}
+
+#[test]
+fn snapshot_publish_list_longer_than_the_screen() {
+    let mut app = with_drafts_to_publish(22);
+    press(&mut app, &"j".repeat(17));
+    app.now = app.started;
+    insta::assert_snapshot!("publish_modal_scrolled", render(&mut app, 80, 24));
+}
+
+#[test]
+fn the_publish_list_shows_its_cursor_and_what_enter_sends_from_8_rows_up() {
+    for height in 8..36 {
+        let mut app = with_drafts_to_publish(22);
+        for walk in ["j", "k"] {
+            for _ in 0..22 {
+                let screen = render(&mut app, 80, height);
+                let selected = app.publish.as_ref().unwrap().selected;
+                let cursor = if selected == 22 {
+                    "▎enter publish".to_owned()
+                } else {
+                    format!("▎ MR{}note {:02}", " ".repeat(19), selected + 1)
+                };
+                assert!(screen.contains(&cursor), "{cursor} at {height} rows:\n{screen}");
+                for always in ["22 drafts on 0 files", "[ ] approve", "enter publish"] {
+                    assert!(screen.contains(always), "{always} at {height} rows:\n{screen}");
+                }
+                press(&mut app, walk);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_publish_list_counts_the_drafts_above_and_below_what_it_shows() {
+    let mut app = with_drafts_to_publish(22);
+    let top = render(&mut app, 80, 24);
+    assert!(!top.contains('↑') && top.contains("↓ 6 more"), "{top}");
+    press(&mut app, &"j".repeat(17));
+    let middle = render(&mut app, 80, 24);
+    assert!(middle.contains("↑ 2 more") && middle.contains("↓ 4 more"), "{middle}");
+    press(&mut app, &"j".repeat(5));
+    let end = render(&mut app, 80, 24);
+    assert!(end.contains("↑ 6 more") && !end.contains('↓'), "{end}");
+}
+
+#[test]
+fn a_taller_screen_never_shows_fewer_drafts_to_publish() {
+    for count in 1..12 {
+        let mut app = with_drafts_to_publish(count);
+        let shown: Vec<usize> = (9..30).map(|height| render(&mut app, 80, height).matches("note ").count()).collect();
+        assert!(shown.is_sorted(), "{count} drafts: {shown:?}");
+        assert_eq!(shown.last(), Some(&(count as usize)));
+    }
+}
+
+#[test]
+fn a_publish_list_that_fits_counts_no_hidden_draft() {
+    let screen = render(&mut with_drafts_to_publish(3), 80, 24);
+    assert!(!screen.contains(" more"), "{screen}");
+}
+
+#[test]
+fn the_publish_list_keeps_its_cursor_on_screen_after_a_resize_a_refresh_and_a_delete() {
+    let mut app = with_drafts_to_publish(22);
+    press(&mut app, &"j".repeat(20));
+    assert_eq!(draft_shown_selected(&mut app, 40), "note 21");
+    assert_eq!(draft_shown_selected(&mut app, 12), "note 21", "resized");
+    let first = Draft::new(Destination::Mr, "must fix: note 99").with_id(HeldDraftId(99));
+    let drafts = app.open.as_ref().unwrap().review.drafts.iter().cloned().chain([first]).collect();
+    app.apply(Incoming::Review { key: mr_key(), review: Box::new(review().with_drafts(drafts)), cached: None });
+    assert_eq!(draft_shown_selected(&mut app, 24), "note 21", "refreshed");
+    assert_eq!(deletes(&press(&mut app, "d")), [HeldDraftId(21)]);
+    assert_eq!(draft_shown_selected(&mut app, 24), "note 22", "deleted");
+}
+
+#[test]
+fn the_wheel_walks_the_publish_list_and_d_deletes_the_draft_it_shows_selected() {
+    let mut app = with_drafts_to_publish(22);
+    render(&mut app, 80, 24);
+    for _ in 0..17 {
+        wheel(&mut app, true, 40, 10);
+    }
+    assert_eq!(draft_shown_selected(&mut app, 24), "note 18");
+    let (column, row) = spot(&mut app, "note 10", 80, 24);
+    assert_eq!(click(&mut app, (column, row)), vec![], "no list over the panes takes a click");
+    assert_eq!(draft_shown_selected(&mut app, 24), "note 18");
+    assert_eq!(deletes(&press(&mut app, "d")), [HeldDraftId(18)]);
+}
+
+#[test]
+fn the_publish_list_draws_on_a_screen_too_small_for_it() {
+    for height in 1..8 {
+        for width in [1, 2, 10, 80] {
+            for keys in ["", "jjj"] {
+                let mut app = with_drafts_to_publish(5);
+                press(&mut app, keys);
+                render(&mut app, width, height);
+            }
+        }
+    }
+}
+
 /// A teammate's nit and my must fix on the same line, the pane open on them.
 fn with_levels_on_a_line() -> App {
     let nit = thread_on_line_13("aaa", 1);
