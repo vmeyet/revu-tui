@@ -51,11 +51,14 @@ impl Pick {
 }
 
 impl Search {
-    /// Equally good matches keep the order `candidates` lists them in; one listed or matched twice comes once.
+    /// An emoji named exactly `query` comes first, and equally good matches keep the order of `candidates`.
+    /// One listed or matched twice comes once.
     fn ranked(query: String, candidates: impl Iterator<Item = Emoji>) -> Self {
-        let names = candidates.flat_map(|e| e.search_names().map(move |name| (name, e)));
+        let names = candidates.flat_map(|e| e.search_names().map(move |name| (name, (name, e))));
+        let mut ranked = vtui::fuzzy::rank(&query, names);
+        ranked.sort_by_key(|(_, (name, _))| !name.eq_ignore_ascii_case(&query));
         let mut seen = HashSet::new();
-        let found = vtui::fuzzy::rank(&query, names).into_iter().map(|(_, e)| e).filter(|e| seen.insert(*e)).collect();
+        let found = ranked.into_iter().map(|(_, (_, e))| e).filter(|e| seen.insert(*e)).collect();
         Self { query, found }
     }
 }
@@ -455,6 +458,22 @@ mod tests {
                     assert_eq!(first_match(&mut app, name), Some(emoji), "{name}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn an_exact_name_comes_before_a_longer_one() {
+        let mut app = with_reactions();
+        for name in ["fire", "ok", "Fire"] {
+            assert_eq!(first_match(&mut app, name), Emoji::from_gitlab(&name.to_lowercase()), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_emoji_is_found_by_any_of_its_short_codes() {
+        let mut app = with_reactions();
+        for name in ["poop", "punch"] {
+            assert_eq!(first_match(&mut app, name), Emoji::from_gitlab(name), "{name}");
         }
     }
 

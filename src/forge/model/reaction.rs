@@ -95,9 +95,14 @@ impl Emoji {
         })
     }
 
-    /// The names a search finds it by: each forge's own, and its plain text, `+1`.
+    /// The names a search finds it by: each forge's own, its plain text, `+1`, and all its short codes.
+    /// A name can come twice.
     pub(crate) fn search_names(self) -> impl Iterator<Item = &'static str> {
-        [Some(self.gitlab()), Some(self.text()), self.github()].into_iter().flatten()
+        let short_codes = match self {
+            Emoji::Other(emoji) => Some(emoji.shortcodes()),
+            _ => None,
+        };
+        [Some(self.gitlab()), Some(self.text()), self.github()].into_iter().flatten().chain(short_codes.into_iter().flatten())
     }
 
     /// The emoji a GitHub content stands for, one of the eight.
