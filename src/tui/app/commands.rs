@@ -149,6 +149,21 @@ impl App {
         }
     }
 
+    /// What `enter` would open now.
+    pub(super) fn picked_in_the_palette(&self) -> Option<Target> {
+        let palette = self.palette.as_ref()?;
+        self.palette_candidates(palette).into_iter().nth(palette.selected).map(|row| row.target)
+    }
+
+    /// The highlight goes back on `picked` once an answer moved the rows; it stays where it is when that one left.
+    pub(super) fn pick_again(&mut self, picked: Option<Target>) {
+        let Some((palette, picked)) = self.palette.as_ref().zip(picked) else { return };
+        let row = self.palette_candidates(palette).iter().position(|row| row.target == picked);
+        if let (Some(row), Some(palette)) = (row, &mut self.palette) {
+            palette.selected = row;
+        }
+    }
+
     /// This space's MRs, then the other space's, each marked with the word that switches to it. Typed words rank both
     /// together; on an empty line a few of the other space's keep their place below a long queue.
     fn mr_candidates(&self, typed: &str) -> Vec<Candidate> {

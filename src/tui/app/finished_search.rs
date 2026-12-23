@@ -5,7 +5,6 @@ use crate::forge::{FoundMr, MrKey, ProjectPath, QueueMr};
 use crate::query::Query;
 use crate::tui::palette::{Candidate, Mode, Palette, Target};
 use std::time::{Duration, Instant};
-use vtui::palette::MAX_SHOWN;
 
 /// How long typing rests before the forge is asked.
 const PAUSE: Duration = Duration::from_millis(300);
@@ -57,8 +56,8 @@ pub(crate) enum FinishedStatus {
     FewRequestsLeft,
     Nothing,
     Failed(String),
-    /// Found, and past the end of the palette.
-    Below,
+    /// Found by title, and left out by another term typed, like `@nina`.
+    LeftOut,
 }
 
 impl App {
@@ -129,8 +128,12 @@ impl App {
             Step::Due(_) if self.rate.is_scarce() => Some(FinishedStatus::FewRequestsLeft),
             Step::Due(_) | Step::Asked => Some(FinishedStatus::Searching),
             Step::Answered(FinishedAnswer { failure: Some(failure), .. }) => Some(FinishedStatus::Failed(failure.clone())),
-            Step::Answered(_) if self.rows_found(palette.input()).is_empty() => Some(FinishedStatus::Nothing),
-            Step::Answered(_) => (self.palette_candidates(palette).len() > MAX_SHOWN).then_some(FinishedStatus::Below),
+            Step::Answered(answer) if answer.mrs.is_empty() => Some(FinishedStatus::Nothing),
+            Step::Answered(answer) => {
+                let query = Query::lenient(palette.input());
+                let kept = answer.mrs.iter().any(|found| query.keeps(&found.mr, self.me.on_row(&found.mr)));
+                (!kept).then_some(FinishedStatus::LeftOut)
+            }
         }
     }
 }
@@ -295,6 +298,32 @@ mod tests {
     }
 
     #[test]
+    fn found_mrs_another_term_leaves_out_are_not_said_missing() {
+        let mut app = answered("zyx", vec![found(901, "zyx", MrState::Merged)]);
+        press(&mut app, " @nobody");
+        assert_eq!(status(&app), Some(FinishedStatus::LeftOut));
+    }
+
+    #[test]
+    fn a_found_row_stays_picked_when_the_queue_grows_above_it() {
+        let mut app = answered("zyx", vec![found(901, "zyx", MrState::Merged), found(902, "zyx", MrState::Merged)]);
+        app.handle_key(code(KeyCode::Down));
+        let mut grown = scoped_sections();
+        grown.open = vec![QueueMr { number: 1, title: "zyx".into(), ..first_queued() }];
+        app.apply(queue_answer(Some("acme/widgets"), grown, false));
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![Action::Open(MrKey::new("acme/widgets", 902))]);
+    }
+
+    #[test]
+    fn a_short_screen_shows_the_picked_row_and_the_status() {
+        let mrs = (901..=910).map(|number| found(number, "zyx", MrState::Merged)).collect();
+        let mut app = answer(typing("zyx"), mrs, Some("github.com: no answer".to_owned()));
+        (0..9).for_each(|_| _ = app.handle_key(code(KeyCode::Down)));
+        let screen = render(&mut app, 120, 13);
+        assert!(screen.contains("!910 zyx") && screen.contains("not all searched"), "{screen}");
+    }
+
+    #[test]
     fn an_answer_for_an_older_text_is_dropped() {
         let mut app = typing("zyx");
         let ask = asks_after_the_pause(&mut app).remove(0);
@@ -344,12 +373,16 @@ mod tests {
 
     #[test]
     fn the_list_scrolls_to_a_found_row_past_the_end_of_the_palette() {
-        let mut app = answered("zyx", (901..=910).map(|number| found(number, "zyx", MrState::Merged)).collect());
         let mut many = scoped_sections();
-        many.open = (1..=12).map(|number| QueueMr { number, title: "zyx".into(), ..many.open[0].clone() }).collect();
+        many.open = (1..=12).map(|number| QueueMr { number, title: "zyx".into(), ..first_queued() }).collect();
+        let mut app = scoped_app();
         app.apply(queue_answer(Some("acme/widgets"), many, false));
-        assert!(!render(&mut app, 120, 30).contains("!910"));
+        let mrs = (901..=910).map(|number| found(number, "zyx", MrState::Merged)).collect();
+        let mut app = answer(typing_in(app, "zyx"), mrs, None);
+        let screen = render(&mut app, 120, 30);
+        assert!(!screen.contains("!910") && screen.contains("↓ 11 more"), "{screen}");
         (0..21).for_each(|_| _ = app.handle_key(code(KeyCode::Down)));
-        assert!(render(&mut app, 120, 30).contains("!910 zyx  (merged)"));
+        let screen = render(&mut app, 120, 30);
+        assert!(screen.contains("!910 zyx  (merged)") && !screen.contains("more"), "{screen}");
     }
 }

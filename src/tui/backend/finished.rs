@@ -2,7 +2,7 @@
 use super::Homes;
 use crate::forge::{Forge, FoundMr, Mr, MrKey, NotFound, ProjectPath, QueueMr, Where};
 use crate::tui::app::{FinishedAnswer, FinishedAsk};
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use futures_util::future::join_all;
 use std::collections::HashSet;
 
@@ -54,7 +54,11 @@ fn numbered(key: &MrKey, forge: &Forge, mr: Result<Mr>) -> Answer {
 
 async fn titled(host: Where, forge: &Forge, scope: Option<&ProjectPath>, words: &str) -> Answer {
     let on_host = |found: FoundMr| FoundMr { mr: QueueMr { host: host.clone(), ..found.mr }, ..found };
-    let found = forge.finished_titled(scope, words).await.map(|found| found.into_iter().map(on_host).collect());
+    let found = if forge.rate().is_scarce() {
+        Err(anyhow!("few requests left"))
+    } else {
+        forge.finished_titled(scope, words).await.map(|found| found.into_iter().map(on_host).collect())
+    };
     Answer { host: forge.host().to_owned(), found }
 }
 
@@ -133,6 +137,20 @@ mod tests {
         let found = two_hosts(&main, &other, dir.path()).find_finished(&titled_in(None)).await;
         assert_eq!(numbers(&found), [42]);
         assert!(found.failure.is_some_and(|failure| failure.starts_with("127.0.0.1: ")));
+    }
+
+    #[tokio::test]
+    async fn a_host_with_few_requests_left_is_not_asked_and_says_so() {
+        let (main, other) = (answering(vec![]).await, MockServer::start().await);
+        let nearly_spent = ResponseTemplate::new(200).insert_header("ratelimit-remaining", "5").set_body_json([0; 0]);
+        Mock::given(method("GET")).respond_with(nearly_spent).mount(&other).await;
+        let dir = tempfile::tempdir().unwrap();
+        let homes = two_hosts(&main, &other, dir.path());
+        homes.find_finished(&titled_in(None)).await;
+        let asked = other.received_requests().await.unwrap_or_default().len();
+        let found = homes.find_finished(&titled_in(None)).await;
+        assert_eq!(found.failure.as_deref(), Some("127.0.0.1: few requests left"));
+        assert_eq!(other.received_requests().await.unwrap_or_default().len(), asked);
     }
 
     #[tokio::test]

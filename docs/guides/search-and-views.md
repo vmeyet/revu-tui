@@ -42,6 +42,7 @@ Each says `(merged)` or `(closed)`, and `enter` opens it.
 The search covers the project of the queue.
 When `*` shows every project, it covers the MRs you took part in, on every host.
 On GitLab these are the ones you wrote, are assigned to or review.
+GitHub finds whole words only, so `widget` does not find `widgets`.
 The line under the list says when the search runs, finds nothing or fails.
 
 ## Open any MR
