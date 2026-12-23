@@ -26,11 +26,14 @@ fn put_back(drafts: Vec<Draft>, held: &Draft) -> Vec<Draft> {
 }
 
 impl App {
-    /// Every action leaves the app through `handle_key` or `take_actions`, which pass it here: its draft writes count until answered.
+    /// Every action leaves the app through `handle_key` or `take_actions`, which pass it here: its draft writes, and
+    /// those that bear on merging, count until answered. A check for `M` the reader moved on from ends here.
     pub(super) fn sending(&mut self, actions: Vec<Action>) -> Vec<Action> {
         for key in actions.iter().filter_map(draft_write_of) {
             self.draft_writes.entry(key.clone()).or_default().running += 1;
         }
+        self.count_merge_writes(&actions);
+        self.drop_merge_check_left_behind(&actions);
         actions
     }
 

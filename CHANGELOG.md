@@ -24,6 +24,9 @@ Each entry says what changed, then where, then how to use it.
 
 ### Fixed
 
+- **`M` right after you resolve the last thread or approve no longer says the MR cannot merge.**
+  In the diff and the queue, on GitLab and GitHub.
+  It shows `checking !42…` while the forge catches up, then the question opens by itself.
 - **The approvals show a total only when some are missing and the forge says how many.**
   In the diff's header and the cover `i`: `1 of 2 approvals` while one is missing, `2 approvals` once none is.
   On GitHub, which never says how many are missing, it reads `1 approval, more needed`.

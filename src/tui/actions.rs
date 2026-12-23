@@ -166,7 +166,7 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                 Err(e) => failed(Failure::DraftDelete { key, held }, &e),
             }),
             Action::Publish { key, kind, count } => {
-                send(backend.drafts.publish(key, kind, count).await.unwrap_or_else(|e| failed(Failure::Publish, &e)));
+                send(backend.drafts.publish(key.clone(), kind, count).await.unwrap_or_else(|e| failed(Failure::Publish { key }, &e)));
             }
             Action::Post { key, to, body } => {
                 send(match backend.homes.with_forge(&key, async |forge| post(forge, &key, &to, &body).await).await {
@@ -182,13 +182,16 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
             }
             Action::DeleteNote { key, thread, note } => {
                 let outcome = backend.homes.with_forge(&key, async |forge| forge.delete_note(&key, &note).await).await;
-                send(outcome.map_or_else(|e| failed(Failure::DeleteNote, &e), |()| Incoming::NoteDeleted { key, thread, note: note.id }));
+                send(match outcome {
+                    Ok(()) => Incoming::NoteDeleted { key, thread, note: note.id },
+                    Err(e) => failed(Failure::DeleteNote { key }, &e),
+                });
             }
             Action::Resolve { key, thread, resolved } => {
-                send(backend.homes.with_forge(&key, async |forge| forge.resolve(&key, &thread, resolved).await).await.map_or_else(
-                    |e| failed(Failure::Resolve { thread: thread.clone(), resolved }, &e),
-                    |()| Incoming::Resolved { key, thread: thread.clone(), resolved },
-                ));
+                send(match backend.homes.with_forge(&key, async |forge| forge.resolve(&key, &thread, resolved).await).await {
+                    Ok(()) => Incoming::Resolved { key, thread, resolved },
+                    Err(e) => failed(Failure::Resolve { key, thread, resolved }, &e),
+                });
             }
             Action::LoadFile { key, path, sha } => {
                 let outcome = backend.homes.with_forge(&key, async |forge| forge.file(&key, &path, &sha).await).await;
@@ -202,11 +205,11 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
             Action::CountReaction { host, emoji } => {
                 blocking::run(move || crate::reactions::record(&Cache::shared(), &host, emoji)).await.or_warn("counting the reaction");
             }
-            Action::ReadToMerge(key) => {
-                let read = backend.homes.with_forge(&key, async |forge| forge.mr(&key).await).await;
-                send(match read {
-                    Ok(mr) => Incoming::MrToMerge { key, mr: Box::new(mr) },
-                    Err(e) => failed(Failure::ReadToMerge { key }, &e),
+            Action::ReadToMerge { key, read } => {
+                let outcome = backend.homes.with_forge(&key, async |forge| forge.mr(&key).await).await;
+                send(match outcome {
+                    Ok(mr) => Incoming::MrToMerge { key, read, mr: Box::new(mr) },
+                    Err(e) => failed(Failure::ReadToMerge { read }, &e),
                 });
             }
             Action::Merge { key, head, plan } => {
@@ -222,7 +225,10 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
             }
             Action::SetReadiness { key, readiness } => {
                 let outcome = backend.homes.with_forge(&key, async |forge| forge.set_readiness(&key, readiness).await).await;
-                send(outcome.map_or_else(|e| failed(Failure::SetReadiness, &e), |()| Incoming::ReadinessSet { key, readiness }));
+                send(match outcome {
+                    Ok(()) => Incoming::ReadinessSet { key, readiness },
+                    Err(e) => failed(Failure::SetReadiness { key }, &e),
+                });
             }
             Action::SetTitle { key, title, readiness } => {
                 let outcome = backend.homes.with_forge(&key, async |forge| forge.set_title(&key, &title, readiness).await).await;
@@ -233,7 +239,10 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
             }
             Action::Apply { key, branch, suggestion } => {
                 let outcome = backend.homes.with_forge(&key, async |forge| forge.apply(&key, &branch, &suggestion).await).await;
-                send(outcome.map_or_else(|e| failed(Failure::Apply, &e), |()| Incoming::Applied { key, branch }));
+                send(match outcome {
+                    Ok(()) => Incoming::Applied { key, branch },
+                    Err(e) => failed(Failure::Apply { key }, &e),
+                });
             }
             Action::LoadImage { key, url, bounds } => {
                 let image = backend.files.image(&key, &url, bounds).await;
@@ -271,7 +280,10 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
             }
             Action::Approve { key, change } => {
                 let outcome = backend.homes.with_forge(&key, async |forge| forge.approve(&key, change).await).await;
-                send(outcome.map_or_else(|e| failed(Failure::Approve, &e), |()| Incoming::Approved { key, change }));
+                send(match outcome {
+                    Ok(()) => Incoming::Approved { key, change },
+                    Err(e) => failed(Failure::Approve { key }, &e),
+                });
             }
             Action::View { key, path, sha, line, note } => {
                 let outcome = backend.files.view(key, &path, &sha, line, note).await;

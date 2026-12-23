@@ -358,7 +358,7 @@ mod tests {
     #[test]
     fn a_delete_the_forge_refused_keeps_the_comment_and_says_why() {
         let mut app = on_my_only_note();
-        app.apply(Incoming::Failed { what: Failure::DeleteNote, message: "HTTP 500".into() });
+        app.apply(Incoming::Failed { what: Failure::DeleteNote { key: mr_key() }, message: "HTTP 500".into() });
         let warning = app.live_toast().unwrap();
         assert_eq!((warning.text.as_str(), warning.danger), ("comment not deleted: HTTP 500", true));
         assert!(app.open.as_ref().unwrap().review.thread(&"aaa".into()).is_some());

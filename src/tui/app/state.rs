@@ -233,8 +233,12 @@ pub(crate) struct App {
     pub(crate) session_states: HashMap<MrKey, crate::agent::SessionState>,
     /// The MRs the agent is reviewing now, `K`: one review per MR at a time.
     pub(crate) quick_reviews: HashSet<MrKey>,
-    /// The MRs `M` on the queue is reading before it asks: one read per MR at a time.
-    pub(crate) merge_reads: HashSet<MrKey>,
+    /// The `M` waiting for the forge's fresh verdict, until it asks, refuses, or the reader moves on.
+    pub(crate) merge_check: Option<super::merge_check::MergeCheck>,
+    /// The number of the last read `M` asked for: the answer of an older one is dropped.
+    pub(crate) last_merge_read: u64,
+    /// Per MR, my writes that bear on merging it.
+    pub(crate) merge_writes: HashMap<MrKey, super::merge_check::MergeWrites>,
     /// The sessions `a` found for an MR, which the search box lists.
     pub(crate) session_pick: Option<super::SessionPick>,
     /// An agent session ready for the terminal; the loop takes it and hands the terminal over.
@@ -374,7 +378,9 @@ impl App {
             agent: settings.agent,
             session_states: HashMap::new(),
             quick_reviews: HashSet::new(),
-            merge_reads: HashSet::new(),
+            merge_check: None,
+            last_merge_read: 0,
+            merge_writes: HashMap::new(),
             session_pick: None,
             handoff: None,
             composed: vec![],
@@ -434,6 +440,7 @@ impl App {
             actions.push(Action::LoadQueue { scope: self.scope(), from_cache: false });
         }
         actions.extend(self.session_states_tick());
+        actions.extend(self.merge_check_tick());
         let Some((key, head)) = self.open.as_ref().map(|o| (o.key.clone(), o.review.mr.refs.head.clone())) else { return actions };
         let away = self.is_local() && !self.terminal_focused;
         if !away && self.poll.mr_due.is_some_and(|due| self.now >= due) {

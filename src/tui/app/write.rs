@@ -407,42 +407,39 @@ impl App {
             Failure::DraftDelete { key, held } => {
                 self.draft_write_refused(&key, &held, None, format!("draft not deleted: {message} · it is back, d deletes it again"));
             }
-            Failure::Publish => {
+            Failure::Publish { .. } => {
                 if let Some(publish) = &self.publish {
                     self.publish = Some(Publish { busy: false, ..publish.clone() });
                 }
                 self.warn(format!("not published: {message}"));
             }
             Failure::Send => self.warn(format!("drafts not sent: {message}")),
-            Failure::Resolve { thread, resolved } => {
-                self.update_open(|open| open.relaid(|review| review.with_resolved(&thread, !resolved)));
+            Failure::Resolve { key, thread, resolved } => {
+                self.update_open_of(&key, |open| open.relaid(|review| review.with_resolved(&thread, !resolved)));
                 self.warn(message);
             }
-            Failure::DeleteNote => self.warn(format!("comment not deleted: {message}")),
+            Failure::DeleteNote { .. } => self.warn(format!("comment not deleted: {message}")),
             Failure::EditNote { key, thread, note } => {
                 self.warn(format!("comment not changed: {message} · your text waits in the box"));
                 self.reopen_input(&key, Input::EditNote { thread, note });
             }
             Failure::Post { key, to } => self.post_failed(&key, &to, &message),
-            Failure::Approve => self.warn(message),
+            Failure::Approve { .. } => self.warn(message),
             Failure::Checks => self.checks_failed(message),
             Failure::Commits { key, head } => self.commits_failed(&key, &head, message),
             Failure::CommitDiff { key, sha } => self.commit_diff_failed(&key, &sha, &message),
             Failure::Prose { key, base, head, sides } => {
                 self.settle_prose_read(&key, &base, &head, &sides, super::Texts::Failed(message));
             }
-            Failure::Apply => self.warn(format!("not applied: {message}")),
+            Failure::Apply { .. } => self.warn(format!("not applied: {message}")),
             Failure::Merge => self.warn(format!("not merged: {message}")),
-            Failure::ReadToMerge { key } => {
-                self.merge_reads.remove(&key);
-                self.warn(format!("not merged: {message}"));
-            }
+            Failure::ReadToMerge { read } => self.read_to_merge_failed(read, &message),
             Failure::AutoMerge { key } => {
                 self.warn(format!("auto-merge not changed: {message}"));
                 self.composed.push(Action::RefreshMr(key));
             }
             Failure::Mention => self.warn(format!("mention not marked done: {message}")),
-            Failure::SetReadiness => self.warn(format!("not changed: {message}")),
+            Failure::SetReadiness { .. } => self.warn(format!("not changed: {message}")),
             Failure::SetTitle { key } => self.warn(format!("title of {} not changed: {message}", self.hosts.reference(&key))),
             Failure::React { thread, index, emoji, change } => self.react_failed(&thread, index, emoji, change, &message),
             Failure::QuickReview { key } => {
@@ -574,7 +571,10 @@ mod tests {
         let actions = press(&mut app, "R");
         assert_eq!(actions, vec![Action::Resolve { key: mr_key(), thread: id.clone(), resolved: false }]);
         assert!(!app.open.as_ref().unwrap().review.thread(&id).unwrap().resolved);
-        app.apply(Incoming::Failed { what: Failure::Resolve { thread: id.clone(), resolved: false }, message: "HTTP 403".into() });
+        app.apply(Incoming::Failed {
+            what: Failure::Resolve { key: mr_key(), thread: id.clone(), resolved: false },
+            message: "HTTP 403".into(),
+        });
         assert!(app.open.as_ref().unwrap().review.thread(&id).unwrap().resolved, "back to resolved");
         assert!(app.live_toast().unwrap().danger);
         press(&mut app, "R");
@@ -773,7 +773,7 @@ mod tests {
         assert!(app.open.as_ref().unwrap().pane.is_some());
         type_text(&mut app, "!");
         press(&mut app, "Pp");
-        app.apply(Incoming::Failed { what: Failure::Publish, message: "HTTP 500".into() });
+        app.apply(Incoming::Failed { what: Failure::Publish { key: mr_key() }, message: "HTTP 500".into() });
         assert!(!app.publish.as_ref().unwrap().busy);
         assert_eq!(app.open.as_ref().unwrap().review.drafts[0].body, "nit!");
         assert!(app.live_toast().unwrap().text.contains("not published"));
@@ -805,7 +805,7 @@ mod tests {
         app.apply(Incoming::Approved { key: mr_key(), change: ApprovalChange::Approve });
         assert_eq!(app.live_toast().unwrap().text, "approved");
         assert_eq!(press(&mut app, "A"), vec![Action::Approve { key: mr_key(), change: ApprovalChange::Unapprove }]);
-        app.apply(Incoming::Failed { what: Failure::Approve, message: "you cannot approve this MR".into() });
+        app.apply(Incoming::Failed { what: Failure::Approve { key: mr_key() }, message: "you cannot approve this MR".into() });
         assert!(app.live_toast().unwrap().danger);
     }
 

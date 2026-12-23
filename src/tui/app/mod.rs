@@ -21,6 +21,7 @@ mod local;
 mod local_drafts;
 mod mention;
 mod merge;
+mod merge_check;
 mod mouse;
 mod notes;
 mod notify;
@@ -279,8 +280,11 @@ pub(crate) enum Action {
         host: String,
         emoji: crate::forge::Emoji,
     },
-    /// `M` on the queue: read the MR fresh, then ask whether to merge it.
-    ReadToMerge(MrKey),
+    /// `M`: read the MR fresh, then ask whether to merge it; `read` numbers the reads, so an older answer is told apart.
+    ReadToMerge {
+        key: MrKey,
+        read: u64,
+    },
     /// Merge the MR as `plan` says while its head is `head`; asked only after the reader said yes.
     Merge {
         key: MrKey,
@@ -449,11 +453,15 @@ pub(crate) enum Failure {
         key: MrKey,
         held: Box<Draft>,
     },
-    Publish,
+    Publish {
+        key: MrKey,
+    },
     /// The worktree's drafts did not reach its agent session; they stay.
     Send,
     /// The forge kept the published comment.
-    DeleteNote,
+    DeleteNote {
+        key: MrKey,
+    },
     /// The forge kept the text of the published comment; the new one waits in the box.
     EditNote {
         key: MrKey,
@@ -472,10 +480,13 @@ pub(crate) enum Failure {
         key: MrKey,
     },
     Resolve {
+        key: MrKey,
         thread: ThreadId,
         resolved: bool,
     },
-    Approve,
+    Approve {
+        key: MrKey,
+    },
     /// The CI run could not be read; the pipeline pane says why.
     Checks,
     /// The commits of `key` up to `head` could not be read; the commit pane says why.
@@ -496,19 +507,23 @@ pub(crate) enum Failure {
         sides: Sides,
     },
     /// The suggestion was not committed.
-    Apply,
+    Apply {
+        key: MrKey,
+    },
     /// The forge did not merge the MR.
     Merge,
-    /// `M` on the queue could not read the MR `key`.
+    /// `M` could not read the MR: its read number `read` failed.
     ReadToMerge {
-        key: MrKey,
+        read: u64,
     },
     /// The forge kept the MR's auto-merge as it was; its verdict may be stale, so the MR is read again.
     AutoMerge {
         key: MrKey,
     },
     /// The MR kept its draft state.
-    SetReadiness,
+    SetReadiness {
+        key: MrKey,
+    },
     /// The MR kept its title.
     SetTitle {
         key: MrKey,
@@ -636,9 +651,10 @@ pub(crate) enum Incoming {
         key: MrKey,
         change: ApprovalChange,
     },
-    /// The MR `M` read on the queue, to ask whether to merge it.
+    /// The MR `M` read, to ask whether to merge it; `read` is the number it was asked with.
     MrToMerge {
         key: MrKey,
+        read: u64,
         mr: Box<crate::forge::Mr>,
     },
     /// The forge merged the MR.
