@@ -52,6 +52,11 @@ fn cached_drafts_read_back_unchanged() {
 }
 
 #[test]
+fn cached_plan_files_read_back_unchanged() {
+    reads_back::<crate::plans::PlanFiles>(include_str!("fixtures/plans.json"));
+}
+
+#[test]
 fn pins_read_back_unchanged() {
     reads_back::<BTreeSet<MrKey>>(include_str!("fixtures/pins.json"));
 }

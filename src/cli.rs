@@ -39,7 +39,7 @@ pub enum Command {
     /// The merge requests waiting on you, yours, and the ones you watch.
     #[command(visible_alias = "ls")]
     List(ListArgs),
-    /// Your work as tracks: stacked merge requests, who moves next on each, and what waits on you.
+    /// Your work as tracks: plans and stacked merge requests, who moves next on each, and what waits on you.
     Tracks(ListArgs),
     /// One merge request: header, files, unresolved threads.
     Show(RefArgs),

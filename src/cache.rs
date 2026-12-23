@@ -325,6 +325,11 @@ pub(crate) mod keys {
         scoped(&forge_text("ready"), project)
     }
 
+    /// The plan files of the default branch of a project's checkout.
+    pub(crate) fn plans(project: &ProjectPath) -> String {
+        scoped(&forge_text("plans"), Some(project))
+    }
+
     /// How the queue of one scope is sorted and grouped, next to its list.
     pub(crate) fn queue_view(project: Option<&ProjectPath>) -> String {
         scoped("queue_view", project)

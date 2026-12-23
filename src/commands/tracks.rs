@@ -2,12 +2,15 @@ use super::list;
 use crate::cli::ListArgs;
 use crate::ctx::Ctx;
 use crate::forge::ProjectPath;
+use crate::open::Checkout;
 use crate::render::{self, Cell, Style, Theme, cell, right};
-use crate::track::{self, Stage, Step, StepId, Track, TrackId, Turn, Waiting, Who};
+use crate::track::{self, Plans, Problem, Role, Stage, Step, StepId, Track, TrackId, Turn, Waiting, Who};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
+/// Where a repository keeps its plans.
+const PLANS: &str = "docs/plans";
 const NAME_W: usize = 48;
 /// How many freed steps a row names before it only counts them.
 const MOST_NAMED: usize = 3;
@@ -36,15 +39,24 @@ impl<'a> From<Waiting<'a>> for WaitingJson<'a> {
     }
 }
 
-/// Prints the tracks of the queue `revu list` reads, what waits on me first.
+/// Prints the tracks of the checkout's plans and of the queue `revu list` reads, what waits on me first.
 pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
     let listed = list::read_queue(ctx, &args).await?;
-    let tracks = track::from_queue(&listed.sections, &listed.hosts(ctx), &listed.me);
+    let plans = plans_here(ctx, Utc::now()).await.filter(|plans| plans.is_told_by(ctx.project.as_ref()));
+    let tracks = track::from_queue(&listed.sections, &listed.hosts(ctx), &listed.me, plans.as_ref());
     if ctx.json {
         return crate::ctx::emit(&page(&tracks));
     }
     print!("{}", text(&tracks, ctx.project.as_ref(), Theme::detect(), Utc::now()));
     Ok(())
+}
+
+/// The plans of the checkout revu runs in. When git cannot read them, the stacks
+/// still show and stderr says why.
+async fn plans_here(ctx: &Ctx, now: DateTime<Utc>) -> Option<Plans> {
+    let checkout = Checkout::find(&std::env::current_dir().ok()?, ctx.forge.host())?;
+    let plans = crate::plans::read(&checkout, PLANS, &ctx.cache, now).await;
+    plans.inspect_err(|e| eprintln!("! no plan is read: {e:#}")).ok()
 }
 
 fn page(tracks: &[Track]) -> TracksJson<'_> {
@@ -54,18 +66,28 @@ fn page(tracks: &[Track]) -> TracksJson<'_> {
 fn text(tracks: &[Track], project: Option<&ProjectPath>, theme: Theme, now: DateTime<Utc>) -> String {
     let scope = list::scope_line(project, theme);
     if tracks.is_empty() {
-        return format!("{scope}{}\n", theme.paint("no track: two MRs stacked on each other make one", Style::Dim));
+        return format!("{scope}{}\n", theme.paint("no track: a plan with steps, or two MRs stacked on each other, make one", Style::Dim));
     }
-    let waiting = track::waits_on_me(tracks);
-    let on_me = match waiting.as_slice() {
-        [] => String::new(),
-        waiting => {
-            let rows: Vec<Vec<Cell>> = waiting.iter().map(|waiting| waiting_row(waiting, now)).collect();
-            theme.block("WAITS ON YOU", &waiting.len().to_string(), &rows)
-        }
-    };
+    let waiting = track::waits_on_me(tracks).iter().map(|waiting| waiting_row(waiting, now)).collect();
+    let to_check = tracks.iter().flat_map(rows_to_check).collect();
     let blocks: String = tracks.iter().map(|track| track_block(track, project, theme, now)).collect();
-    format!("{scope}{on_me}{blocks}")
+    let titled = |title: &str, rows: Vec<Vec<Cell>>| {
+        if rows.is_empty() { String::new() } else { theme.block(title, &rows.len().to_string(), &rows) }
+    };
+    format!("{scope}{}{blocks}{}", titled("WAITS ON YOU", waiting), titled("TO CHECK", to_check))
+}
+
+/// The lines of the plan of `track` revu could not use.
+fn rows_to_check(track: &Track) -> Vec<Vec<Cell>> {
+    let Some(plan) = &track.plan else { return vec![] };
+    let row = |problem: &Problem| {
+        vec![
+            cell(format!("  {}:{}", plan.path, problem.line), Style::Accent),
+            cell(problem.what.clone(), Style::Warn),
+            cell(render::truncate(&track.name, NAME_W), Style::Dim),
+        ]
+    };
+    plan.problems.iter().map(row).collect()
 }
 
 fn waiting_row(waiting: &Waiting<'_>, now: DateTime<Utc>) -> Vec<Cell> {
@@ -80,31 +102,43 @@ fn waiting_row(waiting: &Waiting<'_>, now: DateTime<Utc>) -> Vec<Cell> {
     ]
 }
 
-/// The project is named only on a list of every project.
+/// The project is named only on a list of every project. Merged steps are counted, not listed.
 fn track_block(track: &Track, scope: Option<&ProjectPath>, theme: Theme, now: DateTime<Utc>) -> String {
     let on_me = Some(track.waits_on_me().count()).filter(|&count| count > 0).map(|count| format!("{count} on you"));
     let project = scope.is_none().then(|| track.project.to_string());
-    let facts: Vec<String> = [Some(format!("· {} steps", track.steps.len())), on_me, project].into_iter().flatten().collect();
-    let rows: Vec<Vec<Cell>> = track.steps.iter().map(|step| step_row(step, now)).collect();
+    let count = format!("· {}", track.progress());
+    let facts: Vec<String> = [Some(count), on_me, project].into_iter().flatten().collect();
+    let left = track.steps.iter().filter(|step| step.stage != Stage::Merged);
+    let rows: Vec<Vec<Cell>> = left.map(|step| step_row(track, step, now)).collect();
     theme.block(&render::truncate(&track.name, NAME_W), &facts.join(" · "), &rows)
 }
 
-fn step_row(step: &Step, now: DateTime<Utc>) -> Vec<Cell> {
-    let draft = if step.stage == Stage::Draft { "draft" } else { "" };
+fn step_row(track: &Track, step: &Step, now: DateTime<Utc>) -> Vec<Cell> {
     let (who, why, age) = match &step.turn {
-        Some(turn) => (who_cell(&turn.who), turn.why.as_str(), render::age(turn.since, now)),
-        None => (cell("", Style::Plain), "", String::new()),
+        Some(turn) => (who_cell(&turn.who), turn.why.clone(), render::age(turn.since, now)),
+        None => (cell("not merged", Style::Dim), String::new(), String::new()),
     };
-    let needs = if step.needs.is_empty() { String::new() } else { format!("on {}", join_ids(&step.needs)) };
+    let open = |need: &&StepId| track.steps.iter().any(|step| step.id == **need && step.stage != Stage::Merged);
+    let below: Vec<StepId> = step.needs.iter().filter(open).cloned().collect();
+    let needs = if below.is_empty() { String::new() } else { format!("on {}", join_ids(&below)) };
     vec![
         cell(format!("  {}", step.id), Style::Accent),
         cell(render::truncate(&step.name, NAME_W), Style::Plain),
-        cell(draft, Style::Dim),
+        cell(role_word(step.role), Style::Dim),
+        cell(if step.stage == Stage::Draft { "draft" } else { "" }, Style::Dim),
         cell(needs, Style::Dim),
         who,
         cell(why, Style::Dim),
         right(age, Style::Dim),
     ]
+}
+
+fn role_word(role: Role) -> &'static str {
+    match role {
+        Role::Main => "",
+        Role::Before => "before",
+        Role::After => "after",
+    }
 }
 
 fn who_cell(who: &Who) -> Cell {
@@ -148,7 +182,7 @@ mod tests {
             open: vec![titled("fix: count the rows", QueueMr { conflicts: true, ..mr(71, "omar", "export-1", "main") })],
             ..Sections::default()
         };
-        track::from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into())
+        track::from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), None)
     }
 
     fn now() -> DateTime<Utc> {
@@ -169,14 +203,38 @@ mod tests {
     fn a_step_that_frees_many_counts_them() {
         let above = |number: u64| mr(number, "nina", &format!("pdf-{number}"), &format!("pdf-{}", number - 1));
         let sections = Sections { mine: (1..=5).map(above).collect(), ..Sections::default() };
-        let tracks = track::from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into());
+        let tracks = track::from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), None);
         let freed: Vec<String> = tracks[0].steps.iter().map(frees_text).collect();
         assert_eq!(freed, ["frees 4 steps", "frees !3 !4 !5", "frees !4 !5", "frees !5", ""]);
     }
 
+    /// The bulk export plan, changed by me lately.
+    fn planned() -> Vec<Track> {
+        let plan = track::Plan::parse("docs/plans/bulk-export-plan.md", include_str!("../track/fixtures/bulk-export-plan.md")).unwrap();
+        let plans = Plans { project: "acme/widgets".into(), plans: vec![plan.with_my_change(true)] };
+        track::from_queue(&Sections::default(), &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), Some(&plans))
+    }
+
+    #[test]
+    fn a_plan_prints_how_far_it_went_and_its_steps_left() {
+        insta::assert_snapshot!(text(&planned(), Some(&"acme/widgets".into()), Theme::plain(), now()));
+    }
+
+    #[test]
+    fn json_gives_what_the_plan_says_of_each_step() {
+        let tracks = planned();
+        let track = serde_json::to_value(page(&tracks)).unwrap()["tracks"][0].clone();
+        assert_eq!(
+            (&track["id"], &track["plan"]["path"]),
+            (&"acme/widgets:docs/plans/bulk-export-plan.md".into(), &"docs/plans/bulk-export-plan.md".into())
+        );
+        let a = &track["steps"][1];
+        assert_eq!((&a["id"], &a["stage"], &a["notes"]["is_ticked"]), (&"A".into(), &"merged".into(), &true.into()));
+    }
+
     #[test]
     fn a_queue_with_no_stack_says_what_makes_a_track() {
-        assert_eq!(text(&[], None, Theme::plain(), now()), "no track: two MRs stacked on each other make one\n");
+        assert_eq!(text(&[], None, Theme::plain(), now()), "no track: a plan with steps, or two MRs stacked on each other, make one\n");
     }
 
     #[test]

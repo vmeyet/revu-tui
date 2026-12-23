@@ -1,0 +1,123 @@
+//! A plan file cut in sections, list items and paragraphs. Code blocks are kept whole and never read.
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Line<'a> {
+    /// From 1.
+    pub(super) number: usize,
+    pub(super) text: &'a str,
+    is_code: bool,
+}
+
+impl<'a> Line<'a> {
+    /// The text of a heading of this `level`: `## ` for a section.
+    pub(super) fn heading(&self, level: &str) -> Option<&'a str> {
+        self.text.strip_prefix(level).filter(|_| !self.is_code).map(str::trim)
+    }
+
+    fn is_blank(&self) -> bool {
+        self.text.trim().is_empty()
+    }
+}
+
+/// The lines of `text` a reader of the page sees: comments are left out.
+pub(super) fn numbered(text: &str) -> Vec<Line<'_>> {
+    let mut open: Option<&str> = None;
+    let mut is_comment = false;
+    let cut = text.lines().enumerate().filter_map(|(at, text)| {
+        is_comment |= open.is_none() && text.trim_start().starts_with("<!--");
+        if is_comment {
+            is_comment = !text.contains("-->");
+            return None;
+        }
+        let fence = fence(text);
+        let is_code = open.is_some() || fence.is_some();
+        open = match open {
+            Some(opened) => (!fence.is_some_and(|fence| fence.starts_with(opened) && text.trim() == fence)).then_some(opened),
+            None => fence,
+        };
+        Some(Line { number: at + 1, text, is_code })
+    });
+    cut.collect()
+}
+
+/// The backticks or tildes that open or close a code block.
+fn fence(text: &str) -> Option<&str> {
+    let text = text.trim_start();
+    let mark = text.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let after = text.trim_start_matches(mark);
+    let run = &text[..text.len() - after.len()];
+    let is_inline = mark == '`' && after.contains('`');
+    (run.len() >= 3 && !is_inline).then_some(run)
+}
+
+/// The lines under each `# ` or `## ` heading, the heading first.
+pub(super) fn sections<'l, 'a>(lines: &'l [Line<'a>]) -> impl Iterator<Item = &'l [Line<'a>]> {
+    lines.chunk_by(|_, next| next.heading("# ").or_else(|| next.heading("## ")).is_none())
+}
+
+/// A list item at the start of a line, with everything indented under it.
+pub(super) struct Item<'a> {
+    pub(super) line: usize,
+    /// Its bullet left out of the first one.
+    lines: Vec<Line<'a>>,
+}
+
+/// The items of a section. Text between two lists belongs to none.
+pub(super) fn items<'a>(section: &[Line<'a>]) -> Vec<Item<'a>> {
+    let mut items: Vec<Item<'a>> = vec![];
+    let (mut is_open, mut after_blank) = (false, false);
+    for line in section {
+        if let Some(text) = without_bullet(line.text.strip_prefix(' ').unwrap_or(line.text)).filter(|_| !line.is_code) {
+            items.push(Item { line: line.number, lines: vec![Line { text, ..*line }] });
+            is_open = true;
+        } else if let Some(item) = items.last_mut().filter(|_| is_open) {
+            let is_indented = line.text.starts_with([' ', '\t']);
+            is_open = line.is_blank() || is_indented || (!after_blank && !line.text.starts_with('#'));
+            item.lines.extend(is_open.then_some(*line));
+        }
+        after_blank = line.is_blank();
+    }
+    items
+}
+
+fn without_bullet(text: &str) -> Option<&str> {
+    let after_number = text.trim_start_matches(|c: char| c.is_ascii_digit());
+    let is_numbered = after_number.len() < text.len();
+    let rest = if is_numbered {
+        after_number.strip_prefix(". ").or_else(|| after_number.strip_prefix(") "))
+    } else {
+        ["- ", "* ", "+ "].iter().find_map(|bullet| text.strip_prefix(bullet))
+    };
+    rest.map(str::trim_start)
+}
+
+impl<'a> Item<'a> {
+    pub(super) fn blocks(&self) -> Vec<String> {
+        blocks(&self.lines)
+    }
+
+    pub(super) fn first_line(&self) -> &'a str {
+        self.lines.first().map_or("", |line| line.text)
+    }
+}
+
+/// The paragraphs, nested bullets, table rows and lines of code of `lines`, wrapped lines joined.
+pub(super) fn blocks(lines: &[Line<'_>]) -> Vec<String> {
+    let mut blocks: Vec<String> = vec![];
+    let mut is_open = false;
+    for line in lines {
+        let text = line.text.trim();
+        let starts = !is_open || line.is_code || text.starts_with('|') || without_bullet(text).is_some();
+        match blocks.last_mut() {
+            _ if line.is_blank() && !line.is_code => {}
+            Some(block) if !starts => {
+                block.push(' ');
+                block.push_str(text);
+            }
+            _ if line.is_code => blocks.push(line.text.trim_end().to_owned()),
+            _ => blocks.push(text.to_owned()),
+        }
+        is_open = !line.is_blank() && !line.is_code;
+    }
+    blocks
+}

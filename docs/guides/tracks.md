@@ -38,10 +38,47 @@ revu tracks --cached   # the last queue revu read, with no network
 
 ## What makes a track
 
-Two or more open MRs by one author, where each targets the branch of the one below.
-Each MR is a step, and the base comes first.
+A track is a stack of open MRs, or a plan file of the repository.
 revu reads the same queue as `revu list`, so an MR the queue does not hold is in no track.
 An MR that merges `main`, `master`, `develop`, `dev`, `staging` or `production` elsewhere is in no track either.
+
+A **stack** is two or more open MRs by one author, where each targets the branch of the one below.
+Each MR is a step, and the base comes first.
+
+A **plan** is a Markdown file of `docs/plans`, at any depth, with checkboxes under `## Steps`.
+revu reads it in the checkout, from the default branch as you last fetched it, and never writes it.
+`revu tracks` prints it when you committed to it in the last 30 days and it has steps left.
+It prints it on the list of its own project, not with `--all`.
+
+## Write a plan
+
+```md
+# Bulk export
+
+## Goal
+
+Anyone can export a report of any size.
+
+## Steps
+
+- [x] **A. Export job.** A worker owns one export from start to end.
+- [ ] **B. Stream the rows.** Read 1,000 rows at a time.
+
+## Follow-ups
+
+- [ ] Remove the old export.
+```
+
+Only `## Steps` is required, and a box with no letter goes by its place in the list.
+
+| You write | revu reads |
+|---|---|
+| `- [x]` | The step is merged |
+| `## Prerequisites` | Boxes to do before the steps, marked `before` |
+| `## Follow-ups` | Boxes to do after them, marked `after` |
+
+A plan counts its own steps, `1 of 2 merged`, and lists the ones left.
+`TO CHECK` lists the lines revu could not use in a plan.
 
 ## What waits on you
 
@@ -60,7 +97,7 @@ All the fixes and answers press the same.
 Between two equal moves, the step that frees the most others comes first, then the one untouched for longest.
 
 The queue counts open threads but not who spoke last, so `answer threads` stays until they are resolved.
-A track holds one author's MRs: revu does not see that yours builds on someone else's branch.
+A stack holds one author's MRs: revu does not see that yours builds on someone else's branch.
 
 ## Who moves the other steps
 
@@ -71,6 +108,7 @@ Each track lists its steps with who moves next and why.
 | A username | That reviewer, or the author of the MR |
 | `!41` | The step below, which merges first |
 | `pipeline` | A pipeline that still runs |
+| `not merged` | Nothing revu knows of: the plan does not tick the step |
 | `nobody` | Nobody revu can name, for example an MR that needs an approval with no reviewer left: the reason says more |
 
 ## Use it in a script

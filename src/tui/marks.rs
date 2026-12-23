@@ -72,7 +72,7 @@ impl Slot {
             Self::Approval => vec![MERGEABLE, APPROVED],
             Self::Badge => [Badge::Failed, Badge::Running, Badge::Activity, Badge::Draft].map(badge).to_vec(),
             Self::Uncommitted => vec![UNCOMMITTED],
-            Self::Step => [StepMark::Me, StepMark::Others, StepMark::StepBelow].map(step).to_vec(),
+            Self::Step => [StepMark::Merged, StepMark::Me, StepMark::Others, StepMark::Waits].map(step).to_vec(),
         }
     }
 
@@ -203,9 +203,10 @@ pub(crate) fn badge(badge: Badge) -> Glyph {
 
 pub(crate) fn step(mark: StepMark) -> Glyph {
     match mark {
+        StepMark::Merged => still("█", |t| t.success, "the step is merged"),
         StepMark::Me => still("▒", |t| t.warn, "you move the step next"),
         StepMark::Others => still("▒", |t| t.accent, "someone else, or a pipeline, moves the step next"),
-        StepMark::StepBelow => still("░", |t| t.faded, "a step below merges first"),
+        StepMark::Waits => still("░", |t| t.faded, "another step merges first"),
     }
 }
 

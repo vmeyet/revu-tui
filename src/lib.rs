@@ -23,6 +23,7 @@ mod named_files;
 mod notify;
 mod open;
 mod people;
+mod plans;
 mod program;
 mod query;
 mod reactions;
