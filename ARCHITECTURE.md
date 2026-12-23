@@ -34,7 +34,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `act.rs` | Every action in one table: name, default keys, palette verb, panes, usage group; the lines of the `?` help in a table beside it |
 | `keymap.rs` | The user's `[keys]` on top of the defaults |
 | `tui/mod.rs` | The event loop: terminal events, answers and ticks in, frames out; one session after another as `:local` and `:forge` switch space |
-| `tui/app/` | `App`, the pure state machine: keys in, `Action`s out, `Incoming` answers applied; `follow.rs` keeps every cursor on its note or draft, by id, while drafts change order; `tracks.rs` holds all tracks and the one opened, `track_page.rs` where the reader is in that one, and `trail.rs` the zoom, `-` `enter` `esc`, between them |
+| `tui/app/` | `App`, the pure state machine: keys in, `Action`s out, `Incoming` answers applied; `follow.rs` keeps every cursor on its note or draft, by id, while drafts change order; `tracks.rs` holds all tracks and the one opened, `track_rows.rs` what each row of theirs is, `track_page.rs` where the reader is in that one, and `trail.rs` the zoom, `-` `enter` `esc`, between them |
 | `tui/actions.rs` | The action runner: one task per `Action`, answers sent back as `Incoming` |
 | `tui/backend/mod.rs` | `Backend`: the parts behind the runner, one per concern, and `Homes`, each host's forge and cache: `forge_of` and `cache_of` find them by `MrKey::host` (`forge::Where`: the main host, another one logged in, or a worktree) through `ctx::home_of`, and a host with no login fails there, never falling back to the main one |
 | `tui/backend/saves.rs`, `queue.rs`, `reviews.rs` | What the reader keeps (`state.json`, pins, queue view); the queue of every host; opening an MR and loading ahead, and `Reviews::commit_diff`, one commit's diff built into a `Review`, from the cache when it holds it |
@@ -346,7 +346,7 @@ The internals:
 - **A command**: a variant in `cli.rs`, a module in `commands/` with `run`, an arm in `main.rs`; run `UPDATE_DOCS=1 cargo test docs`.
 - **A source of tracks**: a function in `track/` that returns `Outline`s from values already read, each step after the ones it needs; `track::from_queue` turns every outline into a `Track`.
 - **A move that waits on me**: a `Move` variant with its words and rank in `track/turn.rs`, and the rule that gives it.
-- **A look for a step**: a `StepMark` in `tui/app/tracks.rs`, given by `StepMark::from_step`, its `Glyph` and its dot in `tui/marks.rs`; run `UPDATE_DOCS=1 cargo test docs`.
+- **A look for a step**: a `StepMark` in `tui/app/track_rows.rs`, given by `StepMark::from_step`, its `Glyph` and its dot in `tui/marks.rs`; run `UPDATE_DOCS=1 cargo test docs`.
 - **A queue mark**: its `Glyph` in `tui/marks.rs`, under the `Slot` the row keeps for it, set in `Marks::for_row`; run `UPDATE_DOCS=1 cargo test docs`.
 - **A config key**: the field in `config/` and a row in `docs::SETTINGS`; a test fails without it.
 - **A syntax language**: see `AGENTS.md`.
