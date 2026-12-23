@@ -275,6 +275,27 @@ impl Track {
         step.needs.iter().filter(is_open).collect()
     }
 
+    /// Why `step` moves next, or does not.
+    pub(crate) fn reason(&self, step: &Step) -> String {
+        if let Some(turn) = &step.turn {
+            return turn.why.clone();
+        }
+        match (step.stage, self.open_needs(step).as_slice()) {
+            (Stage::Merged, _) => "the plan ticks it".to_owned(),
+            (Stage::CanStart, _) => "nobody started it".to_owned(),
+            (Stage::Blocked, _) => step.blocked_by().unwrap_or_default().to_owned(),
+            (_, []) if step.role == Role::After => "a follow-up, for when the track is done".to_owned(),
+            (_, []) => "the steps above it come first".to_owned(),
+            (_, needs) => format!("it needs {}", join_ids(needs.iter().copied())),
+        }
+    }
+
+    /// The line that links an MR to `step`; `None` for a step no plan lists.
+    fn link_line(&self, step: &Step) -> Option<String> {
+        let plan = self.plan.as_ref().filter(|_| step.notes.is_some())?;
+        Some(format!("Plan: {}#{}", plan.path, step.id))
+    }
+
     /// The step as plain text for whoever builds it, with the line that links their MR back to it; `None` for a step no
     /// plan lists.
     pub(crate) fn brief(&self, step: &Step) -> Option<String> {
@@ -289,7 +310,7 @@ impl Track {
             titled("Decided:", decided),
             titled("Out of scope:", plan.out_of_scope.iter().map(|left_out| format!("- {left_out}")).collect()),
             Some(format!("Tick the box of step {} in {} in the same MR.", step.id, plan.path)),
-            Some(format!("End the description of the MR with this line:\nPlan: {}#{}", plan.path, step.id)),
+            self.link_line(step).map(|line| format!("End the description of the MR with this line:\n{line}")),
         ];
         Some(
             parts
@@ -300,6 +321,18 @@ impl Track {
                 .collect::<Vec<_>>()
                 .join("\n\n"),
         )
+    }
+
+    /// The step that waits on me first.
+    pub(crate) fn first_on_me(&self) -> Option<&Step> {
+        self.waits_on_me().min_by_key(Waiting::place).map(|waiting| waiting.step)
+    }
+
+    /// The step `was` is now: the one that has an MR of it, as another plan may use its id, else the one of its id.
+    pub(crate) fn step_now(&self, was: &Step) -> Option<&Step> {
+        let has_its_mr = |step: &&Step| was.open_mrs().any(|mr| step.has_mr(&mr.key()));
+        let of_its_id = self.steps.iter().find(|step| step.id == was.id);
+        of_its_id.filter(has_its_mr).or_else(|| self.steps.iter().find(has_its_mr)).or(of_its_id)
     }
 
     /// An MR that does two steps waits once, on the first.
@@ -336,6 +369,15 @@ impl Step {
 
     pub(crate) fn open_mrs(&self) -> impl Iterator<Item = &QueueMr> {
         self.mrs.iter().map(|member| &member.mr)
+    }
+
+    /// Whether somebody still has to open its first MR.
+    pub(crate) fn lacks_mr(&self) -> bool {
+        self.mrs.is_empty() && self.stage != Stage::Merged
+    }
+
+    pub(crate) fn has_mr(&self, key: &MrKey) -> bool {
+        self.open_mrs().any(|mr| mr.key() == *key)
     }
 
     /// The MR to act on: the one that waits on me first where the step has several.

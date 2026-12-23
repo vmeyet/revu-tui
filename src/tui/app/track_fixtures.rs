@@ -62,13 +62,26 @@ pub(super) fn opened(key: MrKey) -> Incoming {
 
 pub(super) const PLAN: &str = "docs/plans/bulk-export-plan.md";
 
+/// The bulk export plan as the checkout answers it.
+pub(super) fn plan_lands() -> Incoming {
+    let plan = Plan::parse(PLAN, include_str!("../../track/fixtures/bulk-export-plan.md")).unwrap();
+    Incoming::Plans(Box::new(Plans { project: "acme/widgets".into(), plans: vec![plan] }))
+}
+
+/// A stack of mine that does the steps B and D of the bulk export plan; the second waits on me.
+pub(super) fn stack_of_the_plan() -> Sections {
+    let does = |step: &str, mr: QueueMr| QueueMr { description: format!("Plan: {PLAN}#{step}"), ..mr };
+    let rows = does("B", stacked(431, "nina", "feat: rows", ("bulk", 1), 1));
+    let link = does("D", QueueMr { pipeline: Some(PipelineStatus::Failed), ..stacked(432, "nina", "feat: link", ("bulk", 2), 1) });
+    Sections { mine: vec![rows, link], ..Sections::default() }
+}
+
 /// The bulk export plan, with an MR of mine that does its step B and can merge.
 pub(super) fn on_plan() -> App {
-    let plan = Plan::parse(PLAN, include_str!("../../track/fixtures/bulk-export-plan.md")).unwrap();
     let rows =
         QueueMr { description: format!("Plan: {PLAN}#B"), ..mergeable(stacked(420, "nina", "feat: stream the rows", ("rows", 1), 1)) };
     let mut app = on_tracks(Sections { mine: vec![rows], open: many_tracks(1).open, ..Sections::default() });
-    app.apply(Incoming::Plans(Box::new(Plans { project: "acme/widgets".into(), plans: vec![plan] })));
+    app.apply(plan_lands());
     press(&mut app, "g");
     app
 }
