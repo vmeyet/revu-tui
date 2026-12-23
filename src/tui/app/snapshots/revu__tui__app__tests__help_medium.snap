@@ -13,7 +13,7 @@ expression: "render(&mut app, 100, 30)"
 │  ✓   13 -   │          h l  pane to the left, to the right                        │              │
 │        │ ✓ r│        enter  open, or toggle the fold or the thread                │              │
 │      13 +   │        esc x  close the pane, back to the queue                     │              │
-│      14 +   │            -  up: all tracks, on the track of the MR                │              │
+│      14 +   │            -  up: the track of the MR, then all tracks              │              │
 │      15     │    tab S-tab  next, previous file                                   │              │
 │      16     │        ]c [c  next, previous hunk                                   │              │
 │     ▾ @@ -40│        ]n [n  next, previous open conversation                      │              │

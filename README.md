@@ -31,7 +31,7 @@ revu 42             # straight into MR 42 of this project, in zen
 |---|---|
 | The queue: MRs that wait on you, yours, and the rest of the repo | `j` `k` or the wheel to move, `space` to page, `enter` or a second click to open one, `]m` for the next one |
 | The diff of that MR, with folds and syntax colours | `]c` next change, `]n` next open thread, `T` every thread (`m` only yours), `za` fold, `D` side by side, `c` comment on a line, drag to copy code or a comment |
-| All tracks: your stacked MRs step by step, and what waits on you | `-` from the queue or a diff, `enter` to open the MR to act on, `esc` back |
+| The track of an MR: the plan or the stack it belongs to, step by step, and who moves each one | `-` from the queue or a diff, `-` again for all tracks, `enter` to go in, `esc` back |
 | Your comments, kept as drafts | `P` publishes them all as one review, `M` merges your MR once the forge allows it, from the queue too, `H` marks yours draft or ready |
 | Anything else | `⌘K` or `ctrl-k` to search, `?` for the keys where you are, `?` again for every key |
 

@@ -1,0 +1,28 @@
+---
+source: src/tui/app/track_page.rs
+expression: "render(&mut app, 110, 24)"
+---
+╭ Tracks › export a report of any size ──────────────────────────────────────────────────────────────────────╮
+│   nina · 2d                                                                                                │
+│                                                                                                            │
+│   ▒▒▒▒ ░░░░ ▒▒▒▒ ▒▒▒▒                                                                              4 steps │
+│   !411 !412 !413 !414                                                                                      │
+│                                                                                                            │
+│   ── STEPS · 4 ─────────────────────────────────────────────────────────────────────────────────────────── │
+│ ▎ ◐ !411 export a report of any size                                                               merge M │
+│ ▎ │      nina · +180 −31 · 2d                                                                              │
+│   ◐ !412 show the progress of the export                                                      waits !411 M │
+│   │      nina · +180 −31 · 2d                                                                              │
+│   ◐ !413 send the export by mail                                                              mark ready D │
+│   │      nina · +180 −31 · 2d                                                                              │
+│   ◐ !414 export to CSV                                                                      fix pipeline ✗ │
+│          nina · +180 −31 · 2d                                                                              │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ gitlab.com · nina · !411: it can merge                                                                ? help

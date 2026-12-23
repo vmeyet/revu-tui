@@ -14,7 +14,7 @@ expression: "render(&mut app, 160, 45)"
 │   nina · !4│        h l  pane to the left, to the right                                      E  write in $EDITOR                                │            │
 │            │      enter  open, or toggle the fold or the thread                        r R e d  on a thread row: reply, resolve, edit, delete   │            │
 │   ── WATCHI│      esc x  close the pane, back to the queue                           ⌘enter ^s  in the box: post now, no draft                  │            │
-│   ▾ acme/in│          -  up: all tracks, on the track of the MR                      ⌥enter ^o  in the box: new line, $EDITOR                   │            │
+│   ▾ acme/in│          -  up: the track of the MR, then all tracks                    ⌥enter ^o  in the box: new line, $EDITOR                   │            │
 │   infra: ne│  tab S-tab  next, previous file                                          ⌥← ⌥→ ⌥⌫  in the box: word back, on, delete               │            │
 │   omar · !3│      )c (c  next, previous hunk                                       ^a ^e ^u ^k  in the box: line start, end, delete to them     │            │
 │            │    F )n (n  next, previous open conversation                                  esc  drop the selection, leave the box               │            │

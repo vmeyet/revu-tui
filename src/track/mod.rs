@@ -2,6 +2,7 @@
 //! A source says what a track is made of, as an `Outline`; `Track::new` works out the rest, so nothing derived is stored.
 #[cfg(test)]
 pub(crate) mod fixture;
+mod graph;
 mod order;
 mod plan;
 mod planned;
@@ -9,6 +10,7 @@ pub(crate) mod stack;
 pub(crate) mod title;
 mod turn;
 
+pub(crate) use graph::{Graph, GraphRow};
 pub(crate) use plan::{Plan, PlanNotes, StepNotes};
 pub(crate) use planned::Plans;
 pub(crate) use turn::{Move, Turn, Who};
@@ -291,9 +293,13 @@ impl Track {
     }
 
     /// The line that links an MR to `step`; `None` for a step no plan lists.
-    fn link_line(&self, step: &Step) -> Option<String> {
+    pub(crate) fn link_line(&self, step: &Step) -> Option<String> {
         let plan = self.plan.as_ref().filter(|_| step.notes.is_some())?;
         Some(format!("Plan: {}#{}", plan.path, step.id))
+    }
+
+    pub(crate) fn graph(&self) -> Graph {
+        Graph::new(&self.steps)
     }
 
     /// The step as plain text for whoever builds it, with the line that links their MR back to it; `None` for a step no
