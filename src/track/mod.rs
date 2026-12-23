@@ -328,10 +328,11 @@ impl Track {
         self.waits_on_me().min_by_key(Waiting::place).map(|waiting| waiting.step)
     }
 
-    /// The step `was` is now: the one of its id, else the one that has an MR of it, as a step of a stack that joins a plan.
+    /// The step `was` is now: the one that has an MR of it, as another plan may use its id, else the one of its id.
     pub(crate) fn step_now(&self, was: &Step) -> Option<&Step> {
         let has_its_mr = |step: &&Step| was.open_mrs().any(|mr| step.has_mr(&mr.key()));
-        self.steps.iter().find(|step| step.id == was.id).or_else(|| self.steps.iter().find(has_its_mr))
+        let of_its_id = self.steps.iter().find(|step| step.id == was.id);
+        of_its_id.filter(has_its_mr).or_else(|| self.steps.iter().find(has_its_mr)).or(of_its_id)
     }
 
     /// An MR that does two steps waits once, on the first.

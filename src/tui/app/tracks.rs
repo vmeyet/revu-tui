@@ -516,6 +516,23 @@ mod tests {
     }
 
     #[test]
+    fn an_mr_that_moves_to_another_plan_takes_the_cursor_to_its_step_there() {
+        let read = |path: &str| crate::track::Plan::parse(path, "## Steps\n- [ ] **A. One.**\n- [ ] **B. Two.**\n").unwrap();
+        let on = |step: &str| {
+            let mr = mergeable(stacked(420, "nina", "feat: one", ("rows", 1), 1));
+            Sections { mine: vec![QueueMr { description: format!("Plan: docs/plans/{step}"), ..mr }], ..Sections::default() }
+        };
+        let mut app = on_tracks(on("one.md#A"));
+        let plans = vec![read("docs/plans/one.md"), read("docs/plans/two.md")];
+        app.apply(Incoming::Plans(Box::new(Plans { project: "acme/widgets".into(), plans })));
+        app.tracks.select(1);
+        assert_eq!(next(&app), Some(420));
+        app.apply(queue_answer(Some("acme/widgets"), on("two.md#B"), false));
+        assert_eq!(next(&app), Some(420));
+        assert!(matches!(app.tracks.cursor, Some(super::RowId::Waiting(_, ref step)) if step.to_string() == "B"));
+    }
+
+    #[test]
     fn the_cursor_waits_for_its_track_while_the_queue_loads_again() {
         let mut app = on_tracks(three_tracks());
         press(&mut app, "gj");
