@@ -76,6 +76,16 @@ pub(crate) struct QueueMr {
     pub(crate) worktree: Option<WorktreeRow>,
 }
 
+/// How many MRs one search asks the forge for, newest first.
+pub(super) const MOST_FOUND: usize = 20;
+
+/// An MR a search of the forge found, outside the queue.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FoundMr {
+    pub(crate) mr: QueueMr,
+    pub(crate) state: MrState,
+}
+
 /// A worktree's row, beside its size: how far it is ahead, and the work not committed yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct WorktreeRow {
@@ -331,13 +341,15 @@ impl QueueMr {
         if self.draft { Readiness::Draft } else { Readiness::Ready }
     }
 
-    /// A queue row for an MR fetched on its own, as the ready command names MRs outside my lists.
-    /// What only a list answers (comments, threads) is left empty, and its size comes later; `None` once it is closed.
+    /// A queue row for an MR fetched on its own, as the ready command names MRs outside my lists; `None` once it is closed.
     pub(crate) fn from_mr(mr: &super::Mr, host: Where) -> Option<Self> {
-        if mr.state != MrState::Open {
-            return None;
-        }
-        Some(Self {
+        (mr.state == MrState::Open).then(|| Self::from_any_mr(mr, host))
+    }
+
+    /// `mr` as a row, whatever its state. What only a list answers (comments, threads) is left empty, and its size
+    /// comes later.
+    pub(crate) fn from_any_mr(mr: &super::Mr, host: Where) -> Self {
+        Self {
             host,
             number: mr.number,
             project: mr.project.clone(),
@@ -366,7 +378,7 @@ impl QueueMr {
             commenters: vec![],
             reason: None,
             worktree: None,
-        })
+        }
     }
 
     pub(crate) fn approved_by_me(&self, me: &Me) -> bool {

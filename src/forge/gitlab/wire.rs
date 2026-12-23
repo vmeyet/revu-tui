@@ -482,6 +482,13 @@ pub(crate) mod fixture {
         })
     }
 
+    /// MR `iid` of `project` as a merge request list carries it.
+    pub(crate) fn hit(project: &str, iid: u64, state: &str) -> serde_json::Value {
+        let mut mr = todo(1, project, iid, state, "")["target"].take();
+        mr["references"] = serde_json::json!({"full": format!("{project}!{iid}")});
+        mr
+    }
+
     /// The MR every fixture talks about.
     pub(crate) fn key() -> MrKey {
         MrKey::new("acme/widgets", 42)

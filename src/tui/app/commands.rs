@@ -140,10 +140,10 @@ impl App {
     }
 
     /// The rows the palette lists for what is typed: MRs the query keeps, ranked by its free
-    /// words; nothing for commands, which complete in place.
+    /// words, then the merged and closed ones the forge found; nothing for commands, which complete in place.
     pub(crate) fn palette_candidates(&self, palette: &Palette) -> Vec<Candidate> {
         match palette.mode {
-            Mode::Mrs => self.mr_candidates(palette.input()),
+            Mode::Mrs => [self.mr_candidates(palette.input()), self.finished_candidates(palette.input())].concat(),
             Mode::Sessions => self.session_candidates(palette.input()),
             Mode::Commands => vec![],
         }

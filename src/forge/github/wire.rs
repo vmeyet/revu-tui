@@ -212,6 +212,14 @@ pub(super) struct Repository {
     pub(crate) viewer_permission: Option<String>,
 }
 
+pub(super) fn pr_state(state: &str) -> forge::MrState {
+    match state {
+        "OPEN" => forge::MrState::Open,
+        "MERGED" => forge::MrState::Merged,
+        _ => forge::MrState::Closed,
+    }
+}
+
 /// A review state as the queue sorts it: a pending request counts over any earlier review.
 pub(crate) fn review_state(state: &str) -> ReviewState {
     match state {

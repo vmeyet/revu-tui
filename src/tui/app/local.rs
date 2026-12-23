@@ -103,6 +103,7 @@ impl App {
     /// left alone: another way of opening may have moved the diff away from the cursor.
     pub(super) fn after_input(&mut self, actions: Vec<Action>) -> Vec<Action> {
         self.terminal_focused = true;
+        self.follow_finished_search();
         let sent = self.sending(actions);
         [sent, self.follow_the_row()].concat()
     }

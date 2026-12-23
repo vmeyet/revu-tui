@@ -27,6 +27,23 @@ The line has a cursor, and what you type goes in where it is.
 `tab` and the grey suggestion complete the end of the line, so they wait until the cursor is back there.
 `→` at the end of the line takes the suggestion.
 
+## Find a merged or closed MR
+
+The queue lists open MRs, so the search also asks the forge.
+Type three characters and stop for a moment.
+Merged and closed MRs then show below the queue's matches, the ones changed last first.
+
+| You type | Finds |
+|---|---|
+| `count widgets` | Finished MRs with those words in their title, at most 10 |
+| `!42` | That MR of your checkout's project, open or finished |
+
+Each says `(merged)` or `(closed)`, and `enter` opens it.
+The search covers the project of the queue.
+When `*` shows every project, it covers the MRs you took part in, on every host.
+On GitLab these are the ones you wrote, are assigned to or review.
+The line under the list says when the search runs, finds nothing or fails.
+
 ## Open any MR
 
 `:go` opens an MR the queue does not list, a merged or closed one too.

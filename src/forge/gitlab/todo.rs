@@ -12,7 +12,7 @@ use serde::Deserialize;
 struct Todo {
     id: u64,
     project: Project,
-    target: Target,
+    target: ListedMr,
     /// The MR's page, ending in `#note_<id>` when a note made it.
     target_url: String,
 }
@@ -22,14 +22,14 @@ struct Project {
     path_with_namespace: ProjectPath,
 }
 
-/// The MR as a to-do item carries it.
+/// An MR as a to-do item or a search carries it: enough for a queue row.
 #[derive(Deserialize)]
-struct Target {
+pub(super) struct ListedMr {
     iid: u64,
     title: String,
     #[serde(default)]
     description: Option<String>,
-    state: String,
+    pub(super) state: String,
     #[serde(default)]
     draft: bool,
     author: User,
@@ -44,14 +44,13 @@ struct Target {
     labels: Vec<String>,
 }
 
-impl Todo {
-    fn into_mention(self) -> Mention {
-        let note = note_of(&self.target_url);
-        let Target {
+impl ListedMr {
+    /// The row of this MR of `project`. What the list does not say (approvals, pipeline, comments) is left empty.
+    pub(super) fn into_queue_mr(self, project: ProjectPath) -> QueueMr {
+        let ListedMr {
             iid,
             title,
             description,
-            state,
             draft,
             author,
             source_branch,
@@ -61,12 +60,12 @@ impl Todo {
             updated_at,
             has_conflicts,
             labels,
-        } = self.target;
-        let state = super::wire::mr_state(&state);
-        let mr = QueueMr {
+            ..
+        } = self;
+        QueueMr {
             host: Where::Main,
             number: iid,
-            project: self.project.path_with_namespace,
+            project,
             title,
             description: description.unwrap_or_default(),
             draft,
@@ -92,7 +91,15 @@ impl Todo {
             commenters: vec![],
             reason: None,
             worktree: None,
-        };
+        }
+    }
+}
+
+impl Todo {
+    fn into_mention(self) -> Mention {
+        let note = note_of(&self.target_url);
+        let state = super::wire::mr_state(&self.target.state);
+        let mr = self.target.into_queue_mr(self.project.path_with_namespace);
         Mention { id: MentionId(self.id), mr, state, note }
     }
 }
