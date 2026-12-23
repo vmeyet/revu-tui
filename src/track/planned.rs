@@ -1,5 +1,5 @@
 //! Plans joined with the open MRs of the queue: which MR does which step, and the facts that say so.
-use super::plan::{Plan, PlanStep, WrittenMr, leading_ids, seen_lines};
+use super::plan::{LeadingIds, Plan, PlanStep, WrittenMr, seen_lines};
 use super::{MatchedBy, Member, Outline, OutlineStep, Role, StepId, TrackId, order, stack};
 use crate::forge::{Hosts, MrKey, ProjectPath, QueueMr};
 use crate::named_files::{NamedFile, markdown_files_in};
@@ -139,7 +139,7 @@ impl Board<'_, '_> {
         let mut steps: Vec<OutlineStep> = plan.steps.iter().map(listed).collect();
         for &row in members {
             let Some(place) = &self.places[row] else { continue };
-            let member = Member { mr: self.rows[row].clone(), matched_by: place.matched_by, below: self.held_by(row, place) };
+            let member = Member { mr: self.rows[row].clone(), matched_by: place.matched_by, waits_for: self.waits_for(row, place) };
             match &place.seat {
                 Seat::Steps(done) => {
                     for &at in done {
@@ -162,8 +162,18 @@ impl Board<'_, '_> {
         }
     }
 
-    /// What the MR at `row` targets, by the name the reader finds it under.
-    fn held_by(&self, row: usize, place: &Place) -> Option<StepId> {
+    /// What must merge before the MR at `row`.
+    fn waits_for(&self, row: usize, place: &Place) -> Vec<StepId> {
+        let own: Vec<&PlanStep> = match &place.seat {
+            Seat::Steps(done) => done.iter().map(|&at| &self.plans[place.plan].steps[at]).collect(),
+            Seat::Own(_) => vec![],
+        };
+        let needs = own.iter().flat_map(|step| &step.needs).filter(|need| own.iter().all(|step| step.id != **need));
+        self.targeted(row, place).into_iter().chain(needs.cloned()).collect()
+    }
+
+    /// The open MR that the one at `row` targets, by the name the reader finds it under.
+    fn targeted(&self, row: usize, place: &Place) -> Option<StepId> {
         let below = self.below[row]?;
         let step = match (&self.places[below], &place.seat) {
             (Some(Place { plan, seat: Seat::Steps(steps), .. }), Seat::Steps(own)) if *plan == place.plan => {
@@ -298,13 +308,13 @@ impl<'p> Index<'p> {
     }
 
     /// The steps the description of `mr` says, `plan.md#C` or `Steps B and C of plan.md`, of the first plan it says one of;
-    /// else the first plan it names.
+    /// else the first plan it names. Where a line `Plan:` says steps, the others only mention theirs.
     fn named_by(&self, mr: &QueueMr) -> Option<NamedPlan> {
-        let named: Vec<NamedPlan> = seen_lines(&mr.description)
-            .filter(|line| line.len() > ".md".len())
-            .flat_map(|line| self.named_on(line, &mr.web_url))
-            .take(MOST_NAMED)
-            .collect();
+        let on_line = |line| self.named_on(line, &mr.web_url).into_iter().map(move |named| (is_link_line(line), named));
+        let lines = seen_lines(&mr.description).filter(|line| line.len() > ".md".len());
+        let (linked, named): (Vec<_>, Vec<_>) =
+            lines.flat_map(on_line).take(MOST_NAMED).partition(|(is_link, named)| *is_link && !named.steps.is_empty());
+        let named: Vec<NamedPlan> = if linked.is_empty() { named } else { linked }.into_iter().map(|(_, named)| named).collect();
         let plan = named.iter().find(|named| !named.steps.is_empty()).or(named.first())?.plan;
         let mut seen = HashSet::new();
         let steps = named.iter().filter(|named| named.plan == plan).flat_map(|named| &named.steps).copied();
@@ -328,9 +338,7 @@ impl<'p> Index<'p> {
             let part = file.part.filter(|part| read.has_step(part) || !is_line(part)).and_then(|part| read.step_named(part));
             let steps = match part {
                 Some(part) => said.with(file.part.unwrap_or_default()).map(steps).filter(|steps| !steps.is_empty()).unwrap_or(vec![part]),
-                None => {
-                    said.nearest(line.find(file.path).unwrap_or_default()).map(&steps).find(|steps| !steps.is_empty()).unwrap_or_default()
-                }
+                None => said.likely(is_link_line(line)).map(&steps).find(|steps| !steps.is_empty()).unwrap_or_default(),
             };
             NamedPlan { plan, steps }
         });
@@ -342,7 +350,11 @@ impl<'p> Index<'p> {
         let link = line.trim().strip_prefix("Plan: ")?;
         let mut ends = link.match_indices('#').take(MOST_NAMED);
         let (plan, said) = ends.find_map(|(end, _)| Some((*self.by_path.get(&link[..end])?, &link[end..])))?;
-        let steps: Vec<usize> = ids_in(said).iter().filter_map(|id| self.plans.plans[plan].step_named(id)).collect();
+        let read = &self.plans.plans[plan];
+        let first = said[1..].split([' ', ',']).next().unwrap_or_default().trim_end_matches(['.', ':']);
+        let ids = StepList::read(said).ids;
+        let ids = if read.has_step(first) && !ids.iter().any(|id| id == first) { vec![first.to_owned()] } else { ids };
+        let steps: Vec<usize> = ids.iter().filter_map(|id| read.step_named(id)).collect();
         (!steps.is_empty()).then_some(NamedPlan { plan, steps })
     }
 
@@ -353,6 +365,11 @@ impl<'p> Index<'p> {
     }
 }
 
+/// `Plan: docs/plans/export.md#C`, which says what the MR does.
+fn is_link_line(line: &str) -> bool {
+    line.trim_start().starts_with("Plan:")
+}
+
 /// `L12` or `L12-L20`: a link to lines of the file, not to a step.
 fn is_line(part: &str) -> bool {
     part.strip_prefix('L').is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
@@ -360,35 +377,36 @@ fn is_line(part: &str) -> bool {
 
 /// The lists of steps a line writes.
 struct StepsSaid {
-    /// After "step" or "steps", as in `Steps B and C`: where each starts, and its ids.
-    in_words: Vec<(usize, Vec<String>)>,
+    /// After "step" or "steps", as in `Steps B and C`.
+    in_words: Vec<StepList>,
     /// After a `#`, as in `export.md#B and #C`.
-    linked: Vec<Vec<String>>,
+    linked: Vec<StepList>,
 }
 
 impl StepsSaid {
     fn on(line: &str) -> Self {
-        let mut in_words: Vec<(usize, Vec<String>)> = vec![];
-        for after in after_step_words(line).take(MOST_NAMED) {
-            let ids = ids_in(&line[after..]);
-            if !in_words.last().is_some_and(|(_, last)| last.ends_with(&ids)) {
-                in_words.push((after, ids));
+        let mut in_words: Vec<StepList> = vec![];
+        for list in after_step_words(line).take(MOST_NAMED).map(|after| StepList::read(&line[after..])) {
+            if !in_words.last().is_some_and(|last| last.ids.ends_with(&list.ids)) {
+                in_words.push(list);
             }
         }
-        let linked = line.match_indices('#').take(MOST_NAMED).map(|(at, _)| ids_in(&line[at..])).collect();
+        let linked = line.match_indices('#').take(MOST_NAMED).map(|(at, _)| StepList::read(&line[at..])).collect();
         Self { in_words, linked }
     }
 
     /// The longest list that holds the step `id`.
     fn with(&self, id: &str) -> Option<&[String]> {
-        let lists = self.linked.iter().chain(self.in_words.iter().map(|(_, ids)| ids));
-        lists.filter(|ids| ids.iter().any(|said| said == id)).max_by_key(|ids| ids.len()).map(Vec::as_slice)
+        let lists = self.linked.iter().chain(&self.in_words).map(|list| list.ids.as_slice());
+        lists.filter(|ids| ids.iter().any(|said| said == id)).max_by_key(|ids| ids.len())
     }
 
-    /// The lists in words before `path`, the closest first, then those after it: `Follows step A, does step B of export.md`.
-    fn nearest(&self, path: usize) -> impl Iterator<Item = &[String]> {
-        let split = self.in_words.partition_point(|(at, _)| *at < path);
-        self.in_words[..split].iter().rev().chain(&self.in_words[split..]).map(|(_, ids)| ids.as_slice())
+    /// The lists, the ones that say which plan they are of first: `Follows step A, does step B of export.md`. A `#` counts
+    /// only where the line `is_link`.
+    fn likely(&self, is_link: bool) -> impl Iterator<Item = &[String]> {
+        let of_plan = self.in_words.iter().filter(|list| list.is_of);
+        let others = self.in_words.iter().filter(|list| !list.is_of);
+        of_plan.chain(others).chain(self.linked.iter().filter(move |_| is_link)).map(|list| list.ids.as_slice())
     }
 }
 
@@ -403,11 +421,26 @@ fn after_step_words(line: &str) -> impl Iterator<Item = usize> {
     })
 }
 
-/// The ids of the list of steps a sentence starts with, `#B and #C` or `B/C`.
-fn ids_in(text: &str) -> Vec<String> {
-    let end = text.char_indices().nth(MOST_LIST_CHARS).map_or(text.len(), |(end, _)| end);
-    let sentence = text[..end].split(". ").next().unwrap_or_default();
-    leading_ids(&sentence.replace('#', " "))
+/// A list of steps, `#B and #C` or `B/C`.
+struct StepList {
+    ids: Vec<String>,
+    /// "of" follows it.
+    is_of: bool,
+}
+
+impl StepList {
+    /// The one `text` starts with. A sentence, a `:` and the total in `2/5` end it.
+    fn read(text: &str) -> Self {
+        let end = text.char_indices().nth(MOST_LIST_CHARS).map_or(text.len(), |(end, _)| end);
+        let text = text[..end].trim_start_matches([':', '*', '_', ' ']);
+        let is_total =
+            |at: usize| text[..at].ends_with(|c: char| c.is_ascii_digit()) && text[at + 1..].starts_with(|c: char| c.is_ascii_digit());
+        let total = text.match_indices('/').map(|(at, _)| at).find(|&at| is_total(at));
+        let end = [text.find(". "), text.find(':'), total].into_iter().flatten().min().unwrap_or(text.len());
+        let list = text[..end].replace('#', " ");
+        let is_of = list.split_once(" of ").is_some_and(|(list, _)| LeadingIds::read(list).is_whole);
+        Self { ids: LeadingIds::read(&list).ids, is_of }
+    }
 }
 
 /// A forge finds a project whatever the case of its path, so a checkout may spell it another way.
@@ -672,6 +705,23 @@ mod tests {
     }
 
     #[test]
+    fn an_mr_waits_for_what_it_targets_and_not_for_what_another_mr_of_its_step_does() {
+        let named = |id: &str, mr: QueueMr| mergeable(&format!("Plan: {PATH}#{id}"), mr);
+        let mrs = vec![named("B", mr(1, "nina", "x", "main")), named("C", mr(2, "nina", "y", "main")), named("B", mr(3, "nina", "z", "y"))];
+        let found = tracks(&fork(), mrs);
+        let on_me: Vec<_> = waits_on_me(&found).iter().map(|waiting| waiting.turn.mr.number).collect();
+        assert_eq!(on_me, [2, 1], "!3 waits for !2, and !1 for nothing");
+    }
+
+    #[test]
+    fn a_step_with_no_letter_goes_by_its_number_alone() {
+        let plans = plans("- [ ] One\n- [ ] Two\n- [ ] Three\n\n## Follow-ups\n\n- [ ] Later\n");
+        for (said, step) in [("Plan: PATH#+1", "+1"), ("Step 2/3 of PATH", "2"), ("Steps 2-3 of PATH", "!42")] {
+            assert_eq!(place(&plans, &said.replace("PATH", PATH), "fix"), format!("{step} by Description"), "{said}");
+        }
+    }
+
+    #[test]
     fn an_mr_on_top_of_one_of_another_plan_waits_for_it() {
         let read = |path: &str| Plan::parse(path, "## Steps\n- [ ] **C. a.**").unwrap();
         let two = Plans { project: "acme/widgets".into(), plans: vec![read("docs/plans/a.md"), read("docs/plans/b.md")] };
@@ -692,6 +742,16 @@ mod tests {
     fn a_step_only_mentioned_or_in_a_comment_is_not_the_one_an_mr_does() {
         assert_eq!(place(&fork(), &format!("Follows step A, does step B of {PATH}"), "fix"), "B by Description");
         assert_eq!(place(&fork(), &format!("Plan: {PATH}#C, after step B"), "fix"), "C by Description");
+        for said in [
+            format!("Step C: A progress bar ({PATH})"),
+            format!("Plan: {PATH}#C: A progress bar"),
+            format!("Plan: {PATH} #C"),
+            format!("Step C (needs step B). Plan: {PATH}"),
+            format!("Step C of the export plan, on top of step B ({PATH})."),
+            format!("Follow-up of !41 (step A of {PATH}).\n\nPlan: {PATH}#C\n\nStep B of {PATH} comes later."),
+        ] {
+            assert_eq!(place(&fork(), &said, "fix"), "C by Description", "{said}");
+        }
         assert_eq!(place(&fork(), &format!("Does step B. A comes from {PATH}"), "fix"), "B by Description");
         assert_eq!(place(&fork(), &format!("<!-- Plan: {PATH}#C -->"), "fix"), "");
     }

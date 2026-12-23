@@ -3,7 +3,7 @@
 mod lines;
 mod step;
 
-pub(super) use step::{WrittenMr, leading_ids};
+pub(super) use step::{LeadingIds, WrittenMr};
 
 use super::order::{self, Need};
 use super::{Role, StepId};

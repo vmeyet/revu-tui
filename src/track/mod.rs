@@ -105,9 +105,9 @@ pub(crate) struct Member {
     #[serde(flatten)]
     pub(crate) mr: QueueMr,
     pub(crate) matched_by: MatchedBy,
-    /// The open MR it targets: its step, or itself when it is in another track.
+    /// What must merge before it, merged or not: the open MR it targets, then the steps that its own steps need.
     #[serde(skip)]
-    pub(crate) below: Option<StepId>,
+    pub(crate) waits_for: Vec<StepId>,
 }
 
 /// A track as its source gives it, before anything is worked out.
@@ -219,8 +219,7 @@ impl Track {
     fn new(outline: Outline, reader: &Reader<'_>) -> Self {
         let Outline { id, name, project, steps, plan } = outline;
         let merged: HashSet<StepId> = steps.iter().filter(|step| step.is_merged()).map(|step| step.id.clone()).collect();
-        let held = held_by(&steps, &merged);
-        let progress = Progress { merged: &merged, held: &held };
+        let progress = Progress { merged: &merged };
         let frees: Vec<Vec<StepId>> = frees(&steps, &merged);
         let steps = steps.into_iter().zip(frees).map(|(step, frees)| Step::new(step, frees, &progress, reader)).collect();
         Self { id, name, project, plan, steps }
@@ -258,7 +257,10 @@ impl Step {
     fn new(outline: OutlineStep, frees: Vec<StepId>, progress: &Progress<'_>, reader: &Reader<'_>) -> Self {
         let stage = progress.stage_of(&outline);
         let OutlineStep { id, name, role, needs, mrs, notes } = outline;
-        let turn = mrs.iter().map(|member| Turn::next(&member.mr, reader, progress.held.get(&member.mr.key()))).min_by_key(Turn::rank);
+        let turn = mrs
+            .iter()
+            .map(|member| Turn::next(&member.mr, reader, member.waits_for.iter().find(|id| !progress.merged.contains(id))))
+            .min_by_key(Turn::rank);
         let is_ticked = notes.as_ref().is_some_and(|notes| notes.is_ticked);
         let drift = (is_ticked && !mrs.is_empty()).then_some(Drift::TickedWithOpenMr);
         Self { id, name, role, stage, needs, frees, turn, drift, notes, mrs }
@@ -281,8 +283,6 @@ impl Step {
 /// How far the whole track went: what a step's own stage rests on.
 struct Progress<'a> {
     merged: &'a HashSet<StepId>,
-    /// What must merge before each MR that waits for something.
-    held: &'a HashMap<MrKey, StepId>,
 }
 
 impl Progress<'_> {
@@ -295,23 +295,6 @@ impl Progress<'_> {
             () => Stage::Waits,
         }
     }
-}
-
-/// For each MR, what must merge before it: the MR it targets, else the first need of the steps it does that is neither
-/// `merged` nor one of them.
-fn held_by(steps: &[OutlineStep], merged: &HashSet<StepId>) -> HashMap<MrKey, StepId> {
-    let mut done: HashMap<MrKey, (&Member, Vec<&OutlineStep>)> = HashMap::new();
-    for step in steps {
-        for member in &step.mrs {
-            done.entry(member.mr.key()).or_insert((member, vec![])).1.push(step);
-        }
-    }
-    let held = done.into_iter().filter_map(|(mr, (member, own))| {
-        let is_open = |need: &&StepId| !merged.contains(need) && own.iter().all(|step| step.id != **need);
-        let need = member.below.as_ref().or_else(|| own.iter().flat_map(|step| &step.needs).find(is_open));
-        Some((mr, need?.clone()))
-    });
-    held.collect()
 }
 
 /// For each step, the ones not `merged` that need it, straight or through another, in the order of `steps`.

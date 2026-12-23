@@ -39,8 +39,9 @@ fn outline(stack: &Stack<'_>, hosts: &Hosts) -> Option<Outline> {
     let id = |mr: &QueueMr| StepId::of_mr(mr, hosts);
     let below = |at: usize| stack.mrs[..at].iter().find(|low| low.source_branch == stack.mrs[at].target_branch);
     let step = |(at, mr): (usize, &&QueueMr)| {
-        let member = Member { mr: (*mr).clone(), matched_by: MatchedBy::Stack, below: None };
-        OutlineStep::of_mr(id(mr), member, below(at).map(|low| id(low)))
+        let below = below(at).map(|low| id(low));
+        let member = Member { mr: (*mr).clone(), matched_by: MatchedBy::Stack, waits_for: below.iter().cloned().collect() };
+        OutlineStep::of_mr(id(mr), member, below)
     };
     let steps = stack.mrs.iter().enumerate().map(step).collect();
     let name = title::of_stack(&stack.mrs).text;

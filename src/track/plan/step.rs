@@ -159,26 +159,21 @@ impl StepDetails {
 }
 
 /// The step ids a sentence starts with: `A, B and C (the table)`.
-struct LeadingIds {
-    ids: Vec<String>,
+pub(in crate::track) struct LeadingIds {
+    pub(in crate::track) ids: Vec<String>,
     /// The sentence says nothing else.
-    is_whole: bool,
+    pub(in crate::track) is_whole: bool,
 }
 
 impl LeadingIds {
-    fn read(text: &str) -> Self {
+    pub(in crate::track) fn read(text: &str) -> Self {
         let text = without_brackets(text);
-        let words = text.split(|c: char| c.is_whitespace() || ",;/&+`*_[]".contains(c)).map(|word| word.trim_end_matches(['.', '!', ':']));
+        let words = text.split(|c: char| c.is_whitespace() || ",;/&+`*_[]".contains(c)).map(|word| word.trim_end_matches(['.', '!']));
         let is_filler = |word: &str| ["", "and", "both", "step", "steps"].iter().any(|filler| word.eq_ignore_ascii_case(filler));
         let words: Vec<&str> = words.filter(|word| !is_filler(word)).collect();
         let ids: Vec<String> = words.iter().take_while(|word| is_id(word)).map(|&word| word.to_owned()).collect();
         Self { is_whole: !ids.is_empty() && ids.len() == words.len(), ids }
     }
-}
-
-/// The step ids `text` starts with, whatever it says next.
-pub(in crate::track) fn leading_ids(text: &str) -> Vec<String> {
-    LeadingIds::read(text.trim_start_matches([':', '*', '_', ' '])).ids
 }
 
 /// `text` without what stands in round brackets: a remark, or where a link leads.
@@ -205,10 +200,11 @@ pub(super) fn is_id(word: &str) -> bool {
     is_short && !has_word && (is_capitals || has_digit)
 }
 
-/// Whether `id` numbers a slice of `step`, as `I2b` does for `I2`; `A10` is no slice of `A1`.
+/// Whether `id` numbers a slice of `step`, as `I2b` does for `I2`; `A10` is no slice of `A1`, nor `2-4` of `2`.
 pub(super) fn is_slice(id: &str, step: &str) -> bool {
     let next = id.strip_prefix(step).and_then(|rest| rest.chars().next());
-    let is_new_kind = |next: char| next == '-' || step.ends_with(|c: char| c.is_ascii_digit()) != next.is_ascii_digit();
+    let is_digit = |c: char| c.is_ascii_digit();
+    let is_new_kind = |next| if next == '-' { !step.chars().all(is_digit) } else { step.ends_with(is_digit) != is_digit(next) };
     is_id(id) && next.is_some_and(is_new_kind)
 }
 

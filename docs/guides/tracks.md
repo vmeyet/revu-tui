@@ -101,8 +101,9 @@ The first of these that fits decides:
 2. The step writes the MR: `!42`, or a link to it.
 3. The branch ends with the plan and the step: `feat/export-c`.
 
+A line that starts with `Plan:` decides alone; without one, the step and the plan must be on the same line.
 `Step C2` counts for step `C` when the plan has no step `C2`.
-An MR may name several steps, such as `Steps B and C`, and starts each of them; a range such as `1-3` is not read.
+An MR may name several steps, such as `Steps B and C`, and starts each of them; a range such as `B-D` is not read.
 An MR that names the plan and no step is marked `beside`, and so is one stacked on an MR of the track.
 An MR below one of the track is marked `before`.
 Neither counts in `2 of 6 merged`.
