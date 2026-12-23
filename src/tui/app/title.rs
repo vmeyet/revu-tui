@@ -1,6 +1,6 @@
 //! `e` in the queue and `:title`: a new title for my own open MR, typed in the palette.
 use super::{Action, App, Focus};
-use crate::forge::{MrKey, MrState, Readiness, Title};
+use crate::forge::{MrKey, Readiness, Title};
 use crate::tui::palette::{Mode, Palette};
 
 /// The MR a new title goes to, as it stood when the title was asked for.
@@ -25,6 +25,10 @@ impl App {
     /// `:title …`: the forge gives the MR `e` picked, else the one under the cursor, its new title.
     pub(super) fn set_title(&mut self, title: Title) -> Vec<Action> {
         let Some(target) = self.title_target.take().or_else(|| self.title_target()) else { return vec![] };
+        if let Some(reason) = self.finished_reason_of(&target.key) {
+            self.cannot_change(&target.key, &reason);
+            return vec![];
+        }
         if self.hosts.kind_of(&target.key).bare_title(title.as_str()) == target.title {
             self.toast("title unchanged");
             return vec![];
@@ -61,7 +65,7 @@ impl App {
         let mr = self.selected_mr()?;
         let key = mr.key();
         let title = self.hosts.kind_of(&key).bare_title(&mr.title).to_owned();
-        let refusal = mr.change_refusal(self.me.on_row(mr)).or_else(|| self.finished(mr).and_then(MrState::finished_reason));
+        let refusal = mr.change_refusal(self.me.on_row(mr)).or_else(|| self.finished_reason_of(&key));
         Some((TitleTarget { key, title, readiness: mr.readiness() }, refusal))
     }
 }

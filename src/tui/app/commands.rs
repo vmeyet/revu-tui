@@ -1,7 +1,7 @@
 //! The palette: MRs, the open MR's files, or commands, typed instead of walked to.
 use super::{Action, App, Focus};
 use crate::agent::Choice;
-use crate::forge::{MrKey, ProjectPath, QueueMr};
+use crate::forge::{MrKey, ProjectPath, QueueMr, Where};
 use crate::mrref::{self, MrLink};
 use crate::query::Query;
 use crate::tui::palette::{self, Candidate, Command, Mode, Palette, Slot, Target};
@@ -183,7 +183,7 @@ impl App {
     pub(crate) fn completions_for(&self, line: &str) -> Vec<String> {
         match palette::slot(line) {
             Slot::Verb => crate::act::verbs_where(|act| self.offers_command(act)).map(|verb| verb.word.to_owned()).collect(),
-            Slot::Mr => self.queue_mrs().iter().map(|mr| self.hosts.reference(&mr.key())).collect(),
+            Slot::Mr => self.queue_mrs().into_iter().map(|mr| self.name_for_go(mr)).collect(),
             Slot::Setting => vec!["theme=".to_owned()],
             Slot::Theme => Theme::NAMES.iter().map(|name| format!("theme={name}")).collect(),
             Slot::File => {
@@ -254,8 +254,8 @@ impl App {
         }
     }
 
-    /// `!42`, `#42` or `42` name the MR of that number in the queue, the checkout's own first, else in its project; `group/project!42`
-    /// and a link name one anywhere. Fails with what to type instead.
+    /// `!42`, `#42` or `42` name the MR of that number in the checkout's project, and in the queue outside a checkout or
+    /// among worktrees; `group/project!42` and a link name one anywhere. Fails with what to type instead.
     fn resolve(&self, reference: &str) -> Result<MrKey, String> {
         let unread = || format!("not an MR: {reference} · try !42, group/project!42 or its link");
         if mrref::is_url(reference) {
@@ -266,11 +266,21 @@ impl App {
             return Ok(MrKey::new(project, number.parse().ok().ok_or_else(unread)?));
         }
         let number: u64 = reference.trim_start_matches(['!', '#']).parse().ok().ok_or_else(unread)?;
-        let of_the_checkout = |mr: &QueueMr| self.project.as_ref() == Some(&mr.project);
-        let numbered = self.queue_mrs().into_iter().filter(|mr| mr.number == number);
-        let queued = numbered.min_by_key(|mr| !of_the_checkout(mr)).map(QueueMr::key);
-        let in_the_checkout = || self.project.clone().map(|project| MrKey::new(project, number));
-        queued.or_else(in_the_checkout).ok_or_else(|| format!("no MR {reference} in the queue · name it in full: group/project!42"))
+        if let Some(project) = self.project.clone().filter(|_| !self.is_local()) {
+            return Ok(MrKey::new(project, number));
+        }
+        let queued = self.queue_mrs().into_iter().find(|mr| mr.number == number).map(QueueMr::key);
+        queued.ok_or_else(|| format!("no MR {reference} in the queue · name it in full: group/project!42"))
+    }
+
+    /// What `:go` takes to open `mr`: its number, or its full name when the number alone means another MR.
+    fn name_for_go(&self, mr: &QueueMr) -> String {
+        let number = self.hosts.reference(&mr.key());
+        match &mr.host {
+            _ if self.resolve(&number).is_ok_and(|key| key == mr.key()) => number,
+            Where::Main | Where::Local => format!("{}{number}", mr.project),
+            Where::Other(_) => mr.web_url.clone(),
+        }
     }
 
     /// The MR of `link` when its host is one revu holds a token of: a link never makes revu ask another host.
@@ -312,6 +322,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::forge::Where;
     use crate::tui::app::test_support::*;
     use crate::tui::palette::{Mode, Palette};
 
@@ -342,13 +353,37 @@ mod tests {
         }
     }
 
-    #[test]
-    fn go_with_a_number_two_projects_have_opens_the_one_of_the_checkout() {
+    /// A checkout of acme/widgets, its queue holding only an MR of another project, on `host`.
+    fn beside_another_project(host: Where) -> (App, QueueMr) {
         let mut app = scoped_app();
-        let ours = with_queue().queue_mrs()[0].clone();
-        let theirs = QueueMr { project: "acme/billing".into(), ..ours.clone() };
-        app.sections = Some(Sections { to_review: vec![theirs, ours.clone()], ..Sections::default() });
-        assert_eq!(run_line(&mut app, &format!("go !{}", ours.number)), vec![Action::Open(ours.key())]);
+        let web_url = "https://github.com/acme/billing/pull/42".to_owned();
+        let theirs = QueueMr { host, project: "acme/billing".into(), web_url, ..with_queue().queue_mrs()[0].clone() };
+        app.sections = Some(Sections { to_review: vec![theirs.clone()], ..Sections::default() });
+        (app, theirs)
+    }
+
+    #[test]
+    fn go_with_a_number_in_a_checkout_opens_its_mr_even_when_the_queue_holds_that_number_elsewhere() {
+        let (mut app, theirs) = beside_another_project(Where::Main);
+        assert_eq!(run_line(&mut app, &format!("go !{}", theirs.number)), vec![Action::Open(MrKey::new("acme/widgets", theirs.number))]);
+    }
+
+    #[test]
+    fn go_completes_two_mrs_of_one_number_to_two_names_outside_a_checkout() {
+        let mut app = with_queue();
+        let first = app.queue_mrs()[0].clone();
+        let second = QueueMr { project: "acme/billing".into(), ..first.clone() };
+        app.sections = Some(Sections { to_review: vec![first, second], ..Sections::default() });
+        assert_eq!(app.completions_for("go "), ["!42", "acme/billing!42"]);
+    }
+
+    #[test]
+    fn go_completes_an_mr_of_another_project_to_a_name_that_opens_it() {
+        for (host, name) in
+            [(Where::Main, "acme/billing!42"), (Where::Other("github.com".into()), "https://github.com/acme/billing/pull/42")]
+        {
+            assert_eq!(beside_another_project(host).0.completions_for("go "), [name]);
+        }
     }
 
     #[test]
@@ -383,7 +418,7 @@ mod tests {
     #[test]
     fn go_with_a_link_of_another_host_i_am_logged_in_to_opens_it_there() {
         let actions = run_line(&mut on_two_hosts(), "go https://github.com/acme/tools/pull/7/files");
-        let host = crate::forge::Where::Other("github.com".into());
+        let host = Where::Other("github.com".into());
         assert_eq!(actions, vec![Action::Open(MrKey { host, ..MrKey::new("acme/tools", 7) })]);
     }
 

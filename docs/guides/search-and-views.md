@@ -33,7 +33,7 @@ The line has a cursor, and what you type goes in where it is.
 
 | You type | Opens |
 |---|---|
-| `:go !42`, `:go #42`, `:go 42` | The MR of that number in the queue, else in the project of your checkout |
+| `:go !42`, `:go #42`, `:go 42` | The MR of that number in the project of your checkout; outside one, in the queue |
 | `:go acme/widgets!42` | That MR, in any project |
 | `:go https://gitlab.com/acme/widgets/-/merge_requests/42` | The MR of that link, or the PR of a GitHub link |
 

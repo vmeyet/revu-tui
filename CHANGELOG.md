@@ -27,6 +27,9 @@ Each entry says what changed, then where, then how to use it.
 
 ### Fixed
 
+- **A link to another host is refused instead of naming an MR of the same number here.**
+  On `revu <link>`, `show`, `approve`, `publish` and every command that takes an MR.
+  It says which host the link is on, and `--host` asks that one.
 - **`M` right after you resolve the last thread or approve no longer says the MR cannot merge.**
   In the diff and the queue, on GitLab and GitHub.
   It shows `checking !42…` while the forge catches up, then the question opens by itself.

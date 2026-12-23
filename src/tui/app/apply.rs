@@ -12,8 +12,8 @@ const QUOTED: usize = 28;
 /// A change waiting for the reader's yes: nothing reaches the forge before it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Confirm {
-    /// The suggestion of a note, on the MR's branch.
-    Apply { suggestion: Suggestion, branch: String },
+    /// The suggestion of a note, on the branch of the MR `key`.
+    Apply { key: MrKey, suggestion: Suggestion, branch: String },
     /// The MR `name` (`!42`) into `into`, only while its head is still `head`.
     Merge { key: MrKey, name: String, head: crate::forge::Sha, into: String, plan: MergePlan },
     /// The MR `name` merged into `into` by the forge once it allows it, only while its head is still `head`.
@@ -27,7 +27,7 @@ pub(crate) enum Confirm {
 impl Confirm {
     pub(crate) fn question(&self) -> String {
         match self {
-            Confirm::Apply { suggestion, branch } => {
+            Confirm::Apply { suggestion, branch, .. } => {
                 format!("commit this suggestion to {} on {branch}? y commits · any other key cancels", suggestion.path)
             }
             Confirm::Merge { name, into, plan, .. } => {
@@ -67,32 +67,26 @@ fn plan_words(plan: MergePlan) -> String {
 impl App {
     /// `S`: the note's suggestion, anchored where its thread is, waits for `y`.
     pub(super) fn apply_here(&mut self) {
-        if self.refuses_to_apply() {
+        if let Some(reason) = self.finished_reason() {
+            self.toast(format!("not applied: {reason}"));
             return;
         }
         let Some(open) = &self.open else { return };
         match suggestion_here(open, self.stop_here(), self.hosts.kind_of(&open.key).suggestion_span()) {
-            Ok(suggestion) => self.confirm = Some(Confirm::Apply { suggestion, branch: open.review.mr.source_branch.clone() }),
+            Ok(suggestion) => {
+                let (key, branch) = (open.key.clone(), open.review.mr.source_branch.clone());
+                self.confirm = Some(Confirm::Apply { key, suggestion, branch });
+            }
             Err(reason) => self.toast(reason),
         }
     }
 
-    /// Says why the open MR takes no commit, when it is merged or closed.
-    fn refuses_to_apply(&mut self) -> bool {
-        let reason = self.finished_reason();
-        if let Some(reason) = &reason {
+    fn apply_confirmed(&mut self, key: MrKey, suggestion: Suggestion, branch: String) -> Vec<Action> {
+        if let Some(reason) = self.finished_reason_of(&key) {
             self.toast(format!("not applied: {reason}"));
-        }
-        reason.is_some()
-    }
-
-    /// The MR may have merged while the question was on screen.
-    fn apply_confirmed(&mut self, suggestion: Suggestion, branch: String) -> Vec<Action> {
-        if self.refuses_to_apply() {
             return vec![];
         }
-        let Some(open) = &self.open else { return vec![] };
-        vec![Action::Apply { key: open.key.clone(), branch, suggestion: Box::new(suggestion) }]
+        vec![Action::Apply { key, branch, suggestion: Box::new(suggestion) }]
     }
 
     pub(super) fn handle_confirm_key(&mut self, key: KeyEvent) -> Vec<Action> {
@@ -102,7 +96,7 @@ impl App {
             return vec![];
         }
         match confirm {
-            Confirm::Apply { suggestion, branch } => self.apply_confirmed(suggestion, branch),
+            Confirm::Apply { key, suggestion, branch } => self.apply_confirmed(key, suggestion, branch),
             Confirm::Merge { key, head, plan, .. } => vec![Action::Merge { key, head, plan }],
             Confirm::AutoMerge { key, head, plan, .. } => vec![Action::AutoMerge { key, change: AutoMerge::Set { head, plan } }],
             Confirm::CancelAutoMerge { key, .. } => vec![Action::AutoMerge { key, change: AutoMerge::Cancel }],
