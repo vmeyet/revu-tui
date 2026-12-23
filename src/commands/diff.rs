@@ -14,11 +14,23 @@ use std::process::{Command, Stdio};
 pub async fn run(ctx: &Ctx, args: RefArgs) -> Result<()> {
     let key = target::resolve(&ctx.forge, args.mr.as_deref()).await?;
     let (mr, diffs, _) = super::show::fetch(ctx, &key).await?;
-    if ctx.json {
-        return crate::ctx::emit(&DiffJson::new(&mr, &diffs));
+    match Answer::new(ctx, &mr, &diffs) {
+        Answer::Json(json) => crate::ctx::emit(&json),
+        Answer::Text(out) if std::io::stdout().is_terminal() => page(&out),
+        Answer::Text(out) => print_all(&out),
     }
-    let out = text(&diffs, Theme::detect());
-    if std::io::stdout().is_terminal() { page(&out) } else { print_all(&out) }
+}
+
+/// What the command prints, as `--json` asks.
+enum Answer<'a> {
+    Json(DiffJson<'a>),
+    Text(String),
+}
+
+impl<'a> Answer<'a> {
+    fn new(ctx: &Ctx, mr: &'a Mr, diffs: &[DiffFile]) -> Self {
+        if ctx.json { Self::Json(DiffJson::new(mr, diffs)) } else { Self::Text(text(diffs, Theme::detect())) }
+    }
 }
 
 /// The `--json` answer: the shas, paths and line numbers a comment on a line needs, named as in `revu show --json`.
@@ -49,6 +61,8 @@ struct LineJson {
     old: Option<u32>,
     new: Option<u32>,
     text: String,
+    /// The file ends on this line, with no newline after it.
+    no_newline: bool,
 }
 
 impl<'a> DiffJson<'a> {
@@ -77,7 +91,7 @@ impl From<Hunk> for HunkJson {
 
 impl From<Line> for LineJson {
     fn from(line: Line) -> Self {
-        Self { kind: line.kind, old: line.old, new: line.new, text: line.text }
+        Self { kind: line.kind, old: line.old, new: line.new, text: line.text, no_newline: line.no_newline }
     }
 }
 
@@ -124,10 +138,27 @@ fn print_all(out: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::auth::{Env, MemoryStore};
+    use crate::config::Config;
     use serde_json::{Value, json};
 
     fn file_json(file: &DiffFile) -> Value {
         serde_json::to_value(FileJson::from(file)).unwrap()
+    }
+
+    fn ctx(json: bool) -> Ctx {
+        let env = Env { gitlab_token: Some("glpat-xxxx".into()), ..Env::default() };
+        Ctx::build(&env, &MemoryStore::default(), Config::default(), None, json).unwrap()
+    }
+
+    #[test]
+    fn the_answer_is_json_under_the_flag() {
+        assert!(matches!(Answer::new(&ctx(true), &crate::review::tests::mr(), &[]), Answer::Json(_)));
+    }
+
+    #[test]
+    fn the_answer_is_text_without_the_flag() {
+        assert!(matches!(Answer::new(&ctx(false), &crate::review::tests::mr(), &[]), Answer::Text(_)));
     }
 
     #[test]
@@ -145,12 +176,20 @@ mod tests {
         assert_eq!(
             file_json(&file)["hunks"],
             json!([{"header": "@@ -3,2 +3,3 @@ fn pay()", "lines": [
-                {"kind": "Context", "old": 3, "new": 3, "text": "a"},
-                {"kind": "Removed", "old": 4, "new": null, "text": "b"},
-                {"kind": "Added", "old": null, "new": 4, "text": "c"},
-                {"kind": "Added", "old": null, "new": 5, "text": "d"},
+                {"kind": "Context", "old": 3, "new": 3, "text": "a", "no_newline": false},
+                {"kind": "Removed", "old": 4, "new": null, "text": "b", "no_newline": false},
+                {"kind": "Added", "old": null, "new": 4, "text": "c", "no_newline": false},
+                {"kind": "Added", "old": null, "new": 5, "text": "d", "no_newline": false},
             ]}])
         );
+    }
+
+    #[test]
+    fn json_says_which_side_ends_without_a_newline() {
+        let file = DiffFile { diff: include_str!("../diff/fixtures/no_newline.diff").into(), ..DiffFile::default() };
+        let printed = file_json(&file);
+        let flags: Vec<&Value> = printed["hunks"][0]["lines"].as_array().unwrap().iter().map(|line| &line["no_newline"]).collect();
+        assert_eq!(flags, [false, true, false]);
     }
 
     #[test]

@@ -1,13 +1,18 @@
 //! End-to-end runs of the `revu` binary: arguments, help and failures that need no network.
 #![cfg(test)]
 use assert_cmd::Command;
+use assert_cmd::cargo::CommandCargoExt as _;
 use predicates::prelude::*;
 
-/// The binary in a throwaway home, so no run reads or moves the real config, cache or tokens.
 fn revu() -> Command {
+    Command::from_std(revu_process())
+}
+
+/// The binary in a throwaway home, so no run reads or moves the real config, cache or tokens.
+fn revu_process() -> std::process::Command {
     let home = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("home");
     std::fs::create_dir_all(&home).unwrap();
-    let mut cmd = Command::cargo_bin("revu").unwrap();
+    let mut cmd = std::process::Command::cargo_bin("revu").unwrap();
     cmd.env("HOME", home)
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("GITLAB_TOKEN")
@@ -170,6 +175,16 @@ fn news_as_json_lists_what_where_and_how() {
     let entry = &release["new"][0];
     assert!(entry["what"].is_string() && entry["where"].is_string() && entry["how"].is_string(), "{entry}");
     assert!(release["fixed"].is_array());
+}
+
+#[test]
+fn json_to_a_reader_that_left_fails_without_a_panic() {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = revu_process().args(["news", "--json"]).stdout(writer).output().unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("Broken pipe") && !stderr.contains("panicked"), "{stderr}");
 }
 
 #[test]
