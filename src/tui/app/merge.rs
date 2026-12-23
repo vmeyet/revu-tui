@@ -8,16 +8,12 @@ impl App {
     /// said, else its fresh verdict is asked for. A `V` selection ends then: its `y` copies, and must not answer the question.
     pub(super) fn merge_here(&mut self) -> Vec<Action> {
         let Some(open) = &self.open else { return vec![] };
-        match merge_question(&open.key, &open.review.mr, self.hosts.kind_of(&open.key)) {
-            Ok(question) => {
-                self.confirm = Some(question);
-                vec![]
-            }
-            Err(_) => {
-                self.drop_select();
-                self.check_merge()
-            }
+        if let Ok(question) = merge_question(&open.key, &open.review.mr, self.hosts.kind_of(&open.key)) {
+            self.confirm = Some(question);
+            return vec![];
         }
+        self.drop_select();
+        self.check_merge()
     }
 
     /// Why `M` pressed in `pane` is refused, as the forge last said; `None` where `M` asks, or reads the MR again to
