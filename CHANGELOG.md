@@ -9,6 +9,9 @@ Each entry says what changed, then where, then how to use it.
 
 ### New
 
+- **`⌘K` finds merged and closed MRs too.**
+  In the search of a project's queue, on GitLab and GitHub: they show below the queue's matches, marked `(merged)` or `(closed)`.
+  Type three characters of a title, then press `enter` on one to open it.
 - **Comments carry a level: must fix, should fix or nit.**
   In the diff, the threads and the list of `P`, on drafts and published comments; `K` gives one to each finding.
   Start a comment with `must fix:`, `should fix:` or `nit:`; `P` lists the most serious first, and `!` marks a line with a must fix.

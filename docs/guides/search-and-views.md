@@ -27,6 +27,20 @@ The line has a cursor, and what you type goes in where it is.
 `tab` and the grey suggestion complete the end of the line, so they wait until the cursor is back there.
 `→` at the end of the line takes the suggestion.
 
+## Find a merged or closed MR
+
+The queue lists open MRs, so the search also asks the forge.
+Type three characters and stop for a moment.
+Merged and closed MRs then show below the queue's matches, the ones changed last first.
+At most 10 show, those with the typed words in their title.
+
+Each says `(merged)` or `(closed)`, and `enter` opens it.
+The search covers the project of the queue, so it does not run while `*` shows every project.
+Other terms, like `@nina`, narrow the newest ones the forge found, 20 merged and closed on GitHub and 20 of each on GitLab.
+GitLab gives no size nor pipeline in this search, so `size:` keeps none of them there.
+GitHub finds whole words only, so `widget` does not find `widgets`.
+The line under the list says when the search runs, finds nothing or fails.
+
 ## Open any MR
 
 `:go` opens an MR the queue does not list, a merged or closed one too.

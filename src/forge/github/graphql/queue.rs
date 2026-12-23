@@ -4,11 +4,12 @@ use crate::forge::github::{Client, owner_and_name};
 use crate::forge::{Fetched, MrHead, MrKey, ProjectPath, Queue, QueueMr, Sha, Size, SizeAt, Where};
 use anyhow::{Context, Result};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
-const PR_FIELDS: &str = r"
+pub(super) const PR_FIELDS: &str = r"
 fragment pr on PullRequest {
   number title body isDraft url updatedAt createdAt headRefName headRefOid baseRefName mergeable
   repository { nameWithOwner }
@@ -152,12 +153,16 @@ struct OpenRepository {
     pull_requests: Nodes<Value>,
 }
 
+fn prs(nodes: Nodes<Value>) -> Result<Vec<QueueMr>> {
+    Ok(pull_requests::<QueuePr>(nodes)?.into_iter().map(QueueMr::from).collect())
+}
+
 /// Search answers every issue type, and only pull requests carry the fragment's fields: any other is an empty node,
 /// and a hit it could not resolve is `null`.
-/// A pull request revu cannot read is an error, so a change in GitHub's answer never empties the queue unseen.
-fn prs(nodes: Nodes<Value>) -> Result<Vec<QueueMr>> {
+/// A pull request revu cannot read is an error, so a change in GitHub's answer never empties the list unseen.
+pub(super) fn pull_requests<T: DeserializeOwned>(nodes: Nodes<Value>) -> Result<Vec<T>> {
     let is_pr = |node: &Value| !node.is_null() && node.as_object().is_none_or(|fields| !fields.is_empty());
-    let read = |node| serde_json::from_value::<QueuePr>(node).map(QueueMr::from).context("a pull request in GitHub's answer does not read");
+    let read = |node| serde_json::from_value::<T>(node).context("a pull request in GitHub's answer does not read");
     nodes.nodes.into_iter().filter(is_pr).map(read).collect()
 }
 

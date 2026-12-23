@@ -22,14 +22,14 @@ struct Project {
     path_with_namespace: ProjectPath,
 }
 
-/// The MR as a to-do item carries it: enough for a queue row.
+/// An MR as a to-do item or a search carries it: enough for a queue row.
 #[derive(Deserialize)]
-struct ListedMr {
+pub(super) struct ListedMr {
     iid: u64,
     title: String,
     #[serde(default)]
     description: Option<String>,
-    state: String,
+    pub(super) state: String,
     #[serde(default)]
     draft: bool,
     author: User,
@@ -46,7 +46,7 @@ struct ListedMr {
 
 impl ListedMr {
     /// The row of this MR of `project`. What the list does not say (approvals, pipeline, comments) is left empty.
-    fn into_queue_mr(self, project: ProjectPath) -> QueueMr {
+    pub(super) fn into_queue_mr(self, project: ProjectPath) -> QueueMr {
         let ListedMr {
             iid,
             title,

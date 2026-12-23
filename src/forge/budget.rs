@@ -35,6 +35,11 @@ impl RateLimit {
     pub(crate) fn is_low(self) -> bool {
         self.remaining.is_some_and(|left| left < Self::LOW)
     }
+
+    /// Too few requests left, or none until a wait ends, to spend one the reader can do without.
+    pub(crate) fn is_scarce(self) -> bool {
+        self.is_low() || self.wait.is_some()
+    }
 }
 
 impl Budget {

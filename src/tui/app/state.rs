@@ -253,6 +253,8 @@ pub(crate) struct App {
     /// The row the reader moved the palette's highlight to, which it follows when an answer moves the rows.
     pub(super) palette_pick: Option<crate::tui::palette::PaletteRow>,
     pub(crate) palette_history: Vec<String>,
+    /// What the palette asks the forge for the text typed now.
+    pub(super) finished_search: Option<super::finished_search::FinishedSearch>,
     /// The MR `e` offered a new title for, while the palette is open: `enter` sends it there, wherever the cursor went.
     pub(crate) title_target: Option<super::title::TitleTarget>,
     pub(crate) ground: Option<u32>,
@@ -407,6 +409,7 @@ impl App {
             should_quit: false,
             switch: None,
             other_rows: None,
+            finished_search: None,
             finding_other: false,
             started: now,
             now,
@@ -446,6 +449,7 @@ impl App {
         }
         actions.extend(self.session_states_tick());
         actions.extend(self.merge_check_tick());
+        actions.extend(self.finished_search_tick());
         let Some((key, head)) = self.open.as_ref().map(|o| (o.key.clone(), o.review.mr.refs.head.clone())) else { return actions };
         let away = self.is_local() && !self.terminal_focused;
         if !away && self.poll.mr_due.is_some_and(|due| self.now >= due) {

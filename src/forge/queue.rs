@@ -76,6 +76,16 @@ pub(crate) struct QueueMr {
     pub(crate) worktree: Option<WorktreeRow>,
 }
 
+/// How many MRs one search asks the forge for, newest first.
+pub(super) const MOST_FOUND: usize = 20;
+
+/// An MR a search of the forge found, outside the queue.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FoundMr {
+    pub(crate) mr: QueueMr,
+    pub(crate) state: MrState,
+}
+
 /// A worktree's row, beside its size: how far it is ahead, and the work not committed yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct WorktreeRow {

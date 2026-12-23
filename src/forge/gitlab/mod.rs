@@ -5,6 +5,7 @@ mod commits;
 mod graphql;
 mod merge;
 mod rest;
+mod search;
 mod title;
 mod todo;
 mod upload;

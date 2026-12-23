@@ -104,6 +104,7 @@ impl App {
                 self.other_rows = rows;
                 self.finding_other = false;
             }
+            Incoming::FinishedFound { ask, answer } => self.keep_finished_answer(&ask, answer),
             Incoming::File { key, path, sha, text } => self.apply_file(&key, path, &sha, &text),
             Incoming::DraftSaved { key, draft, id, body } => {
                 let follow = self.apply_draft_saved(&key, &draft, id, &body);

@@ -3,6 +3,7 @@
 mod ai;
 mod drafts;
 mod files;
+mod finished;
 mod local_drafts;
 mod other_space;
 mod prune;
