@@ -12,13 +12,16 @@ use ratatui::layout::{Position, Rect};
 use vtui::toward::Toward;
 
 /// Rows of the diff or of a page one notch of the wheel moves; a list moves one item.
-const NOTCH_ROWS: usize = 3;
+pub(super) const NOTCH_ROWS: usize = 3;
 
 /// Where each pane was drawn in the last frame; a hidden pane has no area.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Areas {
     pub(crate) queue: Rect,
+    /// The tracks, or the steps of one.
     pub(crate) tracks: Rect,
+    /// The story of a track's step, which has no cursor.
+    pub(crate) story: Rect,
     pub(crate) review: Rect,
     pub(crate) side: Rect,
 }
@@ -90,6 +93,11 @@ impl App {
 
     fn wheel(&mut self, at: Position, toward: Toward) -> Vec<Action> {
         self.drag = None;
+        if self.areas.story.contains(at) {
+            self.count_scroll(Focus::Tracks);
+            self.tracks.scroll_story(toward);
+            return vec![];
+        }
         let Some(pane) = self.areas.under(at) else { return vec![] };
         self.repeat = None;
         self.count_scroll(pane);

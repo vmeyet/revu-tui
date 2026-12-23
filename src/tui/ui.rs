@@ -53,7 +53,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App) {
     let rows = [Constraint::Min(3), Constraint::Length(input_rows), Constraint::Length(status_rows), Constraint::Length(tap_rows)];
     let [main, input, status, taps] = Layout::vertical(rows).areas(screen);
     app.areas = super::app::Areas::default();
-    if app.focus == Focus::Tracks {
+    if app.tracks_hide_the_diff() {
         draw_tracks(f, app, main);
     } else {
         draw_panes(f, app, main);
@@ -124,14 +124,17 @@ fn draw_panes(f: &mut Frame<'_>, app: &mut App, main: Rect) {
     let side_open = opened == Opened::MrWithPane && shown.side > 0;
     let seat = shown.thread_pane_seat(app.layout.zen);
     let hidden = Rect::default();
+    let left = if shown.queue > 0 { queue } else { hidden };
+    let (queue_area, tracks) = if app.tracks.is_beside_the_diff() { (hidden, left) } else { (left, hidden) };
     app.areas = super::app::Areas {
-        queue: if shown.queue > 0 { queue } else { hidden },
+        queue: queue_area,
+        tracks,
         review: if shown.diff { review } else { hidden },
         side: if side_open { side } else { hidden },
         ..super::app::Areas::default()
     };
     if shown.queue > 0 {
-        super::queue_view::draw(f, app, queue);
+        draw_left(f, app, queue);
     }
     if shown.diff {
         diff_view::draw(f, app, review, gutter(app));
@@ -150,7 +153,7 @@ fn draw_panes(f: &mut Frame<'_>, app: &mut App, main: Rect) {
     if modal {
         app.drawn.links.clear();
     }
-    if app.focus != Focus::Queue || modal {
+    if !is_left(app.focus) || modal {
         fade(f, queue, app.theme, app.theme.faded);
     }
     if app.focus != Focus::Review || modal {
@@ -162,6 +165,19 @@ fn draw_panes(f: &mut Frame<'_>, app: &mut App, main: Rect) {
     if !modal {
         draw_pictures(f, app, &pictures);
     }
+}
+
+/// What the reader came from: the track of the open MR, else the queue.
+fn draw_left(f: &mut Frame<'_>, app: &mut App, area: Rect) {
+    if app.tracks.is_beside_the_diff() {
+        super::track_view::draw_beside(f, app, area);
+    } else {
+        super::queue_view::draw(f, app, area);
+    }
+}
+
+fn is_left(focus: Focus) -> bool {
+    matches!(focus, Focus::Queue | Focus::Tracks)
 }
 
 /// The status row shows unless zen or a short compact screen drops it; whatever asks the reader something brings it back.
@@ -244,19 +260,19 @@ impl Columns {
     }
 }
 
-/// The right pane's width rules: all three columns from `widths.wide`, the queue steps aside from `widths.narrow`,
-/// and below that, or in a zen column too short to split, the pane is a page of its own while it has the keys.
+/// The right pane's width rules: all three columns from `widths.wide`; from `widths.narrow` two of them, the queue
+/// or the right pane as the queue has the keys or not; and below that, or in a zen column too short to split, the pane is a page of its own while it has the keys.
 /// Below `widths.narrow` an open MR leaves the queue the same way: it shows only while it has the keys.
 /// Below `widths.compact` one page shows at a time: the queue while it has the keys, whole, else the diff or the pane.
 fn columns(width: u16, widths: Widths, opened: Opened, focus: Focus, zen: bool) -> Columns {
     let (mr_open, side_open) = (opened != Opened::Nothing, opened == Opened::MrWithPane);
     let side = SIDE_W.max(width * SIDE_PCT / 100);
     let paged = width < widths.compact && !zen;
-    if paged && focus == Focus::Queue {
+    if paged && is_left(focus) {
         return Columns { queue: width, side: 0, diff: false };
     }
     let narrow = paged || width < widths.narrow;
-    let queue_kept = !paged && (!mr_open || focus == Focus::Queue);
+    let queue_kept = !paged && (!mr_open || is_left(focus));
     let queue = match (zen, width) {
         (true, _) => 0,
         (false, _) if narrow && !queue_kept => 0,
@@ -266,7 +282,7 @@ fn columns(width: u16, widths: Widths, opened: Opened, focus: Focus, zen: bool) 
     match side_open {
         false => Columns { queue, side: 0, diff: true },
         true if !zen && !narrow && width >= widths.wide => Columns { queue, side, diff: true },
-        true if !zen && !narrow => Columns { queue: 0, side, diff: true },
+        true if !zen && !narrow && !is_left(focus) => Columns { queue: 0, side, diff: true },
         true if focus == Focus::Side => Columns { queue: 0, side: width, diff: false },
         true => Columns { queue, side: 0, diff: true },
     }
@@ -446,8 +462,8 @@ fn draw_status(f: &mut Frame<'_>, app: &App, area: Rect) {
         f.render_widget(Paragraph::new(picker_lines(theme, &prompt, area.width)), area);
         return;
     }
-    let on_tracks = app.focus == Focus::Tracks;
-    if let Some(search) = app.search.as_ref().filter(|_| !on_tracks) {
+    let is_hidden = app.tracks_hide_the_diff();
+    if let Some(search) = app.search.as_ref().filter(|_| !is_hidden) {
         let count = app.search_count().map(|c| format!("  {c}")).unwrap_or_default();
         let (cursor, hint) = if search.typing { ("▏", "  enter keep · esc back") } else { ("", "  n N next, previous · esc") };
         let line = Line::from(vec![
@@ -463,7 +479,7 @@ fn draw_status(f: &mut Frame<'_>, app: &App, area: Rect) {
         f.render_widget(Paragraph::new(line), area);
         return;
     }
-    let shown = app.open.as_ref().filter(|_| !on_tracks);
+    let shown = app.open.as_ref().filter(|_| !is_hidden);
     let left = match (app.live_toast(), app.offline, shown) {
         (None, None, Some(_)) if app.news.is_some() => {
             Line::from(Span::styled(format!(" {}", app.news.clone().unwrap_or_default()), Style::default().fg(theme.accent)))

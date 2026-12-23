@@ -20,7 +20,7 @@ impl App {
     pub(crate) fn open_diff(&self) -> DiffKind {
         match () {
             () if self.is_local() => DiffKind::Local,
-            () if self.reads_a_commit() && self.focus != Focus::Tracks => DiffKind::Commit,
+            () if self.reads_a_commit() && !self.tracks_hide_the_diff() => DiffKind::Commit,
             () => DiffKind::Mr,
         }
     }
@@ -33,7 +33,7 @@ impl App {
     /// Which diff a key pressed in `pane` acts on: an MR's on the queue, whose rows are MRs whatever shows beside it.
     pub(crate) fn diff_kind_in(&self, pane: Focus) -> DiffKind {
         match self.open_diff() {
-            DiffKind::Commit if pane == Focus::Queue => DiffKind::Mr,
+            DiffKind::Commit if matches!(pane, Focus::Queue | Focus::Tracks) => DiffKind::Mr,
             open => open,
         }
     }
@@ -58,7 +58,9 @@ impl App {
     pub(crate) fn refusal_in(&self, pane: Focus, act: Act) -> Option<String> {
         match act {
             Act::Merge => self.merge_refusal(pane).map(|reason| format!("cannot merge: {reason}")),
-            _ if pane == Focus::Tracks && reads_the_open_diff(act) => Some("open the MR first".to_owned()),
+            _ if pane == Focus::Tracks && !self.tracks.is_beside_the_diff() && reads_the_open_diff(act) => {
+                Some("open the MR first".to_owned())
+            }
             Act::Approve | Act::ApproveCommand => self.approval_refusal(),
             _ => None,
         }

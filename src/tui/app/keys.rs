@@ -165,7 +165,7 @@ impl App {
             && match self.focus {
                 Focus::Queue | Focus::Review => true,
                 Focus::Side => self.tree_open(),
-                Focus::Tracks => false,
+                Focus::Tracks => self.tracks.is_beside_the_diff(),
             };
         is_read.then_some(c)
     }
@@ -176,7 +176,7 @@ impl App {
         let released = if self.focus == Focus::Review { self.leave_zen() } else { vec![] };
         match self.focus {
             Focus::Side => self.focus = Focus::Review,
-            Focus::Review if self.layout.is_narrow() => self.go_back(),
+            Focus::Review if self.layout.is_narrow() || self.tracks.is_beside_the_diff() => self.leave_diff(),
             Focus::Review | Focus::Queue => self.focus = Focus::Queue,
             Focus::Tracks => self.did_nothing(),
         }
@@ -189,7 +189,7 @@ impl App {
     /// lists every thread: the reader goes back to the list, which `enter` on the line would replace.
     fn focus_right(&mut self) -> Vec<Action> {
         if self.focus == Focus::Tracks {
-            return self.open_from_tracks();
+            return self.enter_from_tracks();
         }
         let keeps_list = self.open.as_ref().is_some_and(super::Open::lists_every_thread);
         if self.focus == Focus::Review && !keeps_list && (self.open_pane_here() || self.open_off_diff_here()) {
@@ -302,7 +302,7 @@ impl App {
         if self.open.is_none() {
             if act::act_in(Pane::Diff, key) == Some(Act::Back) {
                 self.did(Act::Back);
-                self.go_back();
+                self.leave_diff();
             }
             return vec![];
         }
@@ -370,7 +370,7 @@ impl App {
                 self.close_pane();
             }
             Act::Back if self.layout.zen => return self.leave_zen_on_a_screen(),
-            Act::Back => self.go_back(),
+            Act::Back => self.leave_diff(),
             Act::Refresh => return self.refresh_open(),
             Act::Description => self.open_brief_from_review(),
             Act::ViewFile => return self.view_here(crate::review::Side::New),
@@ -426,6 +426,9 @@ impl App {
         }
         if self.focus == Focus::Queue {
             return act.map(|act| self.queue_prefixed(act)).unwrap_or_default();
+        }
+        if self.focus == Focus::Tracks {
+            return act.map(|act| self.tracks_prefixed(act)).unwrap_or_default();
         }
         if self.prose_open() {
             return self.prose_prefixed(act);

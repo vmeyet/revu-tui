@@ -1,11 +1,15 @@
-//! The tracks of the queue: all of them, and the one the reader opened.
+//! The tracks of the queue: all of them, and the one the reader opened, on its page or beside a diff.
 use super::keys::moved_row;
+use super::mouse::NOTCH_ROWS;
 use super::trail::Zoom;
-use super::{Action, App, Focus, MrKey, TrackPage};
+use super::zen::Walk;
+use super::{Action, App, Focus, List, MrKey, TrackPage};
 use crate::act::{Act, Pane};
 use crate::forge::{QueueMr, SizeAt};
-use crate::track::{self, Plans, Stage, Startable, Step, StepId, Track, TrackId, Waiting, Who};
+use crate::track::{self, GraphRow, Plans, Stage, Startable, Step, StepId, Track, TrackId, Waiting, Who};
 use crossterm::event::KeyEvent;
+use std::collections::HashSet;
+use vtui::toward::Toward;
 
 /// The tracks of the queue on screen, built again only when a queue or the plans land, and the cursor over their rows.
 #[derive(Debug, Default)]
@@ -21,12 +25,14 @@ pub(crate) struct Tracks {
     opened: Option<Box<TrackPage>>,
 }
 
-/// Which page of the tracks shows.
+/// How the tracks show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Level {
     #[default]
     All,
     Track,
+    /// One track beside the diff of one of its MRs, in the queue's place.
+    Beside,
 }
 
 /// Where the cursor is, whatever row shows it.
@@ -177,6 +183,17 @@ impl Tracks {
         self.level != Level::All
     }
 
+    pub(crate) fn is_beside_the_diff(&self) -> bool {
+        self.level == Level::Beside
+    }
+
+    pub(super) fn scroll_story(&mut self, toward: Toward) {
+        if let Some(page) = self.page_mut() {
+            page.story_scroll =
+                if toward == Toward::Next { page.story_scroll + NOTCH_ROWS } else { page.story_scroll.saturating_sub(NOTCH_ROWS) };
+        }
+    }
+
     pub(super) fn opened_track(&self) -> Option<(&Track, &TrackPage)> {
         let page = self.opened.as_deref()?;
         Some((self.all.iter().find(|track| track.id == page.id)?, page))
@@ -186,14 +203,14 @@ impl Tracks {
     pub(crate) fn selected(&self) -> usize {
         match self.level {
             Level::All => self.selected_in(&self.rows()),
-            Level::Track => self.page().map(|(track, page)| page.selected(track)).unwrap_or_default(),
+            Level::Track | Level::Beside => self.page().map(|(track, page)| page.selected(track)).unwrap_or_default(),
         }
     }
 
     fn last_row(&self) -> usize {
         let rows = match self.level {
             Level::All => self.rows().len(),
-            Level::Track => self.page().map_or(0, |(_, page)| page.graph.rows.len()),
+            Level::Track | Level::Beside => self.page().map_or(0, |(_, page)| page.graph.rows.len()),
         };
         rows.saturating_sub(1)
     }
@@ -205,7 +222,7 @@ impl Tracks {
     pub(super) fn select(&mut self, index: usize) {
         match self.level {
             Level::All => self.cursor = self.rows().get(index).map(|row| row.id()),
-            Level::Track => self.select_step(index),
+            Level::Track | Level::Beside => self.select_step(index),
         }
     }
 
@@ -262,6 +279,19 @@ impl Tracks {
         let Some(row) = page.graph.rows.iter().position(|row| track.steps[row.step].has_mr(key)) else { return false };
         self.select_step(row);
         true
+    }
+
+    /// The way through the track beside the diff, in the order its graph draws the MRs, each once; `None` with no track there.
+    /// It starts at the step under the cursor, which takes the place of an MR that merged.
+    pub(super) fn walk_beside_the_diff(&self) -> Option<Walk> {
+        let (track, page) = self.page().filter(|_| self.is_beside_the_diff())?;
+        let mrs_of = |rows: &[GraphRow]| {
+            let mut seen = HashSet::new();
+            let keys = rows.iter().flat_map(|row| track.steps[row.step].open_mrs()).map(QueueMr::key);
+            keys.filter(|key| seen.insert(key.clone())).collect::<Vec<_>>()
+        };
+        let rows = &page.graph.rows;
+        Some(Walk { list: "track", start: mrs_of(&rows[..page.selected(track)]).len(), order: mrs_of(rows) })
     }
 
     /// The cursor of all tracks on the opened one, unless it is on one of its rows already.
@@ -325,12 +355,17 @@ impl Tracks {
                 let rows = self.rows();
                 rows.get(self.selected_in(&rows))?.step()
             }
-            Level::Track => self.page().and_then(|(track, page)| Some(Placed { track, step: page.step_in(track)? })),
+            Level::Track | Level::Beside => self.page().and_then(|(track, page)| Some(Placed { track, step: page.step_in(track)? })),
         }
     }
 }
 
 impl App {
+    /// All tracks and the page of one hide every pane; beside a diff the track hides only the queue.
+    pub(crate) fn tracks_hide_the_diff(&self) -> bool {
+        self.focus == Focus::Tracks && !self.tracks.is_beside_the_diff()
+    }
+
     /// The plans as last read: the tracks are built again only when they changed.
     pub(super) fn take_plans(&mut self, plans: Plans) {
         if self.tracks.plans.as_deref() != Some(&plans) {
@@ -377,6 +412,29 @@ impl App {
         self.open_key(key)
     }
 
+    /// Right: as `enter`, but beside the diff it only moves the keys back when the step has no other MR to open.
+    pub(super) fn enter_from_tracks(&mut self) -> Vec<Action> {
+        let step = self.tracks.step_here().map(|here| here.step);
+        let is_read = |step: &Step| step.next_mr().is_none() || self.shown_key().is_some_and(|key| step.has_mr(key));
+        if self.tracks.is_beside_the_diff() && step.is_none_or(is_read) {
+            self.focus = Focus::Review;
+            return vec![];
+        }
+        self.open_from_tracks()
+    }
+
+    pub(super) fn tracks_prefixed(&mut self, act: Act) -> Vec<Action> {
+        self.did(act);
+        match act {
+            Act::NextMr | Act::PrevMr => self.step_mr(Toward::next_if(act == Act::NextMr)),
+            Act::Zen => self.toggle_zen(),
+            _ => {
+                self.did_nothing();
+                vec![]
+            }
+        }
+    }
+
     fn say_no_mr(&mut self) -> Vec<Action> {
         match self.tracks.step_here().map(Placed::why_no_mr) {
             Some(why) => self.toast(why),
@@ -397,7 +455,13 @@ impl App {
 
     pub(super) fn handle_tracks_key(&mut self, key: KeyEvent) -> Vec<Action> {
         let Some(act) = self.act_here(Pane::Tracks, key) else { return vec![] };
-        let page = self.drawn.list_rows.len().saturating_sub(1).max(1);
+        let story_h = usize::from(self.areas.story.height);
+        if let (Act::PageDown | Act::PageUp | Act::FullPageDown | Act::FullPageUp, 1.., Some(page)) = (act, story_h, self.tracks.page_mut())
+        {
+            page.story_scroll = moved_row(act, page.story_scroll, usize::MAX, story_h).unwrap_or_default();
+            return vec![];
+        }
+        let page = self.drawn.list_rows.iter().filter(|row| row.list == List::Tracks).count().saturating_sub(1).max(1);
         let (act, page) = match act {
             Act::PageDown => (Act::FullPageDown, page.div_ceil(2)),
             Act::PageUp => (Act::FullPageUp, page.div_ceil(2)),

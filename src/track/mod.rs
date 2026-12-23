@@ -106,6 +106,17 @@ pub(crate) enum MatchedBy {
     Stack,
 }
 
+impl MatchedBy {
+    pub(crate) fn words(self) -> &'static str {
+        match self {
+            MatchedBy::Description => "its description names the plan",
+            MatchedBy::Plan => "the plan writes its number",
+            MatchedBy::Branch => "its branch ends with the step",
+            MatchedBy::Stack => "it is stacked with other MRs of the track",
+        }
+    }
+}
+
 /// An MR of a step.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Member {

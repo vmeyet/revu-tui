@@ -1,4 +1,4 @@
-//! One track, `enter` on it or `-` from one of its MRs: its steps as a graph.
+//! One track, `enter` on it or `-` from one of its MRs: its steps as a graph, and the story of the one under the cursor.
 use crate::track::{Graph, Stage, Step, StepId, Track, TrackId};
 
 /// Where the reader is in one track; what it shows comes from the track itself.
@@ -10,13 +10,15 @@ pub(crate) struct TrackPage {
     /// Laid out when the track changes, never per frame.
     pub(crate) graph: Graph,
     pub(crate) scroll: usize,
+    /// Rows of the story scrolled off its top; the view stops it at the last page.
+    pub(crate) story_scroll: usize,
 }
 
 impl TrackPage {
     /// `track` with the cursor on `step`, else on the one to look at first.
     pub(super) fn new(track: &Track, step: Option<StepId>) -> Self {
         let step = step.unwrap_or_else(|| step_to_look_at(track));
-        Self { id: track.id.clone(), step, graph: track.graph(), scroll: 0 }
+        Self { id: track.id.clone(), step, graph: track.graph(), scroll: 0, story_scroll: 0 }
     }
 
     /// The page once its track, `before`, became `track`: the cursor follows the MR of its step to
@@ -42,11 +44,13 @@ impl TrackPage {
         track.steps.iter().find(|step| step.id == self.step)
     }
 
+    /// Another step's story reads from its top.
     pub(super) fn select(&mut self, row: usize, track: &Track) {
         if row != self.selected(track)
             && let Some(row) = self.graph.rows.get(row)
         {
             self.step = track.steps[row.step].id.clone();
+            self.story_scroll = 0;
         }
     }
 }
@@ -135,6 +139,25 @@ mod tests {
     }
 
     #[test]
+    fn a_page_key_and_the_wheel_scroll_the_story_and_another_step_reads_from_its_top() {
+        let mut app = on_step("B");
+        let story = |app: &mut App| {
+            render(app, 60, 24);
+            app.tracks.page().unwrap().1.story_scroll
+        };
+        story(&mut app);
+        press_keys(&mut app, &[ctrl('d'); 5]);
+        let last = story(&mut app);
+        app.handle_key(ctrl('d'));
+        assert_eq!((story(&mut app), step_here(&app)), (last, "B".to_owned()), "never past its end");
+        assert!(last > 10, "{last}");
+        wheel(&mut app, false, 20, 18);
+        assert_eq!(story(&mut app), last - 3);
+        press(&mut app, "j");
+        assert_eq!(story(&mut app), 0);
+    }
+
+    #[test]
     fn a_click_picks_a_step_and_the_wheel_walks_them() {
         let mut app = on_step("p1");
         click_row(&mut app, List::Tracks, 2);
@@ -205,5 +228,234 @@ mod tests {
         press(&mut app, ":share");
         app.handle_key(code(KeyCode::Enter));
         assert_eq!(app.sharing.take().unwrap().fields.reference, "!411");
+    }
+
+    /// The diff of the track's first MR, entered from its page, the keys in it.
+    fn beside_the_diff(sections: Sections) -> App {
+        let mut app = on_tracks(sections);
+        render(&mut app, 110, 40);
+        press_keys(&mut app, &[code(KeyCode::Enter), code(KeyCode::Enter)]);
+        answered(app)
+    }
+
+    fn answered(mut app: App) -> App {
+        let key = app.shown_key().cloned().unwrap();
+        app.apply(opened(key));
+        app
+    }
+
+    #[test]
+    fn the_track_takes_the_place_of_the_queue_beside_the_diff() {
+        let mut app = on_step("B");
+        app.handle_key(code(KeyCode::Enter));
+        let mut app = answered(app);
+        insta::assert_snapshot!("beside_170", render(&mut app, 170, 30));
+        assert!(!render(&mut app, 110, 30).contains("1 of 4 merged"), "the diff has the window, as beside the queue");
+        app.handle_key(code(KeyCode::Esc));
+        insta::assert_snapshot!("beside_110", render(&mut app, 110, 30));
+    }
+
+    #[test]
+    fn next_mr_walks_the_track_the_diff_was_entered_from() {
+        let mut app = beside_the_diff(three_tracks());
+        assert_eq!(press(&mut app, "[m"), vec![]);
+        assert_eq!(toast(&app), "the first MR of the track");
+        for step in ["!412", "!413", "!414"] {
+            press(&mut app, "]m");
+            assert_eq!((step_here(&app), app.focus), (step.to_owned(), Focus::Review));
+        }
+        press(&mut app, "]m");
+        assert_eq!(toast(&app), "the last MR of the track");
+    }
+
+    #[test]
+    fn next_mr_walks_the_queue_again_once_another_way_led_to_the_diff() {
+        let mut app = beside_the_diff(three_tracks());
+        app.open_key(MrKey::new("acme/widgets", 1523));
+        assert!(app.tracks.page().is_none(), "the MR is in another track");
+        press(&mut app, "]m");
+        assert_eq!(app.shown_key().unwrap().number, 1524);
+    }
+
+    #[test]
+    fn zen_and_next_mr_work_from_the_track_beside_the_diff() {
+        let mut app = beside_the_diff(three_tracks());
+        press(&mut app, "h]m");
+        assert_eq!((app.shown_key().unwrap().number, app.focus), (412, Focus::Review));
+        let mut app = answered(app);
+        press(&mut app, "hzz");
+        assert!(app.layout.zen && app.focus == Focus::Review);
+    }
+
+    #[test]
+    fn right_from_the_track_beside_the_diff_opens_the_step_or_goes_back_to_the_diff_when_it_has_no_mr() {
+        let mut app = beside_the_diff(three_tracks());
+        press(&mut app, "hj");
+        assert_eq!(press(&mut app, "l"), vec![Action::Open(MrKey::new("acme/widgets", 412))]);
+        let mut app = on_step("B");
+        render(&mut app, 110, 40);
+        app.handle_key(code(KeyCode::Enter));
+        let mut app = answered(app);
+        press(&mut app, "hj");
+        assert_eq!((step_here(&app), press(&mut app, "l")), ("C".to_owned(), vec![]));
+        assert_eq!(app.focus, Focus::Review);
+    }
+
+    #[test]
+    fn a_command_acts_on_the_diff_the_track_sits_beside() {
+        let mut app = beside_the_diff(three_tracks());
+        press(&mut app, "h:threads");
+        app.handle_key(code(KeyCode::Enter));
+        assert!(app.open.as_ref().unwrap().pane.is_some());
+    }
+
+    #[test]
+    fn a_page_key_beside_the_diff_moves_the_cursor_as_no_story_shows() {
+        let mut app = beside_the_diff(Sections { open: three_tracks().open, ..Sections::default() });
+        press(&mut app, "h");
+        render(&mut app, 110, 20);
+        let before = step_here(&app);
+        app.handle_key(ctrl('d'));
+        assert_ne!(step_here(&app), before);
+    }
+
+    #[test]
+    fn a_first_mr_that_fails_to_open_beside_its_track_gives_the_page_of_the_track_back() {
+        let mut app = on_tracks(three_tracks());
+        render(&mut app, 170, 40);
+        press_keys(&mut app, &[code(KeyCode::Enter), code(KeyCode::Enter), code(KeyCode::Esc)]);
+        let key = app.shown_key().cloned().unwrap();
+        app.apply(Incoming::Failed { what: Failure::Open { key }, message: "offline".into() });
+        assert!(app.tracks_hide_the_diff() && app.tracks.page().is_some());
+    }
+
+    #[test]
+    fn a_track_that_left_the_queue_says_so_beside_the_diff_too() {
+        let mut app = beside_the_diff(three_tracks());
+        app.apply(queue_answer(Some("acme/widgets"), Sections::default(), false));
+        assert!(render(&mut app, 170, 24).contains("this track left the queue"));
+    }
+
+    #[test]
+    fn a_click_on_the_track_beside_the_diff_picks_a_step_and_a_second_one_opens_it() {
+        let mut app = beside_the_diff(three_tracks());
+        press(&mut app, "h");
+        assert_eq!(click_row(&mut app, List::Tracks, 2), vec![]);
+        assert_eq!(step_here(&app), "!413");
+        assert_eq!(click_row(&mut app, List::Tracks, 2), vec![Action::Open(MrKey::new("acme/widgets", 413))]);
+    }
+
+    #[test]
+    fn beside_a_right_pane_the_track_takes_its_place_while_it_has_the_keys() {
+        let mut app = beside_the_diff(three_tracks());
+        render(&mut app, 130, 40);
+        press(&mut app, "thh");
+        render(&mut app, 130, 40);
+        assert_eq!(app.focus, Focus::Tracks);
+        assert!(app.areas.tracks.width > 0 && app.areas.review.width > 0);
+    }
+
+    #[test]
+    fn next_mr_keeps_to_the_queue_when_it_meets_the_track_again() {
+        let mut app = beside_the_diff(three_tracks());
+        app.open_key(MrKey::new("acme/widgets", 72));
+        press(&mut app, "]m");
+        assert_eq!((app.shown_key().unwrap().number, app.tracks.page().is_none()), (411, true));
+        press(&mut app, "]m]m]m]m");
+        assert_eq!(app.shown_key().unwrap().number, 71, "on past the end of the track");
+    }
+
+    #[test]
+    fn a_failed_open_puts_back_what_was_beside_the_diff_that_stays() {
+        let mut app = beside_the_diff(three_tracks());
+        let elsewhere = MrKey::new("acme/widgets", 1523);
+        app.open_key(elsewhere.clone());
+        app.apply(Incoming::Failed { what: Failure::Open { key: elsewhere.clone() }, message: "offline".into() });
+        assert_eq!(step_here(&app), "!411", "the track of the diff still open");
+        app.open_key(elsewhere.clone());
+        app.apply(opened(elsewhere));
+        app.show_all_tracks();
+        press(&mut app, "g");
+        press_keys(&mut app, &[code(KeyCode::Enter), code(KeyCode::Enter)]);
+        let key = app.shown_key().cloned().unwrap();
+        app.apply(Incoming::Failed { what: Failure::Open { key }, message: "offline".into() });
+        assert!(app.tracks.page().is_none(), "the diff still open is of another track");
+        assert_eq!(app.focus, Focus::Review);
+    }
+
+    #[test]
+    fn up_from_a_track_that_left_goes_to_all_tracks() {
+        let mut app = beside_the_diff(three_tracks());
+        press(&mut app, "h");
+        app.apply(queue_answer(Some("acme/widgets"), many_tracks(1), false));
+        press(&mut app, "-");
+        assert!(app.tracks_hide_the_diff() && !app.tracks.shows_one());
+    }
+
+    #[test]
+    fn next_mr_goes_on_from_the_place_of_one_that_merged() {
+        let mut app = beside_the_diff(three_tracks());
+        press(&mut app, "]m]m");
+        let mut app = answered(app);
+        let mut merged = three_tracks();
+        merged.mine[3].target_branch = "export-2".into();
+        merged.mine.remove(2);
+        app.apply(queue_answer(Some("acme/widgets"), merged, false));
+        press(&mut app, "]m");
+        assert_eq!(app.shown_key().unwrap().number, 414);
+    }
+
+    #[test]
+    fn right_goes_back_to_the_diff_of_any_mr_of_the_step() {
+        let mut app = on_step("B");
+        let mut sections = app.sections.clone().unwrap();
+        sections
+            .mine
+            .push(QueueMr { description: sections.mine[0].description.clone(), ..stacked(430, "nina", "feat: more", ("more", 1), 1) });
+        app.apply(queue_answer(Some("acme/widgets"), sections, false));
+        render(&mut app, 110, 40);
+        app.handle_key(code(KeyCode::Enter));
+        press(&mut app, "]m");
+        assert_eq!(app.shown_key().unwrap().number, 430);
+        let mut app = answered(app);
+        assert_eq!((press(&mut app, "hl"), app.focus), (vec![], Focus::Review));
+    }
+
+    #[test]
+    fn a_page_key_counts_the_steps_and_not_the_rows_of_the_right_pane() {
+        let mut app = beside_the_diff(Sections { open: three_tracks().open, ..Sections::default() });
+        let page_down = |app: &mut App| {
+            press(app, "h");
+            app.tracks.select(0);
+            render(app, 170, 14);
+            app.handle_key(code(KeyCode::PageDown));
+            app.tracks.selected()
+        };
+        let alone = page_down(&mut app);
+        app.focus = Focus::Review;
+        press(&mut app, "th");
+        assert_eq!(page_down(&mut app), alone);
+    }
+
+    #[test]
+    fn a_reload_that_fails_leaves_the_keys_and_the_cursor_where_they_are() {
+        let mut app = on_tracks(three_tracks());
+        render(&mut app, 170, 40);
+        press_keys(&mut app, &[code(KeyCode::Enter), code(KeyCode::Enter)]);
+        let key = app.shown_key().cloned().unwrap();
+        app.apply(Incoming::Review { key: key.clone(), review: Box::new(review()), cached: Some(Duration::from_secs(60)) });
+        press(&mut app, "hjj");
+        app.apply(Incoming::Failed { what: Failure::Open { key }, message: "offline".into() });
+        assert_eq!((app.focus, step_here(&app)), (Focus::Tracks, "!413".to_owned()));
+    }
+
+    #[test]
+    fn up_from_the_diff_of_an_mr_that_merged_is_still_the_page_of_its_track() {
+        let mut app = beside_the_diff(three_tracks());
+        let mut merged = three_tracks();
+        merged.mine.remove(0);
+        app.apply(queue_answer(Some("acme/widgets"), merged, false));
+        press(&mut app, "-");
+        assert!(app.tracks_hide_the_diff() && app.tracks.page().is_some());
     }
 }

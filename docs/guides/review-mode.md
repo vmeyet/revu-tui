@@ -7,7 +7,7 @@ Review mode walks the MRs that need you like an inbox.
 | Key | Does |
 |---|---|
 | `enter` after `P` | Open the next MR that needs you; `esc` stays |
-| `]m` `[m` | Open the next or previous MR of the queue, from the diff too |
+| `]m` `[m` | Open the next or previous MR of the queue, from the diff too, or of the [track](tracks.md#beside-a-diff) beside it |
 
 The order is READY first, then TO REVIEW, as the queue sorts them.
 MRs you already approved are skipped.

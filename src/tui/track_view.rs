@@ -1,5 +1,6 @@
-//! One track: its steps as a graph, with who moves each next.
-use super::app::{App, List, ListRow, StepMark};
+//! One track: its steps as a graph with who moves each next, and beside it, or under it on a narrow screen, the story of
+//! the step under the cursor.
+use super::app::{App, Focus, List, ListRow, StepMark};
 use super::marks::{self, Marks};
 use super::queue_view::{BAR_W, author_of, bar, settle, slot, stale_mark, tail_w, title_style};
 use super::theme::Theme;
@@ -7,16 +8,22 @@ use super::thread_view::wrap;
 use super::tracks_view::{Drawn, Spans, WIDE, about, age, blocks, column, indented, rule, size_words, spread};
 use super::ui::draw_empty;
 use crate::forge::QueueMr;
-use crate::track::{GraphRow, Role, Stage, Step, Track, Who, join_ids};
+use crate::track::{GraphRow, Member, Role, Stage, Step, StepId, Track, Who, join_ids};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
+use std::collections::HashSet;
 use unicode_width::UnicodeWidthStr;
 use vtui::pane;
 use vtui::text::truncate;
 
+/// The steps' share of a wide page.
+const STEPS_PCT: u16 = 56;
+/// The story's share under the steps, and the rows it is left out under.
+const STORY_PCT: u16 = 40;
+const STORY_FROM: u16 = 16;
 /// A page with fewer rows than this leaves the goal and the blocks out.
 const HEAD_FROM: u16 = 20;
 /// The rail takes at most this part of the row; a track with more lanes has its rail cut.
@@ -30,33 +37,77 @@ const MOST_GOAL_LINES: usize = 2;
 const MOST_NEEDS: usize = 3;
 /// More lines to check than this are counted.
 const MOST_TO_CHECK: usize = 6;
+/// The story lists this many of the steps a step needs or frees, then counts them.
+const MOST_NEIGHBOURS: usize = 12;
+/// The columns of a plan's text the story shows at most, as every frame wraps it.
+const MOST_TEXT_W: usize = 8_000;
 
 pub(super) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     let theme = app.theme;
     let Some((track, page)) = app.tracks.page() else {
-        let inner = framed(f, theme, "Track", area);
         app.areas.tracks = area;
-        return draw_empty(f, theme, inner, &["this track left the queue", "- for all tracks"]);
+        return draw_gone(f, theme, true, area);
     };
     let is_wide = usize::from(area.width) >= WIDE;
+    let size = if is_wide { Size::Wide } else { Size::Narrow };
+    let [steps_area, story_area] = panes(area, is_wide);
     let has_head = is_wide && area.height >= HEAD_FROM;
     let count = if has_head { String::new() } else { format!(" · {}", track.progress()) };
     let title = format!("Tracks › {}{count}{}", track.name, stale_mark(app));
-    let inner = framed(f, theme, &title, area);
+    let inner = framed(f, theme, &title, true, steps_area);
     let head = if has_head { head(app, track, usize::from(inner.width)) } else { vec![] };
     let [head_area, rows_area] = Layout::vertical([Constraint::Length(head.len() as u16), Constraint::Min(0)]).areas(inner);
     f.render_widget(Paragraph::new(head), head_area);
-    let steps = Steps { app, track, rows: &page.graph.rows, rail_w: page.graph.width, selected: page.selected(track), is_wide };
+    let steps = Steps { app, track, rows: &page.graph.rows, rail_w: page.graph.width, selected: page.selected(track), size };
     let (scroll, list_rows) = steps.draw(f, rows_area, page.scroll);
+    let step = page.graph.rows.get(steps.selected).map(|row| &track.steps[row.step]).filter(|_| !story_area.is_empty());
+    let story_scroll = step.map_or(0, |step| draw_story(f, app, track, step, story_area, page.story_scroll));
     if let Some(page) = app.tracks.page_mut() {
-        page.scroll = scroll;
+        (page.scroll, page.story_scroll) = (scroll, story_scroll);
     }
-    app.areas.tracks = area;
+    (app.areas.tracks, app.areas.story) = (steps_area, story_area);
     app.drawn.list_rows.extend(list_rows);
 }
 
-fn framed(f: &mut Frame<'_>, theme: Theme, title: &str, area: Rect) -> Rect {
-    let block = pane::framed(&theme, &truncate(title, usize::from(area.width.saturating_sub(4))), true);
+/// The graph alone, in the queue's place beside the diff of one of its MRs.
+pub(super) fn draw_beside(f: &mut Frame<'_>, app: &mut App, area: Rect) {
+    let has_keys = app.focus == Focus::Tracks;
+    let Some((track, page)) = app.tracks.page() else { return draw_gone(f, app.theme, has_keys, area) };
+    let inner = framed(f, app.theme, &format!("{} · {}", track.progress(), track.name), has_keys, area);
+    let steps = Steps { app, track, rows: &page.graph.rows, rail_w: page.graph.width, selected: page.selected(track), size: Size::Beside };
+    let (scroll, list_rows) = steps.draw(f, inner, page.scroll);
+    if let Some(page) = app.tracks.page_mut() {
+        page.scroll = scroll;
+    }
+    app.drawn.list_rows.extend(list_rows);
+}
+
+fn draw_gone(f: &mut Frame<'_>, theme: Theme, has_keys: bool, area: Rect) {
+    let inner = framed(f, theme, "Track", has_keys, area);
+    draw_empty(f, theme, inner, &["this track left the queue", "- for all tracks"]);
+}
+
+/// The story of `step` from the row `scroll`, or from the last page when that is past it; gives the row it is at.
+fn draw_story(f: &mut Frame<'_>, app: &App, track: &Track, step: &Step, area: Rect, scroll: usize) -> usize {
+    let inner = framed(f, app.theme, &format!("{} {}", step.id, step.name), false, area);
+    let lines = story(app, track, step, usize::from(inner.width));
+    let scroll = scroll.min(lines.len().saturating_sub(usize::from(inner.height)));
+    let shown: Vec<Line<'_>> = lines.into_iter().skip(scroll).take(usize::from(inner.height)).collect();
+    f.render_widget(Paragraph::new(shown), inner);
+    scroll
+}
+
+/// The steps, then the story; an area too short for both keeps the steps.
+fn panes(area: Rect, is_wide: bool) -> [Rect; 2] {
+    match (is_wide, area.height) {
+        (true, _) => Layout::horizontal([Constraint::Percentage(STEPS_PCT), Constraint::Min(1)]).areas(area),
+        (false, STORY_FROM..) => Layout::vertical([Constraint::Min(1), Constraint::Percentage(STORY_PCT)]).areas(area),
+        (false, _) => [area, Rect::default()],
+    }
+}
+
+fn framed(f: &mut Frame<'_>, theme: Theme, title: &str, has_keys: bool, area: Rect) -> Rect {
+    let block = pane::framed(&theme, &truncate(title, usize::from(area.width.saturating_sub(4))), has_keys);
     let inner = block.inner(area);
     f.render_widget(block, area);
     inner
@@ -72,6 +123,15 @@ fn head(app: &App, track: &Track, width: usize) -> Vec<Line<'static>> {
     goal.chain([spread(indented(squares).spans, count, width), indented(ids)]).collect()
 }
 
+/// How much a row of the graph says, by the room it has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Size {
+    Wide,
+    Narrow,
+    /// Beside the diff: who moves the step goes under its name.
+    Beside,
+}
+
 /// The graph of the steps, two lines each.
 struct Steps<'a> {
     app: &'a App,
@@ -80,7 +140,7 @@ struct Steps<'a> {
     /// The columns of the widest rail.
     rail_w: usize,
     selected: usize,
-    is_wide: bool,
+    size: Size,
 }
 
 impl Steps<'_> {
@@ -119,7 +179,7 @@ impl Steps<'_> {
     }
 
     fn lead_h(&self, row: &GraphRow) -> usize {
-        if row.opens.is_some() { 1 + usize::from(self.is_wide) } else { 0 }
+        if row.opens.is_some() { 1 + usize::from(self.size == Size::Wide) } else { 0 }
     }
 
     /// The columns a rail takes, the space after it too.
@@ -146,16 +206,16 @@ impl Steps<'_> {
         let mr = step.next_mr();
         let marks = mr.map(|mr| Marks::for_row(self.app, mr)).unwrap_or_default();
         let badge = slot(self.app, marks.badge.or(marks.approval));
-        let right = vec![next_move(theme, self.track, step), Span::raw(" "), badge];
-        let under = vec![
-            bar(theme, is_selected),
-            Span::styled(column(&row.under, rail_w), faded),
-            Span::raw(" ".repeat(id_w)),
-            Span::styled(self.facts(step), faded),
-        ];
+        let next = next_move(theme, self.track, step);
+        let facts = Span::styled(self.facts(step), faded);
+        let (right, facts) = match self.size {
+            Size::Wide | Size::Narrow => (vec![next, Span::raw(" "), badge], vec![facts]),
+            Size::Beside => (vec![badge], vec![next, Span::raw("  "), facts]),
+        };
+        let under = vec![bar(theme, is_selected), Span::styled(column(&row.under, rail_w), faded), Span::raw(" ".repeat(id_w))];
         Drawn {
             lead: self.heading(row, above, rail_w, width),
-            lines: vec![spread(left.concat(), right, width), spread(under, vec![], width)],
+            lines: vec![spread(left.concat(), right, width), spread([under, facts].concat(), vec![], width)],
         }
     }
 
@@ -167,7 +227,7 @@ impl Steps<'_> {
         let lanes = vec![Span::raw("  "), Span::styled(lanes, Style::default().fg(theme.faded))];
         let label = format!("{} · {}", section_name(role), self.rows.iter().filter(|row| self.step(row).role == role).count());
         let heading = Line::from([lanes.clone(), rule(theme, &label, width.saturating_sub(tail_w(&lanes)))].concat());
-        if self.is_wide { vec![Line::from(lanes), heading] } else { vec![heading] }
+        if self.size == Size::Wide { vec![Line::from(lanes), heading] } else { vec![heading] }
     }
 
     /// The MR of the step, named unless the step goes by it, else why it has none.
@@ -267,4 +327,69 @@ fn mr_facts(app: &App, mr: &QueueMr) -> String {
 
 fn wrapped(text: &str, style: Style, width: usize) -> Vec<Line<'static>> {
     text.lines().flat_map(|line| wrap(Line::from(Span::styled(line.replace('\t', "  "), style)), width)).collect()
+}
+
+/// What the plan says of the step, who moves it, its neighbours, then its MRs and why each is here.
+fn story(app: &App, track: &Track, step: &Step, width: usize) -> Vec<Line<'static>> {
+    let theme = app.theme;
+    let short = |text: &str| truncate(text, MOST_TEXT_W);
+    let plain = |text: &str| wrapped(&short(text), Style::default(), width);
+    let muted = |text: &str| wrapped(text, Style::default().fg(theme.muted), width);
+    let notes = step.notes.as_ref();
+    let decided = notes.iter().flat_map(|notes| &notes.decisions).flat_map(|decision| {
+        let id = Span::styled(format!("{} ", decision.id), Style::default().fg(theme.accent));
+        let why = Span::styled(short(&decision.why), Style::default().fg(theme.muted));
+        wrap(Line::from(vec![id, Span::raw(format!("{}. ", short(&decision.text))), why]), width)
+    });
+    let next = Line::from(vec![
+        next_move(theme, track, step),
+        Span::styled(format!(" · {}", track.reason(step)), Style::default().fg(theme.muted)),
+    ]);
+    let drift = step.drift.map(|drift| Line::from(Span::styled(format!("≠ {}", drift.words()), Style::default().fg(theme.danger))));
+    let parts = [
+        ("", notes.map(|notes| plain(&notes.text)).unwrap_or_default()),
+        ("DONE WHEN", notes.and_then(|notes| notes.done_when.as_deref()).map(plain).unwrap_or_default()),
+        ("DECIDED", decided.collect()),
+        ("NEXT", [Some(next), drift].into_iter().flatten().flat_map(|line| wrap(line, width)).collect()),
+        ("NEEDS", neighbours(theme, track, &step.needs, width)),
+        ("FREES", neighbours(theme, track, &step.frees, width)),
+        (if step.mrs.len() == 1 { "MR" } else { "MRS" }, step.mrs.iter().flat_map(|member| mr_card(app, member, width)).collect()),
+        ("NO MR YET", how_to_link(track, step).map(|(how, line)| [muted(how), muted(&line)].concat()).unwrap_or_default()),
+    ];
+    let shown = parts.into_iter().filter(|(_, lines)| !lines.is_empty());
+    let titled = shown.flat_map(|(label, lines)| {
+        let label = (!label.is_empty()).then(|| Line::from(Span::styled(label, Style::default().fg(theme.faded))));
+        [Line::default()].into_iter().chain(label).chain(lines)
+    });
+    titled.skip(1).collect()
+}
+
+/// The steps of `ids`, each with what happens next on it.
+fn neighbours(theme: Theme, track: &Track, ids: &[StepId], width: usize) -> Vec<Line<'static>> {
+    let ids: HashSet<&StepId> = ids.iter().collect();
+    let row = |step: &Step| {
+        let id = Span::styled(format!(" {} ", step.id), Style::default().fg(theme.muted));
+        spread(vec![dot(theme, step), id, Span::raw(step.name.clone())], vec![next_move(theme, track, step)], width)
+    };
+    let more = ids.len().checked_sub(MOST_NEIGHBOURS + 1).map(|more| format!("+{} more", more + 1));
+    let more = more.map(|more| Line::from(Span::styled(more, Style::default().fg(theme.faded))));
+    track.steps.iter().filter(|step| ids.contains(&step.id)).take(MOST_NEIGHBOURS).map(row).chain(more).collect()
+}
+
+fn mr_card(app: &App, member: &Member, width: usize) -> [Line<'static>; 3] {
+    let theme = app.theme;
+    let faded = Style::default().fg(theme.faded);
+    let marks = Marks::for_row(app, &member.mr);
+    let number = Span::styled(format!("{} ", app.hosts.reference(&member.mr.key())), Style::default().fg(theme.link));
+    [
+        spread(vec![number, Span::raw(member.mr.title.clone())], vec![slot(app, marks.badge.or(marks.approval))], width),
+        spread(vec![Span::styled(mr_facts(app, &member.mr), faded)], vec![], width),
+        spread(vec![Span::styled(format!("here: {}", member.matched_by.words()), faded)], vec![], width),
+    ]
+}
+
+/// How the first MR of a step gets here, and the line to write in it; `None` once it has one, or needs none.
+fn how_to_link(track: &Track, step: &Step) -> Option<(&'static str, String)> {
+    let line = track.link_line(step).filter(|_| step.lacks_mr())?;
+    Some(("y copies this step as a brief. Its MR shows here once its description ends with:", line))
 }

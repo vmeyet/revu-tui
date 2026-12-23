@@ -1,9 +1,18 @@
-//! Zen, `zz`: the diff alone in a calm centred column. `[m` `]m` walk the queue's MRs in the order
-//! it shows them, in zen or not; notifications wait until zen ends.
+//! Zen, `zz`: the diff alone in a calm centred column. `[m` `]m` walk the MRs of the track beside the
+//! diff, else of the queue, in the order it shows them, in zen or not; notifications wait until zen ends.
 use super::queue::QueueRow;
 use super::{Action, App, Focus, MrKey};
 use std::time::Instant;
 use vtui::toward::Toward;
+
+/// The MRs `]m` `[m` go through.
+pub(super) struct Walk {
+    /// What holds them, as a toast says it.
+    pub(super) list: &'static str,
+    pub(super) order: Vec<MrKey>,
+    /// The place in `order` that `]m` goes to when the open MR has none.
+    pub(super) start: usize,
+}
 
 impl App {
     /// `zz`: into zen on an open MR, or back out of it.
@@ -42,20 +51,22 @@ impl App {
         }
     }
 
-    /// `]m` `[m`: the next or previous MR the queue shows, opened without leaving zen.
+    /// `]m` `[m`: the next or previous MR of the track beside the diff, else of the queue, opened without leaving zen.
     pub(super) fn step_mr(&mut self, toward: Toward) -> Vec<Action> {
-        let order = self.zen_order();
+        let of_queue = || Walk { list: "queue", order: self.zen_order(), start: 0 };
+        let Walk { list, order, start } = self.tracks.walk_beside_the_diff().unwrap_or_else(of_queue);
         let current = self.shown_key().cloned();
         let at = current.and_then(|key| order.iter().position(|k| *k == key));
         let next = match (at, toward) {
-            (None, _) => 0,
+            (None, Toward::Next) => start,
+            (None, Toward::Previous) => start.saturating_sub(1),
             (Some(i), Toward::Next) => i + 1,
             (Some(i), Toward::Previous) => i.wrapping_sub(1),
         };
         let Some(key) = order.get(next).cloned() else {
             self.toast(match toward {
-                Toward::Next => "the last MR of the queue",
-                Toward::Previous => "the first MR of the queue",
+                Toward::Next => format!("the last MR of the {list}"),
+                Toward::Previous => format!("the first MR of the {list}"),
             });
             return vec![];
         };
@@ -185,6 +196,13 @@ mod tests {
         app.apply(Incoming::Review { key: order[0].clone(), review: Box::new(review()), cached: None });
         assert_eq!(press(&mut app, "[m"), [] as [Action; 0]);
         assert!(app.live_toast().unwrap().text.contains("first MR"));
+    }
+
+    #[test]
+    fn back_to_the_open_mr_before_the_next_one_landed_stays_on_it() {
+        let mut app = with_review();
+        press(&mut app, "]m[m");
+        assert_eq!(app.shown_key(), Some(&mr_key()));
     }
 
     #[test]

@@ -18,7 +18,7 @@ expression: "render(&mut app, 100, 30)"
 │      16     │        ]c [c  next, previous hunk                                   │              │
 │     ▾ @@ -40│        ]n [n  next, previous open conversation                      │              │
 │      41  fn │          n N  the same, while no search is on                       │              │
-│      42 ~   │        ]m [m  next, previous MR in the queue                        │              │
+│      42 ~   │        ]m [m  next, previous MR of the queue or track               │              │
 │      43 +   │                                                                     │              │
 │      44  }  │  QUEUE                                                              │              │
 │             │            /  filter: words @author !42 ~label                      │              │

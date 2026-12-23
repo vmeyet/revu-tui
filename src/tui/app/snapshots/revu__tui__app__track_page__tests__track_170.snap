@@ -2,49 +2,49 @@
 source: src/tui/app/track_page.rs
 expression: "render(&mut on_step(\"D\"), 170, 46)"
 ---
-╭ Tracks › Bulk export ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│   Anyone can export a report of any size, with no timeout.                                                                                                             │
-│                                                                                                                                                                        │
-│   ▪ ███ ▒▒▒ ░░░ ░░░ ░░░ ░░░ +2                                                                                                                           1 of 6 merged │
-│   p  A   B   C   D   E   F                                                                                                                                             │
-│                                                                                                                                                                        │
-│   ── BEFORE · 1 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
-│   ○     p1 Bigger disk for the workers                                                                                                                     can start   │
-│   │        no MR yet · frees 6 steps                                                                                                                                   │
-│   │                                                                                                                                                                    │
-│   │     ── STEPS · 6 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
-│   ├─●   A  Export job                                                                                                                                         merged   │
-│   │ │      the plan ticks it                                                                                                                                           │
-│   │ ├─◐ B  stream the rows                                                                                                                                     merge M │
-│   │ │ │    !420 · nina · +180 −31 · 1d                                                                                                                                 │
-│   │ ○ │ C  Progress bar                                                                                                                                    can start   │
-│   │ │ │    no MR yet · frees D F +1                                                                                                                                    │
-│ ▎ │ ○─╯ D  Download link                                                                                                                                   waits B C   │
-│ ▎ │ │      no MR yet · frees F +1                                                                                                                                      │
-│   × │   E  Bigger cluster                                                                                                                                    blocked   │
-│     │      the quota request                                                                                                                                           │
-│   ×─┤   F  Mail when it is ready                                                                                                                             blocked   │
-│     │      Q7, which is no step of the plan                                                                                                                            │
-│     │                                                                                                                                                                  │
-│     │   ── AFTER · 2 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
-│     ○   +1 Drop the old export                                                                                                                               waits D   │
-│            no MR yet                                                                                                                                                   │
-│   ●     X  Tell support                                                                                                                                       merged   │
-│            the plan ticks it                                                                                                                                           │
-│                                                                                                                                                                        │
-│   ── TO CHECK · 1 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
-│   ≠ line 35: F needs Q7, which is no step of the plan                                                                                                                  │
-│                                                                                                                                                                        │
-│                                                                                                                                                                        │
-│                                                                                                                                                                        │
-│                                                                                                                                                                        │
-│                                                                                                                                                                        │
-│                                                                                                                                                                        │
-│                                                                                                                                                                        │
-│                                                                                                                                                                        │
-│                                                                                                                                                                        │
-│                                                                                                                                                                        │
-│                                                                                                                                                                        │
-│                                                                                                                                                                        │
-╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ Tracks › Bulk export ───────────────────────────────────────────────────────────────────────╮╭ D Download link ────────────────────────────────────────────────────────╮
+│   Anyone can export a report of any size, with no timeout.                                  ││ Signed (D2).                                                            │
+│                                                                                             ││                                                                         │
+│   ▪ ███ ▒▒▒ ░░░ ░░░ ░░░ ░░░ +2                                                1 of 6 merged ││ DECIDED                                                                 │
+│   p  A   B   C   D   E   F                                                                  ││ D2 Links die after 7 days. A mail leaks                                 │
+│                                                                                             ││                                                                         │
+│   ── BEFORE · 1 ─────────────────────────────────────────────────────────────────────────── ││ NEXT                                                                    │
+│   ○     p1 Bigger disk for the workers                                          can start   ││ waits B C · it needs B C                                                │
+│   │        no MR yet · frees 6 steps                                                        ││                                                                         │
+│   │                                                                                         ││ NEEDS                                                                   │
+│   │     ── STEPS · 6 ────────────────────────────────────────────────────────────────────── ││ ◐ B stream the rows                                               merge │
+│   ├─●   A  Export job                                                              merged   ││ ○ C Progress bar                                              can start │
+│   │ │      the plan ticks it                                                                ││                                                                         │
+│   │ ├─◐ B  stream the rows                                                          merge M ││ FREES                                                                   │
+│   │ │ │    !420 · nina · +180 −31 · 1d                                                      ││ × F Mail when it is ready                                       blocked │
+│   │ ○ │ C  Progress bar                                                         can start   ││ ○ +1 Drop the old export                                        waits D │
+│   │ │ │    no MR yet · frees D F +1                                                         ││                                                                         │
+│ ▎ │ ○─╯ D  Download link                                                        waits B C   ││ NO MR YET                                                               │
+│ ▎ │ │      no MR yet · frees F +1                                                           ││ y copies this step as a brief. Its MR shows here once its description   │
+│   × │   E  Bigger cluster                                                         blocked   ││ ends with:                                                              │
+│     │      the quota request                                                                ││ Plan: docs/plans/bulk-export-plan.md#D                                  │
+│   ×─┤   F  Mail when it is ready                                                  blocked   ││                                                                         │
+│     │      Q7, which is no step of the plan                                                 ││                                                                         │
+│     │                                                                                       ││                                                                         │
+│     │   ── AFTER · 2 ────────────────────────────────────────────────────────────────────── ││                                                                         │
+│     ○   +1 Drop the old export                                                    waits D   ││                                                                         │
+│            no MR yet                                                                        ││                                                                         │
+│   ●     X  Tell support                                                            merged   ││                                                                         │
+│            the plan ticks it                                                                ││                                                                         │
+│                                                                                             ││                                                                         │
+│   ── TO CHECK · 1 ───────────────────────────────────────────────────────────────────────── ││                                                                         │
+│   ≠ line 35: F needs Q7, which is no step of the plan                                       ││                                                                         │
+│                                                                                             ││                                                                         │
+│                                                                                             ││                                                                         │
+│                                                                                             ││                                                                         │
+│                                                                                             ││                                                                         │
+│                                                                                             ││                                                                         │
+│                                                                                             ││                                                                         │
+│                                                                                             ││                                                                         │
+│                                                                                             ││                                                                         │
+│                                                                                             ││                                                                         │
+│                                                                                             ││                                                                         │
+│                                                                                             ││                                                                         │
+│                                                                                             ││                                                                         │
+╰─────────────────────────────────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────────────────────╯
  gitlab.com · nina · D: it needs B C, y copies its brief                                                                                                           ? help

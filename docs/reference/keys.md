@@ -21,7 +21,7 @@ A key like `]n` is two keys in a row: `]`, then `n`.
 | `]c` `[c` | next, previous hunk |
 | `]n` `[n` | next, previous open conversation |
 | `n` `N` | the same, while no search is on |
-| `]m` `[m` | next, previous MR in the queue |
+| `]m` `[m` | next, previous MR of the queue or track |
 
 ## Queue
 
