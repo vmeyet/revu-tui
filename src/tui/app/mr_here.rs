@@ -88,8 +88,8 @@ mod tests {
         app
     }
 
-    fn while_loading() -> [App; 3] {
-        let apps = [loading_from_a_track(), loading_from_the_queue(), loading_over_another_diff()];
+    fn while_loading() -> Vec<App> {
+        let apps = vec![loading_from_a_track(), loading_from_the_queue(), loading_over_another_diff()];
         for app in &apps {
             assert_eq!((app.focus, app.opening.clone()), (Focus::Review, Some(mr_of(ASKED))));
         }
@@ -114,14 +114,16 @@ mod tests {
     fn no_key_and_no_command_reaches_the_row_of_the_hidden_queue_while_a_diff_loads() {
         let keys = |row: &'static ActRow| row.keys.iter().map(|key| (*key, crate::keymap::parse(key).unwrap()));
         for (name, sequence) in ROWS.iter().flat_map(keys) {
-            for mut app in [loading_from_a_track(), loading_from_the_queue()] {
+            for load in [loading_from_a_track, loading_from_the_queue] {
+                let mut app = load();
                 let sequence: Vec<KeyEvent> = sequence.iter().map(|key| key.event()).collect();
                 let actions = press_keys(&mut app, &sequence);
                 assert_untouched(&app, &actions, name);
             }
         }
         for verb in crate::act::verbs() {
-            for mut app in [loading_from_a_track(), loading_from_the_queue()] {
+            for load in [loading_from_a_track, loading_from_the_queue] {
+                let mut app = load();
                 let actions = run_line(&mut app, &format!("{} Count the widgets", verb.word));
                 assert_untouched(&app, &actions, verb.word);
                 let actions = run_line(&mut app, verb.word);
