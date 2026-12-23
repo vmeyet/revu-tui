@@ -12,9 +12,12 @@ Each entry says what changed, then where, then how to use it.
 - **See all your tracks on one page, each step coloured by who moves it, and what waits on you.**
   In the queue and the diff, on GitLab and GitHub: a track is two or more stacked MRs of one author.
   Type `:tracks`, or press `-` until you are there; `enter` goes in, and `esc` goes back the way you came.
-- **See one track as a graph: which step waits for which, and who moves each one.**
-  In the queue and the diff, on GitLab and GitHub: a stack or a plan, with the work before it and its follow-ups.
+- **See one track as a graph: which step waits for which, who moves each one, and the story of the one you are on.**
+  In the queue and the diff, on GitLab and GitHub: the plan's text, its decisions and the MRs of the step show beside the graph.
   Press `-` to go up from an MR to its track, on its step, then `enter` on another step to open its diff.
+- **Read the MRs of a track one after the other, with its graph beside the diff.**
+  In a diff you opened from the page of a track, on GitLab and GitHub: the graph takes the place of the queue.
+  Press `]m` or `[m` for the next or previous MR of the track, and `h` to pick a step.
 - **`revu tracks` shows your stacked MRs as tracks, and what waits on you first.**
   On the command line, on GitLab and GitHub: two or more MRs of one author that build on each other make a track.
   Run `revu tracks`, with `--all` for every project or `--json` for a script.
@@ -31,6 +34,10 @@ Each entry says what changed, then where, then how to use it.
   With `K` on GitLab and GitHub: a link to a plan or spec file of the project now counts, not only its path.
 - **The cached queue keeps each MR on its own host when you are logged in to several.**
   In `revu list --cached` and the queue as revu starts: an MR of another host no longer shows as one of the host revu runs on.
+- **The queue shows again when you go back to it with the right pane open.**
+  On a screen of 120 to 149 columns, with `h` from the diff: the keys went to a queue that was not on screen.
+- **`[m` right after `]m` shows the MR you came from again.**
+  In the diff: with the next MR still loading, revu went on to it.
 
 ## 0.22.0 - 2026-12-23
 

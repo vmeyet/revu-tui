@@ -353,6 +353,7 @@ impl App {
     /// over one commit's, since the reader asked for the MR.
     pub(super) fn open_key(&mut self, key: crate::forge::MrKey) -> Vec<Action> {
         if self.open.as_ref().is_some_and(|o| o.key == key) {
+            self.opening.take_if(|opening| *opening != key);
             self.back_on_the_mr();
             self.go_in(Zoom::Diff);
             return vec![];

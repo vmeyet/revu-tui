@@ -49,7 +49,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `tui/theme.rs` | revu's colours over vtui's palette: the fills of a changed line; code colours come from vtui's `Syntax` |
 | `tui/palette.rs`, `palette_view.rs`, `help.rs` | revu's side of the `ctrl-k` palette (its modes, commands and what it lists) and of the `?` overlay (its groups of keys per pane, and from the queue the legend of its marks, `App::legend`) |
 | `tui/tracks_view.rs` | All tracks, `-`: a page over the panes, a card per track, then the steps that wait on the reader |
-| `tui/track_view.rs` | One track: the graph of its steps |
+| `tui/track_view.rs` | One track: the graph of its steps, and the story of the one under the cursor; beside a diff, the graph alone |
 | `tui/marks.rs` | Every mark a queue row or a track's step carries, one `Glyph` each (glyph, colour, motion, meaning) in the `Slot` the row keeps for it, and `Marks`, what one row holds in each; the rows, the `?` legend, the status row and `docs/reference/marks.md` read it |
 | `tui/prose.rs`, `table.rs`, `images.rs` | Markdown drawn by mrk (files block by block, note bodies), the tables of a Markdown file in the diff, pictures in the thread pane |
 | `tui/drag.rs` | Text selection by drag; `$EDITOR` for a comment is `vtui::editor` |
@@ -131,8 +131,9 @@ Showing them, `-` or `:tracks`:
 2. `Tracks::replace` keeps the cursor of each page on its track or step by id; when that row left, the row that took its place gets it.
    A stack goes by its base MR, so `Tracks::track_now` and `Track::step_now` follow its other MRs once that one merged, and into a plan.
    The page of one track, `TrackPage`, lays its `Graph` out again there and nowhere else: a frame only reads it.
-3. `Focus::Tracks` shows either page alone, over the queue, the diff and the right pane, so a key, a command or an answer that concerns the hidden diff leaves it alone; `App::listed_mr` is the MR `o`, `y`, `Y`, `a` and `K` act on there.
+3. `Focus::Tracks` shows the page of `Level::All` or `Level::Track` alone, over the queue, the diff and the right pane, so a key, a command or an answer that concerns the hidden diff leaves it alone; `App::listed_mr` is the MR `o`, `y`, `Y`, `a` and `K` act on there.
 4. `Trail` holds the stops behind the reader (queue, all tracks, one track, diff), each once at most, so `esc` goes back one stop and never in a circle.
+   A diff entered from the track that has its MR shows it in the queue's place, `Level::Beside`, where the diff shows, so commands act on it, and `]m` walks the track's MRs.
    `enter` adds the stop it leaves; `-` up to a stop already behind the reader is back to it.
 
 Handling a key:
@@ -371,6 +372,7 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | track | A body of work cut in steps: a plan, or a stack; `track::Track` |
 | plan | A Markdown file of the repository whose `## Steps` lists the steps of a track; `track::Plan` |
 | all tracks | The page over the queue that shows every track, and the steps that wait on me; `tui::app::Tracks` |
+| story | What a track's page says of the step under the cursor, beside the graph |
 | step | One piece of a track, with its MRs, the steps it needs and the steps it frees; `track::Step` |
 | drift | Where the plan of a track and the forge disagree on a step; `track::Drift` |
 | brief | A step of a plan as text for whoever builds it; `Track::brief` |

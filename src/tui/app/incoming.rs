@@ -309,13 +309,14 @@ impl App {
                 self.opening = None;
                 if let Some(open) = &self.open {
                     if open.key != key {
+                        self.fit_left_pane();
                         return self.warn(message);
                     }
                     self.offline = self.offline.or(Some(self.now));
                 } else {
                     let held = self.leave_zen();
                     self.composed.extend(held);
-                    if self.focus != super::Focus::Tracks {
+                    if self.zoom_here() == super::trail::Zoom::Diff {
                         self.go_back();
                     }
                     self.warn(format!("{message} · enter to retry"));

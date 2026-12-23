@@ -470,7 +470,7 @@ const HELP: &[Line] = &[
     line(Group::Move, "]c [c", "next, previous hunk"),
     line(Group::Move, "]n [n", "next, previous open conversation"),
     line(Group::Move, "n N", "the same, while no search is on"),
-    line(Group::Move, "]m [m", "next, previous MR in the queue"),
+    line(Group::Move, "]m [m", "next, previous MR of the queue or track"),
     line(Group::Queue, "/", "filter: words @author !42 ~label"),
     line(Group::Queue, "' 1-9", "a saved view, by letter or rank"),
     line(Group::Queue, "*", "this repo, or every project").reach(Reach::Forge),

@@ -25,7 +25,7 @@ expression: "render(&mut app, 160, 45)"
 │                     │      ]c [c  next, previous hunk                           MARKS                                                 │                      │
 │                     │      ]n [n  next, previous open conversation                 M  your MR can merge now: press M                  │                      │
 │                     │        n N  the same, while no search is on                  ✓  your MR is approved, or you approved theirs     │                      │
-│                     │      ]m [m  next, previous MR in the queue                   ✗  pipeline failed or conflicts                    │                      │
+│                     │      ]m [m  next, previous MR of the queue or track          ✗  pipeline failed or conflicts                    │                      │
 │                     │                                                              ⠋  pipeline running                                │                      │
 │                     │  QUEUE                                                       ●  new activity since you opened it                │                      │
 │                     │          /  filter: words @author !42 ~label                 D  draft                                           │                      │

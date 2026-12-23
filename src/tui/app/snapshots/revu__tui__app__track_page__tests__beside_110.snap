@@ -1,0 +1,34 @@
+---
+source: src/tui/app/track_page.rs
+expression: "render(&mut app, 110, 30)"
+---
+╭ 1 of 6 merged · Bulk export ───╮╭ acme/widgets!42 · feat: charge cards at checkout ────────────────────────╮
+│   ── BEFORE · 1 ────────────── ││  omar · feat/checkout → main · 2h · +5 −3 · 2 files · ✓ success          │
+│   ○     p1 Bigger disk for …   ││   1 of 2 approvals · lea ✓ · 3 threads, 1 unresolved                     │
+│   │        can start  no MR y… ││  ◆ 1 on the MR  enter opens                                              │
+│   │     ── STEPS · 6 ───────── ││                                                                          │
+│   ├─●   A  Export job          ││ ▎▾ src/pay/charge.rs                              +4 −2  ✓1 · 1 outdated │
+│   │ │      merged  the plan t… ││     ▾ @@ -12,4 +12,5 @@ pub async fn charge                              │
+│ ▎ │ ├─◐ B  stream the rows   M ││      12  pub async fn charge(card: &Card, amount: Money) -> Result<Rece… │
+│ ▎ │ │ │    merge  !420 · nina… ││  ✓   13 -    let client = Client::new();                                 │
+│   │ ○ │ C  Progress bar        ││        │ ✓ resolved · you · Why drop the plain client?                   │
+│   │ │ │    can start  no MR y… ││      13 +    let client = Client::with_key(idempotency_key(card));       │
+│   │ ○─╯ D  Download link       ││      14 +    let attempt = Attempt::first();                             │
+│   │ │      waits B C  no MR y… ││      15      let response = client.charge(amount).await?;                │
+│   × │   E  Bigger cluster      ││      16      audit::record(&response);                                   │
+│     │      blocked  the quota… ││     ▾ @@ -40,3 +41,4 @@ fn idempotency_key                               │
+│   ×─┤   F  Mail when it is …   ││      41  fn idempotency_key(card: &Card) -> Key {                        │
+│     │      blocked  Q7, which… ││      42 ~    Key::from((card.number(), card.expiry()))                   │
+│     │   ── AFTER · 2 ───────── ││      43 +    // hunk two, line 43 is new                                 │
+│     ○   +1 Drop the old exp…   ││      44  }                                                               │
+│            waits D  no MR yet  ││                                                                          │
+│   ●     X  Tell support        ││  ▸ Cargo.lock                                              +1 −1  folded │
+│            merged  the plan t… ││                                                                          │
+│                                ││                                                                          │
+│   ── TO CHECK · 1 ──────────── ││                                                                          │
+│   ≠ line 35: F needs Q7, whic… ││                                                                          │
+│                                ││                                                                          │
+│                                ││                                                                          │
+│                                ││                                                                          │
+╰────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────╯
+ gitlab.com · nina · !420: it can merge · 1 unresolved                                                 ? help

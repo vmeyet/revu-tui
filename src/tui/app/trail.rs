@@ -36,18 +36,25 @@ impl App {
     pub(super) fn zoom_here(&self) -> Zoom {
         match self.focus {
             Focus::Queue => Zoom::Queue,
-            Focus::Tracks if self.tracks.level == Level::All => Zoom::AllTracks,
-            Focus::Tracks => Zoom::Track,
+            Focus::Tracks => match self.tracks.level {
+                Level::All => Zoom::AllTracks,
+                Level::Track => Zoom::Track,
+                Level::Beside => Zoom::Diff,
+            },
             Focus::Review | Focus::Side => Zoom::Diff,
         }
     }
 
     pub(super) fn go_in(&mut self, to: Zoom) {
         let from = self.zoom_here();
+        let is_from_track = self.tracks.shows_one();
         if from != to {
             self.trail.go_in(from, to);
         }
         self.stand_at(to);
+        if to == Zoom::Diff && is_from_track {
+            self.put_track_beside();
+        }
     }
 
     fn go_up(&mut self, to: Zoom) -> Vec<Action> {
@@ -69,16 +76,48 @@ impl App {
                 Zoom::Diff => self.shown_key().is_some(),
             };
             if is_there {
-                return self.stand_at(stop);
+                self.stand_at(stop);
+                return self.fit_left_pane();
             }
         }
         self.stand_at(Zoom::Queue);
+    }
+
+    /// The left pane again after the diff changed under it: the track it was entered from, else the queue.
+    pub(super) fn fit_left_pane(&mut self) {
+        if self.zoom_here() != Zoom::Diff {
+            return;
+        }
+        self.tracks.level = Level::All;
+        if self.focus == Focus::Tracks {
+            self.focus = Focus::Review;
+        }
+        if self.trail.0.last() == Some(&Zoom::Track) {
+            self.put_track_beside();
+        }
+    }
+
+    /// The opened track takes the queue's place, its cursor on the MR of the diff, while it has that MR.
+    fn put_track_beside(&mut self) {
+        if self.shown_key().cloned().is_some_and(|key| self.tracks.select_mr(&key)) {
+            self.tracks.level = Level::Beside;
+        }
     }
 
     /// The keys reached the queue, whichever way: there is nothing left to go back to.
     pub(super) fn forget_trail_on_the_queue(&mut self) {
         if self.focus == Focus::Queue {
             self.trail = Trail::default();
+            self.tracks.level = Level::All;
+        }
+    }
+
+    /// `esc` in the diff: to the track beside it, else back one stop.
+    pub(super) fn leave_diff(&mut self) {
+        if self.tracks.is_beside_the_diff() && self.tracks.page().is_some() && !self.layout.is_compact() {
+            self.focus = Focus::Tracks;
+        } else {
+            self.go_back();
         }
     }
 
@@ -104,6 +143,12 @@ impl App {
             self.did_nothing();
             return vec![];
         }
+        if self.tracks.is_beside_the_diff() && self.tracks.page().is_some() {
+            if let Some(key) = self.mr_to_zoom_out_of() {
+                self.tracks.select_mr(&key);
+            }
+            return self.go_up(Zoom::Track);
+        }
         if self.mr_to_zoom_out_of().is_some_and(|key| self.tracks.open_on_mr(&key)) {
             return self.go_up(Zoom::Track);
         }
@@ -123,7 +168,7 @@ impl App {
     }
 
     pub(super) fn show_all_tracks(&mut self) -> Vec<Action> {
-        if self.zoom_here() == Zoom::Track {
+        if self.tracks.shows_one() {
             self.tracks.select_opened_track();
         }
         self.go_up(Zoom::AllTracks)
@@ -250,6 +295,28 @@ mod tests {
             press(&mut app, "G");
             assert_eq!(walk(&mut app, &[KeyCode::Enter, KeyCode::Char('h')]), [Zoom::Diff, stop], "{width}");
         }
+    }
+
+    #[test]
+    fn a_diff_entered_from_a_track_goes_back_through_the_track_beside_it() {
+        for back in [KeyCode::Esc, KeyCode::Char('h')] {
+            let mut app = on_tracks(three_tracks());
+            render(&mut app, 110, 40);
+            assert_eq!(walk(&mut app, &[KeyCode::Enter, KeyCode::Enter, back]), [Zoom::Track, Zoom::Diff, Zoom::Diff]);
+            assert_eq!(app.focus, Focus::Tracks);
+            assert_eq!(walk(&mut app, &[KeyCode::Esc; 3]), [Zoom::Track, Zoom::AllTracks, Zoom::Queue]);
+        }
+    }
+
+    #[test]
+    fn up_from_the_track_beside_a_diff_is_its_page() {
+        let mut app = on_tracks(three_tracks());
+        render(&mut app, 170, 40);
+        walk(&mut app, &[KeyCode::Enter, KeyCode::Enter, KeyCode::Esc]);
+        press(&mut app, "j");
+        let step = step_here(&app);
+        assert_eq!(walk(&mut app, &[UP]), [Zoom::Track]);
+        assert_eq!(step_here(&app), step);
     }
 
     #[test]

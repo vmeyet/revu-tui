@@ -24,20 +24,20 @@ expression: "render(&mut on_step(\"B\"), 60, 40)"
 │            no MR yet                                     │
 │   ●     X  Tell support                         merged   │
 │            the plan ticks it                             │
+╰──────────────────────────────────────────────────────────╯
+╭ B stream the rows ───────────────────────────────────────╮
+│ Read 1,000 rows at a time (D1).                          │
+│ - [ ] B1 the reader. Needs Z.                            │
+│   ```sh                                                  │
+│   # Needs C.                                             │
+│   export --all                                           │
+│   ```                                                    │
 │                                                          │
-│   ── TO CHECK · 1 ────────────────────────────────────── │
-│   ≠ line 35: F needs Q7, which is no step of the plan    │
+│ DONE WHEN                                                │
+│ a million rows export in a constant memory               │
 │                                                          │
-│                                                          │
-│                                                          │
-│                                                          │
-│                                                          │
-│                                                          │
-│                                                          │
-│                                                          │
-│                                                          │
-│                                                          │
-│                                                          │
+│ DECIDED                                                  │
+│ D1 CSV only. Excel opens it.                             │
 │                                                          │
 ╰──────────────────────────────────────────────────────────╯
  gitlab.com · nina · !420: it can merge              ? help

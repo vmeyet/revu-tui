@@ -60,15 +60,36 @@ At the right edge is who moves the step next, or your move.
 `BEFORE` is the work the track starts from, `BESIDE` the MRs no step asks for, and `AFTER` the follow-ups.
 `TO CHECK` is what revu could not use in the plan, and where the plan and the forge disagree.
 
+The other pane tells the story of the step under the cursor, from the plan: its text, when it is done, and what was decided.
+Then come who moves it and why, the steps it needs and frees, and why each MR is there.
+On a narrow screen it sits under the steps.
+
 | Key | Does |
 |---|---|
 | `j` `k` `g` `G` | Move from step to step |
+| `space` `^d` `^u` | Scroll the story of the step; the wheel over it too |
 | `enter` | Open the diff of the step's MR, the one that waits on you first when it has several |
 | `esc` | Back where you came from, one stop at a time |
 | `-` | All tracks |
 | `o` `y` | Open that MR in the browser, copy its link |
 | `y` on a step with no MR | Copy its brief |
 | `r` | Refresh |
+
+### Beside a diff
+
+A diff opened from the page of a track keeps that track beside it, where the queue would be.
+Its graph follows the MR you read, and each step says who moves it under its name.
+
+| Key | Does |
+|---|---|
+| `]m` `[m` | Open the next or previous MR of the track |
+| `h`, or `esc` | Move the keys from the diff to the track |
+| `enter` or `l` on a step | Open its MR in the diff |
+| `-`, or `esc` from the track | The page of the track |
+
+Under 120 columns the track shows only while it has the keys, as the queue does.
+So it does under 150 when the right pane is open.
+Under 70 columns `h` and `esc` go to the page of the track at once.
 
 ## On the command line
 

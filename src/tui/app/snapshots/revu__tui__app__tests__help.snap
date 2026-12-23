@@ -19,7 +19,7 @@ expression: "render(&mut app, 160, 45)"
 │   omar · !3│      ]c [c  next, previous hunk                                       ^a ^e ^u ^k  in the box: line start, end, delete to them     │            │
 │            │      ]n [n  next, previous open conversation                                  esc  drop the selection, leave the box               │            │
 │   ── ▸ DONE│        n N  the same, while no search is on                                     P  publish every draft                             │            │
-│            │      ]m [m  next, previous MR in the queue                                      A  approve or unapprove                            │            │
+│            │      ]m [m  next, previous MR of the queue or track                             A  approve or unapprove                            │            │
 │            │                                                                                 M  merge mine                                      │            │
 │            │  QUEUE                                                                          H  mark mine draft or ready                        │            │
 │            │          /  filter: words @author !42 ~label                                    Y  share the MR, after a preview                   │            │
