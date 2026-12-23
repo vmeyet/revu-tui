@@ -7,6 +7,8 @@ Each entry says what changed, then where, then how to use it.
 
 ## Unreleased
 
+## 0.22.0 - 2026-12-23
+
 ### New
 
 - **`⌘K` finds merged and closed MRs too.**
@@ -23,9 +25,9 @@ Each entry says what changed, then where, then how to use it.
   Type `:go !42` for any MR of your checkout's project, or paste a link: `:go https://gitlab.com/acme/widgets/-/merge_requests/42`.
 - **The quick review checks the MR against what it was supposed to do.**
   With `K`, on GitLab and GitHub, when the MR closes an issue or its description names a plan or spec file.
-  Press `K`: gaps are drafts on their lines, and the draft on the MR lists the others under **Against the spec**.
-- **`A` and `M` say at once why the forge would refuse them.**
-  In the diff and the queue, on GitLab and GitHub, where the forge would refuse them.
+  Press `K`: gaps are drafts on their lines, and the draft on the MR lists the others under `Against the spec`.
+- **`A` and `M` say why when the forge would refuse them.**
+  In the diff, and `M` in the queue too, on GitLab and GitHub.
   The key says why and asks nothing; the `?` help and the `ctrl-k` palette leave it out.
 - **Merge your MR from the queue.**
   In the queue, on GitLab and GitHub: your MR the forge would merge now carries a green `M` on its row.
