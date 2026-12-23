@@ -19,7 +19,7 @@ pub(crate) use thread::{Anchor, Side, Thread, anchor_of, off_diff_label};
 use crate::diff::Hunk;
 use crate::diff::fold::{FileMeta, FoldGlob, FoldState};
 pub(crate) use crate::forge::FileKind;
-use crate::forge::{DiffFile, Discussion, Mr, NoteId, ThreadId};
+use crate::forge::{DiffFile, Discussion, Mr, NoteId, Sha, ThreadId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -214,6 +214,17 @@ impl Review {
             return self;
         }
         Self { threads: threads.into(), ..self }
+    }
+
+    /// A thread hangs on a head neither the diff nor the threads of `old` were on: the branch was pushed to since, and
+    /// what the threads say of their lines is about that head.
+    pub(crate) fn shows_a_push_since(&self, old: &Self) -> bool {
+        let known = |head: &Sha| *head == old.mr.refs.head || old.thread_heads().any(|seen| seen == head);
+        self.thread_heads().any(|head| !known(head))
+    }
+
+    fn thread_heads(&self) -> impl Iterator<Item = &Sha> {
+        self.threads.iter().filter_map(|thread| Some(&thread.first().position.as_ref()?.refs.head))
     }
 
     /// Every note in every thread, to notice new ones between two polls.
