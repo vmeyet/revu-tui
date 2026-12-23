@@ -237,9 +237,9 @@ pub(crate) fn reviewers(requests: &Nodes<ReviewRequest>, reviews: &Nodes<Review>
     states
 }
 
-/// GitHub only says whether the required reviews are in, through the branch protection's decision:
-/// approved means none left; required or changes requested means at least one; no protection says nothing.
-fn approvals_left(decision: Option<&str>) -> Option<u32> {
+/// GitHub gives a decision on the reviews, never a count: approved means none left, required means at least one.
+/// Changes requested counts as one too, though GitHub may say it where no rule asks for an approval.
+pub(super) fn approvals_left(decision: Option<&str>) -> Option<u32> {
     match decision? {
         "APPROVED" => Some(0),
         _ => Some(1),

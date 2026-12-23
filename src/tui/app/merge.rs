@@ -2,13 +2,13 @@
 //! pipeline runs, after a `y` that names the method.
 use super::receiver::Receiver;
 use super::{Action, App, Confirm, Focus, Open};
-use crate::forge::{AutoMerge, MergeVerdict, Mr, MrKey, ONLY_MINE, QueueMr};
+use crate::forge::{AutoMerge, Kind, MergeVerdict, Mr, MrKey, ONLY_MINE, QueueMr};
 
 impl App {
     /// `M` in the diff: the question when the MR may merge, else why not.
     pub(super) fn merge_here(&mut self) -> Vec<Action> {
         let Some(open) = &self.open else { return vec![] };
-        let question = merge_question(&open.key, &open.review.mr, self.hosts.reference(&open.key));
+        let question = merge_question(&open.key, &open.review.mr, self.hosts.kind_of(&open.key));
         let read_again = if question.is_err() { read_again_while_unanswered(open) } else { vec![] };
         self.ask_to_merge(question);
         read_again
@@ -33,10 +33,12 @@ impl App {
             if !self.me.on_row(mr).is(&mr.author) {
                 return Some(ONLY_MINE.to_owned());
             }
-            return settled(mr.merge_verdict).then(|| mr.merge_verdict.refusal(0)).flatten();
+            return settled(mr.merge_verdict)
+                .then(|| mr.merge_verdict.refusal(0, self.hosts.kind_of(&mr.key()).left_precision()))
+                .flatten();
         }
         let open = self.open.as_ref()?;
-        match merge_step(&open.review.mr) {
+        match merge_step(&open.review.mr, self.hosts.kind_of(&open.key)) {
             MergeStep::Refuse(reason) if read_again_while_unanswered(open).is_empty() => Some(reason),
             _ => None,
         }
@@ -46,7 +48,7 @@ impl App {
     pub(super) fn mr_to_merge(&mut self, key: &MrKey, mr: &Mr) {
         self.merge_reads.remove(key);
         if self.receiver() == Receiver::Panes {
-            self.ask_to_merge(merge_question(key, mr, self.hosts.reference(key)));
+            self.ask_to_merge(merge_question(key, mr, self.hosts.kind_of(key)));
         }
     }
 
@@ -90,22 +92,22 @@ enum MergeStep {
     Refuse(String),
 }
 
-fn merge_step(mr: &Mr) -> MergeStep {
+fn merge_step(mr: &Mr, kind: Kind) -> MergeStep {
     if mr.auto_merge && mr.change_refusal().is_none() {
         return MergeStep::CancelAutoMerge;
     }
     if mr.waits_on_its_pipeline() {
         return MergeStep::AutoMerge;
     }
-    mr.merge_refusal().map_or(MergeStep::Merge, MergeStep::Refuse)
+    mr.merge_refusal(kind.left_precision()).map_or(MergeStep::Merge, MergeStep::Refuse)
 }
 
-/// What `M` asks about `mr`, named `name`: cancel its auto-merge, set one while its pipeline runs, or merge it;
+/// What `M` asks about `mr`, on a forge of `kind`: cancel its auto-merge, set one while its pipeline runs, or merge it;
 /// else why not.
-fn merge_question(key: &MrKey, mr: &Mr, name: String) -> Result<Confirm, String> {
-    let key = key.clone();
+fn merge_question(key: &MrKey, mr: &Mr, kind: Kind) -> Result<Confirm, String> {
+    let (key, name) = (key.clone(), kind.reference(key.number));
     let (head, into, plan) = (mr.refs.head.clone(), mr.target_branch.clone(), mr.merge);
-    match merge_step(mr) {
+    match merge_step(mr, kind) {
         MergeStep::CancelAutoMerge => Ok(Confirm::CancelAutoMerge { key, name }),
         MergeStep::AutoMerge => Ok(Confirm::AutoMerge { key, name, head, into, plan }),
         MergeStep::Merge => Ok(Confirm::Merge { key, name, head, into, plan }),
@@ -132,7 +134,7 @@ fn read_again_while_unanswered(open: &Open) -> Vec<Action> {
 
 #[cfg(test)]
 mod tests {
-    use crate::forge::AutoMerge;
+    use crate::forge::{AutoMerge, Kind};
     use crate::tui::app::test_support::*;
 
     #[test]
@@ -169,6 +171,14 @@ mod tests {
             assert!(app.confirm.is_none());
             assert_eq!(app.live_toast().unwrap().text, reason);
         }
+    }
+
+    #[test]
+    fn big_m_on_github_gives_no_number_for_the_approvals_it_still_needs() {
+        let mut app = with_mr(|mr| Mr { mine: true, merge_verdict: crate::forge::MergeVerdict::NotApproved, ..mr });
+        app.hosts = crate::forge::Hosts::one("github.com", Kind::GitHub);
+        press(&mut app, "M");
+        assert_eq!(app.live_toast().unwrap().text, "cannot merge: it needs more approvals");
     }
 
     #[test]

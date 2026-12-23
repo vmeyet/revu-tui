@@ -59,14 +59,14 @@ pub(crate) const ONLY_MINE: &str = "only your own MRs merge from revu";
 impl Mr {
     /// Why I may not merge this MR from revu, or `None` when I may: it is mine, open, and the forge says it is mergeable.
     /// Only "mine" is revu's own rule; the forge decides the rest, with its project's rules.
-    pub(crate) fn merge_refusal(&self) -> Option<String> {
+    pub(crate) fn merge_refusal(&self, left_precision: LeftPrecision) -> Option<String> {
         if !self.mine {
             return Some(ONLY_MINE.to_owned());
         }
         if self.state != MrState::Open {
             return Some(format!("this MR is {}", self.state.word()));
         }
-        self.merge_verdict.refusal(self.approvals.approvals_left)
+        self.merge_verdict.refusal(self.approvals.approvals_left, left_precision)
     }
 
     /// My open MR that only waits on its pipeline: the forge can merge it once the pipeline passes.
@@ -172,7 +172,7 @@ pub(crate) enum MergeVerdict {
 impl MergeVerdict {
     /// The verdict in words the reader can act on, the end of `cannot merge: …`, `left` being the approvals still
     /// missing; `None` when it is mergeable.
-    pub(crate) fn refusal(self, left: u32) -> Option<String> {
+    pub(crate) fn refusal(self, left: u32, left_precision: LeftPrecision) -> Option<String> {
         let reason = match self {
             MergeVerdict::Mergeable => return None,
             MergeVerdict::Checking => "the forge is still checking whether it can merge: try again in a moment".to_owned(),
@@ -180,6 +180,7 @@ impl MergeVerdict {
             MergeVerdict::Behind => "its branch is behind its target branch: rebase it first".to_owned(),
             MergeVerdict::PipelineNotPassed => "its pipeline must pass first".to_owned(),
             MergeVerdict::PipelineRunning => "its pipeline is still running".to_owned(),
+            MergeVerdict::NotApproved if left > 0 && left_precision == LeftPrecision::AtLeast => "it needs more approvals".to_owned(),
             MergeVerdict::NotApproved if left > 0 => format!("it needs {left} more approval{}", if left == 1 { "" } else { "s" }),
             MergeVerdict::NotApproved => "it is not approved yet".to_owned(),
             MergeVerdict::ChangesRequested => "a reviewer requested changes".to_owned(),
@@ -535,7 +536,7 @@ mod tests {
             (MergeVerdict::Blocked, "a rule of its project blocks it: its page on the forge says which"),
         ];
         for (verdict, reason) in cases {
-            assert_eq!(told(verdict).merge_refusal().as_deref(), Some(reason));
+            assert_eq!(told(verdict).merge_refusal(LeftPrecision::Exact).as_deref(), Some(reason));
         }
     }
 
@@ -543,13 +544,13 @@ mod tests {
     fn an_mr_the_forge_calls_mergeable_merges_without_an_approval_or_a_green_pipeline() {
         let failed = Pipeline { status: PipelineStatus::Failed, web_url: None };
         let unapproved = Mr { approvals: Approvals::default(), pipeline: Some(failed), ..told(MergeVerdict::Mergeable) };
-        assert_eq!(unapproved.merge_refusal(), None, "the project asks for no approval and no green pipeline");
+        assert_eq!(unapproved.merge_refusal(LeftPrecision::Exact), None, "the project asks for no approval and no green pipeline");
     }
 
     #[test]
     fn an_mr_that_is_not_mine_is_refused_even_when_the_forge_calls_it_mergeable() {
         let theirs = Mr { mine: false, ..told(MergeVerdict::Mergeable) };
-        assert_eq!(theirs.merge_refusal().as_deref(), Some("only your own MRs merge from revu"));
+        assert_eq!(theirs.merge_refusal(LeftPrecision::Exact).as_deref(), Some("only your own MRs merge from revu"));
     }
 
     #[test]
@@ -561,20 +562,21 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_approval_says_how_many_are_left() {
+    fn a_missing_approval_says_how_many_are_left_when_the_forge_does() {
         let two_left = Mr { approvals: Approvals { approvals_left: 2, ..Approvals::default() }, ..told(MergeVerdict::NotApproved) };
-        assert_eq!(two_left.merge_refusal().as_deref(), Some("it needs 2 more approvals"));
+        assert_eq!(two_left.merge_refusal(LeftPrecision::Exact).as_deref(), Some("it needs 2 more approvals"));
+        assert_eq!(two_left.merge_refusal(LeftPrecision::AtLeast).as_deref(), Some("it needs more approvals"));
     }
 
     #[test]
     fn an_mr_no_longer_open_says_what_became_of_it_whatever_the_verdict() {
         let merged = Mr { state: MrState::Merged, ..told(MergeVerdict::Mergeable) };
-        assert_eq!(merged.merge_refusal().as_deref(), Some("this MR is merged"));
+        assert_eq!(merged.merge_refusal(LeftPrecision::Exact).as_deref(), Some("this MR is merged"));
     }
 
     #[test]
     fn an_unknown_verdict_is_never_mergeable() {
-        let reason = told(MergeVerdict::Unknown).merge_refusal();
+        let reason = told(MergeVerdict::Unknown).merge_refusal(LeftPrecision::Exact);
         assert_eq!(reason.as_deref(), Some("the forge did not say whether it can merge: try again in a moment, or merge it from its page"));
     }
 
