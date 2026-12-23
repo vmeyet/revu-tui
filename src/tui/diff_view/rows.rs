@@ -495,12 +495,13 @@ mod tests {
 
     #[test]
     fn a_file_row_counts_both_kinds_as_one_total_only_when_apart_they_would_cut_the_path() {
-        let review = crate::review::tests::review_with_both_off_the_diff();
-        let apart = "▾ src/pay/charge.rs  +4 −2 · 1 outside the diff · 1 outdated";
+        let on_line = crate::review::Anchor { path: "src/pay/charge.rs".into(), side: Side::New, line: 13 };
+        let review = crate::review::tests::review_with_both_off_the_diff().with_drafts(vec![crate::review::Draft::at(on_line, "nit")]);
+        let apart = "▾ src/pay/charge.rs  +4 −2  ◇1 · 1 outside the diff · 1 outdated";
         assert_eq!(row_text_at(&review, apart.width()), apart);
         assert_eq!(
             row_text_at(&review, apart.width() - 1).split_whitespace().collect::<Vec<_>>().join(" "),
-            "▾ src/pay/charge.rs +4 −2 · 2 off the diff"
+            "▾ src/pay/charge.rs +4 −2 ◇1 · 2 off the diff"
         );
     }
 
