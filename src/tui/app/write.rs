@@ -127,6 +127,7 @@ impl App {
         let input = Input::EditDraft { draft: id };
         let body = if self.is_unsent(&input) { String::new() } else { draft.body.clone() };
         self.open_input(input, &body);
+        self.rest_pane_on(id);
         true
     }
 

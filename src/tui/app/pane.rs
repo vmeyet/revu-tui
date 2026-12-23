@@ -364,7 +364,10 @@ impl App {
             unfolded.insert(id);
         }
         let pane = Pane { unfolded, ..pane.clone() };
-        self.update_open(|open| open.with_pane(Some(pane)));
+        self.update_open(|open| {
+            let before = open.pane_stops();
+            open.with_pane(Some(pane)).with_pane_followed(before)
+        });
         true
     }
 

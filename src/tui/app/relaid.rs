@@ -20,7 +20,7 @@ impl Open {
         let pane = self.pane_stops();
         let review = change(self.review);
         let rows = review.rows();
-        let moved = |bookmark: &Option<Bookmark>| bookmark.as_ref()?.row_in(&review);
+        let moved = |bookmark: &Option<Bookmark>| bookmark.as_ref()?.row_in(&review, &rows);
         let closest =
             |bookmark, at| moved(bookmark).and_then(|row| find_again(&review, &rows, &row)).unwrap_or_else(|| nearest_of_a_file(&rows, at));
         let same_hunks = |row: &Row| hunks_unchanged(&before, &review.files, row);
@@ -29,7 +29,7 @@ impl Open {
         let select_from = self.select_from.zip(ends).map(|(start, (row, _))| SelectionStart { row, ..start });
         let selected = ends.map_or_else(|| closest(&cursor, self.selected), |(_, cursor)| cursor);
         let search_from = self.search_from.map(|from| SearchStart { row: closest(&search, from.row), ..from });
-        Self { review, rows, selected, select_from, search_from, ..self }.with_pane_followed(pane.as_ref())
+        Self { review, rows, selected, select_from, search_from, ..self }.with_pane_followed(pane)
     }
 }
 

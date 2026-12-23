@@ -53,22 +53,17 @@ impl App {
             Input::Reply { .. } if open.pane.is_some() => None,
             Input::EditDraft { .. } | Input::EditNote { .. } if open.lists_every_thread() => None,
             Input::Reply { thread } | Input::EditNote { thread, .. } => Some(place_of_thread(review, thread)),
-            Input::EditDraft { draft } => review.drafts.iter().find(|d| d.is(*draft)).map(|draft| match &draft.destination {
-                Destination::Line(position) => place_of_position(review, position).unwrap_or(Place::Mr),
-                Destination::Reply { thread, .. } => place_of_thread(review, thread),
-                Destination::Mr => Place::Mr,
-            }),
+            Input::EditDraft { draft } => review.drafts.iter().find(|d| d.is(*draft)).map(|draft| place_of_draft(review, draft)),
         };
         match place {
             Some(place) if !open.pane_takes(&place) => {}
-            Some(place) if open.pane.as_ref().is_none_or(|p| p.place != place) => self.open_pane(place),
+            Some(place) if open.pane.as_ref().is_none_or(|p| p.place != place) => {
+                self.open_pane(place);
+                if let Input::EditDraft { draft } = input {
+                    self.rest_pane_on(*draft);
+                }
+            }
             _ => self.focus = super::Focus::Side,
-        }
-        if let Input::EditDraft { draft } = input {
-            self.update_open(|open| match open.review.drafts.iter().position(|d| d.is(*draft)) {
-                Some(index) => open.with_pane_on_draft(index),
-                None => open,
-            });
         }
     }
 
@@ -296,8 +291,17 @@ fn place_of_position(review: &Review, position: &Position) -> Option<Place> {
     Some(Place::Line { file, new: position.line.new, old: position.line.old })
 }
 
+/// Where a draft lives in the pane: its line, its thread's place, or the MR.
+pub(super) fn place_of_draft(review: &Review, draft: &Draft) -> Place {
+    match &draft.destination {
+        Destination::Line(position) => place_of_position(review, position).unwrap_or(Place::Mr),
+        Destination::Reply { thread, .. } => place_of_thread(review, thread),
+        Destination::Mr => Place::Mr,
+    }
+}
+
 /// Where a thread lives in the pane: its line, its whole file, the file's threads off the diff, or the MR.
-fn place_of_thread(review: &Review, id: &ThreadId) -> Place {
+pub(super) fn place_of_thread(review: &Review, id: &ThreadId) -> Place {
     let Some(thread) = review.thread(id) else { return Place::Mr };
     if let Some(file) = thread.file {
         return Place::File { file };

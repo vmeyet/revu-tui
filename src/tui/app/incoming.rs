@@ -222,6 +222,7 @@ impl App {
             self.news = told.or(self.news.take());
             self.drafts_read(&key);
         }
+        let had_pane = self.open.as_ref().is_some_and(|open| open.pane.is_some());
         let current = self.open.take_if(|o| o.key == key);
         let fresh_open = current.is_none();
         let pushed = current.as_ref().is_some_and(|o| o.review.mr.refs.head != review.mr.refs.head);
@@ -236,6 +237,9 @@ impl App {
         };
         self.count_viewed(&key, &next.review);
         self.open = Some(Open { cached: cached.map(|age| (self.now, age)), look_failed: None, ..next });
+        if had_pane && self.open.as_ref().is_some_and(|open| open.pane.is_none()) {
+            self.give_the_keys_of_the_pane_back();
+        }
         self.commits_follow_head();
         if fresh_open {
             self.spot_saved = self.spot().map(|spot| (key.clone(), spot));
