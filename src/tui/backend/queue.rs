@@ -170,10 +170,7 @@ impl Queues {
 
     /// My pending mentions in `scope`, from every host the queue asks; a host that cannot say is logged and gives none.
     async fn mentions(&self, scope: Option<&ProjectPath>) -> Vec<Mention> {
-        let others = if scope.is_none() { self.homes.others.as_slice() } else { &[] };
-        let hosts = std::iter::once((Where::Main, &self.homes.forge))
-            .chain(others.iter().map(|home| (Where::Other(home.host.clone()), &home.forge)));
-        let answers = futures_util::future::join_all(hosts.map(|(host, forge)| mentions_of(host, forge))).await;
+        let answers = futures_util::future::join_all(self.homes.forges_for(scope).map(|(host, forge)| mentions_of(host, forge))).await;
         answers.into_iter().flatten().filter(|m| scope.is_none_or(|project| &m.mr.project == project)).collect()
     }
 

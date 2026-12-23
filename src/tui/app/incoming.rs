@@ -10,6 +10,11 @@ impl App {
     /// commit is for the pane on screen, which waits for it, and so is what the commit's diff asked for itself.
     /// A file or a Markdown file read at a commit is for every diff that sits there.
     pub(crate) fn apply(&mut self, incoming: Incoming) {
+        self.apply_to_its_diff(incoming);
+        self.pick_again();
+    }
+
+    fn apply_to_its_diff(&mut self, incoming: Incoming) {
         let about_a_commit = matches!(incoming, Incoming::CommitDiff { .. } | Incoming::Failed { what: Failure::CommitDiff { .. }, .. });
         if about_a_commit || self.commit_diff_asked_for(&incoming) {
             return self.apply_to_the_open(incoming);

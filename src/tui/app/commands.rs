@@ -4,7 +4,7 @@ use crate::agent::Choice;
 use crate::forge::{MrKey, ProjectPath, QueueMr, Where};
 use crate::mrref::{self, MrLink};
 use crate::query::Query;
-use crate::tui::palette::{self, Candidate, Command, Mode, Palette, Slot, Target};
+use crate::tui::palette::{self, Candidate, Command, Mode, Palette, PaletteRow, Slot, Target};
 use crate::tui::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use vtui::fuzzy;
@@ -17,7 +17,7 @@ const OTHER_SPACE_SLOTS: usize = 3;
 impl App {
     /// `ctrl-k` and `⌘k` open it on MRs, `:` and `⌘⇧k` on commands.
     pub(super) fn open_palette(&mut self, mode: Mode) {
-        self.palette = Some(Palette::new(mode, self.palette_history.clone()));
+        self.show_palette(Palette::new(mode, self.palette_history.clone()));
     }
 
     pub(super) fn handle_palette_key(&mut self, key: KeyEvent) -> Vec<Action> {
@@ -53,7 +53,7 @@ impl App {
             KeyCode::Up | KeyCode::BackTab => palette.move_by(-1, self.palette_candidates(&palette).len()),
             _ => palette.press(key),
         }
-        self.palette = Some(palette);
+        self.show_palette(palette);
         vec![]
     }
 
@@ -64,16 +64,19 @@ impl App {
         let Some(mut palette) = self.palette.take() else { return };
         if !palette.walking_history() {
             let delta = if toward == Toward::Next { 1 } else { -1 };
-            palette.move_by(delta, self.listed_rows(&palette));
+            palette.move_by(delta, self.listed_rows(&palette).len());
         }
-        self.palette = Some(palette);
+        self.show_palette(palette);
     }
 
     /// The rows the palette lists: the commands while one is being named, none while its arguments are typed.
-    fn listed_rows(&self, palette: &Palette) -> usize {
+    fn listed_rows(&self, palette: &Palette) -> Vec<PaletteRow> {
         match palette.mode {
-            Mode::Commands if palette.naming_command() => palette::verbs_for(palette.input(), |act| self.offers_command(act)).len(),
-            _ => self.palette_candidates(palette).len(),
+            Mode::Commands if palette.naming_command() => palette::verbs_for(palette.input(), |act| self.offers_command(act))
+                .into_iter()
+                .map(|verb| PaletteRow::Command(verb.word))
+                .collect(),
+            _ => self.palette_candidates(palette).into_iter().map(|candidate| PaletteRow::Target(candidate.target)).collect(),
         }
     }
 
@@ -99,7 +102,7 @@ impl App {
                 palette.set_input(verb);
                 if palette::parse(verb).is_err() {
                     palette.type_char(' ');
-                    self.palette = Some(palette);
+                    self.show_palette(palette);
                     return vec![];
                 }
             }
@@ -149,6 +152,24 @@ impl App {
         }
     }
 
+    /// Shows `palette` after a key, the wheel or a paste, and remembers the row the reader moved the highlight to;
+    /// none while it rests on the first, the best match.
+    pub(super) fn show_palette(&mut self, palette: Palette) {
+        let moved = palette.selected > 0;
+        self.palette_pick = moved.then(|| self.listed_rows(&palette).into_iter().nth(palette.selected)).flatten();
+        self.palette = Some(palette);
+    }
+
+    /// Once an answer moved the rows, the highlight goes back on the one the reader picked, or on the best match when it left.
+    pub(super) fn pick_again(&mut self) {
+        let Some((palette, picked)) = self.palette.as_ref().zip(self.palette_pick.as_ref()) else { return };
+        let row = self.listed_rows(palette).iter().position(|row| row == picked);
+        if let Some(palette) = &mut self.palette {
+            palette.selected = row.unwrap_or_default();
+        }
+        self.palette_pick = self.palette_pick.take().filter(|_| row.is_some());
+    }
+
     /// This space's MRs, then the other space's, each marked with the word that switches to it. Typed words rank both
     /// together; on an empty line a few of the other space's keep their place below a long queue.
     fn mr_candidates(&self, typed: &str) -> Vec<Candidate> {
@@ -171,12 +192,21 @@ impl App {
         let words = query.words.join(" ");
         let shown: Vec<Candidate> = if words.is_empty() {
             let kept_here = MAX_SHOWN - elsewhere.len().min(OTHER_SPACE_SLOTS);
-            here.take(kept_here).chain(elsewhere).map(|(_, c)| c).collect()
+            let here = self.cut_around_the_pick(here.map(|(_, c)| c).collect(), kept_here);
+            here.into_iter().chain(elsewhere.into_iter().map(|(_, c)| c)).collect()
         } else {
             let searched = here.chain(elsewhere).map(|(mr, c)| (format!("{} {} {}", c.label, mr.author, mr.source_branch), c));
             fuzzy::rank(&words, searched).into_iter().map(|(_, c)| c).collect()
         };
-        shown.into_iter().take(MAX_SHOWN).collect()
+        self.cut_around_the_pick(shown, MAX_SHOWN)
+    }
+
+    /// The first `most` rows; the last of them is the one the reader picked when it ranks below them.
+    fn cut_around_the_pick(&self, rows: Vec<Candidate>, most: usize) -> Vec<Candidate> {
+        let is_picked = |row: &Candidate| self.palette_pick.as_ref() == Some(&PaletteRow::Target(row.target.clone()));
+        let below = rows.iter().skip(most).find(|row| is_picked(row)).cloned();
+        let kept = if below.is_some() { most.saturating_sub(1) } else { most };
+        rows.into_iter().take(kept).chain(below).collect()
     }
 
     /// What the token under the cursor completes to, for tab and the ghost text.
@@ -322,9 +352,11 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::forge::Kind;
     use crate::forge::Where;
+    use crate::tui::app::OtherRows;
     use crate::tui::app::test_support::*;
-    use crate::tui::palette::{Mode, Palette};
+    use crate::tui::palette::{Mode, Palette, PaletteRow};
 
     fn run_line(app: &mut App, line: &str) -> Vec<Action> {
         press(app, ":");
@@ -663,5 +695,147 @@ mod tests {
         app.handle_key(code(KeyCode::Esc));
         press(&mut app, ":");
         assert_eq!(app.palette.as_ref().map(|p| p.mode), Some(Mode::Commands), "`:` keeps its muscle memory");
+    }
+
+    /// The palette on `zyx`, over a queue whose open MRs are `numbers`, all of that title.
+    fn finding_zyx_among(numbers: &[u64]) -> App {
+        let mut app = with_zyx_queue(scoped_app(), numbers);
+        app.handle_key(ctrl_k());
+        press(&mut app, "zyx");
+        app
+    }
+
+    fn with_zyx_queue(mut app: App, numbers: &[u64]) -> App {
+        let first = scoped_sections().all().next().unwrap().clone();
+        let zyx = |number: &u64| QueueMr { number: *number, title: "zyx".into(), ..first.clone() };
+        let sections = Sections { open: numbers.iter().map(zyx).collect(), ..scoped_sections() };
+        app.apply(queue_answer(Some("acme/widgets"), sections, false));
+        app
+    }
+
+    fn opened(number: u64) -> Vec<Action> {
+        vec![Action::Open(MrKey::new("acme/widgets", number))]
+    }
+
+    #[test]
+    fn the_highlight_follows_its_mr_when_the_queue_grows_above_it() {
+        let mut app = finding_zyx_among(&[2, 3]);
+        app.handle_key(code(KeyCode::Down));
+        let mut app = with_zyx_queue(app, &[1, 2, 3]);
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), opened(3));
+    }
+
+    #[test]
+    fn the_highlight_nobody_moved_goes_to_the_best_match_of_a_queue_that_lands_late() {
+        let mut app = with_zyx_queue(finding_zyx_among(&[2, 3]), &[1, 2, 3]);
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), opened(1));
+    }
+
+    #[test]
+    fn the_highlight_follows_its_mr_down_again_from_the_first_row() {
+        let mut app = finding_zyx_among(&[2, 3]);
+        app.handle_key(code(KeyCode::Down));
+        let mut app = with_zyx_queue(with_zyx_queue(app, &[3]), &[1, 3]);
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), opened(3));
+    }
+
+    #[test]
+    fn the_highlight_goes_to_the_best_match_when_its_own_mr_leaves_the_queue() {
+        let mut app = finding_zyx_among(&[1, 2, 3]);
+        press_keys(&mut app, &[code(KeyCode::Down); 2]);
+        let mut app = with_zyx_queue(app, &[1, 2]);
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), opened(1));
+    }
+
+    #[test]
+    fn a_pick_that_left_does_not_take_the_highlight_when_it_comes_back() {
+        let mut app = finding_zyx_among(&[2, 3]);
+        app.handle_key(code(KeyCode::Down));
+        let mut app = with_zyx_queue(with_zyx_queue(app, &[2]), &[2, 3]);
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), opened(2));
+    }
+
+    #[test]
+    fn a_picked_mr_stays_listed_when_new_ones_push_it_past_the_last_row() {
+        let numbers: Vec<u64> = (1..=14).collect();
+        let mut app = finding_zyx_among(&numbers[2..]);
+        press_keys(&mut app, &[code(KeyCode::Down); 11]);
+        let mut app = with_zyx_queue(app, &numbers);
+        assert_eq!(palette_labels(&app).len(), 12);
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), opened(14));
+    }
+
+    #[test]
+    fn a_picked_mr_stays_listed_when_the_other_space_takes_its_row() {
+        let numbers: Vec<u64> = (1..=12).collect();
+        let mut app = with_zyx_queue(scoped_app(), &numbers);
+        app.handle_key(ctrl_k());
+        press_keys(&mut app, &[code(KeyCode::Down); 11]);
+        let picked = palette_labels(&app).remove(11);
+        let elsewhere = OtherRows { kind: Kind::GitHub, me: "nina".into(), mrs: sections().all().cloned().collect() };
+        app.apply(Incoming::OtherSpace(Some(elsewhere)));
+        assert!(palette_labels(&app).contains(&picked), "{picked}");
+        let palette = app.palette.as_ref().unwrap();
+        assert_eq!(palette_labels(&app)[palette.selected], picked);
+    }
+
+    #[test]
+    fn typing_after_a_pick_puts_the_highlight_back_on_the_best_match() {
+        let mut app = finding_zyx_among(&[2, 3]);
+        press_keys(&mut app, &[code(KeyCode::Down), code(KeyCode::Backspace)]);
+        let mut app = with_zyx_queue(app, &[1, 2, 3]);
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), opened(1));
+    }
+
+    #[test]
+    fn pasting_after_a_pick_puts_the_highlight_back_on_the_best_match() {
+        let mut app = with_zyx_queue(scoped_app(), &[2, 3]);
+        press_keys(&mut app, &[ctrl_k(), code(KeyCode::Down)]);
+        app.handle_paste("zyx");
+        let mut app = with_zyx_queue(app, &[1, 2, 3]);
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), opened(1));
+    }
+
+    #[test]
+    fn the_highlight_follows_its_command_when_an_answer_offers_another_above_it() {
+        let review_with = |can_approve| {
+            let mut review = review();
+            Arc::make_mut(&mut review.mr).approvals.user_can_approve = can_approve;
+            Incoming::Review { key: mr_key(), review: Box::new(review), cached: None }
+        };
+        let highlighted = |app: &App| {
+            let palette = app.palette.as_ref().unwrap();
+            app.listed_rows(palette).into_iter().nth(palette.selected)
+        };
+        let mut app = with_review();
+        app.apply(review_with(false));
+        press(&mut app, ":");
+        press_keys(&mut app, &[code(KeyCode::Down); 2]);
+        assert_eq!(highlighted(&app), Some(PaletteRow::Command("publish")));
+        app.apply(review_with(true));
+        assert!(app.listed_rows(app.palette.as_ref().unwrap()).contains(&PaletteRow::Command("approve")));
+        assert_eq!(highlighted(&app), Some(PaletteRow::Command("publish")));
+    }
+
+    #[test]
+    fn a_short_screen_says_how_many_mrs_are_below() {
+        let numbers: Vec<u64> = (901..=910).collect();
+        let screen = render(&mut finding_zyx_among(&numbers), 120, 13);
+        assert!(screen.contains("!906 zyx") && !screen.contains("!907 zyx") && screen.contains("↓ 4 more"), "{screen}");
+    }
+
+    #[test]
+    fn a_list_of_one_row_shows_the_highlighted_mr() {
+        let screen = render(&mut finding_zyx_among(&[901, 902]), 120, 7);
+        assert!(screen.contains("!901 zyx") && !screen.contains("more"), "{screen}");
+    }
+
+    #[test]
+    fn a_short_screen_scrolls_to_the_highlighted_mr() {
+        let numbers: Vec<u64> = (901..=910).collect();
+        let mut app = finding_zyx_among(&numbers);
+        press_keys(&mut app, &[code(KeyCode::Down); 9]);
+        let screen = render(&mut app, 120, 13);
+        assert!(screen.contains("!910 zyx") && !screen.contains("more"), "{screen}");
     }
 }

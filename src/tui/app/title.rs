@@ -18,7 +18,7 @@ impl App {
         let Some(target) = self.title_target() else { return };
         let mut palette = Palette::new(Mode::Commands, self.palette_history.clone());
         format!("title {}", target.title).chars().for_each(|c| palette.type_char(c));
-        self.palette = Some(palette);
+        self.show_palette(palette);
         self.title_target = Some(target);
     }
 

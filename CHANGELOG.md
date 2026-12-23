@@ -27,6 +27,10 @@ Each entry says what changed, then where, then how to use it.
 
 ### Fixed
 
+- **The highlight in the `ctrl-k` palette stays on the MR or the command you picked when revu refreshes.**
+  In the MR search and after `:`, where a refresh could put another one under the highlight before you press `enter`.
+- **The `ctrl-k` search scrolls on a short terminal.**
+  In the list of MRs and of sessions: it follows the highlight, and `↓ 3 more` says how many are below.
 - **A link to another host is refused instead of naming an MR of the same number here.**
   On `revu <link>`, `show`, `approve`, `publish` and every command that takes an MR.
   It says which host the link is on, and `--host` asks that one.
