@@ -16,11 +16,11 @@ impl App {
         self.kind() == Kind::Local
     }
 
-    /// Which diff is open, wherever the keys are: what a command acts on.
+    /// Which diff is open, wherever the keys are: what a command acts on. The tracks hide it, and their rows are MRs.
     pub(crate) fn open_diff(&self) -> DiffKind {
         match () {
             () if self.is_local() => DiffKind::Local,
-            () if self.reads_a_commit() => DiffKind::Commit,
+            () if self.reads_a_commit() && self.focus != Focus::Tracks => DiffKind::Commit,
             () => DiffKind::Mr,
         }
     }
@@ -33,7 +33,7 @@ impl App {
     /// Which diff a key pressed in `pane` acts on: an MR's on the queue, whose rows are MRs whatever shows beside it.
     pub(crate) fn diff_kind_in(&self, pane: Focus) -> DiffKind {
         match self.open_diff() {
-            DiffKind::Commit if matches!(pane, Focus::Queue | Focus::Tracks) => DiffKind::Mr,
+            DiffKind::Commit if pane == Focus::Queue => DiffKind::Mr,
             open => open,
         }
     }
@@ -106,7 +106,7 @@ impl App {
     pub(super) fn after_input(&mut self, actions: Vec<Action>) -> Vec<Action> {
         self.terminal_focused = true;
         self.follow_finished_search();
-        self.forget_route_on_the_queue();
+        self.forget_trail_on_the_queue();
         let sent = self.sending(actions);
         [sent, self.follow_the_row()].concat()
     }

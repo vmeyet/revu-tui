@@ -255,9 +255,9 @@ impl Columns {
 /// `review  !412 Download link   Bulk export  frees 2      +182 −31 · omar · 2d ✗`.
 fn waiting_line(app: &App, waiting: &Waiting<'_>, columns: &Columns, selected: bool, width: usize) -> Line<'static> {
     let theme = app.theme;
-    let Waiting { track, step, act, turn } = waiting;
+    let Waiting { track, step, act, .. } = waiting;
     let left = step_columns(theme, act.words(), StepMark::Me, (track, step), columns, selected);
-    let Some(mr) = step.open_mrs().find(|mr| mr.key() == turn.mr) else { return Line::from(left) };
+    let Some(mr) = step.next_mr() else { return Line::from(left) };
     let marks = Marks::for_row(app, mr);
     let badge = slot(app, marks.badge.or(marks.approval));
     let meta = truncate(&meta(app, mr, width), columns.meta.saturating_sub(3));

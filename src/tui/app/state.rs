@@ -117,7 +117,7 @@ pub(crate) struct App {
     pub(crate) queue_selected: usize,
     pub(crate) queue_scroll: usize,
     pub(crate) tracks: super::Tracks,
-    pub(super) route: super::tracks::Route,
+    pub(super) trail: super::trail::Trail,
     pub(crate) filter: Filter,
     /// The saved view the filter came from, named in the queue title until the filter changes.
     pub(crate) view: Option<String>,
@@ -319,7 +319,7 @@ impl App {
             queue_selected: 0,
             queue_scroll: 0,
             tracks: super::Tracks::default(),
-            route: super::tracks::Route::default(),
+            trail: super::trail::Trail::default(),
             filter: Filter::default(),
             view: None,
             share_targets: settings.share,
