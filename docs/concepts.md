@@ -67,6 +67,7 @@ A file row counts apart the threads whose line the diff does not show.
 |---|---|
 | `outside the diff` | The comment is on a line the diff does not show, and the code there is unchanged |
 | `outdated` | The code changed since the comment |
+| `off the diff` | The total of both, where the row is too narrow to count them apart |
 
 ### Change label
 
