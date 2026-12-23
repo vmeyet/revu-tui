@@ -128,6 +128,11 @@ impl Memory {
         Self { records, ..self }
     }
 
+    pub(crate) fn with_sighting(self, sighting: &Sighting) -> Self {
+        let records = self.records.clone().with_sighting(sighting);
+        self.with_records(records)
+    }
+
     /// What the forge answered on the MRs of `unlisted_to_ask`.
     pub(crate) fn with_found(mut self, found: Vec<FoundMr>) -> Self {
         self.unlisted = with_answers(self.unlisted, found);
@@ -308,13 +313,6 @@ mod tests {
     /// The memory once `sections` landed, over no track, and the tracks were built.
     fn landed(memory: Memory, sections: &Sections, plans: Option<&Plans>) -> Memory {
         landed_over(&[], memory, sections, plans)
-    }
-
-    impl Memory {
-        fn with_sighting(self, sighting: &Sighting) -> Self {
-            let records = self.records.clone().with_sighting(sighting);
-            self.with_records(records)
-        }
     }
 
     fn landed_over(shown: &[Track], memory: Memory, sections: &Sections, plans: Option<&Plans>) -> Memory {

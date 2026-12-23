@@ -1,5 +1,6 @@
 //! How long opening and idling on a large MR take, in a release build: `cargo test --release -- --ignored timing --nocapture`.
 use super::test_support::*;
+use crate::forge::{FoundMr, MrState};
 use crate::track::{Plan, Plans};
 use std::time::Instant;
 
@@ -123,6 +124,7 @@ fn large_tracks() -> (Sections, Plans) {
 fn on_large_track() -> App {
     let (sections, plans) = large_tracks();
     let mut app = scoped_app();
+    app.apply(Incoming::TrackMemory { scope: Some("acme/widgets".into()), memory: Box::default() });
     app.apply(queue_answer(Some("acme/widgets"), sections, false));
     app.apply(Incoming::Plans(Box::new(plans)));
     app.show_all_tracks();
@@ -135,6 +137,17 @@ fn on_large_track() -> App {
 #[ignore = "a timing, run on demand in release"]
 fn timing_of_tracks() {
     let rebuild = median_ms(on_large_track, App::rebuild_tracks);
+    let sections = on_large_track().sections.unwrap();
+    let left = Sections { mine: sections.mine[250..].to_vec(), ..Sections::default() };
+    let lands = median_ms(on_large_track, |app| {
+        app.apply(queue_answer(Some("acme/widgets"), left.clone(), false));
+        app.take_actions();
+    });
+    let merged: Vec<FoundMr> = sections.mine[..250].iter().map(|mr| FoundMr { mr: mr.clone(), state: MrState::Merged }).collect();
+    let answered = median_ms(on_large_track, |app| {
+        app.apply(Incoming::Unlisted { scope: Some("acme/widgets".into()), found: merged.clone() });
+        app.take_actions();
+    });
     let graph = median_ms(on_large_track, |app| {
         app.tracks.page().unwrap().0.graph();
     });
@@ -154,6 +167,7 @@ fn timing_of_tracks() {
         draw,
     );
     println!("50 plans of 100 steps and 500 MRs built again: {rebuild:.1} ms");
+    println!("a queue without 250 of them: {lands:.1} ms, and once they are said merged: {answered:.1} ms");
     println!("the graph of 100 steps laid out: {graph:.3} ms");
     println!("a frame of one track: {frame:.2} ms, a step down and its frame: {steps:.2} ms");
     println!("a frame of all tracks: {all:.2} ms");

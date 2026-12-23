@@ -33,6 +33,8 @@ impl App {
             | Incoming::QueueView { scope, .. }
             | Incoming::Pins { scope, .. }
             | Incoming::PinsGone { scope, .. }
+            | Incoming::TrackMemory { scope, .. }
+            | Incoming::Unlisted { scope, .. }
                 if scope != self.scope() => {}
             Incoming::QueueView { view, .. } => {
                 self.queue_view = view;
@@ -46,6 +48,8 @@ impl App {
                 let follow = self.drop_pins(&gone);
                 self.composed.extend(follow);
             }
+            Incoming::TrackMemory { memory, .. } => self.take_track_memory(memory),
+            Incoming::Unlisted { found, .. } => self.take_unlisted(found),
             Incoming::Queue { me, sections, opened, cached: true, .. } => {
                 self.me = self.me.over(&me);
                 if self.sections.is_none() {
@@ -65,7 +69,7 @@ impl App {
                 self.offline = None;
                 self.keep_cursor(folded_header);
                 self.queue_settle();
-                self.rebuild_tracks();
+                self.fresh_queue_landed();
                 if self.shown_worktree_left() {
                     let follow = self.follow_the_row();
                     self.composed.extend(follow);

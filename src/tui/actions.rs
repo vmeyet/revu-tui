@@ -42,6 +42,9 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                     let wanted = scope.clone();
                     let pins = read_cache(&backend.saves, move |saves| saves.pins(wanted.as_ref())).await;
                     send(Incoming::Pins { scope: scope.clone(), pins });
+                    let wanted = scope.clone();
+                    let memory = read_cache(&backend.homes, move |homes| crate::track_store::read(&homes.cache, wanted.as_ref())).await;
+                    send(Incoming::TrackMemory { scope: scope.clone(), memory: Box::new(memory) });
                 }
                 let wanted = scope.clone();
                 if let Some(cached) = read_cache(&backend.queues, move |queues| queues.cached(wanted)).await.filter(|_| from_cache) {
@@ -82,6 +85,19 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
             }
             Action::ChangePin { scope, key, change, order } => {
                 let saved = run_blocking(&backend.saves, move |saves| saves.change_pin(scope.as_ref(), &key, change, order)).await;
+                if let Err(e) = saved.and_then(|written| written) {
+                    send(failed(Failure::Local, &e));
+                }
+            }
+            Action::AskUnlisted { scope, unlisted } => {
+                let found = backend.homes.track_asker().ask(scope.as_ref(), unlisted).await;
+                if !found.is_empty() {
+                    send(Incoming::Unlisted { scope, found });
+                }
+            }
+            Action::RememberTracks { scope, sighting } => {
+                let saved =
+                    run_blocking(&backend.homes, move |homes| crate::track_store::save(&homes.cache, scope.as_ref(), &sighting)).await;
                 if let Err(e) = saved.and_then(|written| written) {
                     send(failed(Failure::Local, &e));
                 }

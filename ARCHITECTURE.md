@@ -34,7 +34,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `act.rs` | Every action in one table: name, default keys, palette verb, panes, usage group; the lines of the `?` help in a table beside it |
 | `keymap.rs` | The user's `[keys]` on top of the defaults |
 | `tui/mod.rs` | The event loop: terminal events, answers and ticks in, frames out; one session after another as `:local` and `:forge` switch space |
-| `tui/app/` | `App`, the pure state machine: keys in, `Action`s out, `Incoming` answers applied; `follow.rs` keeps every cursor on its note or draft, by id, while drafts change order; `tracks.rs` holds all tracks and the one opened, `track_rows.rs` what each row of theirs is, `track_page.rs` where the reader is in that one, and `trail.rs` the zoom, `-` `enter` `esc`, between them |
+| `tui/app/` | `App`, the pure state machine: keys in, `Action`s out, `Incoming` answers applied; `follow.rs` keeps every cursor on its note or draft, by id, while drafts change order; `tracks.rs` holds all tracks and the one opened, `track_rows.rs` what each row of theirs is, `track_page.rs` where the reader is in that one, `track_memory.rs` keeps their memory in step with the queue, and `trail.rs` the zoom, `-` `enter` `esc`, between them |
 | `tui/actions.rs` | The action runner: one task per `Action`, answers sent back as `Incoming` |
 | `tui/backend/mod.rs` | `Backend`: the parts behind the runner, one per concern, and `Homes`, each host's forge and cache: `forge_of` and `cache_of` find them by `MrKey::host` (`forge::Where`: the main host, another one logged in, or a worktree) through `ctx::home_of`, and a host with no login fails there, never falling back to the main one |
 | `tui/backend/saves.rs`, `queue.rs`, `reviews.rs` | What the reader keeps (`state.json`, pins, queue view); the queue of every host; opening an MR and loading ahead, and `Reviews::commit_diff`, one commit's diff built into a `Review`, from the cache when it holds it |
@@ -61,7 +61,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `notify.rs` | The desktop notification for an MR to review: `terminal-notifier`, whose click switches tmux to revu's pane and brings its terminal in front, else `osascript` on macOS and `notify-send` on Linux |
 | `desktop.rs` | The programs a link or a copy goes to, their output kept off the screen: `open` and `pbcopy` on macOS; on Linux `xdg-open`, and the first of `wl-copy`, `xclip`, `xsel` the display allows, found once at start |
 | `open.rs`, `program.rs`, `share.rs`, `ready.rs` | Programs the user configures: a viewer, a share target, a ready source |
-| `track_store.rs` | `Asker`: the memory of the tracks read from and saved to the cache, and the MRs that left the queue asked of their hosts, for `revu tracks` |
+| `track_store.rs` | `Asker`: the memory of the tracks read from and saved to the cache, and the MRs that left the queue asked of their hosts; the TUI and `revu tracks` share it |
 | `sizes.rs` | `Counter`: the sizes the queue rows wait on, counted after the queue shows, on each row's host, and kept by head |
 | `changelog.rs`, `update.rs`, `version.rs` | `CHANGELOG.md` built into the binary, `revu update`, the version label |
 | `docs.rs`, `sources.rs` | Tests only: `docs/reference/` checked against the code, written with `UPDATE_DOCS=1`; the crate's own source files for checks that read them |
@@ -134,10 +134,12 @@ Building the tracks, `revu tracks` and the page:
 
 Showing them, `-` or `:tracks`:
 
-1. `App::rebuild_tracks` calls `track::from_queue` when a queue lands, the scope changes or the plans did, never per frame; sizes land in place through `Tracks::take_sizes`, and `revu local` has no track.
+1. `App::rebuild_tracks` calls `track::from_queue` when a queue, their memory or the plans land, or the scope changes, never per frame; sizes land in place through `Tracks::take_sizes`, and `revu local` has no track.
    `Action::LoadQueue` reads the plans beside the queue, off the loop, and they land as `Incoming::Plans`.
+   From the cache it also sends `Incoming::TrackMemory`, once per scope; from then on a fresh queue sends `Action::AskUnlisted` and `Action::RememberTracks`, only when an MR left or a track changed.
+   A queue from the cache does neither, as it may be older than the memory.
 2. `Tracks::replace` keeps the cursor of each page on its track or step by id; when that row left, the row that took its place gets it.
-   A stack goes by its base MR, so `Tracks::track_now` and `Track::step_now` follow its other MRs once that one merged, and into a plan.
+   A stack goes by its base MR, so `Tracks::track_now` and `Track::step_now` follow its other MRs when that one closes or the stack joins a plan.
    The page of one track, `TrackPage`, lays its `Graph` out again there and nowhere else: a frame only reads it.
 3. `Focus::Tracks` shows the page of `Level::All` or `Level::Track` alone, over the queue, the diff and the right pane, so a key, a command or an answer that concerns the hidden diff leaves it alone; `App::listed_mr` is the MR `o`, `y`, `Y`, `a` and `K` act on there.
 4. `Trail` holds the stops behind the reader (queue, all tracks, one track, diff), each once at most, so `esc` goes back one stop and never in a circle.

@@ -1,0 +1,34 @@
+---
+source: src/tui/app/track_memory.rs
+expression: "render(&mut app, 60, 30)"
+---
+╭ Tracks › export a report of any size · 1 of 4 merged ────╮
+│   ── STEPS · 4 ───────────────────────────────────────── │
+│   ● !411 export a report of any size            merged   │
+│   │      nina · +180 −31 · 2d                            │
+│ ▎ ◐ !412 show the progress of the export         merge M │
+│ ▎ │      nina · +180 −31 · 2d                            │
+│   ◐ !413 send the export by mail            mark ready D │
+│   │      nina · +180 −31 · 2d                            │
+│   ◐ !414 export to CSV                    fix pipeline ✗ │
+│          nina · +180 −31 · 2d                            │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+╰──────────────────────────────────────────────────────────╯
+╭ !412 show the progress of the export ────────────────────╮
+│ NEXT                                                     │
+│ merge · it can merge                                     │
+│                                                          │
+│ NEEDS                                                    │
+│ ● !411 export a report of any size                merged │
+│                                                          │
+│ FREES                                                    │
+│ ◐ !413 send the export by mail                mark ready │
+│ ◐ !414 export to CSV                        fix pipeline │
+╰──────────────────────────────────────────────────────────╯
+ gitlab.com · nina · !412: it can merge              ? help
+   open       refresh       copy       back       more

@@ -12,12 +12,12 @@ impl App {
         self.open.as_ref()?.review.mr.state.finished_reason()
     }
 
-    /// `finished_reason` for the MR `key`, as the open review or my mention of it last said; asked again right before a
+    /// `finished_reason` for the MR `key`, as the open review, my mention of it or its track last said; asked again right before a
     /// write, since the MR may finish while the reader types or answers a question.
     pub(super) fn finished_reason_of(&self, key: &MrKey) -> Option<String> {
         let open = self.open.as_ref().filter(|open| open.key == *key).map(|open| open.review.mr.state);
         let mentioned = self.mentions().iter().find(|mention| mention.mr.key() == *key).map(|mention| mention.state);
-        open.or(mentioned).and_then(MrState::finished_reason)
+        open.or(mentioned).or_else(|| self.state_once_unlisted(key)).and_then(MrState::finished_reason)
     }
 }
 

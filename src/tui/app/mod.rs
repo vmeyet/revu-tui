@@ -65,6 +65,7 @@ mod timing;
 mod title;
 #[cfg(test)]
 mod track_fixtures;
+mod track_memory;
 mod track_page;
 mod track_rows;
 mod tracks;
@@ -118,11 +119,12 @@ pub(crate) use write::Publish;
 use crate::diff::fold::FoldState;
 pub(crate) use crate::forge::MrKey;
 use crate::forge::{
-    ApprovalChange, Discussion, HeldDraftId, Identities, NoteId, Position, ProjectPath, QueueMr, ReactionChange, Readiness, ReviewKind,
-    Sections, Sha, SizeAt, ThreadId, Title,
+    ApprovalChange, Discussion, FoundMr, HeldDraftId, Identities, NoteId, Position, ProjectPath, QueueMr, ReactionChange, Readiness,
+    ReviewKind, Sections, Sha, SizeAt, ThreadId, Title,
 };
 use crate::review::{Draft, Review};
 pub(crate) use crate::review::{Entry, EntryKind};
+use crate::track::{Memory, Sighting};
 use chrono::{DateTime, Utc};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -163,6 +165,16 @@ pub(crate) enum Action {
         key: MrKey,
         change: PinChange,
         order: u64,
+    },
+    /// Ask where the MRs `unlisted` stand: tracks have them, and the queue of `scope` no longer lists them.
+    AskUnlisted {
+        scope: Option<ProjectPath>,
+        unlisted: Vec<MrKey>,
+    },
+    /// Remember which MRs the tracks of `scope` have now.
+    RememberTracks {
+        scope: Option<ProjectPath>,
+        sighting: Box<Sighting>,
     },
     /// Paint from the cache at once, then fetch the MR, its diffs and its discussions.
     Open(MrKey),
@@ -580,6 +592,16 @@ pub(crate) enum Incoming {
     Pins {
         scope: Option<ProjectPath>,
         pins: BTreeSet<MrKey>,
+    },
+    /// The tracks of `scope` as they were last seen, with their merged MRs.
+    TrackMemory {
+        scope: Option<ProjectPath>,
+        memory: Box<Memory>,
+    },
+    /// The MRs asked about once they left the queue of `scope`, and where each one stands.
+    Unlisted {
+        scope: Option<ProjectPath>,
+        found: Vec<FoundMr>,
     },
     /// The forge says these pins of `scope` are merged or closed.
     PinsGone {

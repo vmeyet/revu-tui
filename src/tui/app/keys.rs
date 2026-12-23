@@ -292,6 +292,7 @@ impl App {
         self.sections = None;
         self.queue_selected = 0;
         self.queue_scroll = 0;
+        self.tracks.forget();
         self.rebuild_tracks();
         self.queue_loading = true;
         self.queue_failed = false;

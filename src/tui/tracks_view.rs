@@ -191,7 +191,7 @@ pub(super) fn about(app: &App, track: &Track) -> String {
 
 /// `acme/widgets · nina · 2h`: the project on a list of every project, who writes the MRs, when one last changed.
 fn facts(app: &App, track: &Track) -> String {
-    let mrs = || track.steps.iter().flat_map(Step::open_mrs);
+    let mrs = || track.steps.iter().flat_map(Step::every_mr);
     let project = app.scope().is_none().then(|| track.project.to_string());
     let author = mrs().next().map(|mr| author_of(app, mr));
     let changed = mrs().max_by_key(|mr| mr.updated_at).map(|mr| age(app, mr));
