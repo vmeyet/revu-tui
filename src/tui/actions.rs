@@ -18,8 +18,8 @@ async fn send_progress(backend: &Backend, sections: Sections, send: &impl Fn(Inc
 
 /// In a task of its own: a slow git never holds a queue back.
 async fn send_plans(plans: PlanReader, tx: mpsc::UnboundedSender<Incoming>) {
-    let Some(plans) = plans.read().await else { return };
-    if tx.send(Incoming::Plans(Box::new(plans))).is_err() {
+    let read = plans.read().await.map_or(Incoming::NoPlans, |plans| Incoming::Plans(Box::new(plans)));
+    if tx.send(read).is_err() {
         tracing::debug!("the plans landed after the loop ended");
     }
 }

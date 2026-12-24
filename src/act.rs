@@ -246,6 +246,7 @@ pub(crate) enum Group {
     Move,
     Jump,
     Queue,
+    Tracks,
     View,
     Comment,
     Thread,
@@ -254,8 +255,8 @@ pub(crate) enum Group {
 }
 
 impl Group {
-    pub(crate) const REPORT_ORDER: [Group; 8] =
-        [Group::Move, Group::Jump, Group::Queue, Group::View, Group::Comment, Group::Thread, Group::App, Group::Commands];
+    pub(crate) const REPORT_ORDER: [Group; 9] =
+        [Group::Move, Group::Jump, Group::Queue, Group::Tracks, Group::View, Group::Comment, Group::Thread, Group::App, Group::Commands];
 
     /// Its lines, in the order the help shows them.
     pub(crate) fn lines(self) -> impl Iterator<Item = &'static Line> {
@@ -267,10 +268,11 @@ impl Group {
         self.lines().filter(move |line| line.reach.serves(diff))
     }
 
-    /// Writing and threads need a forge, all of them.
+    /// Writing and threads need a forge, all of them, and `revu local` has no track.
     const fn reach(self) -> Reach {
         match self {
             Self::Comment | Self::Thread => Reach::Forge,
+            Self::Tracks => Reach::Hosted,
             _ => Reach::Any,
         }
     }
@@ -280,6 +282,7 @@ impl Group {
             Self::Move => "move",
             Self::Jump => "jump",
             Self::Queue => "queue",
+            Self::Tracks => "tracks",
             Self::View => "view",
             Self::Comment => "comment & publish",
             Self::Thread => "thread pane",
@@ -462,9 +465,9 @@ pub(crate) const ROWS: &[Row] = &[
     command!(Act::ForgeCommand, "forge", "back to the forge and its queue").reach(Reach::Local),
     command!(Act::SendCommand, "send", "send every draft of the worktree to its branch's agent session").reach(Reach::Local),
     command!(Act::QuitCommand, "quit", "leave"),
-    listed(Act::EditName, "edit_name", &["e"]).panes(&[Pane::Tracks]).report(Group::Queue).reach(Reach::Hosted),
-    listed(Act::EditDescription, "edit_description", &["E"]).panes(&[Pane::Tracks]).report(Group::Queue).reach(Reach::Hosted),
-    listed(Act::NotInTrack, "not_in_track", &["x"]).panes(&[Pane::Tracks]).report(Group::Queue).reach(Reach::Hosted),
+    listed(Act::EditName, "edit_name", &["e"]).panes(&[Pane::Tracks]).report(Group::Tracks).reach(Reach::Hosted),
+    listed(Act::EditDescription, "edit_description", &["E"]).panes(&[Pane::Tracks]).report(Group::Tracks).reach(Reach::Hosted),
+    listed(Act::NotInTrack, "not_in_track", &["x"]).panes(&[Pane::Tracks]).report(Group::Tracks).reach(Reach::Hosted),
     listed(Act::Pin, "pin", &["b"]).panes(&[Pane::Queue]).report(Group::Queue).reach(Reach::Forge),
     listed(Act::ViewedNext, "viewed", &["m"]).panes(&[Pane::Diff]).report(Group::View).reach(Reach::Whole),
     listed(Act::ChangeTarget, "change_target", &["B"]).panes(&[Pane::Queue, Pane::Diff]).report(Group::App).reach(Reach::Local),
@@ -496,8 +499,18 @@ const HELP: &[Line] = &[
     line(Group::Queue, "zo zc", "open, fold the section, project or stack"),
     line(Group::Queue, "x", "mark the mentions of the MR done").reach(Reach::Forge),
     line(Group::Queue, "e", "change the title of your MR").reach(Reach::Forge),
-    line(Group::Queue, "e E", "on a track: your name, your description of it").reach(Reach::Hosted),
     line(Group::Queue, "M", "merge your MR").reach(Reach::Forge).act(Act::Merge),
+    line(Group::Tracks, "j k", "move"),
+    line(Group::Tracks, "g G", "first, last"),
+    line(Group::Tracks, "^d ^u", "scroll the story, or half a page; space too"),
+    line(Group::Tracks, "enter", "open the track or the MR, or add the MR to its step"),
+    line(Group::Tracks, "l", "in: the track, or the MR, also one that may do a step"),
+    line(Group::Tracks, "x", "on one track: this MR is not in it; again undoes it"),
+    line(Group::Tracks, "e E", "your name, your description of the track"),
+    line(Group::Tracks, "y", "with no MR on the step, copy its brief"),
+    line(Group::Tracks, "esc", "back where you came from"),
+    line(Group::Tracks, "-", "up: the page of the track, then all tracks"),
+    line(Group::Tracks, "]m [m", "beside a diff: next, previous MR of the track"),
     line(Group::View, "/ n N", "find text in the MR, next, previous"),
     line(Group::View, "i", "the MR cover page").reach(Reach::Forge),
     line(Group::View, "D", "inline or side by side, diff and prose"),

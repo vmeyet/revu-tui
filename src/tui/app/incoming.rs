@@ -84,7 +84,8 @@ impl App {
                 self.notice(notice);
                 self.prefetch();
             }
-            Incoming::Plans(plans) => self.take_plans(*plans),
+            Incoming::Plans(plans) => self.take_plans(Some(*plans)),
+            Incoming::NoPlans => self.take_plans(None),
             Incoming::Sizes(sizes) => {
                 self.sections = self.sections.take().map(|sections| sections.with_sizes(&sizes));
                 self.tracks.take_sizes(&sizes);

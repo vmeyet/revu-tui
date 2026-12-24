@@ -2,7 +2,7 @@
 source: src/tui/app/track_agents.rs
 expression: "render(&mut plan_with_agents(), 60, 28)"
 ---
-╭ Tracks · acme/widgets · 1 agent asks you · 2 working · … ╮
+╭ Tracks · acme/widgets · 1 agent asks you · 2 on you ─────╮
 │                                                          │
 │ ▎ Bulk export                              1 of 6 merged │
 │ ▎ ▪ ███ ▒▒▒ ▒▒▒ ░░░ ░░░ ░░░ +2                  2 on you │

@@ -1,10 +1,11 @@
 //! What every session is doing, with the facts that tie it to an MR or a branch; read from the agent, never written.
-use super::{Agent, Harness, Kept, Session, SessionState, Subject, claude, worktree};
-use crate::cache::Cache;
+use super::{Agent, Branch, Harness, Kept, Session, SessionState, Subject, claude, worktree};
+use crate::cache::{Cache, keys};
 use crate::forge::{MrKey, ProjectPath};
 use crate::mrref::mr_page;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -24,11 +25,12 @@ impl Listing {
         let mut remembered = remembered_by_session(subjects, &cache_of);
         let keys = subjects.iter().map(Subject::key);
         let last_read = keys.filter_map(|key| Some((key.clone(), cache_of(key)?.agent_read_at(key)?))).collect();
-        let with_mrs = |watched: Watched| {
+        let with_memory = |watched: Watched| {
             let remembered_for = remembered.remove(&watched.session.resume_id).unwrap_or_default();
-            Arc::new(Watched { remembered_for, ..watched })
+            let read_at = session_read_at(&watched, &cache_of);
+            Arc::new(Watched { remembered_for, read_at, ..watched })
         };
-        Self { sessions: sessions.into_iter().map(with_mrs).collect(), last_read }
+        Self { sessions: sessions.into_iter().map(with_memory).collect(), last_read }
     }
 }
 
@@ -43,6 +45,8 @@ pub(crate) struct Watched {
     pub(crate) question: Option<String>,
     /// The MRs and branches whose session revu remembers it as.
     pub(crate) remembered_for: Vec<MrKey>,
+    /// When the reader last opened it as the one of its branch, which no MR has yet.
+    pub(crate) read_at: Option<DateTime<Utc>>,
     /// `None` outside a linked worktree: any session may start in the main checkout, whatever its branch is now.
     pub(crate) branch: Option<ProjectBranch>,
     /// The pages of the MRs its state lists, as `mr_page` writes them.
@@ -56,8 +60,34 @@ pub(crate) struct ProjectBranch {
     pub(crate) name: String,
 }
 
+/// When the reader last opened a session with no MR, as nothing else says they read it; one file per session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ReadSession {
+    at: DateTime<Utc>,
+}
+
+/// Keeps that the reader opened `session`, the one of `branch`, at `at`.
+pub(crate) fn mark_session_read(cache: &Cache, branch: &Branch, session: &Session, at: DateTime<Utc>) -> Result<()> {
+    cache.write(&keys::read_session(&branch.key, &session.resume_id), &ReadSession { at })
+}
+
+/// When the reader last opened the `watched` session as the one of its branch, once it finished.
+fn session_read_at<'c>(watched: &Watched, cache_of: impl Fn(&MrKey) -> Option<&'c Cache>) -> Option<DateTime<Utc>> {
+    let branch = watched.branch.as_ref().filter(|_| watched.state == SessionState::Done)?;
+    let key = branch.key_with_no_mr();
+    let read: ReadSession = cache_of(&key)?.read(&keys::read_session(&key, &watched.session.resume_id))?;
+    Some(read.at)
+}
+
+impl ProjectBranch {
+    /// Names where revu keeps what it knows of a branch with no MR: no MR has the number 0.
+    pub(crate) fn key_with_no_mr(&self) -> MrKey {
+        MrKey::new(self.project.clone(), 0)
+    }
+}
+
 impl Agent {
-    /// Every session with a state, read in one listing, before revu says which MRs it remembers each for. Empty under
+    /// Every session with a state, read in one listing, before revu says what it remembers of each. Empty under
     /// `[agent] start`: revu cannot ask that agent.
     pub(crate) fn sessions(&self) -> Result<Vec<Watched>> {
         let Harness::Claude { jobs } = &self.harness else { return Ok(vec![]) };
@@ -70,6 +100,7 @@ impl Agent {
                 state,
                 since: job.since(state).or(session.started),
                 remembered_for: vec![],
+                read_at: None,
                 branch: branch_of(&session.dir, &worktrees),
                 mr_pages: job.links.iter().map(|link| mr_page(link)).filter(|page| !page.is_empty()).collect(),
                 question: job.question.filter(|_| state == SessionState::Waiting),
@@ -115,7 +146,6 @@ fn branch_of(dir: &Path, worktrees: &[(worktree::Linked, ProjectPath)]) -> Optio
 mod tests {
     use super::super::tests::{REPO, Script, WORKTREE, agent, branch, cache, claude, mr};
     use super::*;
-    use crate::cache::keys;
     use std::path::PathBuf;
 
     const LIST: &str = "claude agents --json --all";
@@ -188,6 +218,25 @@ mod tests {
             .fails(WORKTREES, "`git worktree` failed: broken");
         let watched = claude(script, jobs.path(), false).0.sessions().unwrap();
         assert_eq!(watched[0].branch, None);
+    }
+
+    #[test]
+    fn each_finished_session_of_a_branch_says_when_the_reader_opened_it() {
+        let (_dir, cache) = cache();
+        let project_branch = ProjectBranch { project: "acme/widgets".into(), name: "feat/checkout".into() };
+        let opened = Branch { key: project_branch.key_with_no_mr(), name: project_branch.name, ..branch() };
+        let read_at = |state: &str| -> Vec<Option<DateTime<Utc>>> {
+            let listed = ["one", "two", "unread"].map(|id| item(id, state, WORKTREE)).join(",");
+            let script = Script::default().says(LIST, &format!("[{listed}]")).says(WORKTREES, LINKED);
+            let sessions = claude(script, Path::new("/revu-no-such-folder"), false).0.sessions().unwrap();
+            let days = ["2026-09-02T10:00:00Z", "2026-09-03T10:00:00Z"].map(at);
+            for (watched, day) in sessions.iter().zip(days) {
+                mark_session_read(&cache, &opened, &watched.session, day).unwrap();
+            }
+            Listing::new(sessions, &[], |_| Some(&cache)).sessions.iter().map(|watched| watched.read_at).collect()
+        };
+        assert_eq!(read_at("done"), [Some(at("2026-09-02T10:00:00Z")), Some(at("2026-09-03T10:00:00Z")), None]);
+        assert_eq!(read_at("working"), [None; 3]);
     }
 
     #[test]

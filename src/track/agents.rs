@@ -67,7 +67,8 @@ impl StepAgent {
             Some(Move::ReadAgent) => SessionState::Done,
             _ => return false,
         };
-        self.waits_here && self.state() == state && turn.mr.as_ref().is_none_or(|mr| self.mrs.contains(mr))
+        let is_read = state == SessionState::Done && self.mrs.is_empty() && self.is_session_read();
+        self.waits_here && !is_read && self.state() == state && turn.mr.as_ref().is_none_or(|mr| self.mrs.contains(mr))
     }
 
     /// Whether it finished on the MR `key` after that was `last_read`.
@@ -76,8 +77,13 @@ impl StepAgent {
     }
 
     /// The branch of its worktree.
-    pub(crate) fn branch(&self) -> Option<&str> {
-        self.watched.branch.as_ref().map(|branch| branch.name.as_str())
+    pub(crate) fn branch(&self) -> Option<&ProjectBranch> {
+        self.watched.branch.as_ref()
+    }
+
+    /// With no MR of it to read, whether the reader opened its session since it finished.
+    fn is_session_read(&self) -> bool {
+        is_read(&self.watched, self.watched.read_at)
     }
 
     /// Its name on one short line.
@@ -225,7 +231,7 @@ pub(super) fn agents_on(
         let ties = steps.ties_of(watched);
         let is_finished = |at: StepAt| outlines[at.track].steps[at.step].has_no_open_work();
         let is_read = |tie: &Tie| {
-            let opened = tie.mr.as_ref().and_then(|mr| last_read.get(mr)).copied();
+            let opened = tie.mr.as_ref().map_or(watched.read_at, |mr| last_read.get(mr).copied());
             watched.state == SessionState::Done && is_read(watched, opened)
         };
         let likeliest = ties.iter().min_by_key(|tie| (is_finished(tie.at), is_read(tie), tie.reach, tie.tied_by, tie.at));
@@ -243,7 +249,7 @@ pub(super) fn agents_on(
     agents
 }
 
-/// Whether I opened an MR of `watched` since it last moved.
+/// Whether I opened `watched`, or its MR, since it last moved.
 fn is_read(watched: &Watched, opened: Option<DateTime<Utc>>) -> bool {
     opened.is_some_and(|opened| watched.since.is_none_or(|since| opened >= since))
 }
@@ -392,12 +398,13 @@ pub(super) fn turn_with_no_open_mr(agents: &[StepAgent], mrs: &[Member], stage: 
     let says = agents.iter().filter(|agent| agent.has_a_say() && !is_on_open(agent)).find_map(|agent| match agent.state() {
         SessionState::Waiting => Some(agent.asks(agent.mrs.first().cloned())),
         SessionState::Working if stage != Stage::Merged => Some(agent.works(agent.mrs.first().cloned())),
-        SessionState::Done if stage != Stage::Merged && mrs.is_empty() => Some(agent.finished(None)),
+        SessionState::Done if stage != Stage::Merged && mrs.is_empty() && !agent.is_session_read() => Some(agent.finished(None)),
         SessionState::Working | SessionState::Done | SessionState::Stopped => None,
     });
     says.or_else(|| {
         let why = agents.iter().filter(|_| stage == Stage::CanStart).find_map(|agent| match agent.state() {
             SessionState::Waiting => Some((agent, "its agent waits for you on another step")),
+            SessionState::Done if agent.is_session_read() => Some((agent, "its agent finished, and no MR does the step yet")),
             SessionState::Done => Some((agent, "its agent finished, and you read its other step first")),
             SessionState::Working | SessionState::Stopped => None,
         });

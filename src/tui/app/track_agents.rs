@@ -1,11 +1,15 @@
 //! The agents on the steps of the tracks: the listing they come from, their session, and what the reader read of them.
 use super::{Action, App, Focus};
-use crate::agent::{Branch, Choice, Listing, Subject, Watched};
+use crate::agent::{Branch, Choice, Listing, ProjectBranch, Subject, Watched};
 use crate::forge::MrKey;
 use crate::track::{AgentCounts, TrackStep};
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
+
+/// How soon the sessions are asked again once one with no MR was opened, which marks it read.
+const READ_AGAIN: Duration = Duration::from_secs(3);
 
 impl App {
     /// The sessions as just listed: the tracks are built again only when one changed.
@@ -67,11 +71,14 @@ impl App {
         let session = agent.session().clone();
         let on_mr = step.mr_of(agent).map(|mr| self.subject_of(mr));
         let subject = on_mr.unwrap_or_else(|| {
-            let name = agent.branch().map_or_else(|| step.id.to_string(), str::to_owned);
-            // No MR has the number 0: it only names where revu keeps the session of the branch.
-            let key = MrKey::new(track.project.clone(), 0);
-            Subject::Branch(Branch { key, name, dir: session.dir.clone(), target: String::new() })
+            let of_step = || ProjectBranch { project: track.project.clone(), name: step.id.to_string() };
+            let branch = agent.branch().cloned().unwrap_or_else(of_step);
+            let key = branch.key_with_no_mr();
+            Subject::Branch(Branch { key, name: branch.name, dir: session.dir.clone(), target: String::new() })
         });
+        if matches!(subject, Subject::Branch(_)) {
+            self.poll.sessions_due = Some(self.now + READ_AGAIN);
+        }
         self.toast(format!("looking for the session of {}…", subject.reference()));
         self.note_if_finished(&subject);
         let choice = self.choice_of(session, &subject);
@@ -149,9 +156,7 @@ mod tests {
     /// On the page of the plan, on its step `id`.
     fn on_step(mut app: App, id: &str) -> App {
         app.handle_key(code(KeyCode::Enter));
-        let (track, page) = app.tracks.page().unwrap();
-        let row = page.graph.rows.iter().position(|row| track.steps[row.step].id.to_string() == id).unwrap();
-        app.tracks.select(row);
+        select_step(&mut app, id);
         app
     }
 
@@ -365,5 +370,30 @@ mod tests {
         let lists = |app: &App| app.legend().iter().any(|mark| mark.means == marks::session(Waiting.into()).means);
         assert_eq!([plan_with([]), plan_with_agents()].map(|app| lists(&app)), [false, true]);
         assert_eq!([plan_with([]), plan_with_agents()].map(|app| lists(&on_step(app, "B"))), [false, true]);
+    }
+
+    #[test]
+    fn enter_opens_the_agent_not_read_yet_of_two_that_finished_on_a_branch() {
+        let older = Some(today() - chrono::Duration::hours(1));
+        let read = Watched { read_at: Some(today()), ..on_branch("bulk-export-c", "one", Done) };
+        let mut app = plan_with([read, Watched { since: older, ..on_branch("bulk-export-c", "two", Done) }]);
+        on_row(&mut app, "read agent", "C");
+        assert_eq!(asked(&app.handle_key(code(KeyCode::Enter))).1, "two");
+    }
+
+    #[test]
+    fn an_agent_with_no_mr_is_read_once_its_session_was_opened_until_it_finishes_again() {
+        let done = on_branch("bulk-export-c", "progress bar", Done);
+        let mut app = plan_with([done.clone()]);
+        on_row(&mut app, "read agent", "C");
+        app.poll.sessions_due = None;
+        assert_eq!(asked(&app.handle_key(code(KeyCode::Enter))).1, "progress bar");
+        assert!(app.poll.sessions_due.is_some(), "asked again, as opening it reads it");
+        let waits = |app: &App| app.tracks.rows().iter().filter(|row| matches!(row, TrackRow::Waiting(_))).count();
+        let read_at = Some(today());
+        app.apply(sessions([Watched { read_at, ..done.clone() }]));
+        assert_eq!(waits(&app), 1, "the merge of B alone");
+        app.apply(sessions([Watched { read_at, since: Some(today() + chrono::Duration::minutes(1)), ..done }]));
+        assert_eq!(waits(&app), 2);
     }
 }

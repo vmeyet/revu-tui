@@ -77,6 +77,11 @@ fn the_mrs_of_tracks_that_left_the_queue_read_back_unchanged() {
 }
 
 #[test]
+fn a_session_the_reader_opened_reads_back_unchanged() {
+    reads_back::<crate::agent::ReadSession>(include_str!("fixtures/read_session.json"));
+}
+
+#[test]
 fn the_overviews_of_tracks_read_back_unchanged() {
     reads_back::<crate::track_store::KeptOverviews>(include_str!("fixtures/overviews.json"));
 }

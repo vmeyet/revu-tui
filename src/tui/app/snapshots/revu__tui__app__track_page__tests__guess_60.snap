@@ -41,4 +41,4 @@ expression: "render(&mut on_a_guess(), 60, 40)"
 │                                                          │
 ╰──────────────────────────────────────────────────────────╯
  !450: enter adds it, x refuses it                   ? help
-   open       refresh       copy       back       more
+   open       add       refuse       back       more

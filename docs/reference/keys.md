@@ -35,8 +35,23 @@ A key like `]n` is two keys in a row: `]`, then `n`.
 | `zo` `zc` | open, fold the section, project or stack |
 | `x` | mark the mentions of the MR done |
 | `e` | change the title of your MR |
-| `e` `E` | on a track: your name, your description of it |
 | `M` | merge your MR |
+
+## Tracks
+
+| Keys | Does |
+|---|---|
+| `j` `k` | move |
+| `g` `G` | first, last |
+| `^d` `^u` | scroll the story, or half a page; space too |
+| `enter` | open the track or the MR, or add the MR to its step |
+| `l` | in: the track, or the MR, also one that may do a step |
+| `x` | on one track: this MR is not in it; again undoes it |
+| `e` `E` | your name, your description of the track |
+| `y` | with no MR on the step, copy its brief |
+| `esc` | back where you came from |
+| `-` | up: the page of the track, then all tracks |
+| `]m` `[m` | beside a diff: next, previous MR of the track |
 
 ## View
 

@@ -160,7 +160,7 @@ Building the tracks: `revu tracks` and the page both fill `track::Inputs`, and `
 Showing them, `-` or `:tracks`:
 
 1. `App::rebuild_tracks` calls `Inputs::outcome` when a queue, their memory, the plans or a changed session land, when the scope changes, or once I open an MR whose agent finished, never per frame; sizes land in place through `Tracks::take_sizes`, and `revu local` has no track.
-   `Action::LoadQueue` reads the plans beside the queue, off the loop, and they land as `Incoming::Plans`.
+   `Action::LoadQueue` reads the plans beside the queue, off the loop, and they land as `Incoming::Plans`, or `Incoming::NoPlans` when none were read.
    From the cache it also sends `Incoming::TrackMemory`, once per scope; from then on a fresh queue sends `Action::AskUnlisted` and `Action::RememberTracks`, only when an MR left or a track changed.
    A queue from the cache does neither, as it may be older than the memory.
    Once Jev judged the rows of a fresh queue, `Action::ScoreSteps` asks it about the steps, two MRs at a time and ten at most per fresh queue; the app sends the next two once the answer is back, so `:ai off`, a refusal or a failure stops them.
@@ -177,7 +177,7 @@ Showing them, `-` or `:tracks`:
 Writing the overview of a track, the `✦` lines:
 
 1. Opening the page of a track, or a rebuild that leaves the one that shows with no overview, makes it due (`tui/app/track_overview.rs`).
-   `App::start_due_overview` sends `Action::WriteOverview` once the forge said where every MR stands, one at a time, and once a day for the same `Basis`: a failure is not tried again.
+   `App::start_due_overview` sends `Action::WriteOverview` once the forge said where every MR stands and the plans were tried, as a stack may be one, one at a time, and once a day for the same `Basis`: a failure is not tried again.
 2. `OverviewWriter::write` takes the turn of this machine (`keys::overview_turn`), gives back the overview another revu wrote meanwhile, counts the run (`keys::overview_runs`, 20 a day), then calls `Agent::track_overview`.
    It runs in an empty folder, with no tool; the text of the plan and of the MRs goes in on its stdin as fenced data, cut to 100 steps and 60,000 characters.
    Nothing of a session and none of the reader's words is in it, and nothing of the track is on the command line.
@@ -403,6 +403,7 @@ The internals:
 - Files holding forge text (queue, ready list, plans, MRs of tracks that left the queue, overviews, MR, diffs, one commit's diff, threads, files at a commit) carry `keys::FORGE_TEXT` in their name: files from before revu cleaned that text are never read, and the forge is asked again.
 - Each MR keeps `state.json`: folds, viewed files, the cursor spot, the side-by-side setting.
   It also holds when the reader last had the diff on screen after an agent finished on it (`agent_read_at`): `opened_at` moves with every poll, so it says nothing of what was read.
+  With no MR to read, opening the session of the agent from its step reads it: `keys::read_session` keeps when, in one file per session.
 - A local diff keeps its `state.json`, which sections are folded and its drafts (`drafts.json`, written under its lock), under `local/`: one head can hold many diffs, so no diff, file or MR of it is cached. `revu logout` wipes `local/` with the host's folder.
 - MRs waiting on the reader load ahead, two at a time, so `enter` paints at once.
 - Once a day the cache drops MRs the forge says are merged or closed, any MR untouched for 30 days, and any file set aside as unreadable 30 days ago.

@@ -50,8 +50,10 @@ impl App {
         (!has_track).then(|| "go to a track first: press -".to_owned())
     }
 
+    /// The track under the cursor, or the one the diff was opened from while it reads.
     fn track_to_edit(&self) -> Option<&Track> {
-        (self.focus == Focus::Tracks).then(|| self.tracks.track_here()).flatten()
+        let is_of_the_diff = matches!(self.focus, Focus::Review | Focus::Side) && self.tracks.is_beside_the_diff();
+        (self.focus == Focus::Tracks || is_of_the_diff).then(|| self.tracks.track_here()).flatten()
     }
 }
 
@@ -218,5 +220,17 @@ mod tests {
         let track = app.tracks.page().unwrap().0;
         let brief = track.steps.iter().find_map(|step| track.brief(step)).unwrap();
         assert!(brief.starts_with("Bulk export"), "{brief}");
+    }
+
+    #[test]
+    fn name_typed_in_the_diff_of_a_track_names_that_track() {
+        let mut app = on_page();
+        select_step(&mut app, "B");
+        let key = app.tracks.mr_to_open().unwrap().key();
+        app.handle_key(code(KeyCode::Enter));
+        app.apply(opened(key));
+        assert_eq!(app.focus, Focus::Review);
+        assert_eq!(command(&mut app, ":name Exports").len(), 1);
+        assert_eq!(app.tracks.page().unwrap().0.name, "Exports");
     }
 }

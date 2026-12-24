@@ -3,32 +3,32 @@ source: src/tui/app/tests.rs
 expression: "render(&mut app, 100, 30)"
 ---
 ╭ acme/widgets!42 · feat: charge cards at checkout ────────────────────────────────────────────────╮
-│  omar · feat╭ keys ───────────────────────────────────────────────────────────────╮              │
-│   1 of 2 app│                                                                     │              │
-│  ◆ 1 on the │  MOVE                                                               │              │
-│             │          j k  move                                                  │              │
-│ ▎▾ src/pay/c│          g G  first, last                                           │ · 1 outdated │
-│     ▾ @@ -12│        ^d ^u  half a page; space too                                │              │
-│      12  pub│        ^f ^b  a full page; PgDn PgUp too                            │              │
-│  ✓   13 -   │          h l  pane to the left, to the right                        │              │
-│        │ ✓ r│        enter  open, or toggle the fold or the thread                │              │
-│      13 +   │        esc x  close the pane, back to the queue                     │              │
-│      14 +   │            -  up: the track of the MR, then all tracks              │              │
-│      15     │    tab S-tab  next, previous file                                   │              │
-│      16     │        ]c [c  next, previous hunk                                   │              │
-│     ▾ @@ -40│        ]n [n  next, previous open conversation                      │              │
-│      41  fn │          n N  the same, while no search is on                       │              │
-│      42 ~   │        ]m [m  next, previous MR of the queue or track               │              │
-│      43 +   │                                                                     │              │
-│      44  }  │  QUEUE                                                              │              │
-│             │            /  filter: words @author !42 ~label                      │              │
-│  ▸ Cargo.loc│        ' 1-9  a saved view, by letter or rank                       │+1 −1  folded │
-│             │            *  this repo, or every project                           │              │
-│             │            s  hide quiet MRs, or show them                          │              │
-│             │            b  pin on top of the queue, or unpin                     │              │
-│             │        zo zc  open, fold the section, project or stack              │              │
-│             │                                                                     │              │
-│             ╰──────────────────────────────── 1–22 of 82 · j k scroll · esc close ╯              │
+│  omar · feat╭ keys ────────────────────────────────────────────────────────────────╮             │
+│   1 of 2 app│                                                                      │             │
+│  ◆ 1 on the │  MOVE                                                                │             │
+│             │          j k  move                                                   │             │
+│ ▎▾ src/pay/c│          g G  first, last                                            │· 1 outdated │
+│     ▾ @@ -12│        ^d ^u  half a page; space too                                 │             │
+│      12  pub│        ^f ^b  a full page; PgDn PgUp too                             │             │
+│  ✓   13 -   │          h l  pane to the left, to the right                         │             │
+│        │ ✓ r│        enter  open, or toggle the fold or the thread                 │             │
+│      13 +   │        esc x  close the pane, back to the queue                      │             │
+│      14 +   │            -  up: the track of the MR, then all tracks               │             │
+│      15     │    tab S-tab  next, previous file                                    │             │
+│      16     │        ]c [c  next, previous hunk                                    │             │
+│     ▾ @@ -40│        ]n [n  next, previous open conversation                       │             │
+│      41  fn │          n N  the same, while no search is on                        │             │
+│      42 ~   │        ]m [m  next, previous MR of the queue or track                │             │
+│      43 +   │                                                                      │             │
+│      44  }  │  QUEUE                                                               │             │
+│             │            /  filter: words @author !42 ~label                       │             │
+│  ▸ Cargo.loc│        ' 1-9  a saved view, by letter or rank                        │1 −1  folded │
+│             │            *  this repo, or every project                            │             │
+│             │            s  hide quiet MRs, or show them                           │             │
+│             │            b  pin on top of the queue, or unpin                      │             │
+│             │        zo zc  open, fold the section, project or stack               │             │
+│             │                                                                      │             │
+│             ╰───────────────────────────────── 1–22 of 94 · j k scroll · esc close ╯             │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
  gitlab.com · nina · 1 unresolved                                                            ? help

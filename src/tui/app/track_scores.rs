@@ -165,9 +165,7 @@ mod tests {
     }
 
     fn on_step_c(app: &mut App) {
-        let (track, page) = app.tracks.page().unwrap();
-        let row = page.graph.rows.iter().position(|row| track.steps[row.step].id.to_string() == "C").unwrap();
-        app.tracks.select(row);
+        select_step(app, "C");
     }
 
     #[test]

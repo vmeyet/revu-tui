@@ -18,20 +18,30 @@ const fn tap(label: &'static str, keys: &'static str, does: &'static str) -> Tap
 
 /// The last label of every page: what has no label of its own is a command away.
 const MORE: Tap = tap("more", ":", "every command: approve, publish");
+/// On a page that hides the diff, where what acts on the open MR is refused.
+const MORE_OF_A_LIST: Tap = tap("more", ":", "every command: go to an MR, settings");
 
 const QUEUE: [Tap; 5] = [
     tap("open", "enter", "open the MR"),
     tap("filter", "/", "filter the queue"),
     tap("refresh", "r", "refresh"),
     tap("copy", "y", "copy the MR's link"),
-    MORE,
+    MORE_OF_A_LIST,
 ];
 const TRACKS: [Tap; 5] = [
     tap("open", "enter", "open the track, or the MR of the step"),
     tap("refresh", "r", "refresh"),
     tap("copy", "y", "copy the MR's link, or the step's brief"),
     tap("back", "esc", "back where you came from"),
-    MORE,
+    MORE_OF_A_LIST,
+];
+/// On an MR that may do a step, where `enter` answers instead of opening.
+const GUESS: [Tap; 5] = [
+    tap("open", "l", "open the diff of the MR"),
+    tap("add", "enter", "put the MR in its step, or take it out again"),
+    tap("refuse", "x", "this MR does not do the step, or take that back"),
+    tap("back", "esc", "back where you came from"),
+    MORE_OF_A_LIST,
 ];
 const DIFF: [Tap; 6] = [
     tap("file", "tab", "next file"),
@@ -57,6 +67,8 @@ const PANE: [Tap; 2] = [tap("back", "h", "back to the diff"), MORE];
 pub(crate) enum Page {
     Queue,
     Tracks,
+    /// The page of a track, on an MR that may do a step.
+    Guess,
     Diff,
     Thread,
     Pane,
@@ -66,7 +78,7 @@ impl Page {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Queue => "queue",
-            Self::Tracks => "tracks",
+            Self::Tracks | Self::Guess => "tracks",
             Self::Diff => "diff",
             Self::Thread => "thread",
             Self::Pane => "pane",
@@ -77,6 +89,7 @@ impl Page {
         match self {
             Self::Queue => &QUEUE,
             Self::Tracks => &TRACKS,
+            Self::Guess => &GUESS,
             Self::Diff => &DIFF,
             Self::Thread => &THREAD,
             Self::Pane => &PANE,
@@ -96,6 +109,7 @@ impl App {
         let threads_pane = self.open.as_ref().is_some_and(Open::shows_threads);
         match self.focus {
             Focus::Queue => Page::Queue,
+            Focus::Tracks if self.tracks.guess_here().is_some() => Page::Guess,
             Focus::Tracks => Page::Tracks,
             Focus::Review if self.on_thread_row() => Page::Thread,
             Focus::Review => Page::Diff,
@@ -385,5 +399,27 @@ mod tests {
         let mut filter = with_queue();
         press(&mut filter, "/a,b");
         assert_eq!((filter.filter.as_str(), filter.palette.is_none()), ("a,b", true), "typed text keeps its commas");
+    }
+
+    #[test]
+    fn the_more_label_of_a_page_that_hides_the_diff_promises_nothing_that_is_refused_there() {
+        for page in [Page::Queue, Page::Tracks, Page::Guess] {
+            let more = page.taps().last().unwrap();
+            assert!(!more.does.contains("approve") && !more.does.contains("publish"), "{page:?}: {}", more.does);
+        }
+    }
+
+    #[test]
+    fn the_labels_on_an_mr_that_may_do_a_step_say_which_opens_it_and_which_answers() {
+        use crate::tui::app::track_fixtures::on_a_guess;
+        let tapped = |label: &str| {
+            let mut app = on_a_guess();
+            let at = spot(&mut app, label, PHONE.0, PHONE.1);
+            click(&mut app, at)
+        };
+        assert!(matches!(tapped(" open ").as_slice(), [Action::Open(key)] if key.number == 450));
+        for label in [" add ", " refuse "] {
+            assert!(matches!(tapped(label).as_slice(), [Action::EditTrack { .. }]), "{label}");
+        }
     }
 }

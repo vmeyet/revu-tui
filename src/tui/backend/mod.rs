@@ -177,12 +177,17 @@ impl Backend {
 
     /// The agent session of `subject`, found or started, then on show in tmux or ready for the terminal.
     pub(super) async fn session(&self, subject: crate::agent::Subject, choice: crate::agent::Choice) -> Result<Incoming> {
-        use crate::agent::Outcome;
+        use crate::agent::{Choice, Outcome, Subject};
         let agent = self.agent.clone().context("agent sessions are off")?;
         let cache = self.homes.cache_of(subject.key())?.clone();
         let _lane = self.session_lanes.enter(subject.key()).await;
+        let picked = if let Choice::Session(session) = &choice { Some(session.clone()) } else { None };
         blocking::run(move || {
-            Ok(match agent.open(&subject, &cache, choice)? {
+            let opened = agent.open(&subject, &cache, choice)?;
+            if let (Subject::Branch(branch), Some(session)) = (&subject, picked.filter(|_| !subject.key().is_local())) {
+                crate::agent::mark_session_read(&cache, branch, &session, chrono::Utc::now()).or_warn("marking the session read");
+            }
+            Ok(match opened {
                 Outcome::Pick(sessions) => Incoming::SessionPick { subject: Box::new(subject), sessions },
                 Outcome::Shown(shown) => Incoming::Done(shown),
                 Outcome::Handoff(handoff) => Incoming::SessionReady(handoff),
@@ -300,6 +305,31 @@ pub(super) mod tests {
             other_space: None,
         };
         Backend::new(homes, setup)
+    }
+
+    #[tokio::test]
+    async fn opening_the_session_of_a_branch_marks_that_session_read() {
+        use crate::agent::tests::{Script, WORKTREE, branch, claude};
+        let dir = tempfile::tempdir().unwrap();
+        let (agent, _script) = claude(Script::default(), std::path::Path::new("/revu-no-such-folder"), false);
+        let homes = homes_in(dir.path());
+        let cache = homes.cache.clone();
+        let backend = Backend { agent: Some(agent), ..backend(homes, HostOrigin::Checkout) };
+        let session = crate::agent::Session {
+            id: "ab12cd34".into(),
+            resume_id: "ab12cd34-0000".into(),
+            name: "progress bar".into(),
+            dir: WORKTREE.into(),
+            live: true,
+            state: None,
+            started: None,
+        };
+        let on_branch = crate::agent::Branch { key: MrKey::new("acme/widgets", 0), ..branch() };
+        let read = keys::read_session(&on_branch.key, &session.resume_id);
+        assert!(cache.read::<crate::agent::ReadSession>(&read).is_none());
+        let choice = crate::agent::Choice::Session(Box::new(session));
+        backend.session(crate::agent::Subject::Branch(on_branch), choice).await.unwrap();
+        assert!(cache.read::<crate::agent::ReadSession>(&read).is_some());
     }
 
     /// What the app is told when it opens `key` on `backend`.

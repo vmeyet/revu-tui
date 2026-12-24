@@ -38,8 +38,10 @@ const MOST_GOAL_LINES: usize = 2;
 const MOST_NEEDS: usize = 3;
 /// The blank line and the heading above what to check.
 const TO_CHECK_HEAD: usize = 2;
-/// More lines to check than this are counted.
-const MOST_TO_CHECK: usize = 6;
+/// The lines of a step, or of an MR that may do one.
+const ROW_H: usize = 2;
+/// The things to check take this many lines at most, the one that counts the rest too.
+const MOST_TO_CHECK: usize = 7;
 /// The story lists this many of the steps a step needs or frees, then counts them.
 const MOST_NEIGHBOURS: usize = 12;
 /// The story tells this many of the agents on a step, then counts them.
@@ -184,12 +186,13 @@ impl<'a> Steps<'a> {
     /// Draws the rows around the cursor, and gives the scroll they are at and where each one is.
     fn draw(&self, f: &mut Frame<'_>, area: Rect, scroll: usize) -> (usize, Vec<ListRow>) {
         let (width, height) = (usize::from(area.width), usize::from(area.height));
-        let to_check = self.to_check(width);
         let last = (self.rows.len() + self.guesses.len()).saturating_sub(1);
-        let tail_h = |at: usize| if at == last { to_check.len() } else { 0 };
         let leads = self.rows.iter().map(|row| self.lead_h(row));
         let leads = leads.chain(self.guesses.iter().enumerate().map(|(at, _)| if at == 0 { TO_CHECK_HEAD } else { 0 }));
-        let heights: Vec<usize> = leads.enumerate().map(|(at, lead)| 2 + lead + tail_h(at)).collect();
+        let mut heights: Vec<usize> = leads.map(|lead| ROW_H + lead).collect();
+        if let Some(last_h) = heights.last_mut() {
+            *last_h += self.to_check(width, height.saturating_sub(*last_h)).len();
+        }
         let scroll = settle(scroll, self.selected, &heights, height);
         let id_w = self.rows.iter().map(|row| tail_w(&marked_id(self.app, self.step(row), Style::default()))).max().unwrap_or_default() + 1;
         let (mut lines, mut list_rows): (Vec<Line<'static>>, Vec<ListRow>) = (vec![], vec![]);
@@ -208,7 +211,7 @@ impl<'a> Steps<'a> {
             }
             lines.extend(lead.into_iter().chain(drawn));
             if index == last {
-                lines.extend(to_check.iter().cloned());
+                lines.extend(self.to_check(width, height.saturating_sub(lines.len())));
             }
         }
         lines.truncate(height);
@@ -318,8 +321,9 @@ impl<'a> Steps<'a> {
         [number, Some(mr_facts(self.app, mr)), more].into_iter().flatten().collect::<Vec<_>>().join(" · ")
     }
 
-    /// Where the plan and the forge disagree, then the lines of the plan revu could not use.
-    fn to_check(&self, width: usize) -> Vec<Line<'static>> {
+    /// Where the plan and the forge disagree, then the lines of the plan revu could not use, in `height` lines: what has no room
+    /// is counted.
+    fn to_check(&self, width: usize, height: usize) -> Vec<Line<'static>> {
         let theme = self.app.theme;
         let words = |ToCheck { at, what }: ToCheck<'_>| match at {
             Spot::Step(id) => format!("{id}: {what}"),
@@ -333,10 +337,12 @@ impl<'a> Steps<'a> {
             let mark = Span::styled("  ≠ ", Style::default().fg(theme.danger));
             spread(vec![mark, Span::styled(text.to_owned(), Style::default().fg(theme.muted))], vec![], width)
         };
-        let shown = found.iter().take(MOST_TO_CHECK).map(|text| line(text));
-        let more = found.len().checked_sub(MOST_TO_CHECK + 1).map(|more| line(&format!("{} more: `revu tracks` lists them", more + 1)));
         let head = if self.guesses.is_empty() { self.to_check_head(width) } else { vec![] };
-        head.into_iter().chain(shown).chain(more).collect()
+        let room = MOST_TO_CHECK.min(height.saturating_sub(head.len()));
+        let shown = if found.len() <= room { found.len() } else { room.saturating_sub(1) };
+        let hidden = found.len() - shown;
+        let more = (hidden > 0).then(|| line(&format!("{hidden} more: `revu tracks` lists them")));
+        head.into_iter().chain(found.iter().take(shown).map(|text| line(text))).chain(more).collect()
     }
 }
 
