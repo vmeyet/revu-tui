@@ -1,7 +1,9 @@
 //! Invented queue rows the track tests share.
+use crate::agent::{Session, SessionState, Watched};
 use crate::forge::{Hosts, Kind, MergeVerdict, QueueMr, Sections, Where};
 use crate::track::{Memory, Plan, Plans, Sighting, Track, from_queue};
 use chrono::{Duration, TimeZone, Utc};
+use std::sync::Arc;
 
 /// An open MR nobody was asked to review, created `number` hours into September.
 pub(crate) fn mr(number: u64, author: &str, source: &str, target: &str) -> QueueMr {
@@ -44,7 +46,26 @@ pub(crate) fn mergeable(mr: QueueMr) -> QueueMr {
 
 /// What nina sees of `sections` on gitlab.com, the tracks too old to show too.
 pub(crate) fn tracks(sections: &Sections, plans: Option<&Plans>, memory: &Memory) -> Vec<Track> {
-    from_queue(sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), plans, memory)
+    tracks_with(sections, plans, memory, &[])
+}
+
+pub(crate) fn tracks_with(sections: &Sections, plans: Option<&Plans>, memory: &Memory, sessions: &[Arc<Watched>]) -> Vec<Track> {
+    from_queue(sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), plans, memory, sessions)
+}
+
+/// The session `name`, tied to nothing, that moved an hour after the MRs of `mr`.
+pub(crate) fn session(name: &str, state: SessionState) -> Watched {
+    let session = Session {
+        id: name.into(),
+        resume_id: format!("{name}-0000"),
+        name: name.into(),
+        dir: "/code/widgets".into(),
+        live: matches!(state, SessionState::Waiting | SessionState::Working),
+        started: None,
+        state: Some(state),
+    };
+    let since = Some(mr(1, "nina", "a", "main").updated_at + Duration::hours(1));
+    Watched { session, state, since, question: None, remembered_for: vec![], branch: None, mr_pages: vec![] }
 }
 
 /// What a fresh queue of `sections` changes in an empty memory.

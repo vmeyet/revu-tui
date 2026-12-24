@@ -60,6 +60,7 @@ impl App {
             plans: self.plans_told(),
             memory,
             shown: &self.tracks.all,
+            sessions: &[],
             today: self.today.date_naive(),
         };
         let Outcome { tracks, memory, to_save, unlisted } = inputs.outcome();

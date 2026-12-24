@@ -168,6 +168,24 @@ pub(super) fn main_checkout(run: &dyn Run, dir: &Path) -> Result<PathBuf> {
     listed.lines().find_map(|line| line.strip_prefix("worktree ")).map(PathBuf::from).context("`git worktree list` named no worktree")
 }
 
+/// A linked worktree, never the main checkout, and the branch checked out in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Linked {
+    pub(super) dir: PathBuf,
+    pub(super) branch: String,
+}
+
+/// The linked worktrees of `repo` whose folder is there, those with a detached `HEAD` left out.
+pub(super) fn linked(run: &dyn Run, repo: &Path) -> Result<Vec<Linked>> {
+    let listed = git(run, repo, &["worktree", "list", "--porcelain"])?;
+    let linked = |worktree: &str| {
+        let line = |field: &str| worktree.lines().find_map(|line| line.strip_prefix(field));
+        let branch = line("branch refs/heads/").filter(|_| line("prunable").is_none())?;
+        Some(Linked { dir: line("worktree ")?.into(), branch: branch.to_owned() })
+    };
+    Ok(listed.split("\n\n").skip(1).filter_map(linked).collect())
+}
+
 fn git_call(repo: &Path, args: &[&str]) -> Call {
     Call::new(&[&["git"], args].concat()).in_dir(repo)
 }

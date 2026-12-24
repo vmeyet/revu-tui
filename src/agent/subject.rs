@@ -87,8 +87,13 @@ impl Subject {
     }
 }
 
+/// `text` with every run of spaces, tabs and line ends as one space.
+pub(crate) fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// `text` as it is when it has at most `chars` characters, else cut to end in `…` at that length.
-pub(super) fn shortened(text: &str, chars: usize) -> String {
+pub(crate) fn shortened(text: &str, chars: usize) -> String {
     if text.chars().count() <= chars {
         return text.to_owned();
     }

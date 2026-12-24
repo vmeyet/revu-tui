@@ -1,6 +1,7 @@
 //! Tracks: a body of work cut in steps, each step an MR, with who moves next on each.
 //! A source says what a track is made of, as an `Outline`; `Track::new` works out the rest, so nothing derived is stored.
 mod about;
+mod agents;
 mod check;
 mod dates;
 #[cfg(test)]
@@ -19,6 +20,7 @@ mod turn;
 mod words;
 
 pub(crate) use about::{About, Writer};
+pub(crate) use agents::{AgentCounts, AgentFacts, StepAgent};
 pub(crate) use check::{Drift, Spot, ToCheck};
 pub(crate) use graph::{Graph, GraphRow};
 pub(crate) use id::TrackId;
@@ -29,7 +31,9 @@ pub(crate) use record::{Memory, Records, Sighting, Unlisted, with_answers};
 pub(crate) use turn::{Move, Turn, Who};
 pub(crate) use words::{Edit, TrackField, TrackText};
 
+use crate::agent::{SessionState, Watched};
 use crate::forge::{Hosts, Identities, MrKey, MrState, ProjectPath, QueueMr, Sections};
+use agents::StepAt;
 use chrono::{DateTime, Utc};
 use order::StepIndexes;
 use planned::Planned;
@@ -37,6 +41,7 @@ use record::{Branches, Pool};
 use serde::{Serialize, Serializer};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// How many freed steps a row names before it only counts them.
 const MOST_FREED: usize = 3;
@@ -244,6 +249,8 @@ pub(crate) struct Step {
     pub(crate) frees: usize,
     /// Who moves next, on the MR that waits on me first; `None` when no MR waits on anyone.
     pub(crate) turn: Option<Turn>,
+    /// The coding agents on it, the most pressing first.
+    pub(crate) agents: Vec<StepAgent>,
     pub(crate) drift: Option<Drift>,
     /// `None` for a step no plan lists.
     pub(crate) notes: Option<StepNotes>,
@@ -278,13 +285,23 @@ pub(crate) struct TrackStep<'a> {
 /// The tracks of the queue and of `plans`, with the MRs that left the queue as `memory` holds them: the ones that wait on me in the order of
 /// `waits_on_me`, then the last changed first, and the finished ones at the end. `Memory::without_past`
 /// says which ones to show.
-fn from_queue(sections: &Sections, hosts: &Hosts, me: &Identities, plans: Option<&Plans>, memory: &Memory) -> Vec<Track> {
+fn from_queue(
+    sections: &Sections,
+    hosts: &Hosts,
+    me: &Identities,
+    plans: Option<&Plans>,
+    memory: &Memory,
+    sessions: &[Arc<Watched>],
+) -> Vec<Track> {
     let Pool { rows, history } = Pool::new(sections, memory);
     let to_review = sections.ready.iter().chain(&sections.to_review).map(QueueMr::key).collect();
     let reader = Reader { me, to_review, knows_open: sections.has_every_open_mr(), branches: Branches::new(&rows, &history) };
     let planned = plans.map(|plans| planned::outlines(plans, &rows, &history, hosts)).unwrap_or(Planned { outlines: vec![], others: rows });
     let stacks = stack::outlines(&planned.others, &history, hosts);
-    let tracks = planned.outlines.into_iter().chain(stacks).map(|outline| Track::new(outline, &reader)).collect();
+    let outlines: Vec<Outline> = planned.outlines.into_iter().chain(stacks).collect();
+    let mut agents_on = agents::agents_on(&outlines, plans, me, sessions);
+    let track = |(track, outline)| Track::new(outline, &reader, |step| agents_on.remove(&StepAt { track, step }).unwrap_or_default());
+    let tracks = outlines.into_iter().enumerate().map(track).collect();
     let mut tracks = memory.recognized(tracks, sections, plans);
     tracks.sort_by_cached_key(|track| {
         let first = track.waits_on_me().map(|waiting| waiting.rank()).min();
@@ -316,7 +333,8 @@ impl Waiting<'_> {
 }
 
 impl Track {
-    fn new(outline: Outline, reader: &Reader<'_>) -> Self {
+    /// `agents_on` gives those of the step at an index of the outline.
+    fn new(outline: Outline, reader: &Reader<'_>, mut agents_on: impl FnMut(usize) -> Vec<StepAgent>) -> Self {
         let Outline { id, name, project, steps, plan, has_needs } = outline;
         let merged: HashSet<StepId> = merged_steps(&steps, &reader.branches);
         let is_unstarted = |step: &&OutlineStep| step.role != Role::After && step.mrs.is_empty() && !merged.contains(&step.id);
@@ -332,16 +350,16 @@ impl Track {
         for mr in steps.iter().flat_map(OutlineStep::open_mrs) {
             *to_come.entry(mr.key()).or_default() += 1;
         }
-        let step = |(step, frees): (OutlineStep, usize)| {
+        let step = |(at, (step, frees)): (usize, (OutlineStep, usize))| {
             for mr in step.open_mrs() {
                 to_come.entry(mr.key()).and_modify(|steps| *steps -= 1);
             }
             let is_elsewhere = |mr: &MrKey| on_me.contains(mr) || to_come.get(mr).is_some_and(|&steps| steps > 0);
-            let step = Step::new(step, frees, &progress, reader, is_elsewhere);
+            let step = Step::new(step, frees, &progress, reader, is_elsewhere, agents_on(at));
             on_me.extend(step.turn.iter().filter(|turn| turn.is_mine()).map(|turn| turn.mr.clone()));
             step
         };
-        let steps = steps.into_iter().zip(frees).map(step).collect();
+        let steps = steps.into_iter().zip(frees).enumerate().map(step).collect();
         let description = plan.as_ref().and_then(|plan| plan.goal.lines().next()).map(About::by_plan);
         Self { id, name, description, project, plan, steps, knows_open: reader.knows_open }
     }
@@ -491,12 +509,13 @@ impl Step {
         progress: &Progress<'_>,
         reader: &Reader<'_>,
         is_elsewhere: impl Fn(&MrKey) -> bool,
+        agents: Vec<StepAgent>,
     ) -> Self {
         let stage = progress.stage_of(&outline);
         let drift = outline.drift(stage);
         let OutlineStep { id, name, role, needs, mrs, notes } = outline;
         let turn = turn_on(&mrs, progress, reader, is_elsewhere);
-        Self { id, name, role, stage, needs, frees, turn, drift, notes, mrs }
+        Self { id, name, role, stage, needs, frees, turn, agents, drift, notes, mrs }
     }
 
     /// What holds it, in the words of its plan, when no step does.
@@ -511,6 +530,12 @@ impl Step {
     /// Its MRs, the merged ones too.
     pub(crate) fn every_mr(&self) -> impl Iterator<Item = &QueueMr> {
         self.mrs.iter().map(|member| &member.mr)
+    }
+
+    /// What the most pressing of its agents is doing; on a merged step, only when it still asks or works.
+    pub(crate) fn agent_state(&self) -> Option<SessionState> {
+        let state = self.agents.first()?.state();
+        (self.stage != Stage::Merged || matches!(state, SessionState::Waiting | SessionState::Working)).then_some(state)
     }
 
     /// Whether somebody still has to open its first MR.
@@ -685,7 +710,7 @@ mod tests {
     #[test]
     fn a_step_on_github_goes_by_its_number_sign() {
         let sections = mine(vec![mr(1, "nina", "a", "main"), mr(2, "nina", "b", "a")]);
-        let found = from_queue(&sections, &Hosts::one("github.com", Kind::GitHub), &"nina".into(), None, &Memory::default());
+        let found = from_queue(&sections, &Hosts::one("github.com", Kind::GitHub), &"nina".into(), None, &Memory::default(), &[]);
         assert_eq!(graph(&found[0]), ["#1 needs , frees #2", "#2 needs #1, frees "]);
     }
 
@@ -694,7 +719,7 @@ mod tests {
         let there = |mr: QueueMr| QueueMr { host: Where::Other("github.com".into()), author: "nina-gh".into(), ..mr };
         let sections = mine(vec![there(mergeable(mr(1, "", "a", "main"))), there(mr(2, "", "b", "a"))]);
         let me = Identities::from("nina").with_host("github.com".into(), Me::from("nina-gh"));
-        let found = from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &me, None, &Memory::default());
+        let found = from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &me, None, &Memory::default(), &[]);
         assert_eq!(moves(&found), [(Move::Merge, "!1".to_owned())]);
     }
 

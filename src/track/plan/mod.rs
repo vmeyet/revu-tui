@@ -134,10 +134,8 @@ impl Plan {
         Self { changed_by_me_lately, ..self }
     }
 
-    /// `export` in `docs/plans/export.md` and in `docs/plans/export-plan.md`: what the branch of a step starts with.
     pub(super) fn slugs(&self) -> impl Iterator<Item = &str> {
-        let slug = slug_of(&self.notes.path);
-        std::iter::once(slug).chain(slug.strip_suffix("-plan"))
+        self.notes.slugs()
     }
 
     /// The step `id` names: itself, else the one it is a slice of, `B` for `B6b-1`.
@@ -167,6 +165,14 @@ impl Plan {
 /// are left out.
 pub(super) fn seen_lines(text: &str) -> impl Iterator<Item = &str> {
     lines::numbered(text).into_iter().filter(|line| !line.is_code).map(|line| line.text)
+}
+
+impl PlanNotes {
+    /// `export` in `docs/plans/export.md` and in `docs/plans/export-plan.md`: what the branch of a step starts with.
+    pub(super) fn slugs(&self) -> impl Iterator<Item = &str> {
+        let slug = slug_of(&self.path);
+        std::iter::once(slug).chain(slug.strip_suffix("-plan"))
+    }
 }
 
 fn slug_of(path: &str) -> &str {

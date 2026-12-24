@@ -1,11 +1,11 @@
 //! Claude Code as the agent. `claude agents --json` lists its sessions; the MR a background session
 //! opened is read from that session's `state.json`, a file Claude Code keeps for itself and documents
 //! nowhere, so whatever cannot be read there means "not found" and never an error.
-use super::subject::shortened;
+use super::subject::{one_line, shortened};
 use super::worktree::{self, Folder};
 use super::{Agent, Branch, Call, Case, Choice, Kept, Mr, Ready, Run, Session, SessionState, Step, Subject};
 use anyhow::{Context, Result, bail};
-use chrono::DateTime;
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -248,7 +248,7 @@ fn offered<'a>(run: &dyn Run, candidates: impl Iterator<Item = &'a Session>) -> 
 
 /// A link to an MR as two links to it are compared: the scheme, a trailing slash, GitLab's `/-/`, a query and letter case
 /// do not count.
-fn mr_page(url: &str) -> String {
+pub(crate) fn mr_page(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let path = rest.split(['?', '#']).next().unwrap_or(rest);
     path.trim_end_matches('/').replace("/-/", "/").to_ascii_lowercase()
@@ -269,23 +269,46 @@ fn opener(jobs: &Path, id: &str, url: &str) -> Option<Vec<String>> {
 
 /// The biggest `state.json` revu reads.
 const MOST_STATE_BYTES: u64 = 1024 * 1024;
-/// The most links revu reads in it: more than one session opens, and few enough to compare in no time.
+/// The most links revu reads in it: more than one session opens, and few enough to compare on each build of the tracks.
 const MOST_LINKS: usize = 100;
+/// The longest question a session asks, once on one line.
+const QUESTION_CHARS: usize = 400;
 
 /// What revu reads in the `state.json` of a session; whatever is missing or of another shape is not known.
 #[derive(Debug, Default)]
-struct Job {
+pub(super) struct Job {
     session_id: Option<String>,
-    links: Vec<String>,
+    /// What it last asked the reader, which stays there once it is answered.
+    pub(super) question: Option<String>,
+    pub(super) links: Vec<String>,
+    /// When its last turn ended.
+    pub(super) finished: Option<DateTime<Utc>>,
+    pub(super) updated: Option<DateTime<Utc>>,
+}
+
+impl Job {
+    /// When the session got to `state`; `None` for one at work, as nothing says when its turn started.
+    pub(super) fn since(&self, state: SessionState) -> Option<DateTime<Utc>> {
+        match state {
+            SessionState::Working => None,
+            SessionState::Done => self.finished.or(self.updated),
+            SessionState::Waiting | SessionState::Stopped => self.updated,
+        }
+    }
 }
 
 /// The state of the session `id`, cleaned like any text others wrote.
-fn read_job(jobs: &Path, id: &str) -> Option<Job> {
+pub(super) fn read_job(jobs: &Path, id: &str) -> Option<Job> {
     let state: Value = crate::sanitize::json(&read_state(jobs, id)?, None).ok()?;
+    let text = |field: &str| state.get(field).and_then(Value::as_str);
+    let time = |field: &str| text(field)?.parse().ok();
     let children = state.get("children").and_then(Value::as_array);
     Some(Job {
-        session_id: state.get("sessionId").and_then(Value::as_str).map(str::to_owned),
+        session_id: text("sessionId").map(str::to_owned),
+        question: text("needs").map(|asked| shortened(&one_line(asked), QUESTION_CHARS)).filter(|asked| !asked.is_empty()),
         links: children.into_iter().flatten().filter_map(|child| Some(child.get("href")?.as_str()?.to_owned())).take(MOST_LINKS).collect(),
+        finished: time("lastTerminalAt"),
+        updated: time("updatedAt"),
     })
 }
 

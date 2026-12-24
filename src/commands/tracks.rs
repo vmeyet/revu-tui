@@ -1,18 +1,21 @@
 use super::list::{self, ListedQueue};
+use crate::agent::{Agent, Subject, Watched};
 use crate::cli::ListArgs;
 use crate::ctx::{Ctx, Home};
 use crate::forge::{FoundMr, ProjectPath, Sections};
 use crate::log::OrWarn as _;
 use crate::open::Checkout;
 use crate::render::{self, Cell, Style, Theme, cell, right};
+use crate::sizes::Counter;
 use crate::track::{
-    self, About, Inputs, Memory, Origin, Outcome, Plans, Role, Sighting, Spot, Stage, Step, StepId, ToCheck, Track, TrackId, TrackStep,
-    Turn, Unlisted, Waiting, Who,
+    self, About, AgentCounts, AgentFacts, Inputs, Memory, Origin, Outcome, Plans, Role, Sighting, Spot, Stage, Step, StepId, ToCheck,
+    Track, TrackId, TrackStep, Turn, Unlisted, Waiting, Who,
 };
 use crate::track_store::{self, Asker};
 use anyhow::Result;
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
+use std::sync::Arc;
 
 const NAME_W: usize = 48;
 const ABOUT_W: usize = 100;
@@ -22,9 +25,25 @@ const BLOCKER_W: usize = 80;
 /// What `--json` prints.
 #[derive(Serialize)]
 struct TracksJson<'a> {
+    agents: AgentsJson,
     waits_on_you: Vec<WaitingJson<'a>>,
     can_start: Vec<StartableJson<'a>>,
     tracks: Vec<TrackJson<'a>>,
+}
+
+/// How many agents ask me something or work; each step has its own under `agents`.
+#[derive(Serialize)]
+struct AgentsJson {
+    asking: usize,
+    working: usize,
+    in_no_track: Vec<AgentFacts>,
+}
+
+impl From<&AgentCounts> for AgentsJson {
+    fn from(counts: &AgentCounts) -> Self {
+        let in_no_track = counts.in_no_track.iter().map(|watched| AgentFacts::from(watched.as_ref())).collect();
+        Self { asking: counts.asking, working: counts.working, in_no_track }
+    }
 }
 
 #[derive(Serialize)]
@@ -71,48 +90,72 @@ impl<'a> From<TrackStep<'a>> for StartableJson<'a> {
 /// Prints the tracks of the checkout's plans and of the queue `revu list` reads, what waits on me first.
 pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
     let now = Utc::now();
-    let plans = plans_here(ctx, now).await.filter(|plans| plans.is_told_by(ctx.project.as_ref()));
-    let tracks = read_tracks(ctx, &args, plans.as_ref(), now.date_naive()).await?;
+    let checkout = std::env::current_dir().ok().and_then(|dir| Checkout::find(&dir, ctx.forge.host()));
+    let plans = plans_of(ctx, checkout.as_ref(), now).await.filter(|plans| plans.is_told_by(ctx.project.as_ref()));
+    let agent = Agent::of_config(&ctx.config, checkout.as_ref());
+    let (tracks, agents) = read_tracks(ctx, &args, plans.as_ref(), agent, now.date_naive()).await?;
     if ctx.json {
-        return crate::ctx::emit(&page(&tracks));
+        return crate::ctx::emit(&page(&tracks, &agents));
     }
-    print!("{}", text(&tracks, ctx.project.as_ref(), Theme::detect(), now));
+    print!("{}", text(&tracks, &agents, ctx.project.as_ref(), Theme::detect(), now));
     Ok(())
 }
 
-/// The tracks to show, as the page of the TUI has them: the cached queue first, then the fresh one unless `--cached`.
-async fn read_tracks(ctx: &Ctx, args: &ListArgs, plans: Option<&Plans>, today: NaiveDate) -> Result<Vec<Track>> {
+/// The tracks to show, as the page of the TUI has them, with the agents on them: the cached queue first, then the fresh one
+/// unless `--cached`.
+async fn read_tracks(
+    ctx: &Ctx,
+    args: &ListArgs,
+    plans: Option<&Plans>,
+    agent: Option<Agent>,
+    today: NaiveDate,
+) -> Result<(Vec<Track>, AgentCounts)> {
     let others = list::other_hosts(ctx);
     let memory = track_store::read(&ctx.cache, &others, ctx.project.as_ref());
-    let outcome = |listed: &ListedQueue, origin: Origin, memory: Option<Memory>, shown: &[Track]| {
+    let outcome = |listed: &ListedQueue, origin: Origin, memory: Option<Memory>, shown: &[Track], sessions: &[Arc<Watched>]| {
         let (sections, hosts, me) = (&listed.sections, &listed.hosts(ctx), &listed.me);
-        Inputs { sections, origin, hosts, me, plans, memory, shown, today }.outcome()
+        Inputs { sections, origin, hosts, me, plans, memory, shown, sessions, today }.outcome()
     };
     let cached = list::read_queue(ctx, others.clone(), &ListArgs { cached: true }).await;
     if args.cached {
         let cached = cached?;
         warn_of_a_cut_queue(&cached.sections, plans);
-        return Ok(outcome(&cached, Origin::Cache, Some(memory), &[]).tracks);
+        let sessions = read_agents(ctx, agent, &cached);
+        let tracks = outcome(&cached, Origin::Cache, Some(memory), &[], &sessions).tracks;
+        let counts = AgentCounts::new(&tracks, &sessions);
+        return Ok((tracks, counts));
     }
     let (memory, shown) = match cached {
         Ok(cached) => {
-            let before = outcome(&cached, Origin::Cache, Some(memory), &[]);
+            let before = outcome(&cached, Origin::Cache, Some(memory), &[], &[]);
             (before.memory, before.tracks)
         }
         Err(_) => (Some(memory), vec![]),
     };
     let listed = list::read_queue(ctx, others, args).await?;
     warn_of_a_cut_queue(&listed.sections, plans);
-    let unanswered = outcome(&listed, Origin::Forge, memory.clone(), &shown);
+    let sessions = read_agents(ctx, agent, &listed);
+    let unanswered = outcome(&listed, Origin::Forge, memory.clone(), &shown, &sessions);
     let Outcome { tracks, to_save, .. } = match unanswered.unlisted {
         Some(unlisted) => {
             let found = ask_unlisted(ctx, &listed.others, unlisted).await;
-            outcome(&listed, Origin::ForgeAsked, memory.map(|memory| memory.with_found(found)), &shown)
+            outcome(&listed, Origin::ForgeAsked, memory.map(|memory| memory.with_found(found)), &shown, &sessions)
         }
         None => unanswered,
     };
     remember(ctx, to_save);
-    Ok(tracks)
+    let counts = AgentCounts::new(&tracks, &sessions);
+    Ok((tracks, counts))
+}
+
+/// What the agents do, when `[agent]` is on; when the agent does not answer, the tracks still show and stderr says why.
+fn read_agents(ctx: &Ctx, agent: Option<Agent>, listed: &ListedQueue) -> Vec<Arc<Watched>> {
+    let Some(agent) = agent else { return vec![] };
+    let hosts = listed.hosts(ctx);
+    let subjects: Vec<Subject> =
+        listed.sections.all().map(|row| Subject::of_row(row, hosts.kind_of(&row.key()), listed.me.on_row(row))).collect();
+    let watched = agent.watch(&subjects, |key| Counter { forge: &ctx.forge, cache: &ctx.cache, others: &listed.others }.cache_of(key));
+    watched.inspect_err(|e| eprintln!("! the agents are not shown: {e:#}")).unwrap_or_default()
 }
 
 fn warn_of_a_cut_queue(sections: &Sections, plans: Option<&Plans>) {
@@ -139,14 +182,14 @@ fn remember(ctx: &Ctx, sighting: Option<Sighting>) {
 
 /// The plans of the checkout revu runs in. When git cannot read them, the stacks
 /// still show and stderr says why.
-async fn plans_here(ctx: &Ctx, now: DateTime<Utc>) -> Option<Plans> {
-    let checkout = Checkout::find(&std::env::current_dir().ok()?, ctx.forge.host())?;
-    let plans = crate::plans::read(&checkout, &ctx.config.tracks.plans, &ctx.cache, now).await;
+async fn plans_of(ctx: &Ctx, checkout: Option<&Checkout>, now: DateTime<Utc>) -> Option<Plans> {
+    let plans = crate::plans::read(checkout?, &ctx.config.tracks.plans, &ctx.cache, now).await;
     plans.inspect_err(|e| eprintln!("! no plan is read: {e:#}")).ok()
 }
 
-fn page(tracks: &[Track]) -> TracksJson<'_> {
+fn page<'a>(tracks: &'a [Track], agents: &AgentCounts) -> TracksJson<'a> {
     TracksJson {
+        agents: AgentsJson::from(agents),
         waits_on_you: track::waits_on_me(tracks).into_iter().map(WaitingJson::from).collect(),
         can_start: track::can_start(tracks).into_iter().map(StartableJson::from).collect(),
         tracks: tracks.iter().map(|track| TrackJson { track, about: about(track, |day| day.date_naive().to_string()) }).collect(),
@@ -157,10 +200,14 @@ fn about(track: &Track, day: impl FnOnce(DateTime<Utc>) -> String) -> About {
     track.about(|mr| mr.author.clone(), day)
 }
 
-fn text(tracks: &[Track], project: Option<&ProjectPath>, theme: Theme, now: DateTime<Utc>) -> String {
+fn text(tracks: &[Track], agents: &AgentCounts, project: Option<&ProjectPath>, theme: Theme, now: DateTime<Utc>) -> String {
     let scope = list::scope_line(project, theme);
+    let agents = agents_line(agents, theme);
     if tracks.is_empty() {
-        return format!("{scope}{}\n", theme.paint("no track: a plan with steps, or two MRs stacked on each other, make one", Style::Dim));
+        return format!(
+            "{scope}{agents}{}\n",
+            theme.paint("no track: a plan with steps, or two MRs stacked on each other, make one", Style::Dim)
+        );
     }
     let waiting = track::waits_on_me(tracks).iter().map(|waiting| waiting_row(waiting, now)).collect();
     let startable = track::can_start(tracks).iter().map(startable_row).collect();
@@ -169,7 +216,14 @@ fn text(tracks: &[Track], project: Option<&ProjectPath>, theme: Theme, now: Date
     let titled = |title: &str, rows: Vec<Vec<Cell>>| {
         if rows.is_empty() { String::new() } else { theme.block(title, &rows.len().to_string(), &rows) }
     };
-    format!("{scope}{}{}{blocks}{}", titled("WAITS ON YOU", waiting), titled("CAN START", startable), titled("TO CHECK", to_check))
+    format!("{scope}{agents}{}{}{blocks}{}", titled("WAITS ON YOU", waiting), titled("CAN START", startable), titled("TO CHECK", to_check))
+}
+
+/// `2 agents ask you · 4 working · 1 agent in no track`; nothing while none asks nor works.
+fn agents_line(agents: &AgentCounts, theme: Theme) -> String {
+    let painted = agents.words().into_iter().zip([Style::Warn, Style::Accent, Style::Dim]);
+    let parts: Vec<String> = painted.filter_map(|(words, style)| Some(theme.paint(&words?, style))).collect();
+    if parts.is_empty() { String::new() } else { format!("{}\n\n", parts.join(" · ")) }
 }
 
 fn startable_row(startable: &TrackStep<'_>) -> Vec<Cell> {
@@ -204,13 +258,13 @@ fn waiting_row(waiting: &Waiting<'_>, now: DateTime<Utc>) -> Vec<Cell> {
     ]
 }
 
-/// The project is named only on a list of every project. Merged steps are counted, not listed.
+/// The project is named only on a list of every project. Merged steps are counted, not listed, but for one an agent asks or works on.
 fn track_block(track: &Track, scope: Option<&ProjectPath>, theme: Theme, now: DateTime<Utc>) -> String {
     let on_me = Some(track.waits_on_me().count()).filter(|&count| count > 0).map(|count| format!("{count} on you"));
     let project = scope.is_none().then(|| track.project.to_string());
     let count = format!("· {}", track.progress());
     let facts: Vec<String> = [Some(count), on_me, project].into_iter().flatten().collect();
-    let left = track.steps.iter().filter(|step| step.stage != Stage::Merged);
+    let left = track.steps.iter().filter(|step| step.stage != Stage::Merged || step.agent_state().is_some());
     let rows: Vec<Vec<Cell>> = left.map(|step| step_row(track, step, now)).collect();
     let heading = theme.heading(&render::truncate(&track.name, NAME_W), &facts.join(" · "));
     format!("{heading}{}{}\n", about_line(track, theme, now), theme.table(&rows))
@@ -232,8 +286,9 @@ fn step_row(track: &Track, step: &Step, now: DateTime<Utc>) -> Vec<Cell> {
     };
     let below = track.open_needs(step);
     let needs = if below.is_empty() { String::new() } else { format!("on {}", track::join_ids(below)) };
+    let agent = step.agent_state().map(|state| format!(" {}", state.symbol())).unwrap_or_default();
     vec![
-        cell(format!("  {}", step.id), Style::Accent),
+        cell(format!("  {}{agent}", step.id), Style::Accent),
         cell(render::truncate(&step.name, NAME_W), Style::Plain),
         cell(if step.role == Role::Main { "" } else { step.role.words() }, Style::Dim),
         cell(if step.stage == Stage::Draft { step.stage.words() } else { "" }, Style::Dim),
@@ -252,6 +307,7 @@ fn next_cell(step: &Step) -> Cell {
         (Some(who), _) => cell(who.words(), Style::Plain),
         (None, stage @ Stage::CanStart) => cell(stage.words(), Style::Accent),
         (None, stage @ Stage::Blocked) => cell(stage.words(), Style::Bad),
+        (None, stage @ Stage::Merged) => cell(stage.words(), Style::Dim),
         (None, _) => cell(Stage::Waits.words(), Style::Dim),
     }
 }
@@ -259,6 +315,8 @@ fn next_cell(step: &Step) -> Cell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::tests::Script;
+    use crate::agent::{self, ProjectBranch, SessionState};
     use crate::auth::HostOrigin;
     use crate::commands::show::tests::{ctx, gitlab_on};
     use crate::forge::{FoundMr, MergeVerdict, MrState, QueueMr, Sections};
@@ -288,12 +346,15 @@ mod tests {
 
     #[test]
     fn what_waits_on_me_prints_before_the_tracks() {
-        insta::assert_snapshot!(text(&tracks(), Some(&"acme/widgets".into()), Theme::plain(), now()));
+        insta::assert_snapshot!(text(&tracks(), &AgentCounts::default(), Some(&"acme/widgets".into()), Theme::plain(), now()));
     }
 
     #[test]
     fn a_list_of_every_project_names_the_one_of_each_track() {
-        assert!(text(&tracks(), None, Theme::plain(), now()).contains("\nstore the page · 2 steps · 2 on you · acme/widgets\n"));
+        assert!(
+            text(&tracks(), &AgentCounts::default(), None, Theme::plain(), now())
+                .contains("\nstore the page · 2 steps · 2 on you · acme/widgets\n")
+        );
     }
 
     #[test]
@@ -317,6 +378,62 @@ mod tests {
         assert_eq!(freed, ["frees 4 steps", "frees !3 !4 !5", "frees !4 !5", "frees !5", ""]);
     }
 
+    /// The bulk export plan with my MR of its step B, whose agent asks, an agent at work on C, and one on no step.
+    fn with_agents() -> (Vec<Track>, AgentCounts) {
+        let path = "docs/plans/bulk-export-plan.md";
+        let plan = track::Plan::parse(path, include_str!("../track/fixtures/bulk-export-plan.md")).unwrap();
+        let plans = Plans { project: "acme/widgets".into(), plans: vec![plan] };
+        let rows = QueueMr { title: "feat: stream the rows".into(), ..mr(81, "nina", "rows", "main") };
+        let sections = Sections { mine: vec![QueueMr { description: format!("Plan: {path}#B"), ..rows.clone() }], ..Sections::default() };
+        let asks = Watched {
+            question: Some("One table for partial refunds, or two?".into()),
+            remembered_for: vec![rows.key()],
+            ..fixture::session("stream the rows", SessionState::Waiting)
+        };
+        let branch = Some(ProjectBranch { project: "acme/widgets".into(), name: "feat/bulk-export-c".into() });
+        let works = Watched { branch, ..fixture::session("progress bar", SessionState::Working) };
+        let sessions = [asks, works, fixture::session("copy pass", SessionState::Working)].map(Arc::new);
+        let tracks = fixture::tracks_with(&sections, Some(&plans), &Memory::default(), &sessions);
+        let counts = AgentCounts::new(&tracks, &sessions);
+        (tracks, counts)
+    }
+
+    #[test]
+    fn the_agents_print_as_a_count_and_a_mark_after_their_step() {
+        let (tracks, agents) = with_agents();
+        insta::assert_snapshot!(text(&tracks, &agents, Some(&"acme/widgets".into()), Theme::plain(), now()));
+    }
+
+    #[test]
+    fn json_gives_the_agents_of_each_step_and_names_those_in_no_track() {
+        let (tracks, agents) = with_agents();
+        let page = serde_json::to_value(page(&tracks, &agents)).unwrap();
+        assert_eq!((&page["agents"]["asking"], &page["agents"]["working"]), (&1.into(), &2.into()));
+        assert_eq!(page["agents"]["in_no_track"][0]["name"], "copy pass");
+        let b = page["tracks"][0]["steps"].as_array().unwrap().iter().find(|step| step["id"] == "B").unwrap();
+        let rows_key = serde_json::to_value(mr(81, "nina", "rows", "main").key()).unwrap();
+        let asks = serde_json::json!({
+            "name": "stream the rows", "state": "waiting", "since": "2026-09-01T01:00:00Z",
+            "question": "One table for partial refunds, or two?", "tied_by": "remembered",
+            "mr": rows_key,
+        });
+        assert_eq!(b["agents"][0], asks);
+    }
+
+    #[tokio::test]
+    async fn the_agents_are_read_for_the_rows_of_the_queue_and_one_that_fails_leaves_the_tracks() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = widgets_in(dir.path(), &MockServer::start().await);
+        let row = mr(81, "nina", "rows", "main");
+        let sections = Sections { mine: vec![row], ..Sections::default() };
+        let listed = ListedQueue { sections, me: "nina".into(), others: vec![] };
+        let listing = r#"[{"id": "ab", "sessionId": "ab-0", "kind": "background", "status": "idle", "state": "blocked"}]"#;
+        let read = |script: Script| read_agents(&ctx, Some(agent::tests::claude(script, dir.path(), false).0), &listed);
+        assert_eq!(read(Script::default().says("claude agents", listing)).len(), 1);
+        assert_eq!(read(Script::default().fails("claude agents", "claude: not found")), []);
+        assert_eq!(read_agents(&ctx, None, &listed), []);
+    }
+
     /// The bulk export plan with two MRs: one of its steps, open though it is ticked, and one that names no step.
     fn planned() -> Vec<Track> {
         let saying = |title: &str, description: &str, mr: QueueMr| QueueMr { title: title.into(), description: description.into(), ..mr };
@@ -335,13 +452,13 @@ mod tests {
 
     #[test]
     fn a_plan_prints_its_steps_left_what_can_start_and_what_to_check() {
-        insta::assert_snapshot!(text(&planned(), Some(&"acme/widgets".into()), Theme::plain(), now()));
+        insta::assert_snapshot!(text(&planned(), &AgentCounts::default(), Some(&"acme/widgets".into()), Theme::plain(), now()));
     }
 
     #[test]
     fn json_gives_the_brief_of_a_step_that_can_start_and_what_the_plan_says_of_each() {
         let tracks = planned();
-        let page = serde_json::to_value(page(&tracks)).unwrap();
+        let page = serde_json::to_value(page(&tracks, &AgentCounts::default())).unwrap();
         let start = &page["can_start"][0];
         assert_eq!((&start["track"], &start["step"]), (&"acme/widgets:docs/plans/bulk-export-plan.md".into(), &"p1".into()));
         assert!(start["brief"].as_str().unwrap().ends_with("Plan: docs/plans/bulk-export-plan.md#p1"));
@@ -364,10 +481,10 @@ mod tests {
         );
         let sections = Sections { mine: vec![mr(62, "nina", "pdf-2", "main")], ..Sections::default() };
         let tracks = fixture::tracks(&sections, None, &memory);
-        let steps = serde_json::to_value(page(&tracks)).unwrap()["tracks"][0]["steps"].clone();
+        let steps = serde_json::to_value(page(&tracks, &AgentCounts::default())).unwrap()["tracks"][0]["steps"].clone();
         assert_eq!((&steps[0]["stage"], &steps[0]["mrs"][0]["state"]), (&"merged".into(), &"merged".into()));
         assert_eq!(steps[1]["mrs"][0]["state"], "opened");
-        assert!(text(&tracks, None, Theme::plain(), now()).contains("1 of 2 merged"));
+        assert!(text(&tracks, &AgentCounts::default(), None, Theme::plain(), now()).contains("1 of 2 merged"));
     }
 
     /// An MR of nina: its number, its branch and its target.
@@ -415,7 +532,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let args = ListArgs { cached: false };
         let ids = async |ctx: &Ctx| -> Vec<String> {
-            let tracks = read_tracks(ctx, &args, None, now().date_naive()).await.unwrap();
+            let tracks = read_tracks(ctx, &args, None, None, now().date_naive()).await.unwrap().0;
             tracks.iter().map(|track| format!("{} {}", track.id, track.progress())).collect()
         };
         let stack = [(1, "a", "main"), (2, "b", "a"), (3, "c", "b"), (4, "d", "c")];
@@ -437,7 +554,7 @@ mod tests {
         let steps = async |queue: &[Row], cached: bool| -> Vec<Vec<String>> {
             let server = gitlab_listing(queue, &[]).await;
             let ctx = widgets_in(dir.path(), &server);
-            let tracks = read_tracks(&ctx, &ListArgs { cached }, None, now().date_naive()).await.unwrap();
+            let tracks = read_tracks(&ctx, &ListArgs { cached }, None, None, now().date_naive()).await.unwrap().0;
             tracks.iter().map(|track| track.steps.iter().map(|step| step.id.to_string()).collect()).collect()
         };
         let both = [(1, "low", "main"), (2, "high", "low")];
@@ -450,13 +567,16 @@ mod tests {
 
     #[test]
     fn a_queue_with_no_stack_says_what_makes_a_track() {
-        assert_eq!(text(&[], None, Theme::plain(), now()), "no track: a plan with steps, or two MRs stacked on each other, make one\n");
+        assert_eq!(
+            text(&[], &AgentCounts::default(), None, Theme::plain(), now()),
+            "no track: a plan with steps, or two MRs stacked on each other, make one\n"
+        );
     }
 
     #[test]
     fn json_names_what_waits_on_me_by_the_ids_of_its_track_and_step() {
         let tracks = tracks();
-        let page = serde_json::to_value(page(&tracks)).unwrap();
+        let page = serde_json::to_value(page(&tracks, &AgentCounts::default())).unwrap();
         let first = serde_json::json!({
             "track": "acme/widgets!61", "step": "!61", "who": "me", "act": "merge", "why": "it can merge",
             "mr": {"project": "acme/widgets", "number": 61}, "since": "2026-09-01T00:00:00Z", "frees": ["!62"],
@@ -467,7 +587,7 @@ mod tests {
     #[test]
     fn json_gives_each_step_its_place_and_who_moves_it() {
         let tracks = tracks();
-        let step = serde_json::to_value(page(&tracks)).unwrap()["tracks"][0]["steps"][1].clone();
+        let step = serde_json::to_value(page(&tracks, &AgentCounts::default())).unwrap()["tracks"][0]["steps"][1].clone();
         let of = |key: &str| step[key].clone();
         assert_eq!((of("id"), of("role"), of("stage")), ("!62".into(), "main".into(), "draft".into()));
         assert_eq!((of("needs"), of("frees")), (serde_json::json!(["!61"]), serde_json::json!([])));
