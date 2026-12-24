@@ -57,7 +57,7 @@ impl App {
                     self.opened = opened;
                     self.queue_settle();
                 }
-                self.rebuild_tracks();
+                self.cached_queue_landed();
             }
             Incoming::Queue { me, sections, opened, .. } => {
                 self.correct_me(&me);

@@ -32,7 +32,7 @@ impl ListedQueue {
 
 /// Prints the queue, scoped to the checkout's project unless `--all`.
 pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
-    let listed = read_queue(ctx, &args).await?;
+    let listed = read_queue(ctx, other_hosts(ctx), &args).await?;
     let hosts = listed.hosts(ctx);
     let counter = Counter { forge: &ctx.forge, cache: &ctx.cache, others: &listed.others };
     let sections = crate::sizes::with_cached(listed.sections, |key| counter.cache_of(key));
@@ -44,14 +44,17 @@ pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
     Ok(())
 }
 
-/// Reads the queue of the checkout's project, or of every project.
-/// Outside a checkout (or with `--all`) the other hosts I am logged in to join the list; one that
+/// The other hosts I am logged in to, which join the list outside a checkout, or with `--all`.
+pub(super) fn other_hosts(ctx: &Ctx) -> Vec<Home> {
+    if ctx.project.is_none() { ctx.others() } else { vec![] }
+}
+
+/// Reads the queue of the checkout's project, or of every project with those of `others`; a host that
 /// fails to answer is named on stderr and left out, never the whole list; so are the project's open
 /// MRs when they do not load.
-pub(super) async fn read_queue(ctx: &Ctx, args: &ListArgs) -> Result<ListedQueue> {
+pub(super) async fn read_queue(ctx: &Ctx, others: Vec<Home>, args: &ListArgs) -> Result<ListedQueue> {
     let queue = if args.cached { cached(ctx)? } else { fetched(ctx).await? };
     let (labels, rules, now) = (&ctx.config.queue.watch_labels, &ctx.config.queue.rules, Utc::now());
-    let others = if ctx.project.is_none() { ctx.others() } else { vec![] };
     let other_queues = other_queues(&others, args.cached).await;
     let mut parts = vec![queue.sections_with(labels, rules, now)];
     parts.extend(other_queues.iter().map(|q| q.sections_with(labels, rules, now)));

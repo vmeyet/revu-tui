@@ -84,6 +84,9 @@ impl App {
             Act::Merge => self.merge_refusal(pane).map(|reason| format!("cannot merge: {reason}")),
             Act::Approve | Act::ApproveCommand => self.approval_refusal(),
             Act::NameCommand | Act::DescribeCommand => self.track_edit_refusal(),
+            Act::TitleCommand if pane == Focus::Tracks && self.tracks.is_on_a_card() => {
+                Some("this card is a track: :name renames it, enter shows its MRs".to_owned())
+            }
             _ => None,
         }
     }

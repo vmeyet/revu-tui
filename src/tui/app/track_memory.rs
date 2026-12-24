@@ -13,10 +13,18 @@ impl App {
         self.ask_unlisted();
     }
 
+    /// A queue came from the cache: nothing is asked nor saved, as it may be older than the memory.
+    pub(super) fn cached_queue_landed(&mut self) {
+        if let Some(sections) = self.sections.clone().filter(|_| !self.tracks.is_fresh) {
+            self.change_memory(|memory| memory.over_cached_queue(&sections));
+        }
+        self.rebuild_tracks();
+    }
+
     /// What the cache remembers, once read, whichever of it and the queue comes first.
     pub(super) fn take_track_memory(&mut self, memory: Box<Memory>) {
         self.tracks.memory = Some(memory);
-        if self.tracks.is_fresh { self.fresh_queue_landed() } else { self.rebuild_tracks() }
+        if self.tracks.is_fresh { self.fresh_queue_landed() } else { self.cached_queue_landed() }
     }
 
     /// An answer may land after the MR came back to the queue, which then knows better.
@@ -55,10 +63,10 @@ impl App {
 
     fn ask_unlisted(&mut self) {
         let sections = self.sections.as_ref().filter(|_| !self.is_local());
-        let memory = self.tracks.memory.as_ref().zip(sections);
-        let unlisted = memory.map(|(memory, sections)| memory.unlisted_to_ask(sections)).unwrap_or_default();
-        if !unlisted.is_empty() {
-            self.composed.push(Action::AskUnlisted { scope: self.scope(), unlisted });
+        let Some((memory, sections)) = self.tracks.memory.as_ref().zip(sections) else { return };
+        let (unlisted, last_listed) = (memory.unlisted_to_ask(sections), memory.last_listed());
+        if !(unlisted.is_empty() && last_listed.is_empty()) {
+            self.composed.push(Action::AskUnlisted { scope: self.scope(), unlisted, last_listed });
         }
     }
 }
@@ -134,6 +142,40 @@ mod tests {
         assert_eq!(app.tracks.all[0].progress(), "4 steps");
         app.apply_all([answered(base, MrState::Merged)]);
         assert_eq!(asked(&app.apply_all([queue_lands(left)])), (vec![], 0), "it is known now");
+    }
+
+    #[test]
+    fn an_mr_that_left_is_kept_when_the_open_mrs_did_not_load_though_none_is_asked_about() {
+        let mut app = scoped_app();
+        app.apply_all([memory_lands(), queue_lands(three_tracks())]);
+        let actions = app.apply_all([queue_lands(Sections { lacks_open: true, ..base_left().1 })]);
+        let kept = actions.iter().find_map(|action| match action {
+            Action::AskUnlisted { unlisted, last_listed, .. } => Some((unlisted.len(), last_listed.len())),
+            _ => None,
+        });
+        assert_eq!(kept, Some((0, 1)));
+    }
+
+    #[test]
+    fn a_queue_from_the_cache_takes_the_place_of_an_older_row_of_an_mr_it_lists() {
+        let (base, left) = base_left();
+        let old = QueueMr { title: "an old title".into(), ..base.clone() };
+        let mut app = scoped_app();
+        app.apply_all([memory_lands(), queue_lands(three_tracks()), queue_lands(left.clone()), answered(old, MrState::Open)]);
+        let memory = app.tracks.memory.clone().unwrap();
+        let landings = [
+            Incoming::TrackMemory { scope: Some("acme/widgets".into()), memory },
+            queue_answer(Some("acme/widgets"), three_tracks(), true),
+        ];
+        let [memory_first, queue_first] = [landings.clone(), {
+            let [memory, queue] = landings;
+            [queue, memory]
+        }];
+        for start in [memory_first, queue_first] {
+            let mut app = scoped_app();
+            app.apply_all(start.into_iter().chain([queue_lands(left.clone())]));
+            assert_eq!(app.tracks.memory.unwrap().last_listed(), [FoundMr { mr: base.clone(), state: MrState::Open }]);
+        }
     }
 
     #[test]

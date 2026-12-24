@@ -218,7 +218,9 @@ Neither counts in `2 of 6 merged`.
 | `fix pipeline` | The pipeline of your MR failed, or must pass first |
 | `fix conflicts`, `rebase` | Your MR conflicts with its target or is behind it, and nothing below it is open |
 | `answer changes`, `answer threads` | A reviewer requested changes on your MR, or it has open threads |
+| `get a review` | Your MR needs an approval, and revu sees no reviewer left to give one |
 | `mark ready` | Your MR is a draft |
+| `try merging` | Nothing is left to fix on your MR, but the forge did not say whether it can merge |
 
 All the fixes and answers press the same.
 Between two equal moves, the step that frees the most others comes first, then the one untouched for longest.

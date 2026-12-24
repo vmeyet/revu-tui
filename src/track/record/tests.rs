@@ -456,6 +456,17 @@ fn a_finished_stack_shows_for_seven_days_and_is_forgotten_after_thirty() {
 }
 
 #[test]
+fn an_mr_that_came_back_and_left_again_shows_as_it_last_was() {
+    let [base, top] = stack();
+    let renamed = QueueMr { title: "feat: a new title".into(), ..base.clone() };
+    let first = landed(Memory::default(), &open(stack()), None).with_found(vec![found(&base, MrState::Open)]);
+    let (back, left) = (open([renamed.clone(), top.clone()]), open([top]));
+    let started = first.over_cached_queue(&back);
+    let shown = tracks(&started, &back, None);
+    assert_eq!(landed_over(&shown, started, &left, None).last_listed(), [found(&renamed, MrState::Open)]);
+}
+
+#[test]
 fn a_finished_track_seen_again_later_still_counts_from_the_first_day() {
     let memory = all_merged(stack(), None);
     let again = tracks(&memory, &open([]), None);

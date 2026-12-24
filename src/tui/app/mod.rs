@@ -169,9 +169,11 @@ pub(crate) enum Action {
         order: u64,
     },
     /// Ask where the MRs `unlisted` stand: tracks have them, and the queue of `scope` no longer lists them.
+    /// Those with no answer are kept as `last_listed` has them.
     AskUnlisted {
         scope: Option<ProjectPath>,
         unlisted: Vec<MrKey>,
+        last_listed: Vec<FoundMr>,
     },
     /// Remember which MRs the tracks of `scope` have now.
     RememberTracks {

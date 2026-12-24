@@ -93,6 +93,12 @@ pub(crate) struct FoundMr {
     pub(crate) state: MrState,
 }
 
+impl FoundMr {
+    pub(crate) fn on_host(self, host: Where) -> Self {
+        Self { mr: QueueMr { host, ..self.mr }, ..self }
+    }
+}
+
 /// A worktree's row, beside its size: how far it is ahead, and the work not committed yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct WorktreeRow {
