@@ -137,6 +137,16 @@ impl Record {
     }
 }
 
+/// The days of the track of `found`, `seen` now. The MRs of a plan show as several stacks until it is read, and one may be finished
+/// when the plan is not.
+fn dates_now(found: &Match<'_>, seen: Dates, shown: &Shown) -> Dates {
+    let known = found.own.map(|own| own.dates).unwrap_or_default();
+    let known = found.joined.iter().fold(known, |known, joined| known.touched_with(joined.dates));
+    let unread_plan = found.own.filter(|own| shown.is_unread_plan(&own.id));
+    let has_work_elsewhere = unread_plan.is_some_and(|plan| shown.has_work_left_of(plan));
+    known.then_seen(if has_work_elsewhere { seen.unfinished() } else { seen })
+}
+
 /// `members`, sorted by key, without the first ones past `MOST_MEMBERS`: in one project, the oldest.
 fn capped(members: Vec<RecordedMr>) -> Vec<RecordedMr> {
     let left_out = members.len().saturating_sub(MOST_MEMBERS);
@@ -180,11 +190,7 @@ impl Records {
         let emptied = |record: &Record| Record { id: ids[&record.id].clone(), members: vec![], ..record.clone() };
         let left = self.0.iter().filter(|record| !matched.contains(&record.id)).map(emptied);
         let seen = matches.iter().zip(&shown.tracks).map(|(found, track)| {
-            let known = found.own.map(|own| own.dates).unwrap_or_default();
-            let known = found.joined.iter().fold(known, |known, joined| known.touched_with(joined.dates));
-            // The MRs of a plan show as a stack until it is read, and may be finished when it is not.
-            let is_plan_unread = shown.plans.is_none() && !found.id.is_stack();
-            let dates = if is_plan_unread { known.touched_with(track.dates) } else { known.then_seen(track.dates) };
+            let dates = dates_now(found, track.dates, shown);
             let came_after = found.own.map_or_else(|| self.named_plans_gone(shown), |own| own.came_after.clone());
             Record { words: found.words(), choices: found.choices(), dates, came_after, ..Record::new(found.id.clone(), vec![]) }
         });
@@ -199,7 +205,6 @@ impl Records {
         sighting: &Sighting,
     ) -> BTreeMap<MrKey, (TrackId, RecordedMr)> {
         let Sighting { shown, closed, .. } = sighting;
-        let is_plan_unread = |id: &TrackId| shown.plans.is_none() && !id.is_stack();
         let before: HashMap<&MrKey, (&TrackId, &RecordedMr)> = self.members().map(|(id, member)| (&member.mr, (id, member))).collect();
         let stays = before.iter().filter(|(mr, _)| !closed.contains(mr));
         let mut members: BTreeMap<MrKey, (TrackId, RecordedMr)> =
@@ -207,7 +212,7 @@ impl Records {
         for (found, track) in matches.iter().zip(&shown.tracks) {
             for RecordedMr { mr, builds_on } in &track.members {
                 let was = before.get(mr).copied();
-                let id = was.map(|(id, _)| id).filter(|id| is_plan_unread(id)).unwrap_or(&found.id);
+                let id = was.map(|(id, _)| id).filter(|id| shown.is_unread_plan(id)).unwrap_or(&found.id);
                 let builds_on = builds_on.clone().or_else(|| was?.1.builds_on.clone());
                 members.insert(mr.clone(), (id.clone(), RecordedMr { mr: mr.clone(), builds_on }));
             }
@@ -523,6 +528,11 @@ impl<'a> Branches<'a> {
     pub(super) fn is_below_an_open_one(&self, mr: &QueueMr) -> bool {
         let below = |mr: &QueueMr| self.below(mr);
         std::iter::successors(below(mr), |mr| below(mr)).take(MOST_MERGED_DOWN).any(|mr| !self.history.is_merged(mr))
+    }
+
+    /// Whether the open `mr` targets the branch of an MR that merged, and that no open one took over.
+    pub(super) fn has_merged_target(&self, mr: &QueueMr) -> bool {
+        self.below(mr).is_some_and(|low| self.history.is_merged(low))
     }
 
     /// The MR of the branch `mr` targets. A merged one stays on the one it was on once that merged too, as another MR may have

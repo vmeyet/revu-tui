@@ -38,6 +38,10 @@ impl Dates {
         self.finished_on
     }
 
+    pub(super) fn unfinished(self) -> Self {
+        Self { finished_on: None, ..self }
+    }
+
     pub(super) fn or_finished(self, on: impl FnOnce() -> Option<NaiveDate>) -> Self {
         Self { finished_on: self.finished_on.or_else(on), ..self }
     }

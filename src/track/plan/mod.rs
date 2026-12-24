@@ -416,6 +416,28 @@ mod tests {
     }
 
     #[test]
+    fn an_mr_a_step_needs_blocks_it_and_one_after_its_needs_does_it() {
+        let read = |text: &str| plan(&format!("- [ ] **A. One.**\n- [ ] **B. Two.** {text}")).steps.remove(1);
+        for (text, blocker) in [
+            ("Needs !42 merged first.", "!42 merged first"),
+            (
+                "Depends on [!42](https://gitlab.com/acme/widgets/-/merge_requests/42).",
+                "[!42](https://gitlab.com/acme/widgets/-/merge_requests/42)",
+            ),
+            ("Needs A and !42.", "A and !42"),
+            ("Needs:\n  - !42", "!42"),
+        ] {
+            let step = read(text);
+            assert_eq!((step.notes.blocked_by.as_deref(), step.mrs.len()), (Some(blocker), 0), "{text}");
+        }
+        for text in ["Needs A. !42", "Needs A; !42", "Needs A — !42", "Needs A - !42"] {
+            let step = read(text);
+            assert_eq!((step.notes.blocked_by, step.needs.len(), step.mrs.len()), (None, 1, 1), "{text}");
+        }
+        assert_eq!(read("\n  - [ ] B1 the reader. Needs !42.\n  - [ ] B2 the rows. !43").slice_mrs.len(), 1, "a slice too");
+    }
+
+    #[test]
     fn an_arrow_further_down_closes_no_comment_a_sentence_names() {
         for (name, after) in [("Drop <!-- in titles.", "\n```mermaid\nA --> B\n```\n"), ("Drop <!-- now", "- [ ] **C. csv --> xlsx.**")] {
             let steps = plan(&format!("- [ ] **A. One.** {name}\n- [ ] **B. Two.**\n{after}")).steps;

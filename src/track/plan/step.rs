@@ -101,7 +101,8 @@ impl UnresolvedStep {
             let is_slice = !bullet.is_empty() && text.starts_with('[') && text[1..].chars().nth(1) == Some(']');
             slice_indent = if is_slice { Some(block.indent) } else { slice_indent.filter(|&slice| block.indent > slice) };
             if is_slice {
-                details.slice_mrs.extend(mrs_in(text));
+                let own = sentences(text).into_iter().filter(|sentence| blocker_in(sentence).is_none());
+                details.slice_mrs.extend(own.flat_map(mrs_in));
             }
             if block.is_code || is_slice {
                 kept.push(block.text.clone());
@@ -140,7 +141,7 @@ impl StepDetails {
             self.done_when = Some(what.to_owned());
             return true;
         }
-        let blocker = text_after(sentence, BLOCKED);
+        let blocker = blocker_in(sentence);
         let Some(what) = blocker.or_else(|| text_after(sentence, NEEDS)) else { return false };
         let leading = LeadingIds::read(what);
         let mut seen = HashSet::new();
@@ -233,6 +234,17 @@ fn text_after<'a>(sentence: &'a str, keys: &[&str]) -> Option<&'a str> {
     })?;
     let is_word = !rest.starts_with(|c: char| c.is_alphanumeric());
     is_word.then(|| rest.trim_start_matches([':', '*', '_', ' ']).trim_end_matches(['.', '!', ';', ' ']))
+}
+
+/// What holds the step though no step of the plan does: `Blocked by …`, or a need that lists an MR.
+fn blocker_in(sentence: &str) -> Option<&str> {
+    text_after(sentence, BLOCKED).or_else(|| text_after(sentence, NEEDS).filter(|need| lists_an_mr(need)))
+}
+
+/// `A and !99 merged` does; in `A; !42` or `A — !42` the MR is a remark, and may be the one that does the step.
+fn lists_an_mr(need: &str) -> bool {
+    let listed = need.split([';', '–', '—']).next().and_then(|need| need.split(" - ").next());
+    listed.is_some_and(|listed| !mrs_in(listed).is_empty())
 }
 
 /// `Needs:`, with its steps listed under it.
