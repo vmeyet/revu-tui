@@ -274,7 +274,7 @@ impl Records {
         let has_its_mr = |record: &&Record| record.members.iter().any(|member| edit.members.contains(&member.mr));
         let is_its_own = |record: &&Record| record.id == edit.track && (!record.id.is_stack() || has_its_mr(record));
         let is_choice = matches!(edit.change, Change::Mr(..));
-        let was_there = |record: &&Record| record.former_ids().any(|id| id == edit.track);
+        let was_there = |record: &&Record| has_its_mr(record) && record.former_ids().any(|id| id == edit.track);
         let own = self.0.iter().find(is_its_own).or_else(|| self.0.iter().find(was_there));
         let found = own.or_else(|| self.0.iter().find(has_its_mr).filter(|_| !is_choice)).cloned();
         let its_mrs = || edit.members.iter().map(|mr| RecordedMr { mr: mr.clone(), builds_on: None }).collect();

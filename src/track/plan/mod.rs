@@ -445,16 +445,29 @@ mod tests {
             "A; B and !42",
         ];
         let in_words = ["MR !42 merged", "PRs #42 and #43", "merge request !42", "the merge of !42", "either !42 or !43"];
-        let by_link = [format!("[!42]({LINK})"), format!("[the reader]({LINK})"), format!("<{LINK}>"), format!("step [A](#a) and {LINK}")];
+        let by_link = [
+            format!("[!42]({LINK})"),
+            format!("[the reader]({LINK})"),
+            format!("[the [big] reader]({LINK})"),
+            format!("<{LINK}>"),
+            format!("step [A](#a) and {LINK}"),
+        ];
         for blocker in blockers.into_iter().chain(in_words).chain(by_link.iter().map(String::as_str)) {
             for text in [format!("Needs {blocker}."), format!("Depends on {blocker}"), format!("Needs:\n  - {blocker}")] {
                 let step = read(&text);
                 assert_eq!((step.notes.blocked_by.as_deref(), step.mrs.len()), (Some(blocker), 0), "{text}");
             }
         }
-        for text in
-            ["Needs A. !42", "Needs A; !42", "Needs A — !42", "Needs A - !42", "Needs A\n  !42", "Needs [A](#4) — !42", "Needs [A](#a) !42"]
-        {
+        for text in [
+            "Needs A. !42",
+            "Needs A; !42",
+            "Needs A — !42",
+            "Needs A - !42",
+            "Needs A\n  !42",
+            "Needs [A](#4) — !42",
+            "Needs A; PR !42",
+            "Needs [A](#a) !42",
+        ] {
             let step = read(text);
             assert_eq!((step.notes.blocked_by, step.needs.len(), step.mrs.len()), (None, 1, 1), "{text}");
         }

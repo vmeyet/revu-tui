@@ -137,6 +137,16 @@ fn an_answer_given_while_a_revu_still_shows_the_old_path_goes_to_the_plan_that_m
 }
 
 #[test]
+fn a_name_given_to_a_new_plan_where_another_one_was_leaves_the_name_of_that_one() {
+    let (memory, left) = worked_on();
+    let memory = landed(memory, &left, Some(&plans([(MOVED, TEXT)])));
+    let new = plans([(PATH, "# Import\n\n## Steps\n- [ ] **B. Write.**\n")]);
+    let import = tracks(&Memory::default(), &open([]), Some(&new)).remove(0);
+    let memory = memory.with_edit(&Edit::of_track(&import, TrackField::Name, TrackText::parse("Newer"), today()));
+    assert!(summary(&memory, &left, &plans([(MOVED, TEXT)])).starts_with(&format!("{MOVED} Mine")));
+}
+
+#[test]
 fn a_plan_with_a_name_and_no_mr_keeps_its_name_when_it_moves() {
     let (old, none) = (plans([(PATH, TEXT)]), open([]));
     let track = tracks(&Memory::default(), &none, Some(&old)).remove(0);
