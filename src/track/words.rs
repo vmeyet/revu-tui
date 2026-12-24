@@ -86,7 +86,7 @@ impl Edit {
 
     /// What it writes: a newer edit of the same one replaces it.
     pub(crate) fn target(&self) -> String {
-        format!("{:?} {}", self.field, self.track.0)
+        format!("{:?} {}", self.field, self.track)
     }
 }
 

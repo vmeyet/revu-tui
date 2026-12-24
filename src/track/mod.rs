@@ -4,6 +4,7 @@ mod dates;
 #[cfg(test)]
 pub(crate) mod fixture;
 mod graph;
+mod id;
 mod links;
 mod order;
 mod plan;
@@ -15,6 +16,7 @@ mod turn;
 mod words;
 
 pub(crate) use graph::{Graph, GraphRow};
+pub(crate) use id::TrackId;
 pub(crate) use plan::{Plan, PlanNotes, StepNotes};
 pub(crate) use planned::Plans;
 pub(crate) use record::{Memory, Records, Sighting, with_answers};
@@ -25,24 +27,12 @@ use crate::forge::{Hosts, Identities, MrKey, MrState, ProjectPath, QueueMr, Sect
 use chrono::{DateTime, Utc};
 use planned::Planned;
 use record::{Branches, Pool};
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Serialize, Serializer};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 /// How many freed steps a row names before it only counts them.
 const MOST_FREED: usize = 3;
-
-/// Which track, whatever its place on screen: the key of a stack's base MR, or a plan's project and path.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub(crate) struct TrackId(String);
-
-impl TrackId {
-    /// Of a stack, whose id ends with the number of an MR; the path of a plan ends with `.md`.
-    fn is_stack(&self) -> bool {
-        self.0.rsplit_once('!').is_some_and(|(_, number)| !number.is_empty() && number.bytes().all(|digit| digit.is_ascii_digit()))
-    }
-}
 
 /// Which step of its track, as the reader is told: `C` as its plan letters it, or its MR, `!42`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]

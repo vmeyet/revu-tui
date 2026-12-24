@@ -43,7 +43,7 @@ pub(super) fn outlines(rows: &[&QueueMr], history: &History<'_>, hosts: &Hosts) 
 }
 
 fn outline(stack: &Stack<'_>, parents_by_key: &HashMap<MrKey, MrKey>, history: &History<'_>, hosts: &Hosts) -> Option<Outline> {
-    let project = stack.mrs.first()?.project.clone();
+    let base = stack.mrs.first()?.key();
     let id = |mr: &QueueMr| StepId::of_mr(mr, hosts);
     let parent_at = |at: usize| {
         let key = parents_by_key.get(&stack.mrs[at].key())?;
@@ -64,7 +64,7 @@ fn outline(stack: &Stack<'_>, parents_by_key: &HashMap<MrKey, MrKey>, history: &
     };
     let steps = stack.mrs.iter().enumerate().map(step).collect();
     let name = title::of_stack(&stack.mrs).text;
-    Some(Outline { name, project, steps, id: TrackId(stack.id.clone()), plan: None, has_needs: true })
+    Some(Outline { name, project: base.project.clone(), steps, id: TrackId::Stack(base), plan: None, has_needs: true })
 }
 
 /// `mrs` with every chain folded into one item, at the place its first member held. A chain only
@@ -130,14 +130,7 @@ fn stack<'a>(mrs: &[&'a QueueMr], parents: &[Option<usize>], roots: &[usize], ro
     };
     let mut members: Vec<usize> = (0..mrs.len()).filter(|&i| roots[i] == root).collect();
     members.sort_by_cached_key(|&i| (depth(i), mrs[i].created_at));
-    Stack { id: id_of(mrs[root]), mrs: members.into_iter().map(|i| mrs[i]).collect() }
-}
-
-fn id_of(mr: &QueueMr) -> String {
-    match mr.host.name() {
-        Some(host) => format!("{host}/{}!{}", mr.project, mr.number),
-        None => format!("{}!{}", mr.project, mr.number),
-    }
+    Stack { id: TrackId::Stack(mrs[root].key()).to_string(), mrs: members.into_iter().map(|i| mrs[i]).collect() }
 }
 
 #[cfg(test)]
