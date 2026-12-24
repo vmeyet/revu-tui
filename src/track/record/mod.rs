@@ -2,7 +2,7 @@
 //! of its track and its step would not show as merged.
 mod matching;
 
-use super::choice::{Choice, Choices};
+use super::choice::{Choice, Choices, Refusals};
 use super::dates::Dates;
 use super::stack::is_long_lived;
 use super::words::{Change, Edit, Words};
@@ -559,6 +559,10 @@ impl History<'_> {
 
     pub(super) fn choices_of(&self, track: &TrackId) -> Option<&Choices> {
         self.choices.get(track).copied()
+    }
+
+    pub(super) fn refusals(&self, plans: &Plans) -> Refusals<'_> {
+        Refusals::new(self.choices.clone(), plans)
     }
 
     /// Each MR the reader put in `track`, with its step.

@@ -48,6 +48,8 @@ Each entry says what changed, then where, then how to use it.
 
 ### Fixed
 
+- **`:ai on` asks for the marks of the queue again at once, the ones a failure of Jev took too.**
+  In the queue, with `[ai.typesafe]` on: some rows had no mark until revu started again.
 - **A busy project shows up to 300 open MRs, not only the 100 changed last.**
   In the queue of one project and in `revu list`, on GitLab and GitHub.
 - **A quick review checks the MR against the plan its description links to.**

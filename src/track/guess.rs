@@ -47,12 +47,13 @@ pub(super) struct Unplaced<'a> {
 /// The guesses on each of `plans`. An MR that names no plan is only looked for in the one its author works on, when there is one,
 /// as `authors` say.
 pub(super) fn guesses(plans: &Plans, unplaced: &[Unplaced<'_>], authors: &Authors<'_>, history: &History<'_>) -> Vec<Vec<Guess>> {
+    let refusals = history.refusals(plans);
     let mut found: Vec<Vec<Guess>> = vec![vec![]; plans.plans.len()];
     for Unplaced { mr, named_plan } in unplaced {
         let by_author = || authors.only_plan_of(mr).filter(|_| !mr.description.contains(".md"));
         let Some(place) = named_plan.or_else(by_author) else { continue };
         let plan = &plans.plans[place];
-        let is_refused = history.choices_of(&plans.id_of(plan)).is_some_and(|choices| choices.is_refused(&mr.key()));
+        let is_refused = refusals.has(&plans.id_of(plan), &mr.key());
         let Some(said) = step_said(plan, &mr.description).filter(|_| !is_refused) else { continue };
         let step = &plan.steps[said.place];
         if !step.notes.is_ticked && (named_plan.is_some() || !step.id.is_number()) {

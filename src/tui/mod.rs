@@ -509,11 +509,7 @@ fn print_links(links: &[Hyperlink]) {
 
 /// Jev, only when the config switches it on and a key is found; the environment can still switch it off.
 fn jev(ai: &crate::config::Ai) -> Option<TypeSafe> {
-    if !ai.typesafe.enabled {
-        return None;
-    }
-    if let Some(reason) = ai::typesafe::disabled_reason() {
-        tracing::info!("Jev is off: {reason}");
+    if !ai::is_jev_on(ai) {
         return None;
     }
     let keychain = crate::auth::keychain();

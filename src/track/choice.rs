@@ -1,8 +1,8 @@
 //! What the reader decided of the MRs of a track: the ones they put in a step, and the ones that are not in it, for good.
-use super::StepId;
+use super::{Plans, StepId, TrackId};
 use crate::forge::MrKey;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The most a track keeps, so its record does not grow for ever.
 const MOST_CHOICES: usize = 500;
@@ -102,6 +102,25 @@ impl Choices {
     }
 }
 
+/// The MRs the reader refused, by track. Until revu knows where a plan whose file is gone moved to, what they refused there is
+/// refused everywhere.
+pub(super) struct Refusals<'a> {
+    by_track: HashMap<&'a TrackId, &'a Choices>,
+    of_plans_gone: Vec<&'a Choices>,
+}
+
+impl<'a> Refusals<'a> {
+    pub(super) fn new(choices: HashMap<&'a TrackId, &'a Choices>, plans: &Plans) -> Self {
+        let there = plans.ids();
+        let of_plans_gone = choices.iter().filter(|(track, _)| !there.contains(track)).map(|(_, choices)| *choices).collect();
+        Self { by_track: choices, of_plans_gone }
+    }
+
+    pub(super) fn has(&self, track: &TrackId, mr: &MrKey) -> bool {
+        self.by_track.get(track).into_iter().chain(&self.of_plans_gone).any(|choices| choices.is_refused(mr))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,5 +150,18 @@ mod tests {
         let full = (2..=MOST_CHOICES as u64).fold(Choices::default(), |choices, at| choices.with(&key(at), Some(Choice::Refused)));
         let full = full.with(&key(1), Some(Choice::Added(StepId("A".into())))).with(&key(9_000), Some(Choice::Refused));
         assert_eq!((full.0.len(), full.is_refused(&key(2)), full.added().count()), (MOST_CHOICES, false, 1));
+    }
+
+    #[test]
+    fn what_was_refused_in_a_plan_whose_file_is_gone_is_refused_in_the_others_too() {
+        let plans = |path: &str| Plans {
+            project: "acme/widgets".into(),
+            plans: vec![super::super::Plan::parse(path, "## Steps\n- [ ] Rows\n").unwrap()],
+        };
+        let id = |path: &str| TrackId::Plan { project: "acme/widgets".into(), path: path.into() };
+        let (old, new) = (id("docs/plans/a.md"), id("docs/plans/done/a.md"));
+        let refused = Choices::default().with(&key(1), Some(Choice::Refused));
+        let has = |there: &str| Refusals::new(HashMap::from([(&old, &refused)]), &plans(there)).has(&new, &key(1));
+        assert_eq!((has("docs/plans/done/a.md"), has("docs/plans/a.md")), (true, false));
     }
 }

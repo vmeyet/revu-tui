@@ -3,7 +3,7 @@
 Jev is an optional helper that marks what matters in the queue.
 
 It is off until you switch it on.
-Switching it on sends MR content to its provider.
+Switching it on sends MR content to its provider: [what is sent](#what-is-sent).
 
 ## Switch it on
 
@@ -31,6 +31,18 @@ enabled = true
 | File tree | Risky files are tinted |
 
 `:ai off` stops Jev until you type `:ai on`.
+
+## What is sent
+
+revu sends nothing while Jev is off, and never your token.
+It adds no link and no number of an MR, but a link written in one of these texts goes with it.
+For each question, it sends this and no more:
+
+| For | Sent |
+|---|---|
+| A row of the queue | Title, first 2,000 characters of the description, labels, draft, age, pipeline, conflicts, open threads and size |
+| The MR you open | Its author, your username, and the last three comments with who wrote them, up to 600 characters each |
+| Each text file of the MR you open | Its path and the first 1,500 characters of its changes |
 
 ## See also
 

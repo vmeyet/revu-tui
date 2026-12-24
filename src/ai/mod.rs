@@ -49,6 +49,15 @@ impl Provider {
     }
 }
 
+/// The config switches Jev on, and nothing in the environment switches it off.
+pub(crate) fn is_jev_on(ai: &Ai) -> bool {
+    let off = typesafe::disabled_reason().filter(|_| ai.typesafe.enabled);
+    if let Some(reason) = off {
+        tracing::info!("Jev is off: {reason}");
+    }
+    ai.typesafe.enabled && off.is_none()
+}
+
 impl fmt::Display for Provider {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.account())
@@ -155,6 +164,11 @@ mod tests {
         ai.typesafe.enabled = true;
         let [on] = status(&ai, &KeyEnv::default(), &MemoryStore::default()).try_into().unwrap();
         assert_eq!((on.enabled, on.key), (true, None));
+    }
+
+    #[test]
+    fn jev_is_off_until_the_config_switches_it_on() {
+        assert!(!is_jev_on(&Ai::default()));
     }
 
     #[test]

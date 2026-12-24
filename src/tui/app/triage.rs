@@ -28,6 +28,7 @@ impl App {
             return;
         }
         self.triage = true;
+        self.ask_triage();
         self.toast("AI on: Jev");
     }
 
@@ -75,6 +76,7 @@ impl App {
 
     /// Jev could not answer: say so once (`message` is its notice) and keep the plain views until `:ai on`.
     pub(super) fn triage_failed(&mut self, message: &str) {
+        self.triage_asked.clear();
         if self.triage {
             self.triage = false;
             self.warn(message.to_owned());
@@ -212,6 +214,18 @@ mod tests {
         press(&mut app, ":ai on");
         app.handle_key(code(KeyCode::Enter));
         assert!(app.triage);
+    }
+
+    #[test]
+    fn ai_on_asks_again_for_the_marks_a_failure_took_even_one_while_it_was_off() {
+        let mut app = triaging();
+        app.apply(Incoming::Queue { scope: None, me: "nina".into(), sections: sections(), opened: HashMap::new(), cached: false });
+        let asked = app.take_actions().into_iter().filter(|action| matches!(action, Action::Triage(_))).count();
+        press(&mut app, ":ai off");
+        app.handle_key(code(KeyCode::Enter));
+        app.apply(Incoming::Failed { what: Failure::Triage, message: "⚠ typesafe unavailable: quota".into() });
+        press(&mut app, ":ai on");
+        assert_eq!((asked > 0, app.handle_key(code(KeyCode::Enter)).len()), (true, asked));
     }
 
     #[test]
