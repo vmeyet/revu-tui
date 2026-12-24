@@ -448,6 +448,7 @@ mod tests {
                 path: None,
                 limit: Duration::from_secs(15),
                 input: None,
+                stop: None,
             },
             said: "a new session for !42".into(),
         };

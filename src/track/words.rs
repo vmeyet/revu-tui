@@ -7,13 +7,13 @@ use std::collections::BTreeSet;
 
 const MOST_CHARS: usize = 300;
 
-/// What the reader wrote of a track: one clean line, never empty.
+/// What the reader or an AI wrote of a track or of a step: one clean line, never empty.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub(crate) struct TrackText(String);
 
 impl TrackText {
-    /// `None` when nothing is left of `raw`, which gives the track its own words back.
+    /// `None` when nothing is left of `raw`.
     pub(crate) fn parse(raw: &str) -> Option<Self> {
         let words = crate::sanitize::text(raw).split_whitespace().collect::<Vec<_>>().join(" ");
         (!words.is_empty()).then(|| Self(words.chars().take(MOST_CHARS).collect()))
@@ -21,6 +21,13 @@ impl TrackText {
 
     pub(crate) fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+/// Through `parse`, as anything may have written the file.
+impl<'de> Deserialize<'de> for TrackText {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::parse(&String::deserialize(deserializer)?).ok_or_else(|| serde::de::Error::custom("an empty text"))
     }
 }
 

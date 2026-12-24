@@ -1,6 +1,7 @@
 //! `K` and `:review`: Claude Code reviews an MR before the reader does. It runs headless in a worktree on the MR's
 //! branch with tools that only read, is handed the MR as data it must not obey, and answers its findings as JSON;
 //! revu turns them into the reader's drafts, so nothing reaches the forge until the reader publishes it.
+use super::claude::fenced;
 use super::finding::{self, Finding};
 use super::spec::{self, Comparison, DiffShown, Gap, Spec};
 use super::subject::shortened;
@@ -27,17 +28,6 @@ const DESCRIPTION_CHARS: usize = 20_000;
 const PROMPT: &str = "Review this merge request before a human reviewer reads it. \
 Look for bugs and wrong behaviour, risky spots (security, data loss, concurrency, error handling) and code that is hard to follow. \
 Make one point per finding. Leave out praise and points you are unsure of.";
-
-/// What `claude -p --output-format json` prints, as far as revu reads it.
-#[derive(Deserialize)]
-struct Answer {
-    #[serde(default)]
-    is_error: bool,
-    /// The agent's last words: the reason, when it failed.
-    #[serde(default)]
-    result: String,
-    structured_output: Option<Findings>,
-}
 
 #[derive(Debug, Deserialize)]
 struct Findings {
@@ -80,12 +70,12 @@ impl Agent {
         let specs = spec::read_specs(run, repo, issues, &review.mr);
         let printed = run.output(&self.review_call(prompt(self.review.prompt.as_deref(), review, &specs), &schema(&specs), &dir));
         worktree::remove(run, repo, &dir).unwrap_or_else(|error| tracing::warn!("{error:#}: {} stays", dir.display()));
-        let findings = findings(&printed?)?;
+        let findings = claude::answer_in(&printed?, "the quick review")?;
         Ok(drafts(findings, &specs, review, &dir))
     }
 
     fn review_call(&self, prompt: String, schema: &str, dir: &Path) -> Call {
-        Call { limit: TIMEOUT, ..claude::one_shot(prompt, schema, self.review.model.as_deref(), dir) }
+        Call { limit: TIMEOUT, ..claude::one_shot(prompt, schema, self.review.model.as_deref(), claude::Tools::ReadOnly, dir) }
     }
 }
 
@@ -125,22 +115,6 @@ fn prompt(instructions: Option<&str>, review: &Review, specs: &[Spec]) -> String
     parts.join("\n\n") + "\n"
 }
 
-/// `text` inside `<tag>` tags as it is, so code reads as written, with every closing tag it holds broken, in any case,
-/// so it cannot end its own.
-pub(super) fn fenced(tag: &str, text: &str) -> String {
-    let closing = format!("</{tag}");
-    let lower = text.to_ascii_lowercase();
-    let mut kept = String::with_capacity(text.len());
-    let mut from = 0;
-    for (at, _) in lower.match_indices(&closing) {
-        kept.push_str(&text[from..at]);
-        kept.push_str("<\\/");
-        from = at + 2;
-    }
-    kept.push_str(&text[from..]);
-    format!("<{tag}>\n{kept}\n</{tag}>")
-}
-
 /// The files of the diff with each line's numbers, cut past `DIFF_CHARS`.
 fn diff_text(files: &[File]) -> String {
     let text: String = files.iter().map(file_text).collect();
@@ -173,16 +147,6 @@ fn hunk_text(hunk: &Hunk) -> String {
     let lines =
         hunk.lines.iter().map(|line| format!("{:>6} {:>6} {}{}\n", number(line.old), number(line.new), line.kind.sign(), line.text));
     format!("{}\n{}", hunk.header, lines.collect::<String>())
-}
-
-/// The findings in what Claude Code printed, every string cleaned as forge text is: the agent read the MR's text and
-/// may repeat it.
-fn findings(printed: &str) -> Result<Findings> {
-    let answer: Answer = crate::sanitize::json(printed.as_bytes(), None)?;
-    match answer.structured_output {
-        Some(findings) if !answer.is_error => Ok(findings),
-        _ => bail!("the quick review failed: {}", shortened(answer.result.trim(), 200)),
-    }
 }
 
 /// One draft per finding or gap the diff has a line for, gaps first, then the most serious findings, and one on the MR
@@ -513,7 +477,10 @@ mod tests {
     #[test]
     fn a_failed_run_says_why() {
         let failed = serde_json::json!({"type": "result", "is_error": true, "result": "Credit balance is too low"}).to_string();
-        assert_eq!(findings(&failed).unwrap_err().to_string(), "the quick review failed: Credit balance is too low");
+        assert_eq!(
+            claude::answer_in::<Findings>(&failed, "the quick review").unwrap_err().to_string(),
+            "the quick review failed: Credit balance is too low"
+        );
     }
 
     #[test]

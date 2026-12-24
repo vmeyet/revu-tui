@@ -13,6 +13,8 @@ mod id;
 mod inputs;
 mod links;
 mod order;
+#[expect(dead_code, reason = "the pages of the tracks do not ask for one yet")]
+mod overview;
 mod plan;
 mod planned;
 mod prose;
@@ -31,6 +33,7 @@ pub(crate) use graph::{Graph, GraphRow};
 pub(crate) use guess::Guess;
 pub(crate) use id::TrackId;
 pub(crate) use inputs::{Inputs, Origin, Outcome};
+pub(crate) use overview::{Overview, state_words};
 pub(crate) use plan::{Plan, PlanNotes, StepNotes};
 pub(crate) use planned::Plans;
 pub(crate) use record::{Memory, Records, Sighting, Unlisted, with_answers};
@@ -56,7 +59,7 @@ use std::sync::Arc;
 const MOST_FREED: usize = 3;
 
 /// Which step of its track, as the reader is told: `C` as its plan letters it, or its MR, `!42`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct StepId(String);
 
@@ -243,6 +246,9 @@ pub(crate) struct Track {
     /// One line: the reader's, else the goal of the plan; `Track::about` says what is known without one.
     #[serde(skip)]
     description: Option<About>,
+    /// What an AI wrote of it, while it still stands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) overview: Option<TrackText>,
     pub(crate) project: ProjectPath,
     /// `None` for a stack.
     pub(crate) plan: Option<PlanNotes>,
@@ -274,6 +280,9 @@ pub(crate) struct Step {
     pub(crate) drift: Option<Drift>,
     /// `None` for a step no plan lists.
     pub(crate) notes: Option<StepNotes>,
+    /// What an AI wrote of it, while it still stands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) overview: Option<TrackText>,
     pub(crate) mrs: Vec<Member>,
 }
 
@@ -387,7 +396,7 @@ impl Track {
         let is_left = |guess: &Guess| steps.iter().any(|step| step.id == guess.step && step.stage != Stage::Merged);
         let guesses = guesses.into_iter().filter(is_left).collect();
         let description = plan.as_ref().and_then(|plan| plan.goal.lines().next()).map(About::by_plan);
-        Self { id, name, description, project, plan, steps, guesses, knows_open: reader.knows_open }
+        Self { id, name, description, overview: None, project, plan, steps, guesses, knows_open: reader.knows_open }
     }
 
     /// The MR that joined `step` on the word of Jev: it shows there, and still counts for nothing.
@@ -559,7 +568,7 @@ impl Step {
         let OutlineStep { id, name, role, needs, mrs, notes } = outline;
         let beside = agents::turn_with_no_open_mr(&agents, &mrs, stage);
         let turn = turn_on(&mrs, &agents, progress, reader, is_elsewhere, beside);
-        Self { id, name, role, stage, needs, frees, turn, agents, drift, notes, mrs }
+        Self { id, name, role, stage, needs, frees, turn, agents, drift, notes, overview: None, mrs }
     }
 
     /// What holds it, in the words of its plan, when no step does.
