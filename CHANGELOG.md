@@ -7,6 +7,8 @@ Each entry says what changed, then where, then how to use it.
 
 ## Unreleased
 
+## 0.22.1 - 2026-12-24
+
 ### Fixed
 
 - **A key pressed while a diff loads no longer acts on another MR.**
