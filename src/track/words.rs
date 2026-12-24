@@ -1,5 +1,5 @@
 //! The name and the description the reader gave a track, which go over what its plan or its MRs say.
-use super::{Track, TrackId};
+use super::{About, Track, TrackId};
 use crate::forge::MrKey;
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
@@ -62,8 +62,9 @@ impl Words {
     }
 
     pub(super) fn over(&self, track: Track) -> Track {
-        let written = |text: &Option<TrackText>| text.as_ref().map(|text| text.as_str().to_owned());
-        Track { name: written(&self.name).unwrap_or(track.name), description: written(&self.description).or(track.description), ..track }
+        let name = self.name.as_ref().map_or(track.name, |name| name.as_str().to_owned());
+        let description = self.description.as_ref().map(|text| About::by_reader(text.as_str())).or(track.description);
+        Track { name, description, ..track }
     }
 }
 
@@ -80,7 +81,7 @@ pub(crate) struct Edit {
 
 impl Edit {
     pub(crate) fn of_track(track: &Track, field: TrackField, text: Option<TrackText>, today: NaiveDate) -> Self {
-        let members = track.steps.iter().flat_map(super::Step::every_mr).map(crate::forge::QueueMr::key).collect();
+        let members = track.every_mr().map(crate::forge::QueueMr::key).collect();
         Self { track: track.id.clone(), members, field, text, written_on: today }
     }
 
@@ -94,14 +95,23 @@ impl Track {
     pub(crate) fn text_of(&self, field: TrackField) -> &str {
         match field {
             TrackField::Name => &self.name,
-            TrackField::Description => self.description.as_deref().unwrap_or_default(),
+            TrackField::Description => self.description.as_ref().map_or("", |about| &about.text),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::fixture::plan_track;
     use super::*;
+
+    #[test]
+    fn a_description_i_wrote_replaces_the_goal_of_the_plan_and_says_it_is_mine() {
+        let track = plan_track("# Plan: bulk export\n\n## Goal\nAnyone can export.\n\n## Steps\n- [ ] **A. Job.**\n");
+        let words = Words { name: None, description: TrackText::parse("For finance") };
+        let about = words.over(track).about(|_| String::new(), |_| String::new());
+        assert_eq!(serde_json::to_value(about).unwrap(), serde_json::json!({"text": "For finance", "by": "reader"}));
+    }
 
     #[test]
     fn what_the_reader_writes_becomes_one_clean_short_line() {

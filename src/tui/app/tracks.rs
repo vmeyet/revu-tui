@@ -391,8 +391,10 @@ mod tests {
     use super::TrackRow;
     use crate::forge::{MergeVerdict, Size, Where};
     use crate::track::Plans;
+    use crate::track::fixture::plan_track;
     use crate::tui::app::test_support::*;
     use crate::tui::app::track_fixtures::*;
+    use crate::tui::tracks_view::about;
     use ratatui::style::Modifier;
 
     /// The MR the keys act on.
@@ -407,6 +409,18 @@ mod tests {
         insta::assert_snapshot!("tracks_60", render(&mut app, 60, 40));
         insta::assert_snapshot!("tracks_110", render(&mut app, 110, 28));
         insta::assert_snapshot!("tracks_170", render(&mut app, 170, 28));
+    }
+
+    #[test]
+    fn a_list_of_every_project_names_the_one_of_a_track_nobody_described() {
+        let mut app = on_tracks(three_tracks());
+        let stack = app.tracks.all[0].clone();
+        let goal = plan_track("# Plan: x\n\n## Goal\nAnyone can export.\n\n## Steps\n- [ ] **A. Job.**\n");
+        let bare = plan_track("# Plan: x\n\n## Steps\n- [ ] **A. Job.**\n");
+        let said = |app: &App| [&stack, &goal, &bare].map(|track| about(app, track));
+        assert_eq!(said(&app), ["nina · 2d", "Anyone can export.", ""]);
+        app.everywhere = true;
+        assert_eq!(said(&app), ["acme/widgets · nina · 2d", "Anyone can export.", "acme/widgets"]);
     }
 
     #[test]

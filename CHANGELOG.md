@@ -28,7 +28,7 @@ Each entry says what changed, then where, then how to use it.
   On the page `:tracks` opens, in the project of your checkout: a green block is merged, a blue one can start.
   Press `y` on a step under `CAN START` to copy its brief for whoever builds it.
 - **Give a track your own name and description.**
-  On the pages of `:tracks`: only revu on this machine shows them, and the plan file does not change.
+  On the pages of `:tracks` and in `revu tracks`: only revu on this machine shows them, and the plan file does not change.
   Press `e` for the name or `E` for the description, and empty the text to go back to what the plan says.
 - **A track keeps its merged MRs: their steps turn green, even with a box nobody ticked in the plan.**
   On the pages of `:tracks` and in `revu tracks`, on GitLab and GitHub: a stack whose first MR merged stays one track.

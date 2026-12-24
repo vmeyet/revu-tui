@@ -70,6 +70,7 @@ impl TrackField {
 #[cfg(test)]
 mod tests {
     use crate::forge::Sections;
+    use crate::track::TrackField;
     use crate::tui::app::test_support::*;
     use crate::tui::app::track_fixtures::*;
 
@@ -95,9 +96,9 @@ mod tests {
         app.handle_key(code(KeyCode::Enter))
     }
 
-    fn shown(app: &App) -> (String, Option<String>) {
+    fn shown(app: &App) -> (String, String) {
         let track = app.tracks.page().unwrap().0;
-        (track.name.clone(), track.description.clone())
+        (track.name.clone(), track.text_of(TrackField::Description).to_owned())
     }
 
     #[test]
@@ -126,7 +127,7 @@ mod tests {
         let before = shown(&app);
         edit(&mut app, "e", "Exports");
         edit(&mut app, "E", "For finance");
-        assert_eq!(shown(&app), ("Exports".to_owned(), Some("For finance".to_owned())));
+        assert_eq!(shown(&app), ("Exports".to_owned(), "For finance".to_owned()));
         edit(&mut app, "e", "");
         edit(&mut app, "E", "");
         assert_eq!((shown(&app), toast(&app)), (before, "description back to the one revu gives it"));

@@ -11,6 +11,7 @@ CAN START 1
   p1  Bigger disk for the workers  Bulk export  frees 7 steps
 
 Bulk export · 0 of 6 merged · 1 on you
+  Anyone can export a report of any size, with no timeout.
   p1   Bigger disk for the workers  before            can start
   A    Export job                             on p1   p1                nothing is left to fix, but the forge did not say whether it can merge, after p1  2d
   B    stream the rows                        on A    waits

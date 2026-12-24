@@ -34,6 +34,19 @@ pub(crate) enum Who {
     Nobody,
 }
 
+impl Who {
+    /// `omar, lea`, or what I do when the move is mine.
+    pub(crate) fn words(&self) -> String {
+        match self {
+            Who::Me { act } => act.words().to_owned(),
+            Who::People { usernames } => usernames.join(", "),
+            Who::Pipeline => "pipeline".to_owned(),
+            Who::Step { id } => id.to_string(),
+            Who::Nobody => "nobody".to_owned(),
+        }
+    }
+}
+
 /// What I do next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

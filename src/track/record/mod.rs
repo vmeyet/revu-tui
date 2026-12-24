@@ -246,8 +246,7 @@ impl Records {
     /// The last day a record with an MR of `track` finished; `None` when an MR of it is in no finished one.
     fn finish_of(&self, track: &Track) -> Option<NaiveDate> {
         let holder = |mr: &MrKey| self.0.iter().find(|record| record.members.iter().any(|member| member.mr == *mr));
-        let finishes: Option<Vec<NaiveDate>> =
-            track.steps.iter().flat_map(super::Step::every_mr).map(|mr| holder(&mr.key())?.dates.finished_on()).collect();
+        let finishes: Option<Vec<NaiveDate>> = track.every_mr().map(|mr| holder(&mr.key())?.dates.finished_on()).collect();
         finishes?.into_iter().max()
     }
 
@@ -395,8 +394,7 @@ pub(crate) fn with_answers(mut known: BTreeMap<MrKey, FoundMr>, answers: Vec<Fou
 
 /// The MRs `sections` lists in none of `tracks`.
 fn alone_in(sections: &Sections, tracks: &[Track]) -> BTreeSet<MrKey> {
-    let in_tracks: HashSet<MrKey> =
-        tracks.iter().flat_map(|track| &track.steps).flat_map(super::Step::every_mr).map(QueueMr::key).collect();
+    let in_tracks: HashSet<MrKey> = tracks.iter().flat_map(Track::every_mr).map(QueueMr::key).collect();
     sections.all().map(QueueMr::key).filter(|mr| !in_tracks.contains(mr)).collect()
 }
 

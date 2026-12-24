@@ -1,5 +1,7 @@
 //! Tracks: a body of work cut in steps, each step an MR, with who moves next on each.
 //! A source says what a track is made of, as an `Outline`; `Track::new` works out the rest, so nothing derived is stored.
+mod about;
+mod check;
 mod dates;
 #[cfg(test)]
 pub(crate) mod fixture;
@@ -16,6 +18,8 @@ pub(crate) mod title;
 mod turn;
 mod words;
 
+pub(crate) use about::{About, Writer};
+pub(crate) use check::{Drift, Spot, ToCheck};
 pub(crate) use graph::{Graph, GraphRow};
 pub(crate) use id::TrackId;
 pub(crate) use inputs::{Inputs, Origin, Outcome};
@@ -67,6 +71,17 @@ pub(crate) enum Role {
     After,
 }
 
+impl Role {
+    pub(crate) fn words(self) -> &'static str {
+        match self {
+            Role::Main => "steps",
+            Role::Before => "before",
+            Role::Beside => "beside",
+            Role::After => "after",
+        }
+    }
+}
+
 /// How far a step went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -85,19 +100,15 @@ pub(crate) enum Stage {
     Blocked,
 }
 
-/// Where the plan and the forge disagree on a step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Drift {
-    TickedWithOpenMr,
-    MergedNotTicked,
-}
-
-impl Drift {
+impl Stage {
     pub(crate) fn words(self) -> &'static str {
         match self {
-            Drift::TickedWithOpenMr => "ticked in the plan, its MR is still open",
-            Drift::MergedNotTicked => "its MR is merged, the plan does not tick it yet",
+            Stage::Merged => "merged",
+            Stage::InReview => "in review",
+            Stage::Draft => "draft",
+            Stage::CanStart => "can start",
+            Stage::Waits => "waits",
+            Stage::Blocked => "blocked",
         }
     }
 }
@@ -205,8 +216,9 @@ impl OutlineStep {
 pub(crate) struct Track {
     pub(crate) id: TrackId,
     pub(crate) name: String,
-    /// One line: the reader's, else the goal of the plan.
-    pub(crate) description: Option<String>,
+    /// One line: the reader's, else the goal of the plan; `Track::about` says what is known without one.
+    #[serde(skip)]
+    description: Option<About>,
     pub(crate) project: ProjectPath,
     /// `None` for a stack.
     pub(crate) plan: Option<PlanNotes>,
@@ -275,7 +287,7 @@ fn from_queue(sections: &Sections, hosts: &Hosts, me: &Identities, plans: Option
     let mut tracks = memory.recognized(tracks, sections, plans);
     tracks.sort_by_cached_key(|track| {
         let first = track.waits_on_me().map(|waiting| waiting.place()).min();
-        (track.is_finished(), first.is_none(), first, Reverse(track.steps.iter().flat_map(Step::every_mr).map(|mr| mr.updated_at).max()))
+        (track.is_finished(), first.is_none(), first, Reverse(track.last_changed()))
     });
     tracks
 }
@@ -329,8 +341,18 @@ impl Track {
             step
         };
         let steps = steps.into_iter().zip(frees).map(step).collect();
-        let description = plan.as_ref().and_then(|plan| plan.goal.lines().next()).map(str::to_owned);
+        let description = plan.as_ref().and_then(|plan| plan.goal.lines().next()).map(About::by_plan);
         Self { id, name, description, project, plan, steps, knows_open: reader.knows_open }
+    }
+
+    /// Its MRs, the merged ones too.
+    pub(crate) fn every_mr(&self) -> impl Iterator<Item = &QueueMr> {
+        self.steps.iter().flat_map(Step::every_mr)
+    }
+
+    /// When an MR of it last changed.
+    pub(crate) fn last_changed(&self) -> Option<DateTime<Utc>> {
+        self.every_mr().map(|mr| mr.updated_at).max()
     }
 
     /// The steps the count of a track holds: neither what comes before it, nor beside, nor after.
