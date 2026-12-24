@@ -175,6 +175,11 @@ impl Reach {
             Self::Local => diff == DiffKind::Local,
         }
     }
+
+    /// Whether the action takes the MR or its threads, and not only the lines on screen: it waits for the right MR to show.
+    pub(crate) fn needs_the_mr(self) -> bool {
+        matches!(self, Self::Forge | Self::Whole)
+    }
 }
 
 /// Where a key does an action.
