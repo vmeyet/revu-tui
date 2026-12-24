@@ -148,6 +148,7 @@ fn next_on_their_mr(mr: &QueueMr, me: &Me, reader: &Reader<'_>) -> WhoAndWhy {
     let author = |why: &str| (Who::People { usernames: vec![mr.author.clone()] }, why.to_owned());
     let set_aside = mr.reason.as_ref().filter(|reason| reason.moves_out()).map(ToString::to_string);
     let i_only_commented = mr.my_state(me) == Some(ReviewState::Reviewed);
+    let is_awaited = unanswered_reviewers(mr, me).next().is_some();
     if let Some(reason @ Reason::NotReadyWord { .. }) = &mr.reason {
         return author(&reason.to_string());
     }
@@ -159,7 +160,7 @@ fn next_on_their_mr(mr: &QueueMr, me: &Me, reader: &Reader<'_>) -> WhoAndWhy {
         () if changes_requested(mr) => author("a reviewer requested changes"),
         () if mr.unresolved > 0 => author(&threads(mr.unresolved)),
         () if set_aside.is_some() => author(&set_aside.unwrap_or_default()),
-        () if lacks_approval(mr, me) && i_only_commented => author("it needs an approval, and you commented on it"),
+        () if lacks_approval(mr, me) && i_only_commented && !is_awaited => author("it needs an approval, and you commented on it"),
         () if lacks_approval(mr, me) => waits_on_reviewers(mr, me)
             .unwrap_or_else(|| (Who::Nobody, "it needs an approval and revu sees no reviewer left to give one".to_owned())),
         () if mr.approved_by.is_empty() && mr.reviewers.is_empty() => author("nobody was asked to review it"),
@@ -190,18 +191,21 @@ fn changes_requested(mr: &QueueMr) -> bool {
 /// The forge asks for one more, or somebody was asked and nobody approved yet, even where the forge would merge without.
 fn lacks_approval(mr: &QueueMr, me: &Me) -> bool {
     let needed = matches!(mr.merge_verdict, MergeVerdict::NotApproved | MergeVerdict::ChangesRequested);
-    let unanswered = other_reviewers(mr, me).any(|r| is_unanswered(r.state));
-    needed || mr.approvals_left.is_some_and(|left| left > 0) || (mr.approved_by.is_empty() && unanswered)
+    let is_awaited = unanswered_reviewers(mr, me).next().is_some();
+    needed || mr.approvals_left.is_some_and(|left| left > 0) || (mr.approved_by.is_empty() && is_awaited)
 }
 
 /// The reviewers who can still approve: the ones who did not answer, else the ones who only commented; `None` when there
 /// is nobody.
 fn waits_on_reviewers(mr: &QueueMr, me: &Me) -> Option<WhoAndWhy> {
-    let named = |wanted: fn(ReviewState) -> bool| -> Vec<String> {
-        other_reviewers(mr, me).filter(|r| wanted(r.state)).map(|r| r.username.clone()).collect()
-    };
-    let usernames = Some(named(is_unanswered)).filter(|names| !names.is_empty()).unwrap_or_else(|| named(|s| s == ReviewState::Reviewed));
+    let unanswered: Vec<String> = unanswered_reviewers(mr, me).map(|r| r.username.clone()).collect();
+    let commented = || other_reviewers(mr, me).filter(|r| r.state == ReviewState::Reviewed).map(|r| r.username.clone()).collect();
+    let usernames = if unanswered.is_empty() { commented() } else { unanswered };
     (!usernames.is_empty()).then(|| (Who::People { usernames }, "it needs an approval".to_owned()))
+}
+
+fn unanswered_reviewers<'a>(mr: &'a QueueMr, me: &'a Me) -> impl Iterator<Item = &'a ReviewerState> {
+    other_reviewers(mr, me).filter(|r| is_unanswered(r.state))
 }
 
 /// GitHub lists an author who answered a thread as a reviewer.
@@ -322,6 +326,20 @@ mod tests {
         let commented = QueueMr { approvals_left: Some(1), reviewers: asked("nina", ReviewState::Reviewed), ..omars() };
         let expected = (people(&["omar"]), "it needs an approval, and you commented on it".to_owned());
         assert_eq!(turn(&commented, &[commented.key()], None), expected);
+    }
+
+    #[test]
+    fn an_mr_i_only_commented_on_waits_on_the_reviewers_who_did_not_answer() {
+        let reviewers = [asked("nina", ReviewState::Reviewed), asked("lea", ReviewState::Unreviewed)].concat();
+        let commented = QueueMr { approvals_left: Some(1), reviewers, ..omars() };
+        assert_eq!(turn(&commented, &[commented.key()], None), (people(&["lea"]), "it needs an approval".to_owned()));
+    }
+
+    #[test]
+    fn an_mr_every_reviewer_only_commented_on_waits_on_its_author() {
+        let reviewers = [asked("nina", ReviewState::Reviewed), asked("lea", ReviewState::Reviewed)].concat();
+        let commented = QueueMr { approvals_left: Some(1), reviewers, ..omars() };
+        assert_eq!(turn(&commented, &[], None).0, people(&["omar"]));
     }
 
     #[test]

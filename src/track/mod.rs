@@ -484,7 +484,6 @@ impl Track {
 }
 
 impl Step {
-    /// An MR that waits on me and that no other step can show (`is_elsewhere`) goes first.
     fn new(
         outline: OutlineStep,
         frees: usize,
@@ -495,11 +494,7 @@ impl Step {
         let stage = progress.stage_of(&outline);
         let drift = outline.drift(stage);
         let OutlineStep { id, name, role, needs, mrs, notes } = outline;
-        let turn = mrs
-            .iter()
-            .filter(|member| member.is_open())
-            .map(|member| Turn::next(&member.mr, reader, member.waits_for.iter().find(|id| !progress.merged.contains(id))))
-            .min_by_key(|turn| (!turn.is_mine(), is_elsewhere(&turn.mr), turn.rank()));
+        let turn = turn_on(&mrs, progress, reader, is_elsewhere);
         Self { id, name, role, stage, needs, frees, turn, drift, notes, mrs }
     }
 
@@ -533,6 +528,13 @@ impl Step {
             None => self.every_mr().max_by_key(|mr| mr.updated_at),
         }
     }
+}
+
+/// Who moves next on the MRs of a step: one that waits on me and that no other step can show (`is_elsewhere`) goes first.
+fn turn_on(mrs: &[Member], progress: &Progress<'_>, reader: &Reader<'_>, is_elsewhere: impl Fn(&MrKey) -> bool) -> Option<Turn> {
+    let open = mrs.iter().filter(|member| member.is_open());
+    let turns = open.map(|member| Turn::next(&member.mr, reader, member.waits_for.iter().find(|id| !progress.merged.contains(id))));
+    turns.min_by_key(|turn| (!turn.is_mine(), is_elsewhere(&turn.mr), turn.rank()))
 }
 
 /// `B C`.
