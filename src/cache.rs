@@ -178,9 +178,10 @@ impl Cache {
         }
     }
 
-    /// Drops what `key` held when it was set aside as unreadable.
-    pub(crate) fn forget_set_aside(&self, key: &str) -> Result<()> {
-        remove_if_there(&aside_of(&self.dir.join(key)))
+    /// Drops the files of tracks set aside as unreadable.
+    pub(crate) fn forget_unreadable_tracks(&self) -> Result<()> {
+        let is_of_tracks = |path: &&PathBuf| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("tracks."));
+        unreadable_files(&self.dir).iter().filter(is_of_tracks).try_for_each(|path| remove_if_there(path))
     }
 
     pub(crate) fn write<T: Serialize + ?Sized>(&self, key: &str, value: &T) -> Result<()> {
