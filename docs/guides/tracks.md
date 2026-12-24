@@ -124,15 +124,18 @@ It stays one track as its MRs merge.
 
 A **plan** is a Markdown file of `docs/plans`, at any depth, with checkboxes under `## Steps`.
 revu reads it in the checkout, from the default branch as you last fetched it, and never writes it.
+When revu says git does not know the default branch, run `git remote set-head origin --auto`.
+In a partial clone, `revu tracks` says how to fetch the plans git has not fetched yet.
 It shows when it has an open MR, or one revu saw merge.
 It shows too when you committed to it in the last 30 days and it has steps left.
 It shows on the list of its project only: with `--all`, revu does not see every open MR, so it cannot say what is left.
 `[tracks] plans` in the [config](../reference/config.md) names another folder.
 
 A track whose steps are all merged goes to the end of the list, then leaves it after seven days.
-One with no open MR and nothing new leaves it after 30 days, unless you committed to its plan meanwhile.
+One with no MR in the queue and nothing new leaves it after 30 days, unless you committed to its plan meanwhile.
 A plan comes back with a new MR, or when you commit a new step to it.
 revu forgets your name for a track 180 days after its last MR or edit, and after 30 for a finished stack.
+A plan file that moves keeps your name when its MRs are on the steps of the file at its new place.
 
 ## Write a plan
 
@@ -226,9 +229,8 @@ A stack holds one author's MRs: revu does not see that yours builds on someone e
 ## What can start
 
 `CAN START` lists the steps nobody started whose needs are all merged, the one that frees the most first.
-revu reads the 100 open MRs changed last, so in a busy project check that nobody started the step.
 A step whose MR revu never saw reads as not started until its box is ticked and you fetch.
-It stays empty when the open MRs of the project did not load.
+It stays empty when revu cannot see every open MR of the project: some did not load, or there are more than 300.
 
 ## Who moves the other steps
 

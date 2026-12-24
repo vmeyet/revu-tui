@@ -172,6 +172,7 @@ fn a_branch_name_used_again_does_not_rewrite_a_merged_stack() {
     let memory = seen(merged, &sections, None);
     let found = tracks(&memory, &sections, None);
     assert_eq!((found.len(), found[0].id.0.as_str()), (1, "acme/widgets!1"));
+    assert_eq!(stages(&found), [step("!1", Stage::Merged), step("!2", Stage::Merged)]);
     assert_eq!(memory.new_sighting(&found, &sections, None, today()), None);
 }
 
@@ -572,4 +573,88 @@ fn a_step_merged_in_part_stays_in_review_until_the_plan_ticks_it() {
     for whole in [merged_doing("A", &sliced(" ")), merged_doing("A1", &sliced("x"))] {
         assert_eq!(stages(&[whole]), [step("A", Stage::Merged), step("B", Stage::CanStart)]);
     }
+}
+
+#[test]
+fn a_step_merged_into_an_open_branch_no_track_has_frees_nothing_yet() {
+    let [a, _] = of_plan();
+    let low = mr(7, "omar", "low", "main");
+    let a = QueueMr { target_branch: "low".into(), ..a };
+    let before = landed(Memory::default(), &open([low.clone(), a.clone()]), Some(&three_steps()));
+    let memory = before.with_found(vec![found(&a, MrState::Merged)]);
+    let now = |low: QueueMr| stages(&tracks(&memory, &open([low]), Some(&three_steps())));
+    assert_eq!(now(low.clone())[..2], [step("A", Stage::InReview), step("B", Stage::Waits)]);
+    let itself = QueueMr { target_branch: "low".into(), ..low.clone() };
+    assert_eq!(now(itself)[..2], [step("A", Stage::Merged), step("B", Stage::CanStart)], "a fork's MR from a branch to itself");
+    let elsewhere = QueueMr { project: "acme/gadgets".into(), ..low };
+    assert_eq!(now(elsewhere)[..2], [step("A", Stage::Merged), step("B", Stage::CanStart)], "a branch of that name in another project");
+}
+
+#[test]
+fn a_merged_step_follows_where_it_merged_and_not_only_what_it_was_on() {
+    let [a, _] = of_plan();
+    let low = mr(7, "nina", "low", "main");
+    let a = QueueMr { target_branch: "low".into(), ..a };
+    let before = landed(Memory::default(), &open([low.clone(), a.clone()]), Some(&three_steps()));
+    let now = |found_now: Vec<FoundMr>, left: QueueMr| {
+        let sections = open([left]);
+        stages(&tracks(&seen(before.clone().with_found(found_now), &sections, Some(&three_steps())), &sections, Some(&three_steps())))
+    };
+    let another = mr(8, "nina", "low", "main");
+    let closed = now(vec![found(&a, MrState::Merged), found(&low, MrState::Closed)], another);
+    assert_eq!(closed[..2], [step("A", Stage::InReview), step("B", Stage::Waits)], "a new MR has the branch");
+    let on_main = QueueMr { target_branch: "main".into(), ..a };
+    let retargeted = now(vec![found(&on_main, MrState::Merged)], low);
+    assert!(retargeted.contains(&step("A", Stage::Merged)) && retargeted.contains(&step("B", Stage::CanStart)), "{retargeted:?}");
+}
+
+#[test]
+fn mrs_that_merged_into_each_other_are_merged() {
+    let circle = [mr(1, "nina", "x", "y"), mr(2, "nina", "y", "x")];
+    let memory = all_merged(circle, None);
+    assert_eq!(stages(&tracks(&memory, &open([]), None)), [step("!1", Stage::Merged), step("!2", Stage::Merged)]);
+}
+
+/// Two steps that name their MRs, in the file at `path`.
+fn plan_at(path: &str) -> Plans {
+    let plan = Plan::parse(path, "## Steps\n- [ ] **A. Job.** !1\n- [ ] **B. Rows.** Needs A. !2\n").unwrap();
+    Plans { project: "acme/widgets".into(), plans: vec![plan.with_my_change(true)] }
+}
+
+#[test]
+fn a_plan_whose_file_moved_keeps_the_name_the_reader_gave_it() {
+    let sections = open(stack());
+    let (old, new) = (plan_at(PATH), plan_at("docs/plans/done/export-plan.md"));
+    let named = renamed(landed(Memory::default(), &sections, Some(&old)), &sections, Some(&old), "Mine");
+    assert_eq!(names(&named, &sections, Some(&new)), ["Mine"], "at once");
+    let moved = landed(named, &sections, Some(&new));
+    assert_eq!(names(&moved, &sections, Some(&new)), ["Mine"], "and once saved");
+    assert_eq!(kept(&moved), [("acme/widgets:docs/plans/done/export-plan.md".to_owned(), vec![1, 2])]);
+}
+
+#[test]
+fn a_plan_that_is_no_more_gives_its_name_to_none_that_had_mrs_already() {
+    let others = |plans: Vec<Plan>| Plans { project: "acme/widgets".into(), plans };
+    let other = Plan::parse("docs/plans/other.md", "## Steps\n- [ ] **A. Job.** !1 !9\n").unwrap();
+    let [low, top] = stack();
+    let third = mr(9, "nina", "nine", "main");
+    let mine = plan_at(PATH).plans.remove(0);
+    let apart = Plan::parse("docs/plans/other.md", "## Steps\n- [ ] **A. Job.** !9\n").unwrap();
+    let (before, sections) = (others(vec![mine, apart]), open([low, top, third]));
+    let named = renamed(landed(Memory::default(), &sections, Some(&before)), &sections, Some(&before), "Mine");
+    let after = others(vec![other]);
+    assert!(names(&named, &sections, Some(&before)).contains(&"Mine".to_owned()));
+    assert!(!names(&named, &sections, Some(&after)).contains(&"Mine".to_owned()), "at once");
+    assert!(!names(&landed(named, &sections, Some(&after)), &sections, Some(&after)).contains(&"Mine".to_owned()), "and once saved");
+}
+
+#[test]
+fn a_track_whose_mrs_the_forge_never_answers_for_leaves_after_30_days_and_is_forgotten_after_180() {
+    let memory = landed(Memory::default(), &open(stack()), None);
+    let shown = tracks(&memory, &open(stack()), None);
+    let left = landed_over(&shown, memory, &open([]), None);
+    let memory = (1..=40).fold(left, |memory, day| seen_after(day, memory, &open([]), None));
+    assert_eq!([29, 30].map(|days| shown_after(days, &memory, &open([]), None)), [1, 0]);
+    assert_eq!(numbers(&memory.unlisted_to_ask(&open([]))), [1, 2], "no answer is not a merge");
+    assert_eq!([179, 180].map(|days| memory.records.clone().without_old(days_later(days)).0.len()), [1, 0]);
 }

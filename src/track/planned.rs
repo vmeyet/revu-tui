@@ -20,6 +20,10 @@ impl Plans {
         scope.is_some_and(|scope| is_same(scope, &self.project))
     }
 
+    pub(super) fn ids(&self) -> BTreeSet<TrackId> {
+        self.plans.iter().map(|plan| track_id(&self.project, plan)).collect()
+    }
+
     pub(super) fn changed_by_me_lately(&self) -> BTreeSet<TrackId> {
         self.plans.iter().filter(|plan| plan.changed_by_me_lately).map(|plan| track_id(&self.project, plan)).collect()
     }
@@ -602,9 +606,11 @@ mod tests {
 
     #[test]
     fn nothing_can_start_while_the_open_mrs_are_unknown() {
-        let sections = Sections { lacks_open: true, ..Sections::default() };
-        let found = from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), Some(&fork()), &Memory::default());
-        assert_eq!((found.len(), can_start(&found)), (1, vec![]));
+        for sections in [Sections { lacks_open: true, ..Sections::default() }, Sections { cuts_open: true, ..Sections::default() }] {
+            let found = from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), Some(&fork()), &Memory::default());
+            assert_eq!((found.len(), can_start(&found)), (1, vec![]));
+            assert_eq!(found[0].reason(&found[0].steps[1]), "revu did not read every open MR, so somebody may have started it");
+        }
     }
 
     #[test]

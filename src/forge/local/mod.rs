@@ -137,6 +137,7 @@ impl Client {
             assigned: vec![],
             open: rest,
             lacks_open: false,
+            cuts_open: false,
         };
         Ok(Fetched { queue, missing: None })
     }
@@ -198,6 +199,7 @@ pub(crate) async fn worktrees(dir: &Path) -> Result<Queue> {
         assigned: vec![],
         open,
         lacks_open: false,
+        cuts_open: false,
     })
 }
 

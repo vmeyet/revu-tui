@@ -39,6 +39,8 @@ Each entry says what changed, then where, then how to use it.
 
 ### Fixed
 
+- **A busy project shows up to 300 open MRs, not only the 100 changed last.**
+  In the queue of one project and in `revu list`, on GitLab and GitHub.
 - **A quick review checks the MR against the plan its description links to.**
   With `K` on GitLab and GitHub: a link to a plan or spec file of the project now counts, through any branch.
 - **The cached queue keeps each MR on its own host when you are logged in to several.**
