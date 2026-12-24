@@ -243,6 +243,11 @@ impl Tracks {
         self.all.iter().find(|track| track.id == id)
     }
 
+    /// The MR of that step the keys act on, the one `enter` opens.
+    pub(super) fn next_mr(&self) -> Option<&QueueMr> {
+        self.step_here()?.step.next_mr()
+    }
+
     /// The step the cursor's row acts on.
     fn step_here(&self) -> Option<Placed<'_>> {
         match self.level {
@@ -295,14 +300,6 @@ impl App {
         }
     }
 
-    /// The MR a list has under its cursor: the one `enter` opens from the tracks, else the queue's row.
-    pub(super) fn listed_mr(&self) -> Option<&QueueMr> {
-        match self.focus {
-            Focus::Tracks => self.tracks.step_here().and_then(|here| here.step.next_mr()),
-            Focus::Queue | Focus::Review | Focus::Side => self.selected_mr(),
-        }
-    }
-
     /// `!42: it can merge`, for the status row of the tracks.
     pub(crate) fn turn_reason(&self) -> Option<String> {
         let here = self.tracks.step_here()?;
@@ -317,7 +314,7 @@ impl App {
             self.go_in(Zoom::Track);
             return vec![];
         }
-        let Some(key) = self.listed_mr().map(QueueMr::key) else { return self.say_no_mr() };
+        let Some(key) = self.tracks.next_mr().map(QueueMr::key) else { return self.say_no_mr() };
         self.select_in_queue(&key);
         self.open_key(key)
     }
@@ -355,7 +352,7 @@ impl App {
 
     /// The link of the MR, else what to tell whoever builds the step.
     fn copy_from_tracks(&mut self) -> Vec<Action> {
-        if let Some(mr) = self.listed_mr() {
+        if let Some(mr) = self.tracks.next_mr() {
             return vec![Action::copy_link(mr.web_url.clone())];
         }
         let here = self.tracks.step_here();
@@ -385,7 +382,7 @@ impl App {
             Act::Open => return self.open_from_tracks(),
             Act::Refresh => return self.refresh_queue(),
             Act::OpenBrowser => {
-                let opened = self.listed_mr().map(|mr| vec![Action::OpenUrl(mr.web_url.clone())]);
+                let opened = self.tracks.next_mr().map(|mr| vec![Action::OpenUrl(mr.web_url.clone())]);
                 return opened.unwrap_or_else(|| self.say_no_mr());
             }
             Act::CopyLink => return self.copy_from_tracks(),
@@ -409,7 +406,7 @@ mod tests {
 
     /// The MR the keys act on.
     fn next(app: &App) -> Option<u64> {
-        app.listed_mr().map(|mr| mr.number)
+        app.tracks.next_mr().map(|mr| mr.number)
     }
 
     #[test]
@@ -716,13 +713,13 @@ mod tests {
         let size = Size { files: 1, additions: 2, deletions: 1 };
         app.apply(Incoming::Sizes(vec![SizeAt { mr: at, size }]));
         press(&mut app, "g");
-        assert_eq!(app.listed_mr().unwrap().size, Some(size));
+        assert_eq!(app.tracks.next_mr().unwrap().size, Some(size));
     }
 
     #[test]
     fn an_mr_that_fails_to_open_does_not_take_the_reader_off_the_tracks() {
         let mut app = on_tracks(three_tracks());
-        let key = app.listed_mr().unwrap().key();
+        let key = app.tracks.next_mr().unwrap().key();
         press_keys(&mut app, &[code(KeyCode::Enter), code(KeyCode::Enter), code(KeyCode::Esc)]);
         app.apply(Incoming::Failed { what: Failure::Open { key }, message: "offline".into() });
         assert_eq!(app.focus, Focus::Tracks);
@@ -733,7 +730,7 @@ mod tests {
         let mut app = on_tracks(three_tracks());
         render(&mut app, 170, 40);
         press(&mut app, "G");
-        let key = app.listed_mr().unwrap().key();
+        let key = app.tracks.next_mr().unwrap().key();
         press_keys(&mut app, &[code(KeyCode::Enter), code(KeyCode::Char('h'))]);
         app.apply(Incoming::Failed { what: Failure::Open { key }, message: "offline".into() });
         assert_eq!(app.focus, Focus::Queue);

@@ -342,8 +342,11 @@ impl App {
         if matches!(self.queue_rows().get(self.queue_selected), Some(QueueRow::Project { .. })) {
             return self.fold_project(FoldMove::Toggle).unwrap_or_default();
         }
-        let Some(mr) = self.selected_mr() else { return vec![] };
-        let key = mr.key();
+        self.selected_mr().map(QueueMr::key).map(|key| self.open_mr(key)).unwrap_or_default()
+    }
+
+    /// Shows the MR `key` with the cursor on its newest mention, when it has one.
+    pub(super) fn open_mr(&mut self, key: crate::forge::MrKey) -> Vec<Action> {
         self.aim_at_mention(&key);
         let opening = self.open_key(key);
         [opening, self.land_on_mention()].concat()
@@ -353,7 +356,7 @@ impl App {
     /// over one commit's, since the reader asked for the MR.
     pub(super) fn open_key(&mut self, key: crate::forge::MrKey) -> Vec<Action> {
         if self.open.as_ref().is_some_and(|o| o.key == key) {
-            self.opening.take_if(|opening| *opening != key);
+            self.stay_on_the_open_mr();
             self.back_on_the_mr();
             self.go_in(Zoom::Diff);
             return vec![];

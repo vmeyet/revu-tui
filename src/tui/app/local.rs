@@ -49,25 +49,46 @@ impl App {
         act.row().reach.serves(self.open_diff()) && self.refusal(act).is_none()
     }
 
-    /// Why the forge would refuse `act` on the MR under the keys, as it last said, in the words a toast shows.
+    /// Why `act` is refused now, in the words a toast shows; `refusal_in` says on what.
     pub(crate) fn refusal(&self, act: Act) -> Option<String> {
         self.refusal_in(self.focus, act)
     }
 
-    /// Why the forge would refuse `act` pressed in `pane`, on the MR that key acts on: the queue's row, else the open MR.
+    /// Why `act` pressed in `pane` is refused, on the MR that key acts on: the queue's row, else the open MR, once it is
+    /// the one on screen.
     pub(crate) fn refusal_in(&self, pane: Focus, act: Act) -> Option<String> {
+        self.no_mr_to_act_on(pane, act).or_else(|| self.forge_refusal(pane, act))
+    }
+
+    fn no_mr_to_act_on(&self, pane: Focus, act: Act) -> Option<String> {
+        let on_the_open_diff = reads_the_open_diff(act);
+        if on_the_open_diff && self.hides_the_diff(pane) {
+            return Some("open the MR first".to_owned());
+        }
+        let on_the_shown_mr = matches!(pane, Focus::Review | Focus::Side) && act.row().reach.needs_the_mr();
+        self.still_loading().filter(|_| on_the_open_diff || on_the_shown_mr)
+    }
+
+    /// Whether `pane` has the screen to itself, so an open MR under it may be any other than the row under the cursor.
+    /// The diff of `revu local` follows the cursor.
+    fn hides_the_diff(&self, pane: Focus) -> bool {
+        match pane {
+            Focus::Tracks => self.layout.is_compact() || !self.tracks.is_beside_the_diff(),
+            Focus::Queue => self.layout.is_compact() && !self.is_local(),
+            Focus::Review | Focus::Side => false,
+        }
+    }
+
+    fn forge_refusal(&self, pane: Focus, act: Act) -> Option<String> {
         match act {
             Act::Merge => self.merge_refusal(pane).map(|reason| format!("cannot merge: {reason}")),
-            _ if pane == Focus::Tracks && !self.tracks.is_beside_the_diff() && reads_the_open_diff(act) => {
-                Some("open the MR first".to_owned())
-            }
             Act::Approve | Act::ApproveCommand => self.approval_refusal(),
             Act::NameCommand | Act::DescribeCommand => self.track_edit_refusal(),
             _ => None,
         }
     }
 
-    /// A key out of reach does nothing but say why: the forge's refusal, or, on one commit's diff, that the MR's diff
+    /// A key out of reach does nothing but say why: the refusal, or, on one commit's diff, that the MR's diff
     /// under it takes that key.
     pub(super) fn refuse_key(&mut self, act: Act) -> Vec<Action> {
         if !act.row().reach.serves(self.diff_kind()) {
@@ -122,9 +143,9 @@ impl App {
         self.show_selected_worktree()
     }
 
-    /// The diff of the row under the cursor, asked for unless it is on its way or on screen.
+    /// The diff of the row under the cursor, asked for unless it is on its way or on screen, or a box is open on this one.
     pub(super) fn show_selected_worktree(&mut self) -> Vec<Action> {
-        if !self.is_local() {
+        if !self.is_local() || self.input.is_some() {
             return vec![];
         }
         let Some(key) = self.selected_mr().map(crate::forge::QueueMr::key) else { return vec![] };
@@ -151,6 +172,12 @@ impl App {
     /// The MR or the worktree being opened, else the open one.
     pub(super) fn shown_key(&self) -> Option<&super::MrKey> {
         self.opening.as_ref().or(self.open.as_ref().map(|open| &open.key))
+    }
+
+    /// The reader asked for the open MR: another one on its way no longer takes its place.
+    pub(super) fn stay_on_the_open_mr(&mut self) {
+        let open = self.open.as_ref().map(|open| &open.key);
+        self.opening.take_if(|asked| Some(&*asked) != open);
     }
 
     /// The folded section whose header the cursor sits on, on a local screen, before new rows move it.
@@ -213,7 +240,16 @@ impl App {
 
 /// Whether `act` works on the diff on screen, which the tracks hide.
 fn reads_the_open_diff(act: Act) -> bool {
-    matches!(act, Act::Approve | Act::ApproveCommand | Act::PublishCommand | Act::ThreadsCommand | Act::CommitsCommand | Act::ViewCommand)
+    matches!(
+        act,
+        Act::Approve
+            | Act::ApproveCommand
+            | Act::PublishCommand
+            | Act::SendCommand
+            | Act::ThreadsCommand
+            | Act::CommitsCommand
+            | Act::ViewCommand
+    )
 }
 
 #[cfg(test)]
@@ -720,6 +756,16 @@ mod tests {
         let row = app.selected_mr().unwrap().key();
         assert_ne!(row, local_key());
         assert_eq!(actions, vec![Action::Open(row)]);
+    }
+
+    #[test]
+    fn the_wheel_over_the_rows_does_not_change_the_worktree_under_a_comment() {
+        let mut app = on_the_screen();
+        app.focus = Focus::Review;
+        render(&mut app, 220, 30);
+        app.input = Some(Input::Reply { thread: "aaaa".into() });
+        let at = app.drawn.list_rows.iter().find(|row| row.index == app.queue_selected).copied().unwrap().area;
+        assert_eq!((wheel(&mut app, true, at.x + 1, at.y), app.opening), (vec![], None));
     }
 
     #[test]

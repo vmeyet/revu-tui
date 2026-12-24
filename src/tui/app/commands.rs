@@ -1,5 +1,6 @@
 //! The palette: MRs, the open MR's files, or commands, typed instead of walked to.
-use super::{Action, App, Focus};
+use super::mr_here::MrHere;
+use super::{Action, App};
 use crate::agent::Choice;
 use crate::forge::{MrKey, ProjectPath, QueueMr, Where};
 use crate::mrref::{self, MrLink};
@@ -238,7 +239,7 @@ impl App {
     fn run_command(&mut self, command: Command) -> Vec<Action> {
         match command {
             Command::Go(reference) => self.open_reference(&reference),
-            Command::Copy => self.link_here().map(|url| vec![Action::copy_link(url)]).unwrap_or_default(),
+            Command::Copy => self.copy_link_here(),
             Command::Approve => self.toggle_approval(),
             Command::Send => self.send_drafts(),
             Command::Publish => {
@@ -334,12 +335,20 @@ impl App {
         Ok(MrKey { host, project: link.project, number: link.number })
     }
 
-    /// The page of the line under the cursor in an open MR, else of the MR selected in the queue.
+    /// The page of the line under the cursor in an open MR, else of the MR a list has under its cursor.
     fn link_here(&self) -> Option<String> {
-        match (&self.open, self.focus) {
-            (Some(open), Focus::Review | Focus::Side) => Some(open.line_url(self.hosts.kind_of(&open.key))),
-            _ => self.listed_mr().map(|mr| mr.web_url.clone()),
-        }
+        self.mr_here().map(|here| match here {
+            MrHere::Open(open) => open.line_url(self.hosts.kind_of(&open.key)),
+            MrHere::Row(mr) => mr.web_url.clone(),
+        })
+    }
+
+    pub(super) fn copy_link_here(&self) -> Vec<Action> {
+        self.link_here().map(Action::copy_link).into_iter().collect()
+    }
+
+    pub(super) fn open_link_here(&self) -> Vec<Action> {
+        self.link_here().map(Action::OpenUrl).into_iter().collect()
     }
 
     fn set(&mut self, key: &str, value: &str) -> Vec<Action> {

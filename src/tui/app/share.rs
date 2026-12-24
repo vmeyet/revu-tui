@@ -1,6 +1,7 @@
 //! `Y` and `:share`: pick where to post, add an optional note, read the message, then `y` sends it.
 //! Nothing leaves before that `y`; `esc` at any step drops it all.
-use super::{Action, App, Focus};
+use super::mr_here::MrHere;
+use super::{Action, App};
 use crate::share::{Fields, Target, render};
 use crossterm::event::{KeyCode, KeyEvent};
 use vtui::field::{Field, adds_a_line};
@@ -64,12 +65,9 @@ impl App {
     }
 
     fn share_fields(&self) -> Option<(String, Fields)> {
-        let (key, fields) = match (self.focus, &self.open) {
-            (Focus::Queue | Focus::Tracks, _) | (_, None) => {
-                let mr = self.listed_mr()?;
-                (mr.key(), Fields::from_queue(mr, self.hosts.kind_of(&mr.key())))
-            }
-            (_, Some(open)) => (open.key.clone(), Fields::from_mr(&open.review.mr, self.hosts.kind_of(&open.key))),
+        let (key, fields) = match self.mr_here()? {
+            MrHere::Row(mr) => (mr.key(), Fields::from_queue(mr, self.hosts.kind_of(&mr.key()))),
+            MrHere::Open(open) => (open.key.clone(), Fields::from_mr(&open.review.mr, self.hosts.kind_of(&open.key))),
         };
         Some((self.host_of(&key).to_owned(), fields))
     }

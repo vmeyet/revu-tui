@@ -148,7 +148,6 @@ impl App {
     /// read already on its way.
     pub(super) fn check_merge(&mut self) -> Vec<Action> {
         let Some(target) = self.merge_target() else {
-            self.toast("another MR is opening: press M once it shows");
             return vec![];
         };
         self.say_checking(target.key());
@@ -282,8 +281,8 @@ impl App {
             return None;
         }
         let open = self.open.as_ref().filter(|open| open.select_from.is_none() && !self.reads_a_commit())?;
-        let leaving = self.opening.as_ref().is_some_and(|opening| *opening != open.key);
-        (!leaving).then(|| MergeTarget::Open { key: open.key.clone(), head: open.review.mr.refs.head.clone() })
+        let target = MergeTarget::Open { key: open.key.clone(), head: open.review.mr.refs.head.clone() };
+        self.still_loading().is_none().then_some(target)
     }
 
     fn say_checking(&mut self, key: &MrKey) {
@@ -571,7 +570,7 @@ mod tests {
         let mut app = with_verdict(MergeVerdict::Checking);
         app.opening = Some(MrKey::new("acme/widgets", 43));
         assert_eq!(press(&mut app, "M"), vec![]);
-        assert_eq!(toast(&app), "another MR is opening: press M once it shows");
+        assert_eq!(toast(&app), "!43 is still loading");
     }
 
     #[test]

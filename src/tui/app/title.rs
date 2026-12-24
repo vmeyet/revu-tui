@@ -1,5 +1,6 @@
 //! `e` in the queue and `:title`: a new title for my own open MR, typed in the palette.
-use super::{Action, App, Focus};
+use super::mr_here::MrHere;
+use super::{Action, App};
 use crate::forge::{MrKey, Readiness, Title};
 use crate::tui::palette::{Mode, Palette};
 
@@ -55,18 +56,17 @@ impl App {
         Some(target)
     }
 
-    /// The open MR when the review has the focus, else the row a list has, with why I may not change it.
+    /// The MR `:title` renames, and why I may not change it when that is so.
     fn title_target_under_cursor(&self) -> Option<(TitleTarget, Option<String>)> {
-        if let (Some(open), Focus::Review | Focus::Side) = (&self.open, self.focus) {
-            let (key, mr) = (&open.key, &open.review.mr);
-            let title = self.hosts.kind_of(key).bare_title(&mr.title).to_owned();
-            return Some((TitleTarget { key: key.clone(), title, readiness: mr.readiness() }, mr.change_refusal()));
-        }
-        let mr = self.listed_mr()?;
-        let key = mr.key();
-        let title = self.hosts.kind_of(&key).bare_title(&mr.title).to_owned();
-        let refusal = mr.change_refusal(self.me.on_row(mr)).or_else(|| self.finished_reason_of(&key));
-        Some((TitleTarget { key, title, readiness: mr.readiness() }, refusal))
+        let (key, title, readiness, refusal) = match self.mr_here()? {
+            MrHere::Open(open) => (open.key.clone(), &open.review.mr.title, open.review.mr.readiness(), open.review.mr.change_refusal()),
+            MrHere::Row(mr) => {
+                let refusal = mr.change_refusal(self.me.on_row(mr)).or_else(|| self.finished_reason_of(&mr.key()));
+                (mr.key(), &mr.title, mr.readiness(), refusal)
+            }
+        };
+        let title = self.hosts.kind_of(&key).bare_title(title).to_owned();
+        Some((TitleTarget { key, title, readiness }, refusal))
     }
 }
 

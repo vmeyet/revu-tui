@@ -1,6 +1,7 @@
 //! `a` and `:session`: the agent session of the MR, or on `revu local` the branch, under the cursor. The runner finds
 //! or starts it; when several could be the one, or on `:session pick`, the search box lists them, a new one first.
-use super::{Action, App, Focus};
+use super::mr_here::MrHere;
+use super::{Action, App};
 use crate::agent::{Branch, Choice, Mr, Session, SessionState, Subject};
 use crate::forge::QueueMr;
 use crate::share::Fields;
@@ -83,10 +84,10 @@ impl App {
 
     /// What is under the cursor: the queue's row, or the open MR or worktree.
     fn session_subject(&self) -> Option<Subject> {
-        match (self.focus, &self.open) {
-            (Focus::Queue | Focus::Tracks, _) | (_, None) => self.listed_mr().map(|row| self.subject_of(row)),
-            (_, Some(open)) if open.key.is_local() => self.queue_mr(&open.key).map(|row| self.subject_of(row)),
-            (_, Some(open)) => {
+        match self.mr_here()? {
+            MrHere::Row(row) => Some(self.subject_of(row)),
+            MrHere::Open(open) if open.key.is_local() => self.queue_mr(&open.key).map(|row| self.subject_of(row)),
+            MrHere::Open(open) => {
                 let mr = &open.review.mr;
                 let fields = Fields::from_mr(mr, self.hosts.kind_of(&open.key));
                 Some(Subject::Mr(Mr { key: open.key.clone(), fields, target: mr.target_branch.clone(), mine: mr.mine }))
