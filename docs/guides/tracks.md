@@ -143,8 +143,10 @@ A track whose steps are all merged goes to the end of the list, then leaves it a
 One with no MR in the queue and nothing new leaves it after 30 days, unless you committed to its plan meanwhile.
 A plan comes back with a new MR, or when you commit a new step to it.
 revu forgets your name for a track 180 days after its last MR or edit, and after 30 for a finished stack.
-A plan file that moves keeps your name when its MRs are on the steps of the file at its new place.
-The same goes for your answers about its MRs, and an MR you put there yourself does not count for this.
+A plan file that moves keeps your name, its merged steps and your answers.
+For this, its title, its goal and its steps must read the same, ticked or not, in one file only.
+Else revu follows it once its MRs are on the steps of the file at its new place.
+An MR you put there yourself does not count for this.
 
 ## Write a plan
 

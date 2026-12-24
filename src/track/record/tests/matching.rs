@@ -108,9 +108,10 @@ fn doing(path: &str, step: &str, number: u64) -> QueueMr {
 }
 
 #[test]
-fn a_moved_plan_keeps_its_name_when_a_new_mr_of_it_is_seen_before_the_old_ones() {
+fn a_plan_rewritten_as_it_moved_keeps_its_name_when_a_new_mr_of_it_is_seen_before_the_old_ones() {
     let moved = "docs/plans/done/export-plan.md";
-    let (old, new) = (plan_at(PATH), plan_at(moved));
+    let rewritten = Plan::parse(moved, "## Steps\n- [ ] **A. The job.**\n- [ ] **B. The rows.**\n").unwrap();
+    let (old, new) = (plan_at(PATH), Plans { plans: vec![rewritten], ..plan() });
     let before = open([doing(PATH, "A", 11)]);
     let memory = renamed(landed(Memory::default(), &before, Some(&old)), &before, Some(&old), "Mine");
     let new_first = open([doing(PATH, "A", 11), doing(moved, "B", 12)]);
@@ -122,6 +123,22 @@ fn a_moved_plan_keeps_its_name_when_a_new_mr_of_it_is_seen_before_the_old_ones()
     assert_eq!(names(&memory, &all, Some(&new)), ["Mine"], "and once saved");
     assert_eq!(kept(&memory), [(format!("acme/widgets:{moved}"), vec![11, 12])]);
     assert!(memory.records.0.iter().all(|record| record.came_after.is_empty()), "it waits for no plan any more");
+}
+
+#[test]
+fn a_plan_rewritten_and_then_moved_still_takes_the_name_of_the_one_it_was() {
+    let (rewritten, last) = ("docs/plans/done/export-plan.md", "docs/plans/last.md");
+    let new_at = |path| {
+        let plan = Plan::parse(path, "## Steps\n- [ ] **A. The job.**\n- [ ] **B. The rows.**\n").unwrap();
+        Plans { plans: vec![plan], ..plan_at(path) }
+    };
+    let before = open([doing(PATH, "A", 11)]);
+    let memory = renamed(landed(Memory::default(), &before, Some(&plan_at(PATH))), &before, Some(&plan_at(PATH)), "Mine");
+    let on_its_way = |path| open([doing(PATH, "A", 11), doing(path, "B", 12)]);
+    let memory = landed(memory, &on_its_way(rewritten), Some(&new_at(rewritten)));
+    let memory = landed(memory, &on_its_way(last), Some(&new_at(last)));
+    let all = open([doing(last, "A", 11), doing(last, "B", 12)]);
+    assert_eq!(names(&memory, &all, Some(&new_at(last))), ["Mine"]);
 }
 
 #[test]

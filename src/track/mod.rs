@@ -47,6 +47,7 @@ use crate::forge::{Hosts, Identities, MrKey, MrState, ProjectPath, QueueMr, Sect
 use agents::StepAt;
 use chrono::{DateTime, Utc};
 use order::StepIndexes;
+use plan::PlanSignature;
 use planned::Planned;
 use record::{Branches, Pool};
 use serde::{Deserialize, Serialize, Serializer};
@@ -330,6 +331,7 @@ struct Sources<'a> {
 /// show.
 fn from_queue(sources: Sources<'_>, memory: &Memory) -> Vec<Track> {
     let Sources { sections, hosts, me, plans, sessions, last_read, looks_for_guesses } = sources;
+    let memory = &*memory.with_plans_moved(plans);
     let Pool { rows, history } = Pool::new(sections, memory);
     let to_review = sections.ready.iter().chain(&sections.to_review).map(QueueMr::key).collect();
     let (knows_open, branches) = (sections.has_every_open_mr(), Branches::new(&rows, &history));
@@ -655,6 +657,16 @@ fn turn_on(
         agents::turn_with_agent(Turn::next(&member.mr, reader, below), agents, reader.last_read.get(&member.mr.key()).copied())
     });
     turns.chain(beside).min_by_key(|turn| (turn.my_move().is_none(), turn.mr_on_me().is_some_and(&is_elsewhere), turn.rank()))
+}
+
+/// Each text after its length, so no two different lists read the same.
+fn hash_of<'a>(texts: impl Iterator<Item = &'a str>) -> String {
+    let mut hash = sha1_smol::Sha1::new();
+    for text in texts {
+        hash.update(&(text.len() as u64).to_le_bytes());
+        hash.update(text.as_bytes());
+    }
+    hash.digest().to_string()
 }
 
 /// `B C`.

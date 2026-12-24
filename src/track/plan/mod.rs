@@ -6,9 +6,9 @@ mod step;
 pub(super) use step::{LeadingIds, WrittenMr};
 
 use super::order::{self, Need};
-use super::{Role, StepId};
+use super::{Role, StepId, hash_of};
 use lines::{Block, Line};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use step::{ItemKind, StepDetails, UnresolvedStep, is_id};
 
@@ -25,8 +25,21 @@ pub(crate) struct Plan {
     decisions: HashSet<String>,
     /// Some step says what it needs. When none does, only the place of the steps in the file says their order.
     pub(super) has_needs: bool,
+    pub(super) signature: PlanSignature,
     /// I changed its file lately, so it is a track before any MR names it.
     pub(super) changed_by_me_lately: bool,
+}
+
+/// A hash of the title, the goal and the steps of a plan, ticked or not: what tells it from the others once its file moved.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(super) struct PlanSignature(String);
+
+impl PlanSignature {
+    fn new(notes: &PlanNotes, steps: &[PlanStep]) -> Self {
+        let steps = steps.iter().flat_map(|step| [&step.id.0, &step.name]);
+        Self(hash_of([&notes.name, &notes.goal].into_iter().chain(steps).map(String::as_str)))
+    }
 }
 
 /// What a plan says beside its steps.
@@ -127,7 +140,8 @@ impl Plan {
                 .collect(),
             problems,
         };
-        Some(Self { notes, steps, decisions, has_needs, changed_by_me_lately: false })
+        let signature = PlanSignature::new(&notes, &steps);
+        Some(Self { notes, steps, decisions, signature, has_needs, changed_by_me_lately: false })
     }
 
     pub(crate) fn with_my_change(self, changed_by_me_lately: bool) -> Self {

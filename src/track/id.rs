@@ -16,6 +16,18 @@ impl TrackId {
         matches!(self, Self::Stack(_))
     }
 
+    /// Where the file of a plan is.
+    pub(super) fn path(&self) -> Option<&str> {
+        if let Self::Plan { path, .. } = self { Some(path) } else { None }
+    }
+
+    pub(super) fn project(&self) -> &ProjectPath {
+        match self {
+            Self::Stack(base) => &base.project,
+            Self::Plan { project, .. } => project,
+        }
+    }
+
     /// From the text of `Display`. `github.com/acme/widgets!7` does not say whether `github.com` is a host or a group: the MRs
     /// of the track do, all of a stack being of one project.
     pub(super) fn read<'a>(text: &str, members: impl IntoIterator<Item = &'a MrKey>) -> Option<Self> {

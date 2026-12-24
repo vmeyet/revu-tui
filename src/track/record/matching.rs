@@ -3,6 +3,7 @@
 use super::super::TrackId;
 use super::super::choice::Choices;
 use super::super::words::Words;
+use super::moved::PlanSignatures;
 use super::{Record, Records};
 use crate::forge::MrKey;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -12,7 +13,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 pub(super) struct Shown {
     pub(super) tracks: Vec<Record>,
     /// The plans there are, once read. Until then the MRs of a plan show as a stack.
-    pub(super) plans: Option<BTreeSet<TrackId>>,
+    pub(super) plans: Option<PlanSignatures>,
     /// The MRs the queue lists in no track.
     pub(super) alone: BTreeSet<MrKey>,
 }
@@ -56,7 +57,7 @@ fn words_of(own: Option<&Record>, joined: &[&Record]) -> Words {
 
 impl Shown {
     fn is_plan(&self, id: &TrackId) -> bool {
-        self.plans.as_ref().is_some_and(|plans| plans.contains(id))
+        self.plans.as_ref().is_some_and(|plans| plans.contains_key(id))
     }
 
     pub(super) fn is_unread_plan(&self, id: &TrackId) -> bool {

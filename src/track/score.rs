@@ -1,6 +1,6 @@
 //! The open MRs whose words are close to a step nobody started: what to ask Jev about them, and what its answers make of them.
 use super::guess::Guess;
-use super::{MatchedBy, Memory, Plans, Role, Stage, Step, Track, title};
+use super::{MatchedBy, Memory, Plans, Role, Stage, Step, Track, hash_of, title};
 use crate::forge::{Identities, MrKey, QueueMr, Sections};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -66,15 +66,9 @@ impl ToScore {
         scored.read == self.hash() && scored.sure.len() == self.steps.len() && scored.sure.iter().all(|&sure| sure <= 100)
     }
 
-    /// Each text after its length, so no two different ones read the same.
     fn hash(&self) -> String {
         let steps = self.steps.iter().flat_map(|step| [&step.title, &step.text]);
-        let mut hash = sha1_smol::Sha1::new();
-        for text in [&self.title, &self.description, &self.branch].into_iter().chain(steps) {
-            hash.update(&(text.len() as u64).to_le_bytes());
-            hash.update(text.as_bytes());
-        }
-        hash.digest().to_string()
+        hash_of([&self.title, &self.description, &self.branch].into_iter().chain(steps).map(String::as_str))
     }
 }
 

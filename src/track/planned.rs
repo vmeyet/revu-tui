@@ -2,11 +2,11 @@
 use super::guess::{self, Authors, Guess, Unplaced};
 use super::links::{Claim, LinkedPlan, PlanLinks, once_each};
 use super::order::StepNeed;
-use super::plan::{Plan, PlanStep, WrittenMr};
+use super::plan::{Plan, PlanSignature, PlanStep, WrittenMr};
 use super::record::History;
 use super::{MatchedBy, Member, Outline, OutlineStep, Role, StepId, TrackId, order, stack};
 use crate::forge::{Hosts, MrKey, MrState, ProjectPath, QueueMr};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The plans of the project the reader's checkout is on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,6 +28,12 @@ impl Plans {
 
     pub(super) fn ids(&self) -> BTreeSet<TrackId> {
         self.plans.iter().map(|plan| self.id_of(plan)).collect()
+    }
+
+    /// What each plan says; `None` when two say the same, as nothing tells them apart.
+    pub(super) fn signatures(&self) -> BTreeMap<TrackId, Option<PlanSignature>> {
+        let is_alone = |signature: &PlanSignature| self.plans.iter().filter(|plan| plan.signature == *signature).count() == 1;
+        self.plans.iter().map(|plan| (self.id_of(plan), Some(plan.signature.clone()).filter(is_alone))).collect()
     }
 
     pub(super) fn changed_by_me_lately(&self) -> BTreeSet<TrackId> {
@@ -277,7 +283,8 @@ struct Index<'p> {
 
 impl<'p> Index<'p> {
     fn new(plans: &'p Plans, hosts: &'p Hosts, history: &'p History<'_>) -> Self {
-        let links = PlanLinks::new(&plans.plans);
+        let former_paths = |(at, plan)| history.former_paths_of(&plans.id_of(plan)).map(move |path| (path, at));
+        let links = PlanLinks::new(&plans.plans, plans.plans.iter().enumerate().flat_map(former_paths));
         let mut index = Self { plans, hosts, links, by_reference: HashMap::new(), by_branch: HashMap::new(), added: HashMap::new() };
         for (plan, read) in plans.plans.iter().enumerate() {
             for (mr, step) in history.added_to(&plans.id_of(read)) {
