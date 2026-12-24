@@ -606,9 +606,10 @@ pub(crate) enum Incoming {
         scope: Option<ProjectPath>,
         memory: Box<Memory>,
     },
-    /// The MRs asked about once they left the queue of `scope`, and where each one stands.
+    /// The MRs asked about once they left the queue of `scope`, and where each one the forge answered for stands.
     Unlisted {
         scope: Option<ProjectPath>,
+        asked: Vec<MrKey>,
         found: Vec<FoundMr>,
     },
     /// The forge says these pins of `scope` are merged or closed.

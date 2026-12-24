@@ -49,7 +49,7 @@ impl App {
                 self.composed.extend(follow);
             }
             Incoming::TrackMemory { memory, .. } => self.take_track_memory(memory),
-            Incoming::Unlisted { found, .. } => self.take_unlisted(found),
+            Incoming::Unlisted { asked, found, .. } => self.take_unlisted(&asked, found),
             Incoming::Queue { me, sections, opened, cached: true, .. } => {
                 self.me = self.me.over(&me);
                 if self.sections.is_none() {

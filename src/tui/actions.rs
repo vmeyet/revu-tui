@@ -92,10 +92,9 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                 }
             }
             Action::AskUnlisted { scope, unlisted } => {
+                let asked = unlisted.to_ask.clone();
                 let found = backend.homes.track_asker().ask(scope.as_ref(), unlisted).await;
-                if !found.is_empty() {
-                    send(Incoming::Unlisted { scope, found });
-                }
+                send(Incoming::Unlisted { scope, asked, found });
             }
             Action::RememberTracks { scope, sighting } => {
                 let saved =

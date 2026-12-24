@@ -139,7 +139,7 @@ Building the tracks: `revu tracks` and the page both fill `track::Inputs`, and `
 6. `track::waits_on_me` lists the steps I move next: merge, review, fix, answer or get a review, mark ready, try merging; then the step that frees the most, then the one untouched for longest.
    `track::can_start` lists the steps nobody started whose needs are all merged; `Track::brief` is such a step as text for whoever builds it.
 7. `Outcome::to_save` is what the tracks of a fresh queue add to the memory, `None` when nothing.
-   `revu tracks` saves it only once the forge answered about the MRs that left, so a stack is not remembered as cut in two.
+   Nothing is learnt nor saved until the forge was asked about the MRs that left (`Origin::ForgeAsked`), so a stack is not remembered as cut in two; an ask with no answer counts too, and the TUI waits for the one of its last queue.
    `Records::with_sighting` takes it over what the cache holds: an MR is in one track, so it moves to the one that has it now, a stack that joins a plan included.
    `Records::matches` says which record each track is, for the screen (`Memory::recognized`) and for the cache alike: a stack goes by the record that has its MRs, whatever its base is now, and a plan by its path.
    A stack keeps its id while the MR it names is in it, or shows nowhere and is in no other record; else it goes by its base, so no two tracks share an id.
