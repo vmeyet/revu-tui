@@ -5,7 +5,8 @@ use crate::ai::triage::{self, Verdict};
 use crate::ai::typesafe::{Judge, TypeSafe, Unavailable};
 use crate::cache::keys;
 use crate::forge::{MrKey, Sha};
-use crate::track::{Scored, ScoredMr, ToScore};
+use crate::track::{ScoredMr, ToScore};
+use crate::track_store;
 use crate::tui::app::Incoming;
 use chrono::Utc;
 use std::sync::Arc;
@@ -41,7 +42,7 @@ impl Ai {
     pub(in crate::tui) async fn read_step_scores(&self, wanted: Vec<ToScore>) -> Vec<ScoredMr> {
         read_cache(&self.homes, move |homes| {
             let before = |wanted: ToScore| {
-                let scored: Scored = homes.cache_to_read(&wanted.mr)?.read(&keys::scored(&wanted.mr))?;
+                let scored = track_store::jev_score(&homes.cache, &homes.others, &wanted.mr)?;
                 wanted.is_answered_by(&scored).then_some(ScoredMr { mr: wanted.mr, scored })
             };
             wanted.into_iter().filter_map(before).collect()

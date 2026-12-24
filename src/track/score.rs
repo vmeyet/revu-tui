@@ -1,6 +1,6 @@
 //! The open MRs whose words are close to a step nobody started: what to ask Jev about them, and what its answers make of them.
 use super::guess::Guess;
-use super::{MatchedBy, Memory, Plans, Role, Stage, Step, StepId, Track, title};
+use super::{MatchedBy, Memory, Plans, Role, Stage, Step, Track, title};
 use crate::forge::{Identities, MrKey, QueueMr, Sections};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -110,34 +110,17 @@ struct Candidate<'a> {
 
 impl Scoring<'_> {
     /// An answer on other words than the ones of today is asked for again.
-    pub(super) fn apply(&self, mut tracks: Vec<Track>, known: &ScoreOf<'_>) -> ScoredTracks {
-        let mut to_score = vec![];
-        let mut sure_of: HashMap<StepPlace, Vec<u8>> = HashMap::new();
+    pub(super) fn apply(&self, tracks: Vec<Track>, known: &ScoreOf<'_>) -> ScoredTracks {
+        let (mut answers, mut to_score) = (vec![], vec![]);
         for Candidate { mr, steps, to_score: asked } in self.candidates(&tracks) {
             match known(&asked.mr).filter(|scored| asked.is_answered_by(scored)) {
-                Some(scored) => {
-                    for (place, sure) in steps.iter().zip(&scored.sure) {
-                        sure_of.entry(*place).or_default().push(*sure);
-                    }
-                    if let Some(Best { at, sure, joins }) = Best::of(&scored.sure) {
-                        let StepPlace { track, step } = steps[at];
-                        let track = &mut tracks[track];
-                        take_score(&mut track.guesses, mr, &track.steps[step].id, sure, joins);
-                    }
-                }
+                Some(scored) => answers.push(Answer { mr, sure: steps.into_iter().zip(scored.sure).collect() }),
                 None => to_score.push(asked),
             }
         }
-        for (at, track) in tracks.iter_mut().enumerate() {
-            let sure_of_step = |id: &StepId| {
-                let step = track.steps.iter().position(|step| step.id == *id)?;
-                sure_of.get(&StepPlace { track: at, step })
-            };
-            for guess in track.guesses.iter_mut().filter(|guess| guess.joined) {
-                guess.joined = sure_of_step(&guess.step).is_some_and(|sures| has_no_rival(guess.sure, sures));
-            }
-        }
-        ScoredTracks { tracks, to_score }
+        let scores = clear_scores(&answers);
+        let with_scores = |(at, track)| scores.iter().filter(|score| score.place.track == at).fold(track, |track, score| score.on(track));
+        ScoredTracks { tracks: tracks.into_iter().enumerate().map(with_scores).collect(), to_score }
     }
 
     /// The MRs in no step that say in prose they do one, or whose author works on a plan with a step their words are close to.
@@ -193,34 +176,51 @@ fn cut(text: &str, chars: usize) -> String {
     text.chars().take(chars).collect()
 }
 
-/// The step Jev is most sure of.
-struct Best {
-    at: usize,
+/// How sure Jev is that `mr` does each step it was asked about.
+struct Answer<'a> {
+    mr: &'a QueueMr,
+    sure: Vec<(StepPlace, u8)>,
+}
+
+/// The step Jev is most sure `mr` does.
+struct StepScore<'a> {
+    mr: &'a QueueMr,
+    place: StepPlace,
     sure: u8,
-    joins: bool,
+    joined: bool,
 }
 
-impl Best {
+/// The clear yes of each of `answers` that has one. Of two MRs Jev is about as sure of for one step, none joins it: at most one
+/// does a step.
+fn clear_scores<'a>(answers: &[Answer<'a>]) -> Vec<StepScore<'a>> {
+    let has_no_rival = |score: &StepScore<'_>| {
+        let of_step = answers.iter().flat_map(|answer| &answer.sure).filter(|(place, _)| *place == score.place);
+        of_step.filter(|(_, sure)| sure + AHEAD_BY > score.sure).count() == 1
+    };
+    let clear = answers.iter().filter_map(StepScore::best_of);
+    clear.map(|score| StepScore { joined: score.joined && has_no_rival(&score), ..score }).collect()
+}
+
+impl<'a> StepScore<'a> {
     /// `None` when it is not a clear yes.
-    fn of(sure: &[u8]) -> Option<Self> {
-        let (at, &best) = sure.iter().enumerate().max_by_key(|&(at, sure)| (sure, Reverse(at)))?;
-        let next = sure.iter().enumerate().filter(|(other, _)| *other != at).map(|(_, &sure)| sure).max().unwrap_or_default();
-        (best >= ASKS_FROM).then(|| Self { at, sure: best, joins: best >= JOINS_FROM && best - next >= AHEAD_BY })
+    fn best_of(answer: &Answer<'a>) -> Option<Self> {
+        let (at, &(place, sure)) = answer.sure.iter().enumerate().max_by_key(|&(at, (_, sure))| (sure, Reverse(at)))?;
+        let others = answer.sure.iter().enumerate().filter(|(other, _)| *other != at);
+        let next = others.map(|(_, (_, sure))| *sure).max().unwrap_or_default();
+        (sure >= ASKS_FROM).then(|| Self { mr: answer.mr, place, sure, joined: sure >= JOINS_FROM && sure - next >= AHEAD_BY })
     }
-}
 
-/// A guess its description makes takes the score; else the score makes one.
-fn take_score(guesses: &mut Vec<Guess>, mr: &QueueMr, step: &StepId, sure: u8, joined: bool) {
-    match guesses.iter_mut().find(|guess| guess.mr.key() == mr.key()) {
-        Some(guess) => (guess.sure, guess.joined) = (Some(sure), joined),
-        None => guesses.push(Guess { mr: mr.clone(), step: step.clone(), said: None, sure: Some(sure), joined }),
+    /// `track` with this score on the guess the description of the MR makes; without one, the score makes it.
+    fn on(&self, mut track: Track) -> Track {
+        let (sure, joined) = (Some(self.sure), self.joined);
+        if let Some(guess) = track.guesses.iter_mut().find(|guess| guess.mr.key() == self.mr.key()) {
+            (guess.sure, guess.joined) = (sure, joined);
+        } else {
+            let step = track.steps[self.place.step].id.clone();
+            track.guesses.push(Guess { mr: self.mr.clone(), step, said: None, sure, joined });
+        }
+        track
     }
-}
-
-/// Of two MRs Jev is about as `sure` of for one step, none joins it: at most one does a step. `sure_of_step` holds what it said of
-/// every MR there, this one too.
-fn has_no_rival(sure: Option<u8>, sure_of_step: &[u8]) -> bool {
-    sure.is_some_and(|own| sure_of_step.iter().filter(|other| **other + AHEAD_BY > own).count() == 1)
 }
 
 /// Where the MRs of the tracks are.

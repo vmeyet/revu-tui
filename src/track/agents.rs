@@ -1,8 +1,9 @@
 //! The coding agents at work on the steps of the tracks. Only a fact puts a session on a step: revu remembers it for an MR of
 //! the step, its worktree is on the step's branch, or its own state lists an MR of the step.
 use super::{Member, Move, Outline, Plan, Plans, Stage, StepId, Track, Turn, Who};
-use crate::agent::{ProjectBranch, Session, SessionState, Watched, mr_page, one_line, shortened};
+use crate::agent::{ProjectBranch, Session, SessionState, Watched, one_line, shortened};
 use crate::forge::{Identities, MrKey, ProjectPath};
+use crate::mrref::mr_page;
 use chrono::{DateTime, Utc};
 use serde::{Serialize, Serializer};
 use std::cmp::Reverse;

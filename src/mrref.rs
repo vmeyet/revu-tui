@@ -87,6 +87,14 @@ impl MrLink {
     }
 }
 
+/// A link to an MR as two links to it are compared: the scheme, a trailing slash, GitLab's `/-/`, a query and letter case
+/// do not count.
+pub(crate) fn mr_page(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let path = rest.split(['?', '#']).next().unwrap_or(rest);
+    path.trim_end_matches('/').replace("/-/", "/").to_ascii_lowercase()
+}
+
 /// `git@host:group/project.git` or `https://host/group/project(.git)` → `group/project`.
 fn project_from_remote(url: &str) -> Option<ProjectPath> {
     let url = url.trim();
@@ -232,6 +240,17 @@ fn git<const N: usize>(dir: &Path, args: [&str; N]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_links_to_one_mr_are_the_same_page() {
+        let page = mr_page("https://gitlab.com/acme/widgets/-/merge_requests/42");
+        for link in
+            ["https://gitlab.com/Acme/Widgets/merge_requests/42/", "http://gitlab.com/acme/widgets/-/merge_requests/42?tab=x#note_1"]
+        {
+            assert_eq!(mr_page(link), page, "{link}");
+        }
+        assert_ne!(mr_page("https://gitlab.com/acme/widgets/-/merge_requests/421"), page);
+    }
 
     #[test]
     fn every_written_form_parses() {
