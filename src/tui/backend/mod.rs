@@ -212,14 +212,11 @@ impl Backend {
         Ok(Incoming::DraftsSent { key, drafts: drafts.iter().filter_map(|draft| draft.id).collect(), outcome })
     }
 
-    /// What the session of each of `subjects` is doing, read off the loop: the cache says which session is theirs.
-    pub(super) async fn session_states(
-        &self,
-        subjects: Vec<crate::agent::Subject>,
-    ) -> Result<std::collections::HashMap<MrKey, crate::agent::SessionState>> {
+    /// What every agent session is doing, read off the loop: the cache says which ones revu opened for `subjects`.
+    pub(super) async fn watch_sessions(&self, subjects: Vec<crate::agent::Subject>) -> Result<crate::agent::Listing> {
         let agent = self.agent.clone().context("agent sessions are off")?;
         let homes = Arc::clone(&self.homes);
-        blocking::run(move || agent.states(&subjects, |key| homes.cache_to_read(key))).await
+        blocking::run(move || agent.watch(&subjects, |key| homes.cache_to_read(key))).await
     }
 }
 

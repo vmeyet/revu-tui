@@ -452,7 +452,7 @@ mod tests {
     fn snapshot_a_worktree_whose_session_waits_on_me() {
         let mut app = on_the_screen();
         let here = worktrees().mine[0].key();
-        app.apply(Incoming::SessionStates(HashMap::from([(here, crate::agent::SessionState::Waiting)])));
+        app.apply(sessions_in([(here, crate::agent::SessionState::Waiting)]));
         app.now = app.started;
         insta::assert_snapshot!("worktree_session_waiting", render(&mut app, 110, 18));
     }

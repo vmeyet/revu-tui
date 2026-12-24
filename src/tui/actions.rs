@@ -140,11 +140,16 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                 send(backend.reviews.fetch_discussions(key.clone()).await.unwrap_or_else(|e| failed(Failure::Poll { key }, &e)));
             }
             Action::SaveState { key, order, fold, viewed, auto_folded, side_by_side, spot } => {
-                let chosen =
-                    MrState { fold, viewed_files: viewed, auto_folded: (*auto_folded).clone(), side_by_side, spot, opened_at: None };
+                let auto_folded = (*auto_folded).clone();
+                let chosen = MrState { fold, viewed_files: viewed, auto_folded, side_by_side, spot, ..MrState::default() };
                 let save = run_blocking(&backend.saves, move |saves| saves.save_state(&key, order, chosen));
                 if let Err(e) = save.await.and_then(|saved| saved) {
                     send(failed(Failure::Local, &e));
+                }
+            }
+            Action::MarkAgentRead { key, at } => {
+                if let Err(e) = run_blocking(&backend.saves, move |saves| saves.mark_agent_read(&key, at)).await {
+                    tracing::warn!("marking the agent of the MR read failed: {e:#}");
                 }
             }
             Action::Notify { title, body } => {
@@ -340,9 +345,9 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                         .unwrap_or_else(|e| Incoming::Failed { what: Failure::Local, message: format!("{e:#}") }),
                 );
             }
-            Action::ReadSessionStates(subjects) => match backend.session_states(subjects).await {
-                Ok(states) => send(Incoming::SessionStates(states)),
-                Err(e) => tracing::warn!("reading the agent sessions' states failed, the queue keeps the last ones: {e:#}"),
+            Action::WatchSessions(subjects) => match backend.watch_sessions(subjects).await {
+                Ok(listing) => send(Incoming::Sessions(listing)),
+                Err(e) => tracing::warn!("reading the agent sessions failed, the last ones stay: {e:#}"),
             },
             Action::QuickReview(mr) => {
                 let (key, named) = (mr.key.clone(), format!("{}{}", mr.fields.project, mr.fields.reference));

@@ -20,6 +20,16 @@ pub(crate) enum TiedBy {
     Listed,
 }
 
+impl TiedBy {
+    pub(crate) fn words(self) -> &'static str {
+        match self {
+            Self::Remembered => "revu opened it for the MR",
+            Self::Branch => "it is on the branch of the step",
+            Self::Listed => "it lists the MR among its own",
+        }
+    }
+}
+
 /// A session on a step.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StepAgent {
@@ -42,6 +52,36 @@ impl StepAgent {
 
     pub(crate) fn since(&self) -> Option<DateTime<Utc>> {
         self.watched.since
+    }
+
+    /// The MRs of the step it works on, the open ones first.
+    pub(super) fn mrs(&self) -> &[MrKey] {
+        &self.mrs
+    }
+
+    /// Whether it is the one that gives the step `turn`.
+    pub(super) fn gives(&self, turn: &Turn) -> bool {
+        let state = match turn.my_move() {
+            Some(Move::AnswerAgent) => SessionState::Waiting,
+            Some(Move::ReadAgent) => SessionState::Done,
+            _ => return false,
+        };
+        self.waits_here && self.state() == state && turn.mr.as_ref().is_none_or(|mr| self.mrs.contains(mr))
+    }
+
+    /// Whether it finished on the MR `key` after that was `last_read`.
+    pub(crate) fn is_unread_on(&self, key: &MrKey, last_read: Option<DateTime<Utc>>) -> bool {
+        self.state() == SessionState::Done && self.mrs.contains(key) && !is_read(&self.watched, last_read)
+    }
+
+    /// The branch of its worktree.
+    pub(crate) fn branch(&self) -> Option<&str> {
+        self.watched.branch.as_ref().map(|branch| branch.name.as_str())
+    }
+
+    /// Its name on one short line.
+    pub(crate) fn name(&self) -> String {
+        name_of(&self.watched)
     }
 
     pub(crate) fn question(&self) -> Option<&str> {
@@ -173,7 +213,7 @@ pub(super) fn agents_on(
     plans: Option<&Plans>,
     me: &Identities,
     sessions: &[Arc<Watched>],
-    last_opened: &HashMap<MrKey, DateTime<Utc>>,
+    last_read: &HashMap<MrKey, DateTime<Utc>>,
 ) -> HashMap<StepAt, Vec<StepAgent>> {
     let mut agents: HashMap<StepAt, Vec<StepAgent>> = HashMap::new();
     if sessions.is_empty() {
@@ -184,7 +224,7 @@ pub(super) fn agents_on(
         let ties = steps.ties_of(watched);
         let is_finished = |at: StepAt| outlines[at.track].steps[at.step].has_no_open_work();
         let is_read = |tie: &Tie| {
-            let opened = tie.mr.as_ref().and_then(|mr| last_opened.get(mr)).copied();
+            let opened = tie.mr.as_ref().and_then(|mr| last_read.get(mr)).copied();
             watched.state == SessionState::Done && is_read(watched, opened)
         };
         let likeliest = ties.iter().min_by_key(|tie| (is_finished(tie.at), is_read(tie), tie.reach, tie.tied_by, tie.at));

@@ -16,7 +16,7 @@ Each track shows a block per step, with its letter or its MR under it.
 |---|---|
 | Green `███` | Is merged |
 | Amber `▒▒▒` | Waits on you |
-| Accent colour `▒▒▒` | Waits on someone else, or on a pipeline |
+| Accent colour `▒▒▒` | Waits on someone else, on a pipeline or on an agent |
 | Blue `░░░` | Can start: nobody did, and all it needs is merged |
 | Faded `░░░` | Waits for another step to merge |
 | Red `░░░` | Is blocked by something no step holds |
@@ -30,10 +30,11 @@ The status row says why.
 |---|---|
 | `j` `k` `g` `G` | Move |
 | `enter` on a track | Open the track on the first step that waits on you, or on the step you left if it is the last track you opened |
-| `enter` on a step | Open its MR when it waits on you, or its track when it can start |
+| `enter` on a step | Open its MR when it waits on you, the session of an agent that asks, or its track when it can start |
 | `esc` | Back where you came from, one stop at a time |
 | `o` `y` | Open the MR in the browser, copy its link: on a track, the one that waits on you first, else its first open one |
 | `y` on a step that can start | Copy its brief, to paste to whoever builds it |
+| `a` | Open the [agent session](#the-agents-on-the-steps) on the step |
 | `r` | Refresh |
 
 A click picks a row, a second click opens it, and the wheel moves the cursor.
@@ -84,6 +85,7 @@ On a narrow screen it sits under the steps.
 | `enter` on an MR that may do a step | Put it in that step; again to undo |
 | `x` on an MR that may do a step | Refuse it; again to undo |
 | `x` on a step | Take out the MR you put there |
+| `a` | Open the [agent session](#the-agents-on-the-steps) on the step, else the one of its MR |
 | `r` | Refresh |
 
 ### Beside a diff
@@ -278,7 +280,7 @@ A stack holds one author's MRs: revu does not see that yours builds on someone e
 
 `CAN START` lists the steps nobody started whose needs are all merged, the one that frees the most first.
 A step whose MR revu never saw reads as not started until its box is ticked and you fetch.
-In `revu tracks`, a step whose [agent](#the-agents-on-the-steps) works, asks or finished is not there; one whose agent stopped is.
+A step whose [agent](#the-agents-on-the-steps) works, asks or finished is not there; one whose agent stopped is.
 It stays empty when revu cannot see every open MR of the project: some did not load, or there are more than 300.
 
 ## Who moves the other steps
@@ -297,10 +299,13 @@ Each track lists its steps with who moves next and why.
 
 ## The agents on the steps
 
-With `[agent] enabled` and Claude Code, `revu tracks` reads what your [agent sessions](agent.md) are doing, and puts each one on its steps.
-It counts them at the top: `2 agents ask you · 4 working · 1 agent in no track`.
+With `[agent] enabled` and Claude Code, revu reads what your [agent sessions](agent.md) are doing, and puts each one on its steps.
+All tracks and `revu tracks` count them at the top: `2 agents ask you · 4 working · 1 agent in no track`.
 A mark follows the letter or the MR of a step: `?` is an agent that asks, and `»` one at work.
 `○` is one that finished, and `◌` one that stopped.
+
+The story of a step says what its agents do, since when, what they ask, and why they are there.
+`a` on a step opens its session, and so does `enter` on an `answer agent` row.
 
 Only a fact puts a session on a step, the first of these that fits:
 

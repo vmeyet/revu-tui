@@ -17,6 +17,7 @@
     "Cargo.lock"
   ],
   "opened_at": "2026-03-02T10:00:00Z",
+  "agent_read_at": "2026-03-02T09:00:00Z",
   "side_by_side": true,
   "spot": {
     "path": "src/cart.rs",

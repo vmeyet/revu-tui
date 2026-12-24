@@ -76,8 +76,8 @@ impl App {
                 }
                 self.schedule_queue();
                 self.ask_triage();
-                let states = self.read_session_states();
-                self.composed.extend(states);
+                let watch = self.watch_sessions();
+                self.composed.extend(watch);
                 let notice = self.notify_new();
                 self.notice(notice);
                 self.prefetch();
@@ -182,7 +182,7 @@ impl App {
             Incoming::Viewed { view, outcome } => self.apply_viewed(&view, outcome),
             Incoming::SessionPick { subject, sessions } => self.offer_sessions(*subject, sessions),
             Incoming::SessionReady(handoff) => self.handoff = Some(handoff),
-            Incoming::SessionStates(states) => self.session_states = states,
+            Incoming::Sessions(listing) => self.take_sessions(listing),
             Incoming::DraftsSent { key, drafts, outcome } => self.apply_drafts_sent(&key, &drafts, outcome),
             Incoming::QuickReviewed { key, drafts, some_issues_unread } => {
                 let follow = self.quick_reviewed(&key, drafts, some_issues_unread);
@@ -262,6 +262,7 @@ impl App {
             self.opening.take_if(|opening| *opening == key);
             self.offline = None;
             self.opened.insert(key, self.today);
+            self.read_agent_on_screen();
             self.schedule_review();
             self.ask_reading();
             if self.prefetch_due {

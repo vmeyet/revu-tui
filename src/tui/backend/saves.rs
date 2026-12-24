@@ -25,6 +25,9 @@ pub(in crate::tui) struct MrState {
     pub(in crate::tui) auto_folded: BTreeSet<String>,
     #[serde(default)]
     pub(in crate::tui) opened_at: Option<DateTime<Utc>>,
+    /// When the reader last had the MR on screen after its agent finished; `opened_at` moves with every poll.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::tui) agent_read_at: Option<DateTime<Utc>>,
     /// Saved as `split` before side by side replaced the split diff under `D`.
     #[serde(default, alias = "split")]
     pub(in crate::tui) side_by_side: bool,
@@ -69,18 +72,26 @@ impl Saves {
             return Ok(());
         }
         let before = self.state(key);
-        let state = MrState { spot: chosen.spot.or(before.spot), opened_at: before.opened_at, ..chosen };
+        let spot = chosen.spot.or(before.spot);
+        let state = MrState { spot, opened_at: before.opened_at, agent_read_at: before.agent_read_at, ..chosen };
         self.homes.cache_of(key)?.write(&keys::state(key), &state)?;
         saved.insert(key.clone(), order);
         drop(saved);
         Ok(())
     }
 
-    /// Under the lock of the reader's saves, so neither writes over what the other just wrote.
     pub(super) fn mark_opened(&self, key: &MrKey) {
+        self.stamp(key, |state| MrState { opened_at: Some(Utc::now()), ..state }).or_warn("marking the MR opened");
+    }
+
+    pub(in crate::tui) fn mark_agent_read(&self, key: &MrKey, at: DateTime<Utc>) {
+        self.stamp(key, |state| MrState { agent_read_at: Some(at), ..state }).or_warn("marking the agent of the MR read");
+    }
+
+    /// Under the lock of the reader's saves, so neither writes over what the other just wrote.
+    fn stamp(&self, key: &MrKey, stamped: impl FnOnce(MrState) -> MrState) -> Result<()> {
         let _saving = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
-        let state = MrState { opened_at: Some(Utc::now()), ..self.state(key) };
-        self.homes.cache_of(key).and_then(|cache| cache.write(&keys::state(key), &state)).or_warn("marking the MR opened");
+        self.homes.cache_of(key)?.write(&keys::state(key), &stamped(self.state(key)))
     }
 
     pub(in crate::tui) fn change_pin(&self, scope: Option<&ProjectPath>, key: &MrKey, change: PinChange, order: u64) -> Result<()> {
@@ -171,8 +182,12 @@ mod tests {
         saves.save_state(&key(), 2, MrState { side_by_side: true, ..MrState::default() }).unwrap();
         saves.save_state(&key(), 1, MrState::default()).unwrap();
         saves.mark_opened(&key());
+        let read_at = "2026-09-02T10:00:00Z".parse().unwrap();
+        saves.mark_agent_read(&key(), read_at);
+        saves.save_state(&key(), 3, MrState { side_by_side: true, ..MrState::default() }).unwrap();
         saves.save_state(&key(), 2, MrState::default()).unwrap();
         let state = saves.state(&key());
+        assert_eq!(state.agent_read_at, Some(read_at), "nor does a save or an opening forget what was read");
         assert!(state.side_by_side, "the older save and a repeat of the newest one are dropped");
         assert!(state.opened_at.is_some(), "stamping the MR opened keeps what the reader chose");
     }

@@ -5,17 +5,16 @@ use super::marks::{self, Marks};
 use super::queue_view::{BAR_W, author_of, bar, settle, slot, stale_mark, tail_w, title_style};
 use super::theme::Theme;
 use super::thread_view::wrap;
-use super::tracks_view::{Drawn, Spans, WIDE, about, age, blocks, column, indented, rule, size_words, spread};
+use super::tracks_view::{Drawn, Spans, WIDE, about, age, blocks, column, indented, marked_id, rule, size_words, spread};
 use super::ui::draw_empty;
 use crate::forge::QueueMr;
-use crate::track::{Choice, GraphRow, Guess, Member, Spot, Stage, Step, StepId, ToCheck, Track, Who, join_ids};
+use crate::track::{Choice, GraphRow, Guess, Member, Spot, Stage, Step, StepAgent, StepId, ToCheck, Track, Who, join_ids};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use std::collections::HashSet;
-use unicode_width::UnicodeWidthStr;
 use vtui::pane;
 use vtui::text::truncate;
 
@@ -41,6 +40,8 @@ const TO_CHECK_HEAD: usize = 2;
 const MOST_TO_CHECK: usize = 6;
 /// The story lists this many of the steps a step needs or frees, then counts them.
 const MOST_NEIGHBOURS: usize = 12;
+/// The story tells this many of the agents on a step, then counts them.
+const MOST_AGENTS: usize = 3;
 /// The columns of a plan's text the story shows at most, as every frame wraps it.
 const MOST_TEXT_W: usize = 8_000;
 
@@ -125,7 +126,7 @@ fn framed(f: &mut Frame<'_>, theme: Theme, title: &str, has_keys: bool, area: Re
 fn head(app: &App, track: &Track, width: usize) -> Vec<Line<'static>> {
     let muted = Style::default().fg(app.theme.muted);
     let goal = wrapped(&about(app, track), muted, width.saturating_sub(BAR_W)).into_iter().take(MOST_GOAL_LINES);
-    let [squares, ids] = blocks(app.theme, track, width.saturating_sub(BAR_W + COUNT_W));
+    let [squares, ids] = blocks(app, track, width.saturating_sub(BAR_W + COUNT_W));
     let count = vec![Span::styled(track.progress(), muted)];
     let goal = goal.map(|line| indented(line.spans)).chain([Line::default()]);
     goal.chain([spread(indented(squares).spans, count, width), indented(ids)]).collect()
@@ -184,7 +185,7 @@ impl<'a> Steps<'a> {
         let leads = leads.chain(self.guesses.iter().enumerate().map(|(at, _)| if at == 0 { TO_CHECK_HEAD } else { 0 }));
         let heights: Vec<usize> = leads.enumerate().map(|(at, lead)| 2 + lead + tail_h(at)).collect();
         let scroll = settle(scroll, self.selected, &heights, height);
-        let id_w = self.rows.iter().map(|row| self.step(row).id.to_string().width()).max().unwrap_or_default() + 1;
+        let id_w = self.rows.iter().map(|row| tail_w(&marked_id(self.app, self.step(row), Style::default()))).max().unwrap_or_default() + 1;
         let (mut lines, mut list_rows): (Vec<Line<'static>>, Vec<ListRow>) = (vec![], vec![]);
         for index in scroll..=last {
             if lines.len() >= height {
@@ -233,13 +234,10 @@ impl<'a> Steps<'a> {
             Stage::Merged | Stage::Waits if !is_selected => Style::default().fg(theme.muted),
             _ => title_style(is_selected),
         };
-        let left = [
-            vec![bar(theme, is_selected)],
-            rail(theme, row, step, rail_w),
-            vec![Span::styled(column(&step.id.to_string(), id_w), Style::default().fg(theme.muted)), Span::styled(step.name.clone(), name)],
-        ];
-        let open = step.next_mr().filter(|_| step.turn.is_some());
-        let marks = open.map(|mr| Marks::for_row(self.app, mr)).unwrap_or_default();
+        let mut id = marked_id(self.app, step, Style::default().fg(theme.muted));
+        id.push(Span::raw(" ".repeat(id_w - tail_w(&id))));
+        let left = [vec![bar(theme, is_selected)], rail(theme, row, step, rail_w), id, vec![Span::styled(step.name.clone(), name)]];
+        let marks = step.next_open_mr().map(|mr| Marks::for_row(self.app, mr)).unwrap_or_default();
         let badge = slot(self.app, marks.badge.or(marks.approval));
         let next = next_label(theme, self.track, step);
         let facts = Span::styled(self.facts(step), faded);
@@ -397,6 +395,7 @@ fn story(app: &App, track: &Track, step: &Step, width: usize) -> Vec<Line<'stati
     ]);
     let drift = step.drift.map(|drift| Line::from(Span::styled(format!("≠ {}", drift.words()), Style::default().fg(theme.danger))));
     let parts = [
+        (if step.agents.len() == 1 { "AGENT" } else { "AGENTS" }, agents(app, step, width)),
         ("", notes.map(|notes| plain(&notes.text)).unwrap_or_default()),
         ("DONE WHEN", notes.and_then(|notes| notes.done_when.as_deref()).map(plain).unwrap_or_default()),
         ("DECIDED", decided.collect()),
@@ -427,6 +426,22 @@ fn titled(theme: Theme, parts: impl IntoIterator<Item = (&'static str, Vec<Line<
         [Line::default()].into_iter().chain(label).chain(lines)
     });
     titled.skip(1).collect()
+}
+
+/// What each agent on the step is doing, since when, what it asks, and the fact that puts it here.
+fn agents(app: &App, step: &Step, width: usize) -> Vec<Line<'static>> {
+    let faded = Style::default().fg(app.theme.faded);
+    let card = |agent: &StepAgent| {
+        let glyph = marks::session(agent.state().into());
+        let since = agent.since().map(|since| format!(" · {}", age(app, since))).unwrap_or_default();
+        let state = Span::styled(format!(" {}", agent.state().words()), glyph.style(&app.theme));
+        let head = vec![glyph.span(app), state, Span::styled(since, faded), Span::raw(format!(" · {}", agent.name()))];
+        let question = agent.question().map(|question| wrapped(question, Style::default(), width)).unwrap_or_default();
+        let here = spread(vec![Span::styled(format!("here: {}", agent.tied_by.words()), faded)], vec![], width);
+        [vec![spread(head, vec![], width)], question, vec![here]].concat()
+    };
+    let more = step.agents.len().checked_sub(MOST_AGENTS + 1).map(|more| Line::from(Span::styled(format!("+{} more", more + 1), faded)));
+    step.agents.iter().take(MOST_AGENTS).flat_map(card).chain(more).collect()
 }
 
 /// The steps of `ids`, each with what happens next on it.

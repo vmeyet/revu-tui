@@ -95,22 +95,22 @@ impl App {
         }
     }
 
-    fn subject_of(&self, row: &QueueMr) -> Subject {
+    pub(super) fn subject_of(&self, row: &QueueMr) -> Subject {
         Subject::of_row(row, self.hosts.kind_of(&row.key()), self.me.on_row(row))
     }
 
-    /// With `[agent]` on: what the session of every queue row is doing, asked once for them all.
-    pub(super) fn read_session_states(&mut self) -> Option<Action> {
+    /// With `[agent]` on: what every session is doing, asked once for the queue and the tracks alike.
+    pub(super) fn watch_sessions(&mut self) -> Option<Action> {
         let sections = self.sections.as_ref().filter(|_| self.agent)?;
         let subjects = sections.all().map(|row| self.subject_of(row)).collect();
         self.poll.sessions_due = Some(self.now + SESSIONS_EVERY);
-        Some(Action::ReadSessionStates(subjects))
+        Some(Action::WatchSessions(subjects))
     }
 
     /// What the sessions are doing, asked again once it is due.
-    pub(super) fn session_states_tick(&mut self) -> Option<Action> {
+    pub(super) fn sessions_tick(&mut self) -> Option<Action> {
         self.poll.sessions_due.filter(|due| self.now >= *due)?;
-        self.read_session_states()
+        self.watch_sessions()
     }
 
     /// The more pressing of what the row's session is doing and its quick review while it runs.
@@ -167,8 +167,8 @@ impl App {
 
     /// Back from a session, whose state the reader likely changed: the marks are read again at once.
     pub(super) fn apply_session_left(&mut self, said: &str, outcome: Result<(), String>) {
-        let states = self.read_session_states();
-        self.composed.extend(states);
+        let watch = self.watch_sessions();
+        self.composed.extend(watch);
         match outcome {
             Ok(()) => self.toast(format!("back from {said}")),
             Err(message) => self.warn(message),
@@ -206,10 +206,10 @@ mod tests {
         app
     }
 
-    /// The subjects of every `ReadSessionStates` in `actions`, one list per read.
+    /// The subjects of every `WatchSessions` in `actions`, one list per read.
     fn state_reads(actions: &[Action]) -> Vec<Vec<MrKey>> {
         let reads = actions.iter().filter_map(|action| match action {
-            Action::ReadSessionStates(subjects) => Some(subjects.iter().map(|subject| subject.key().clone()).collect()),
+            Action::WatchSessions(subjects) => Some(subjects.iter().map(|subject| subject.key().clone()).collect()),
             _ => None,
         });
         reads.collect()
@@ -257,7 +257,7 @@ mod tests {
         let mut app = queue_with_agent();
         let keys: Vec<MrKey> = sections().all().map(QueueMr::key).collect();
         let states = [Waiting, Working, Done, Stopped];
-        app.apply(Incoming::SessionStates(keys.into_iter().zip(states).collect()));
+        app.apply(sessions_in(keys.into_iter().zip(states)));
         app.queue_view.closed_sections.clear();
         app.now = app.started;
         insta::assert_snapshot!("queue_sessions", render(&mut app, 100, 18));

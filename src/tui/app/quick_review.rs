@@ -143,9 +143,9 @@ mod tests {
         let row = app.selected_mr().unwrap().key();
         press(&mut app, "K");
         let mark = |app: &App| app.selected_mr().and_then(|mr| app.agent_mark(mr));
-        app.apply(Incoming::SessionStates(HashMap::from([(row.clone(), SessionState::Done)])));
+        app.apply(sessions_in([(row.clone(), SessionState::Done)]));
         assert_eq!(mark(&app), Some(AgentMark::Reviewing));
-        app.apply(Incoming::SessionStates(HashMap::from([(row, SessionState::Waiting)])));
+        app.apply(sessions_in([(row, SessionState::Waiting)]));
         assert_eq!(mark(&app), Some(AgentMark::Waiting));
     }
 

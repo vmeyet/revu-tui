@@ -359,6 +359,7 @@ impl App {
             self.stay_on_the_open_mr();
             self.back_on_the_mr();
             self.go_in(Zoom::Diff);
+            self.read_agent_on_screen();
             return vec![];
         }
         self.opening = Some(key.clone());
