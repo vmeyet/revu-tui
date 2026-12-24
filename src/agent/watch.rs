@@ -134,7 +134,7 @@ mod tests {
     }
 
     /// The sessions of `items`, with git listing the worktree of `feat/checkout`.
-    fn watch(jobs: &Path, items: &[String]) -> Vec<Watched> {
+    fn sessions_in(jobs: &Path, items: &[String]) -> Vec<Watched> {
         let script = Script::default().says(LIST, &format!("[{}]", items.join(","))).says(WORKTREES, LINKED);
         claude(script, jobs, false).0.sessions().unwrap()
     }
@@ -172,7 +172,8 @@ mod tests {
     fn a_session_goes_by_the_branch_of_its_worktree_and_by_none_in_the_main_checkout() {
         let jobs = tempfile::tempdir().unwrap();
         let nested = format!("{WORKTREE}/src");
-        let watched = watch(jobs.path(), &[item("a", "working", &nested), item("b", "working", REPO), item("c", "working", "/elsewhere")]);
+        let watched =
+            sessions_in(jobs.path(), &[item("a", "working", &nested), item("b", "working", REPO), item("c", "working", "/elsewhere")]);
         let expected = ProjectBranch { project: "acme/widgets".into(), name: "feat/checkout".into() };
         let branches: Vec<_> = watched.iter().map(|watched| watched.branch.clone()).collect();
         assert_eq!(branches, [Some(expected), None, None]);
@@ -194,7 +195,7 @@ mod tests {
         let state = r#"{"needs": "One table,\n\u202e\u0007 or two?", "updatedAt": "2026-09-02T10:00:00Z"}"#;
         job(jobs.path(), "a", state);
         job(jobs.path(), "b", state);
-        let watched = watch(jobs.path(), &[item("a", "blocked", REPO), item("b", "stopped", REPO), item("c", "blocked", REPO)]);
+        let watched = sessions_in(jobs.path(), &[item("a", "blocked", REPO), item("b", "stopped", REPO), item("c", "blocked", REPO)]);
         let questions: Vec<_> = watched.iter().map(|watched| watched.question.as_deref()).collect();
         assert_eq!(questions, [Some("One table, or two?"), None, None], "the last one has no state to read");
         assert_eq!(watched[0].since, Some(at("2026-09-02T10:00:00Z")));
@@ -205,7 +206,7 @@ mod tests {
     fn a_long_question_is_cut() {
         let jobs = tempfile::tempdir().unwrap();
         job(jobs.path(), "a", &serde_json::json!({"needs": "why ".repeat(1_000)}).to_string());
-        let question = watch(jobs.path(), &[item("a", "blocked", REPO)])[0].question.clone().unwrap();
+        let question = sessions_in(jobs.path(), &[item("a", "blocked", REPO)])[0].question.clone().unwrap();
         assert!(question.chars().count() <= 400 && question.ends_with('…'), "{question}");
     }
 
@@ -215,7 +216,7 @@ mod tests {
         for id in ["a", "b"] {
             job(jobs.path(), id, r#"{"lastTerminalAt": "2026-09-02T10:00:00Z", "updatedAt": "2026-09-03T10:00:00Z"}"#);
         }
-        let watched = watch(jobs.path(), &[item("a", "done", REPO), item("b", "working", REPO)]);
+        let watched = sessions_in(jobs.path(), &[item("a", "done", REPO), item("b", "working", REPO)]);
         assert_eq!((watched[0].since, watched[1].since), (Some(at("2026-09-02T10:00:00Z")), Some(at("2026-09-01T00:00:00Z"))));
     }
 
@@ -223,7 +224,7 @@ mod tests {
     fn the_mrs_a_state_lists_are_kept_as_pages() {
         let jobs = tempfile::tempdir().unwrap();
         job(jobs.path(), "a", r#"{"children": [{"href": "https://gitlab.com/acme/widgets/-/merge_requests/42"}, {"href": ""}]}"#);
-        assert_eq!(watch(jobs.path(), &[item("a", "done", REPO)])[0].mr_pages, ["gitlab.com/acme/widgets/merge_requests/42"]);
+        assert_eq!(sessions_in(jobs.path(), &[item("a", "done", REPO)])[0].mr_pages, ["gitlab.com/acme/widgets/merge_requests/42"]);
     }
 
     #[test]

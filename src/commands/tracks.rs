@@ -94,12 +94,14 @@ impl<'a> From<TrackStep<'a>> for StartableJson<'a> {
 pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
     let now = Utc::now();
     let checkout = ctx.checkout();
-    // Each waits on programs or on the forge, and none needs the others.
-    let plans = async { Ok(plans_of(ctx, checkout.as_ref(), now).await) };
     let (config, started_in) = (ctx.config.clone(), checkout.clone());
-    let sessions = async { Ok(sessions_of(move || Agent::of_config(&config, started_in.as_ref())).await) };
-    let (queues, plans, sessions) = tokio::try_join!(read_queues(ctx, &args), plans, sessions)?;
-    let (tracks, agents) = tracks_of(ctx, queues, plans.as_ref(), sessions, now.date_naive()).await;
+    // None needs the others. All are waited for, even once the queue fails: leaving would let a program run on with nobody to stop it.
+    let (sessions, plans, queues) = tokio::join!(
+        sessions_of(move || Agent::of_config(&config, started_in.as_ref())),
+        plans_of(ctx, checkout.as_ref(), now),
+        read_queues(ctx, &args)
+    );
+    let (tracks, agents) = tracks_of(ctx, queues?, plans.as_ref(), sessions, now.date_naive()).await;
     if ctx.json {
         return crate::ctx::emit(&page(&tracks, &agents));
     }
@@ -210,11 +212,11 @@ fn remember(ctx: &Ctx, sighting: Option<Sighting>) {
     }
 }
 
-/// The plans of the checkout revu runs in; none under `--all`, whose queue cannot say how far they went. When git cannot read them, the stacks
-/// still show and stderr says why.
+/// The plans of the checkout revu runs in; none under `--all`, whose queue cannot say how far they went. When git cannot read them,
+/// the stacks still show and stderr says why.
 async fn plans_of(ctx: &Ctx, checkout: Option<&Checkout>, now: DateTime<Utc>) -> Option<Plans> {
-    let checkout = checkout.filter(|_| ctx.project.is_some())?;
-    let plans = crate::plans::read(checkout, &ctx.config.tracks.plans, &ctx.cache, now).await;
+    ctx.project.as_ref()?;
+    let plans = crate::plans::read(checkout?, &ctx.config.tracks.plans, &ctx.cache, now).await;
     plans.inspect_err(|e| eprintln!("! no plan is read: {e:#}")).ok()
 }
 
@@ -374,7 +376,9 @@ mod tests {
     use crate::auth::HostOrigin;
     use crate::commands::show::tests::{ctx, gitlab_on};
     use crate::forge::Kind::GitLab;
+    use crate::forge::local::tests::Repo;
     use crate::forge::{FoundMr, MergeVerdict, MrState, QueueMr, Sections};
+    use crate::plans::tests::pushed;
     use crate::track::fixture::{self, mr, plan_track};
     use chrono::TimeZone;
     use std::collections::HashMap;
@@ -665,6 +669,17 @@ mod tests {
     fn widgets_in(dir: &std::path::Path, server: &MockServer) -> Ctx {
         let project = Some("acme/widgets".into());
         Ctx { cache: crate::cache::Cache::in_dir(dir), project, ..ctx(gitlab_on(server), HostOrigin::Named) }
+    }
+
+    #[tokio::test]
+    async fn the_queue_of_every_project_reads_no_plan() {
+        let (dir, repo) = (tempfile::tempdir().unwrap(), Repo::new());
+        repo.write("README.md", "acme");
+        pushed(&repo);
+        let checkout = Checkout { root: repo.path(), project: "acme/widgets".into() };
+        let of_one = widgets_in(dir.path(), &MockServer::start().await);
+        assert!(plans_of(&of_one, Some(&checkout), now()).await.is_some());
+        assert!(plans_of(&Ctx { project: None, ..of_one }, Some(&checkout), now()).await.is_none());
     }
 
     #[tokio::test]
