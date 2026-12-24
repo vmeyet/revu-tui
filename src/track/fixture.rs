@@ -1,8 +1,9 @@
 //! Invented queue rows the track tests share.
 use crate::agent::{Session, SessionState, Watched};
-use crate::forge::{Hosts, Kind, MergeVerdict, QueueMr, Sections, Where};
+use crate::forge::{Hosts, Kind, MergeVerdict, MrKey, QueueMr, Sections, Where};
 use crate::track::{Memory, Plan, Plans, Sighting, Track, from_queue};
-use chrono::{Duration, TimeZone, Utc};
+use chrono::{DateTime, Duration, TimeZone, Utc};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// An open MR nobody was asked to review, created `number` hours into September.
@@ -46,11 +47,17 @@ pub(crate) fn mergeable(mr: QueueMr) -> QueueMr {
 
 /// What nina sees of `sections` on gitlab.com, the tracks too old to show too.
 pub(crate) fn tracks(sections: &Sections, plans: Option<&Plans>, memory: &Memory) -> Vec<Track> {
-    tracks_with(sections, plans, memory, &[])
+    tracks_with(sections, plans, memory, &[], &HashMap::new())
 }
 
-pub(crate) fn tracks_with(sections: &Sections, plans: Option<&Plans>, memory: &Memory, sessions: &[Arc<Watched>]) -> Vec<Track> {
-    from_queue(sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), plans, memory, sessions)
+pub(crate) fn tracks_with(
+    sections: &Sections,
+    plans: Option<&Plans>,
+    memory: &Memory,
+    sessions: &[Arc<Watched>],
+    last_opened: &HashMap<MrKey, DateTime<Utc>>,
+) -> Vec<Track> {
+    from_queue(sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), plans, memory, sessions, last_opened)
 }
 
 /// The session `name`, tied to nothing, that moved an hour after the MRs of `mr`.

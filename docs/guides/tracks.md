@@ -241,12 +241,14 @@ Set `guesses = false` under `[tracks]` in the [config](../reference/config.md) t
 
 | You | When |
 |---|---|
+| `answer agent` | The [agent](#the-agents-on-the-steps) on the step waits for your answer |
 | `merge` | The forge would merge your MR, nothing below it is open, and no fix, answer, first review or running pipeline is left |
 | `review` | The MR is in READY or TO REVIEW, and you did not answer since you were asked |
 | `fix pipeline` | The pipeline of your MR failed, or must pass first |
 | `fix conflicts`, `rebase` | Your MR conflicts with its target or is behind it, and nothing below it is open |
 | `answer changes`, `answer threads` | A reviewer requested changes on your MR, or it has open threads |
 | `get a review` | Your MR needs an approval, and revu sees no reviewer left to give one |
+| `read agent` | The agent on the step finished, and you did not open its MR in revu since; with no MR, until one opens |
 | `mark ready` | Your MR is a draft |
 | `try merging` | Nothing is left to fix on your MR, but the forge did not say whether it can merge |
 
@@ -254,12 +256,14 @@ All the fixes and answers press the same.
 Between two equal moves, the step that frees the most others comes first, then the one untouched for longest.
 
 The queue counts open threads but not who spoke last, so `answer threads` stays until they are resolved.
+An agent at work takes over your fixes, `mark ready` and `try merging`: the step waits on it, and only `merge` and `review` stay yours.
 A stack holds one author's MRs: revu does not see that yours builds on someone else's branch.
 
 ## What can start
 
 `CAN START` lists the steps nobody started whose needs are all merged, the one that frees the most first.
 A step whose MR revu never saw reads as not started until its box is ticked and you fetch.
+In `revu tracks`, a step whose [agent](#the-agents-on-the-steps) works, asks or finished is not there; one whose agent stopped is.
 It stays empty when revu cannot see every open MR of the project: some did not load, or there are more than 300.
 
 ## Who moves the other steps
@@ -271,6 +275,7 @@ Each track lists its steps with who moves next and why.
 | A username | That reviewer, or the author of the MR |
 | `!41` | The step below, which merges first |
 | `pipeline` | A pipeline that still runs |
+| `its agent` | The coding agent on the step |
 | `waits` | A step it needs, or in a plan with no needs, its place in the list |
 | `blocked` | What the plan says after `Blocked by` |
 | `nobody` | Nobody revu can name, for example an MR that needs an approval with no reviewer left: the reason says more |
@@ -279,18 +284,21 @@ Each track lists its steps with who moves next and why.
 
 With `[agent] enabled` and Claude Code, `revu tracks` reads what your [agent sessions](agent.md) are doing, and puts each one on its steps.
 It counts them at the top: `2 agents ask you · 4 working · 1 agent in no track`.
-After the name of a step, `?` is an agent that asks, `»` one at work, `○` one that finished, and `◌` one that stopped.
+A mark follows the letter or the MR of a step: `?` is an agent that asks, and `»` one at work.
+`○` is one that finished, and `◌` one that stopped.
 
 Only a fact puts a session on a step, the first of these that fits:
 
-1. revu remembers the session for an MR of the step: you opened it with `a`.
+1. revu remembers the session for an open MR of the step: you opened it with `a`.
 2. It runs in a worktree on the branch of your MR of the step, or on one that names the plan and the step: `feat/export-c`.
 3. Claude Code lists an MR of the step among those of the session.
 
 A session in the main folder of a checkout goes by no branch, as any session may start there.
-Nor does one on another host than your default one, or on the branch of someone else's MR: a fork may use the same name.
+Nor does one on another host than your default one.
+The branch of someone else's MR counts only when it names the step, as a fork may use the same one.
 On a step with several sessions, the one that asks comes first, then one that works, then one that finished.
-`--json` has the question of a session that asks, only when Claude Code wrote it down, which it does not always do.
+An agent speaks for its own MR only, and one on several steps asks you once.
+revu shows a question only when Claude Code wrote it down, which it does not always do.
 
 ## Use it in a script
 
@@ -298,13 +306,14 @@ On a step with several sessions, the one that asks comes first, then one that wo
 The `about` of a track is its line of text, and `by` says who wrote it.
 That is `reader` for you, `plan` for the goal of the plan, or `facts` for what revu knows of its MRs.
 `agents` counts those that ask and work, and names those `in_no_track`.
-Each step lists its own `agents`, with `state`, `since`, `question` and the fact they are `tied_by`.
+Each step lists its own `agents`, with `state`, `since`, `question`, their `mrs`, and the fact they are `tied_by`.
+`mr` is null in `waits_on_you` when only the name of its branch puts an agent on the step.
 The `guesses` of a track are the MRs that may do a step, and none of them is in `steps`.
 Each has the `step`, and what its description `said`.
 Each step that can start comes with its `brief`: the goal, the step, its decisions and the line that links the MR back.
 
 ```sh
-revu tracks --json | jq -r '.waits_on_you[] | "\(.act) \(.mr.project)!\(.mr.number)"'
+revu tracks --json | jq -r '.waits_on_you[] | "\(.act) \(.track) \(.step)"'
 revu tracks --json | jq -r '.can_start[0].brief'
 ```
 

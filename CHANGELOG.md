@@ -27,9 +27,9 @@ Each entry says what changed, then where, then how to use it.
 - **All tracks shows your plans too: how far each went, what it is for, and what can start.**
   On the page `:tracks` opens, in the project of your checkout: a green block is merged, a blue one can start.
   Press `y` on a step under `CAN START` to copy its brief for whoever builds it.
-- **`revu tracks` shows the coding agents on your steps, and counts those that ask you something.**
+- **`revu tracks` shows the coding agents on your steps, and the one that asks you something comes first.**
   On the command line, on GitLab and GitHub, with `[agent] enabled` and Claude Code: a session joins the step whose MR or branch it works on.
-  Run `revu tracks` and look for `?` after the name of a step, or `--json` for every agent and its question.
+  Run `revu tracks` to see its question, or `--json` for every agent of each step.
 - **Give a track your own name and description.**
   On the pages of `:tracks` and in `revu tracks`: only revu on this machine shows them, and the plan file does not change.
   Press `e` for the name or `E` for the description, and empty the text to go back to what the plan says.

@@ -528,7 +528,8 @@ mod tests {
         for (id, expected) in [("B", [("C", 1), ("B", 2)]), ("C", [("B", 1), ("C", 2)]), ("B, C", [("B", 1), ("C", 2)])] {
             let both = mergeable(&format!("Plan: {PATH}#B, C"), mr(1, "nina", "x", "main"));
             let found = tracks(&fork(), vec![both, failed(id)]);
-            let on_me: Vec<_> = waits_on_me(&found).iter().map(|waiting| (waiting.step.id.0.as_str(), waiting.turn.mr.number)).collect();
+            let on_me: Vec<_> =
+                waits_on_me(&found).iter().map(|waiting| (waiting.step.id.0.as_str(), waiting.turn.mr.as_ref().unwrap().number)).collect();
             assert_eq!(on_me, expected, "{id}");
         }
     }
@@ -537,7 +538,7 @@ mod tests {
     fn a_step_keeps_the_mr_that_waits_on_me_when_its_other_one_waits_on_someone_else() {
         let both = mergeable(&format!("Plan: {PATH}#B, C"), mr(1, "nina", "x", "main"));
         let found = tracks(&fork(), vec![both, saying(&format!("Plan: {PATH}#C"), mr(2, "omar", "y", "main"))]);
-        assert_eq!(found[0].steps[2].turn.as_ref().map(|turn| turn.mr.number), Some(1));
+        assert_eq!(found[0].steps[2].turn.as_ref().and_then(|turn| turn.mr.as_ref()).map(|mr| mr.number), Some(1));
     }
 
     #[test]
@@ -610,7 +611,7 @@ mod tests {
         let named = |id: &str, mr: QueueMr| mergeable(&format!("Plan: {PATH}#{id}"), mr);
         let mrs = vec![named("B", mr(1, "nina", "x", "main")), named("C", mr(2, "nina", "y", "main")), named("B", mr(3, "nina", "z", "y"))];
         let found = tracks(&fork(), mrs);
-        let on_me: Vec<_> = waits_on_me(&found).iter().map(|waiting| waiting.turn.mr.number).collect();
+        let on_me: Vec<_> = waits_on_me(&found).iter().map(|waiting| waiting.turn.mr.as_ref().unwrap().number).collect();
         assert_eq!(on_me, [2, 1], "!3 waits for !2, and !1 for nothing");
     }
 
