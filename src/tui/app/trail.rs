@@ -139,6 +139,9 @@ impl App {
             self.mention_note = None;
             self.tracks.rest_cursor();
         }
+        if stop == Zoom::Track {
+            self.tracks.overviews.track_opened();
+        }
     }
 
     /// `-`: from an MR up to its track with the cursor on its step, and from there, or from an MR in no track, to all tracks.

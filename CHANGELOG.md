@@ -48,6 +48,9 @@ Each entry says what changed, then where, then how to use it.
 - **With Jev on, see the MRs whose title or branch is close to a step nobody started, on that step when Jev is very sure.**
   On the page of a track and in `revu tracks`, with `[ai.typesafe]` on: Jev also reads the start of those steps.
   Press `enter` or `x` on its row under `TO CHECK` to accept or refuse it, or set `[tracks] guesses = false` to send nothing of your plans.
+- **A track you open gets a line that says what it is and where it stands, and so does each of its steps.**
+  On the pages of `:tracks`, with `[agent] enabled` and Claude Code: an AI wrote the lines with a `✦`, and `revu tracks` shows those it has.
+  Press `E` to describe the track yourself, or set `[tracks] ai` to another Claude model, or to `"off"` for none.
 
 ### Fixed
 

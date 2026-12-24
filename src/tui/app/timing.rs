@@ -108,10 +108,11 @@ fn with_pane() -> App {
 /// 50 plans of 100 steps, each step on the two before it, and 500 open MRs on them.
 fn large_tracks() -> (Sections, Plans) {
     let path = |plan: usize| format!("docs/plans/part{plan}.md");
+    let said = "Reads the rows in parts, so a report of any size is written with no timeout.".repeat(4);
     let steps: String = (1..=100)
         .map(|step| match step {
-            1 | 2 => format!("- [ ] **S{step}. Step {step}.**\n"),
-            _ => format!("- [ ] **S{step}. Step {step}.** Needs S{}, S{}.\n", step - 1, step - 2),
+            1 | 2 => format!("- [ ] **S{step}. Step {step}.** {said}\n"),
+            _ => format!("- [ ] **S{step}. Step {step}.** {said} Needs S{}, S{}.\n", step - 1, step - 2),
         })
         .collect();
     let plans = (0..50).map(|plan| Plan::parse(&path(plan), &format!("## Steps\n{steps}")).unwrap()).collect();
@@ -174,6 +175,19 @@ fn on_close_tracks() -> App {
 fn timing_of_tracks() {
     let scoring = median_ms(on_close_tracks, App::rebuild_tracks);
     let rebuild = median_ms(on_large_track, App::rebuild_tracks);
+    let written = median_ms(
+        || {
+            let mut app = on_large_track();
+            let overview = |track: &Track| {
+                let written = crate::track::fixture::overview_of(track, "Exports a report.");
+                (crate::track::OverviewKey::of(&track.id), vec![written])
+            };
+            let overviews = app.tracks.all.iter().map(overview).collect();
+            app.apply(Incoming::Overviews(overviews));
+            app
+        },
+        App::rebuild_tracks,
+    );
     let long = "Adds a bar, and says how far each step of the export is.\n\n".repeat(400);
     let in_prose = |mr: QueueMr| QueueMr {
         description: format!("Part of {}.\n\n{long}", mr.description.trim_start_matches("Plan: ").split('#').next().unwrap()),
@@ -221,6 +235,7 @@ fn timing_of_tracks() {
     );
     println!("tracks built with 450 mrs close to 20 steps each, for jev: {scoring:.2} ms");
     println!("50 plans of 100 steps, 500 MRs and 150 agents built again: {rebuild:.1} ms");
+    println!("the same, each track with an overview: {written:.1} ms");
     println!("the same, each MR with 20 kB of prose: {guessing:.1} ms when it names a plan, {unplanned:.1} ms when it names none");
     println!("a queue without 250 of them: {lands:.1} ms, and once they are said merged: {answered:.1} ms");
     println!("the graph of 100 steps laid out: {graph:.3} ms");

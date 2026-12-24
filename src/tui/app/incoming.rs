@@ -49,6 +49,8 @@ impl App {
                 self.composed.extend(follow);
             }
             Incoming::TrackMemory { memory, .. } => self.take_track_memory(memory),
+            Incoming::Overviews(read) => self.take_kept_overviews(read),
+            Incoming::Overview { track, overview } => self.take_overview(&track, overview),
             Incoming::Unlisted { ask, found, .. } => self.take_unlisted(ask, found),
             Incoming::Queue { me, sections, opened, cached: true, .. } => {
                 self.me = self.me.over(&me);

@@ -78,10 +78,6 @@ mod tests {
     use crate::tui::app::test_support::*;
     use crate::tui::app::track_fixtures::*;
 
-    fn memory_lands() -> Incoming {
-        Incoming::TrackMemory { scope: Some("acme/widgets".into()), memory: Box::default() }
-    }
-
     /// The page of the bulk export plan, its memory read.
     fn on_page() -> App {
         let mut app = on_tracks(stack_of_the_plan());

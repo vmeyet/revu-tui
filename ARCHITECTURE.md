@@ -173,6 +173,20 @@ Showing them, `-` or `:tracks`:
    A diff entered from the track that has its MR shows it in the queue's place, `Showing::Beside`, where the diff shows, so commands act on it, and `]m` walks the track's MRs.
    `enter` adds the stop it leaves; `-` up to a stop already behind the reader is back to it.
 
+Writing the overview of a track, the `✦` lines:
+
+1. Opening the page of a track, or a rebuild that leaves the one that shows with no overview, makes it due (`tui/app/track_overview.rs`).
+   `App::start_due_overview` sends `Action::WriteOverview` once the forge said where every MR stands, one at a time, and once a day for the same `Basis`: a failure is not tried again.
+2. `OverviewWriter::write` takes the turn of this machine (`keys::overview_turn`), gives back the overview another revu wrote meanwhile, counts the run (`keys::overview_runs`, 20 a day), then calls `Agent::track_overview`.
+   It runs in an empty folder, with no tool; the text of the plan and of the MRs goes in on its stdin as fenced data, cut to 100 steps and 60,000 characters.
+   Nothing of a session and none of the reader's words is in it, and nothing of the track is on the command line.
+3. The answer is cleaned as forge text, and `Overview::new` keeps the lines of known steps only.
+   `Overviews::on` puts them on a track while its `Basis::standing`, the plan's text, how far each step went and where its MRs stand, is what the AI read; new commits only make a new ask due.
+   A track has one overview per `standing`, as the queue of one project and that of every project may not list the same MRs of it.
+   A failure is logged without the words of the program, which may repeat a plan or an MR.
+4. `Track::about` gives the line when neither the reader nor the plan says one; `Track::brief` and `:describe` never read it.
+   `revu tracks` reads what the cache has, and never asks.
+
 Handling a key:
 
 1. `tui/mod.rs` reads a terminal event and calls `App::handle_key`.
@@ -352,6 +366,7 @@ State shared between tasks, and why:
 | `forge::budget::Budget` (atomics) | Every clone of a client shares the rate limit, so the loop shows what the tasks saw |
 | GitLab `Client::me: Arc<OnceCell<String>>` | The reader's username is asked once and shared by every clone of the client |
 | GitHub `Client::downloads: Arc<Downloads>` | Read only: the picture client is shared so the forge client stays cheap to clone |
+| `agent::Stop` (`Arc<AtomicBool>`) | The task that waits for an overview stops the program when it is dropped, so quitting revu does not wait for it |
 | `OtherSpace::Forge::found: Arc<OnceCell<_>>` | Every clone of the backend reads the forge's cached queue from where the first palette found it, once a session |
 | `Files::pictures: Arc<Semaphore>` | At most 4 pictures are fetched and decoded at once, so a thread full of screenshots does not hold gigabytes while they decode |
 | `TypeSafe::slots: Arc<Semaphore>` | At most 8 Jev requests run at once, across every task that asks |
@@ -377,7 +392,8 @@ The internals:
   The daily prune drops a finished stack 30 days after its last MR or edit, and any other track after 180.
   That is longer than it shows, as the reader may be away while its MRs are open, and a finished plan with boxes not ticked would come back as not started.
   Stage, turn and what a step frees are never stored.
-- Files holding forge text (queue, ready list, plans, MRs of tracks that left the queue, MR, diffs, one commit's diff, threads, files at a commit) carry `keys::FORGE_TEXT` in their name: files from before revu cleaned that text are never read, and the forge is asked again.
+- What an AI wrote of the tracks is forge text too: `keys::overviews`, one file in the cache of the host of the track, never in `keys::tracks`; the daily prune drops an overview 30 days after it was written.
+- Files holding forge text (queue, ready list, plans, MRs of tracks that left the queue, overviews, MR, diffs, one commit's diff, threads, files at a commit) carry `keys::FORGE_TEXT` in their name: files from before revu cleaned that text are never read, and the forge is asked again.
 - Each MR keeps `state.json`: folds, viewed files, the cursor spot, the side-by-side setting.
   It also holds when the reader last had the diff on screen after an agent finished on it (`agent_read_at`): `opened_at` moves with every poll, so it says nothing of what was read.
 - A local diff keeps its `state.json`, which sections are folded and its drafts (`drafts.json`, written under its lock), under `local/`: one head can hold many diffs, so no diff, file or MR of it is cached. `revu logout` wipes `local/` with the host's folder.
@@ -428,7 +444,8 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | drift | Where the plan of a track and the forge disagree on a step; `track::Drift` |
 | guess | An open MR that probably does a step, which counts for nothing until the reader accepts it; `track::Guess` |
 | choice | What the reader said of an MR in a track: it does this step, or it is refused; `track::Choice` |
-| about | The one line that says what a track is for, and who wrote it: the reader, its plan, or nobody, and then it is the facts of its MRs; `Track::about` |
+| about | The one line that says what a track is for, and who wrote it: the reader, its plan, an AI, or nobody, and then it is the facts of its MRs; `Track::about` |
+| overview | The line an AI wrote on a track, and those on its steps, marked `✦`; `track::Overview` |
 | brief | A step of a plan as text for whoever builds it; `Track::brief` |
 | watched session | A session of an agent, what it is doing, and the facts that tie it to an MR or a branch; `agent::Watched`, and `track::StepAgent` once on a step |
 | turn | Who moves a step next, and the fact that says so; `track::Turn` |

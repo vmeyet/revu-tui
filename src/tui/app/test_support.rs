@@ -59,6 +59,7 @@ pub(super) fn settings() -> Settings {
         ground: None,
         triage: false,
         track_guesses: true,
+        track_overviews: false,
         keymap: crate::keymap::Keymap::default(),
         pictures: None,
         queue_layout: crate::config::QueueLayout::default(),
@@ -172,6 +173,12 @@ pub(super) fn render(app: &mut App, width: u16, height: u16) -> String {
 pub(super) fn on_line(app: &mut App) {
     press(app, "]cj");
     assert!(matches!(app.open.as_ref().unwrap().row(), Some(Row::Line { .. })));
+}
+
+/// `typed`, then `enter`.
+pub(super) fn command(app: &mut App, typed: &str) -> Vec<Action> {
+    press(app, typed);
+    app.handle_key(code(KeyCode::Enter))
 }
 
 /// The text of the toast on screen.

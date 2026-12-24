@@ -74,3 +74,11 @@ On All tracks and on a track's page, `-`: a block per step, in the colour its do
 | `░` | nobody started the step, and all it needs is merged |
 | `░` | another step merges first |
 | `░` | something no step holds blocks the step |
+
+## Overview
+
+On All tracks and on a track's page, once you opened the track, with `[agent] enabled = true` and Claude Code.
+
+| Mark | Means |
+|---|---|
+| `✦` | an AI wrote this line on the track or the step |

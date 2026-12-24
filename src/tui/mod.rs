@@ -170,11 +170,13 @@ impl Session {
             clipboard: clipboard(),
             checkout,
             plans: ctx.config.tracks.plans.clone(),
+            overview_model: ctx.config.tracks.ai_model().map(str::to_owned),
             jev: jev(&ctx.config.ai),
             host_origin: ctx.host_origin,
             other_space,
         };
         let triage = setup.jev.is_some();
+        let writes_overviews = setup.overview_model.is_some() && setup.agent.as_ref().is_some_and(Agent::writes_overviews);
         let backend = Backend::new(homes, setup);
         let settings = Settings {
             theme,
@@ -184,6 +186,7 @@ impl Session {
             ground: answers.ground,
             triage,
             track_guesses: ctx.config.tracks.guesses,
+            track_overviews: writes_overviews,
             notify: ctx.config.notify.enabled,
             hosts,
             token: ctx.source,

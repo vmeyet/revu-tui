@@ -9,10 +9,13 @@ impl App {
     pub(super) fn fresh_queue_landed(&mut self) {
         self.tracks.origin = Origin::Forge;
         self.tracks.scores.fresh_queue_landed();
-        if let Some(unlisted) = self.read_tracks() {
+        let unlisted = self.read_tracks();
+        self.tracks.overviews.awaits_unlisted = unlisted.is_some();
+        if let Some(unlisted) = unlisted {
             self.tracks.last_ask += 1;
             self.composed.push(Action::AskUnlisted { scope: self.scope(), unlisted, ask: self.tracks.last_ask });
         }
+        self.ask_for_missing_overview();
     }
 
     /// What the cache remembers, once read, whichever of it and the queue comes first.
@@ -25,7 +28,7 @@ impl App {
     pub(super) fn take_unlisted(&mut self, ask: u64, found: Vec<FoundMr>) {
         self.change_memory(|memory| memory.with_found(found));
         if self.tracks.origin == Origin::Forge && ask == self.tracks.last_ask {
-            self.tracks.origin = Origin::ForgeAsked;
+            (self.tracks.origin, self.tracks.overviews.awaits_unlisted) = (Origin::ForgeAsked, false);
         }
         self.rebuild_tracks();
     }
@@ -43,6 +46,7 @@ impl App {
     /// the MRs that left only once per fresh queue, in `fresh_queue_landed`.
     pub(super) fn rebuild_tracks(&mut self) {
         self.read_tracks();
+        self.ask_for_missing_overview();
     }
 
     /// Builds the tracks again and saves what the memory learnt; gives the MRs to ask the forge about.
@@ -64,6 +68,7 @@ impl App {
             shown: &self.tracks.all,
             sessions: &self.sessions,
             last_read: &self.agents_read,
+            overviews: self.tracks.overviews.kept(),
             today: self.today.date_naive(),
             guesses: self.track_guesses,
             scores: if self.triage { Some(&score_of) } else { None },
@@ -85,14 +90,6 @@ mod tests {
     use crate::track::Memory;
     use crate::tui::app::test_support::*;
     use crate::tui::app::track_fixtures::*;
-
-    fn memory_lands() -> Incoming {
-        Incoming::TrackMemory { scope: Some("acme/widgets".into()), memory: Box::default() }
-    }
-
-    fn queue_lands(sections: Sections) -> Incoming {
-        queue_answer(Some("acme/widgets"), sections, false)
-    }
 
     /// The answer to the first ask.
     fn answered(mr: QueueMr, state: MrState) -> Incoming {

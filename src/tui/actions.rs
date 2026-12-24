@@ -1,6 +1,6 @@
 //! The action runner: each action the app asks for runs in its own task and answers through `Incoming`.
 use super::app::{self, Action, Failure, Incoming, Post};
-use super::backend::{Backend, MrState, PlanReader, read_cache, run_blocking};
+use super::backend::{Backend, MrState, OverviewWriter, PlanReader, read_cache, run_blocking};
 use crate::ai::typesafe::Unavailable;
 use crate::blocking;
 use crate::cache::Cache;
@@ -43,6 +43,7 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                     let wanted = scope.clone();
                     let pins = read_cache(&backend.saves, move |saves| saves.pins(wanted.as_ref())).await;
                     send(Incoming::Pins { scope: scope.clone(), pins });
+                    send(Incoming::Overviews(read_cache(&backend.overviews, OverviewWriter::kept).await));
                     let wanted = scope.clone();
                     let memory =
                         read_cache(&backend.homes, move |homes| crate::track_store::read(&homes.cache, &homes.others, wanted.as_ref()))
@@ -102,6 +103,11 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                 if let Err(e) = saved.and_then(|written| written) {
                     send(failed(Failure::Local, &e));
                 }
+            }
+            Action::WriteOverview(track) => {
+                let id = track.id.clone();
+                let overview = backend.overviews.write(*track).await;
+                send(Incoming::Overview { track: id, overview: overview.map(Box::new) });
             }
             Action::EditTrack { scope, edit, order } => {
                 let saved = run_blocking(&backend.saves, move |saves| saves.edit_track(scope.as_ref(), &edit, order)).await;

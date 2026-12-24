@@ -120,10 +120,6 @@ mod tests {
         app
     }
 
-    fn memory_lands() -> Incoming {
-        Incoming::TrackMemory { scope: Some("acme/widgets".into()), memory: Box::default() }
-    }
-
     fn nothing_cached() -> Incoming {
         Incoming::StepsScored { asked: vec![], scored: vec![] }
     }
@@ -161,11 +157,6 @@ mod tests {
         let bars = (0..count).map(|at| QueueMr { number: 500 + at, source_branch: format!("bar-{at}"), ..bar.clone() });
         sections.mine.extend(bars);
         sections
-    }
-
-    fn command(app: &mut App, typed: &str) -> Vec<Action> {
-        press(app, typed);
-        app.handle_key(code(KeyCode::Enter))
     }
 
     fn guesses(app: &App) -> Vec<(u64, String, bool)> {

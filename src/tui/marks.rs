@@ -4,6 +4,7 @@ use super::app::{AgentMark, App, Badge, Mark, QueueRow, StepMark};
 use super::theme::Theme;
 use crate::agent::SessionState;
 use crate::forge::QueueMr;
+use crate::track::AI_MARK;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
@@ -57,13 +58,16 @@ pub(crate) enum Slot {
     Uncommitted,
     /// The block of a step on All tracks, three columns wide or more.
     Step,
+    /// Before a line on a track or a step.
+    Ai,
 }
 
 /// Every look of a step.
 pub(crate) const STEP_MARKS: [StepMark; 6] =
     [StepMark::Merged, StepMark::Me, StepMark::Others, StepMark::CanStart, StepMark::Waits, StepMark::Blocked];
 
-pub(crate) const SLOTS: [Slot; 7] = [Slot::Session, Slot::Jev, Slot::Mention, Slot::Approval, Slot::Badge, Slot::Uncommitted, Slot::Step];
+pub(crate) const SLOTS: [Slot; 8] =
+    [Slot::Session, Slot::Jev, Slot::Mention, Slot::Approval, Slot::Badge, Slot::Uncommitted, Slot::Step, Slot::Ai];
 
 impl Slot {
     /// Every mark the slot can hold, most pressing first.
@@ -78,6 +82,7 @@ impl Slot {
             Self::Badge => [Badge::Failed, Badge::Running, Badge::Activity, Badge::Draft].map(badge).to_vec(),
             Self::Uncommitted => vec![UNCOMMITTED],
             Self::Step => STEP_MARKS.map(step).to_vec(),
+            Self::Ai => vec![AI],
         }
     }
 
@@ -92,6 +97,7 @@ impl Slot {
             Self::Badge => "Badge",
             Self::Uncommitted => "Worktree",
             Self::Step => "Track step",
+            Self::Ai => "Overview",
         }
     }
 
@@ -108,6 +114,7 @@ impl Slot {
             Self::Badge => "On every MR row, the most pressing one alone.",
             Self::Uncommitted => "On `revu local`, on a worktree's row.",
             Self::Step => "On All tracks and on a track's page, `-`: a block per step, in the colour its dot has in the graph.",
+            Self::Ai => "On All tracks and on a track's page, once you opened the track, with `[agent] enabled = true` and Claude Code.",
         }
     }
 }
@@ -209,6 +216,8 @@ pub(crate) fn badge(badge: Badge) -> Glyph {
         Badge::Draft => still("D", |t| t.muted, "draft"),
     }
 }
+
+pub(crate) const AI: Glyph = still(AI_MARK, |t| t.accent, "an AI wrote this line on the track or the step");
 
 pub(crate) fn step(mark: StepMark) -> Glyph {
     match mark {

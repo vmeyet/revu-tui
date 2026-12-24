@@ -18,22 +18,26 @@ impl App {
     /// `:ai off`: nothing more goes to an AI provider until `:ai on` or `revu` starts again.
     pub(super) fn ai_off(&mut self) {
         self.triage = false;
+        self.tracks.overviews.turn_off();
         self.rebuild_tracks();
         self.toast("AI off: :ai on brings it back");
     }
 
     /// `:ai on`: back to what the config switched on, after `:ai off` or a Jev failure.
     pub(super) fn ai_on(&mut self) {
-        if !self.triage_configured {
+        let uses = [(self.triage_configured, "Jev"), (self.track_overviews, "the lines on tracks")];
+        let uses: Vec<&str> = uses.into_iter().filter_map(|(is_configured, name)| is_configured.then_some(name)).collect();
+        if uses.is_empty() {
             self.toast("no AI provider is on in the config: see revu ai status");
             return;
         }
-        self.triage = true;
+        self.triage = self.triage_configured;
+        self.tracks.overviews.turn_on();
         self.times_ai_on += 1;
         self.rebuild_tracks();
         self.ask_triage();
         self.ask_step_scores();
-        self.toast("AI on: Jev");
+        self.toast(format!("AI on: {}", uses.join(", ")));
     }
 
     /// After a fresh queue: every MR Jev has not seen as it is now, once.

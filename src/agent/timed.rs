@@ -27,7 +27,6 @@ impl PartialEq for Stop {
 impl Eq for Stop {}
 
 /// Asks for the stop once dropped.
-#[cfg_attr(not(test), expect(dead_code, reason = "the overview of a track is the first run to stop"))]
 pub(crate) struct StopOnDrop(Stop);
 
 impl Drop for StopOnDrop {
@@ -37,7 +36,6 @@ impl Drop for StopOnDrop {
 }
 
 impl Stop {
-    #[cfg_attr(not(test), expect(dead_code, reason = "the overview of a track is the first run to stop"))]
     pub(crate) fn on_drop(&self) -> StopOnDrop {
         StopOnDrop(self.clone())
     }

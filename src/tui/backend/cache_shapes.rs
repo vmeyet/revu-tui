@@ -77,6 +77,16 @@ fn the_mrs_of_tracks_that_left_the_queue_read_back_unchanged() {
 }
 
 #[test]
+fn the_overviews_of_tracks_read_back_unchanged() {
+    reads_back::<crate::track_store::KeptOverviews>(include_str!("fixtures/overviews.json"));
+}
+
+#[test]
+fn the_count_of_overviews_asked_for_reads_back_unchanged() {
+    reads_back::<super::overviews::Runs>(r#"{"day": "2026-09-22", "count": 7}"#);
+}
+
+#[test]
 fn a_saved_state_reads_back_unchanged() {
     reads_back::<MrState>(include_str!("fixtures/state.json"));
 }

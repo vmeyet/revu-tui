@@ -13,7 +13,6 @@ mod spec;
 mod subject;
 mod terminal;
 mod timed;
-#[cfg_attr(not(test), expect(dead_code, reason = "the pages of the tracks do not ask for one yet"))]
 mod track_overview;
 mod watch;
 mod worktree;
