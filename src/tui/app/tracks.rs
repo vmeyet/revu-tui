@@ -189,7 +189,7 @@ impl Tracks {
     }
 
     /// Fresh tracks under the same cursors; when its row left, the cursor takes the row now in its place.
-    /// A track goes by its base MR, so once that one merged the cursor follows the MRs left to the track's new id.
+    /// A stack that joins a plan goes by another id: the cursor follows its MRs there.
     fn replace(&mut self, tracks: Vec<Track>) {
         let at = self.selected_in(&self.rows());
         let before = std::mem::replace(&mut self.all, tracks);

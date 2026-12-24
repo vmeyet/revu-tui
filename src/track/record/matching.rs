@@ -1,0 +1,206 @@
+//! Which record each track is. A stack changes its base when that one merges or closes, is cut in two, or joins a plan: its id,
+//! and what the reader wrote of it, come from the record that has its MRs, for the screen and for the cache alike.
+use super::super::TrackId;
+use super::super::words::Words;
+use super::{Record, Records};
+use crate::forge::MrKey;
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+/// What a queue shows, before the records say which track is which.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Shown {
+    pub(super) tracks: Vec<Record>,
+    /// The plans there are, once read. Until then the MRs of a plan show as a stack.
+    pub(super) plans: Option<BTreeSet<TrackId>>,
+    /// The MRs the queue lists in no track.
+    pub(super) alone: BTreeSet<MrKey>,
+}
+
+/// A track, and what the records hold of it.
+pub(super) struct Match<'r> {
+    pub(super) id: TrackId,
+    /// `None` for a track no record has yet.
+    pub(super) own: Option<&'r Record>,
+    /// Those of the tracks it is made of now: a stack that joined it, or the plan it was before its file moved.
+    pub(super) joined: Vec<&'r Record>,
+    /// What the reader wrote of the plans, not read yet, that have some of its MRs: each stack a plan shows as goes by its name.
+    of_its_plan: Words,
+}
+
+impl<'r> Match<'r> {
+    pub(super) fn records(&self) -> impl Iterator<Item = &'r Record> {
+        self.own.iter().chain(&self.joined).copied()
+    }
+
+    /// Its own words first, then those of what joined it.
+    pub(super) fn words(&self) -> Words {
+        words_of(self.own, &self.joined)
+    }
+
+    pub(super) fn words_on_screen(&self) -> Words {
+        self.words().or(&self.of_its_plan)
+    }
+}
+
+fn words_of(own: Option<&Record>, joined: &[&Record]) -> Words {
+    let own = own.map(|own| own.words.clone()).unwrap_or_default();
+    joined.iter().fold(own, |words, joined| words.or(&joined.words))
+}
+
+impl Shown {
+    fn is_plan(&self, id: &TrackId) -> bool {
+        self.plans.as_ref().is_some_and(|plans| plans.contains(id))
+    }
+
+    /// A record a stack may go by: another stack's, or that of a plan nobody read yet. One of a plan that is no more only joins.
+    fn may_be_a_stack(&self, record: &Record) -> bool {
+        record.id.is_stack() || self.plans.is_none()
+    }
+
+    fn places(&self) -> HashMap<&MrKey, usize> {
+        self.tracks.iter().enumerate().flat_map(|(at, track)| track.members.iter().map(move |member| (&member.mr, at))).collect()
+    }
+}
+
+/// A record and the tracks that have its MRs, the one with its base first, then the one with its oldest MR.
+struct Lead<'r> {
+    record: &'r Record,
+    tracks: Vec<usize>,
+}
+
+/// For each track, its own record and those that joined it.
+struct Owners<'r> {
+    own: Vec<Option<&'r Record>>,
+    joined: Vec<Vec<&'r Record>>,
+}
+
+impl<'r> Owners<'r> {
+    /// The stacks of `leads`, and the plans not read yet, each to the first of its tracks, then those left to another one no
+    /// record has. A stack with none joins its first; a plan not read yet waits.
+    fn with_stacks(mut self, leads: &[Lead<'r>], shown: &Shown) -> Self {
+        let is_free = |own: &[Option<&Record>], at: usize| own[at].is_none() && !shown.is_plan(&shown.tracks[at].id);
+        for Lead { record, tracks } in leads {
+            if is_free(&self.own, tracks[0]) {
+                self.own[tracks[0]] = Some(record);
+            }
+        }
+        for lead in leads.iter().filter(|lead| self.track_of(lead).is_none()).collect::<Vec<_>>() {
+            match lead.tracks.iter().find(|&&at| is_free(&self.own, at)) {
+                Some(&at) => self.own[at] = Some(lead.record),
+                None if lead.record.id.is_stack() => self.joined[lead.tracks[0]].push(lead.record),
+                None => {}
+            }
+        }
+        self
+    }
+
+    /// The plans of `leads`, whose file is gone, each to a track first seen since.
+    fn with_plans_gone(mut self, leads: &[Lead<'r>]) -> Self {
+        for Lead { record, tracks } in leads {
+            if let Some(&at) = tracks.iter().find(|&&at| self.own[at].is_none_or(|own| own.came_after.contains(&record.id))) {
+                self.joined[at].push(record);
+            }
+        }
+        self
+    }
+
+    fn track_of(&self, lead: &Lead<'_>) -> Option<usize> {
+        lead.tracks.iter().copied().find(|&at| self.own[at].is_some_and(|own| own.id == lead.record.id))
+    }
+
+    fn words_at(&self, at: usize) -> Words {
+        words_of(self.own[at], &self.joined[at])
+    }
+
+    /// For each track, the words of the plans of `leads` that have some of its MRs.
+    fn words_of_plans(&self, leads: &[Lead<'r>]) -> Vec<Words> {
+        let mut of_plans = vec![Words::default(); self.own.len()];
+        for lead in leads.iter().filter(|lead| !lead.record.id.is_stack()) {
+            let words = self.track_of(lead).map_or_else(|| lead.record.words.clone(), |at| self.words_at(at));
+            for &at in &lead.tracks {
+                of_plans[at] = std::mem::take(&mut of_plans[at]).or(&words);
+            }
+        }
+        of_plans
+    }
+}
+
+impl Records {
+    /// The record of each track of `shown`, in their order. A record goes to one track only, so a stack cut in two leaves its id
+    /// and its name to one part: the first that has no record of its own.
+    pub(super) fn matches<'r>(&'r self, shown: &Shown) -> Vec<Match<'r>> {
+        let places = shown.places();
+        let (stacks, plans_gone) = self.leads(shown, &places);
+        let owners = self.owners_of_plans(shown).with_stacks(&stacks, shown).with_plans_gone(&plans_gone);
+        let of_plans = owners.words_of_plans(&stacks);
+
+        let is_of_its_mrs = |at: usize, id: &TrackId| match id {
+            TrackId::Stack(base) => places.get(base) == Some(&at),
+            TrackId::Plan { .. } => shown.is_plan(id),
+        };
+        // The id of a stack names an MR that is in it, or that shows nowhere and no other record has, so no two have the same.
+        let holders = self.holders();
+        let is_free = |base: &MrKey| !shown.alone.contains(base) && !places.contains_key(base);
+        let keeps_id = |at: usize, own: &Record| match &own.id {
+            TrackId::Stack(base) if is_free(base) => holders.get(base).is_none_or(|holder| *holder == &own.id),
+            id => is_of_its_mrs(at, id) || !id.is_stack(),
+        };
+        let first_id = |at: usize| match (&shown.tracks[at].id, shown.tracks[at].members.first()) {
+            (id, Some(oldest)) if !is_of_its_mrs(at, id) => TrackId::Stack(oldest.mr.clone()),
+            (id, _) => id.clone(),
+        };
+        let mut matches = vec![];
+        for (at, ((own, joined), of_its_plan)) in owners.own.into_iter().zip(owners.joined).zip(of_plans).enumerate() {
+            let kept = own.filter(|own| keeps_id(at, own)).map(|own| own.id.clone());
+            matches.push(Match { id: kept.unwrap_or_else(|| first_id(at)), own, joined, of_its_plan });
+        }
+        matches
+    }
+
+    /// The records that are no plan `shown` has, and have an MR in its tracks: those a stack may go by, unread plans first, then
+    /// those of the plans whose file is gone.
+    fn leads<'r>(&'r self, shown: &Shown, places: &HashMap<&MrKey, usize>) -> (Vec<Lead<'r>>, Vec<Lead<'r>>) {
+        let leads = self.0.iter().filter(|record| !shown.is_plan(&record.id)).map(|record| record.lead(places));
+        let (mut stacks, plans_gone): (Vec<_>, Vec<_>) =
+            leads.filter(|lead| !lead.tracks.is_empty()).partition(|lead| shown.may_be_a_stack(lead.record));
+        stacks.sort_by_key(|lead| (lead.record.id.is_stack(), &lead.record.id));
+        (stacks, plans_gone)
+    }
+
+    fn owners_of_plans<'r>(&'r self, shown: &Shown) -> Owners<'r> {
+        let plans: HashMap<&TrackId, &Record> =
+            self.0.iter().filter(|record| shown.is_plan(&record.id)).map(|record| (&record.id, record)).collect();
+        let own = shown.tracks.iter().map(|track| plans.get(&track.id).copied()).collect();
+        Owners { own, joined: vec![vec![]; shown.tracks.len()] }
+    }
+
+    /// The id each record goes on under. One that shows nowhere goes by its oldest MR once another track has the MR it names.
+    pub(super) fn ids_now<'r>(&'r self, matches: &[Match<'r>], shown: &Shown) -> HashMap<&'r TrackId, TrackId> {
+        let matched: HashMap<&TrackId, &TrackId> =
+            matches.iter().flat_map(|found| found.records().map(|record| (&record.id, &found.id))).collect();
+        let (places, holders) = (shown.places(), self.holders());
+        let is_elsewhere = |id: &TrackId, base: &MrKey| places.contains_key(base) || holders.get(base).is_some_and(|holder| *holder != id);
+        let id_now = |record: &'r Record| match (matched.get(&record.id), &record.id, record.members.first()) {
+            (Some(id), _, _) => (*id).clone(),
+            (None, id @ TrackId::Stack(base), Some(oldest)) if is_elsewhere(id, base) => TrackId::Stack(oldest.mr.clone()),
+            (None, id, _) => id.clone(),
+        };
+        self.0.iter().map(|record| (&record.id, id_now(record))).collect()
+    }
+
+    /// The record each MR is in.
+    fn holders(&self) -> HashMap<&MrKey, &TrackId> {
+        self.members().map(|(id, member)| (&member.mr, id)).collect()
+    }
+}
+
+impl Record {
+    fn lead(&self, places: &HashMap<&MrKey, usize>) -> Lead<'_> {
+        let is_base = |mr: &MrKey| matches!(&self.id, TrackId::Stack(base) if base == mr);
+        let mut found: Vec<(bool, &MrKey, usize)> =
+            self.members.iter().filter_map(|member| Some((!is_base(&member.mr), &member.mr, *places.get(&member.mr)?))).collect();
+        found.sort();
+        let mut seen = HashSet::new();
+        Lead { record: self, tracks: found.into_iter().map(|(_, _, track)| track).filter(|track| seen.insert(*track)).collect() }
+    }
+}

@@ -25,7 +25,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `sanitize.rs` | Forge text made safe to show: every string of a forge's JSON answer and error body, cleaned with mrk's `sanitize` as the transport decodes it; code shown for review keeps its hidden characters as markers (`code`, `markers`, `unmarked`), and a suggestion revu sends gets them back (`outgoing`) |
 | `forge/queue.rs`, `rules.rs`, `checks.rs`, `budget.rs`, `image.rs` | The queue and its sections, the "needs me" rules, CI runs, the rate limit, pictures in notes |
 | `forge/identity.rs` | `Me`, my username on one host, compared without case, and `Identities`, one per host of the queue |
-| `track/` | Tracks, pure and derived from the queue and the plans: `mod.rs` holds the model (`Track`, `Step`) and `Outline`, what a source says a track is made of; `id.rs` names a track by its base MR or its plan file; `plan/` reads a plan file (`lines.rs` cuts it, `step.rs` reads one step); `links.rs` reads which steps of a plan a description links, and `planned.rs` joins plans with the open MRs; `stack.rs` finds one author's stacked MRs, for the queue's stack rows and as the other source of tracks; `order.rs` puts steps after the ones they need; `graph.rs` lays them out in lanes, section by section; `turn.rs` says who moves an MR next and why; `record/` holds the `Memory` of which MRs each track has, so a merged one stays in it, `words.rs` the name and description the reader gives one, and `dates.rs` the days that say how long it is remembered; `title.rs` names an MR and a stack |
+| `track/` | Tracks, pure and derived from the queue and the plans: `mod.rs` holds the model (`Track`, `Step`) and `Outline`, what a source says a track is made of; `id.rs` names a track by its base MR or its plan file; `plan/` reads a plan file (`lines.rs` cuts it, `step.rs` reads one step); `links.rs` reads which steps of a plan a description links, and `planned.rs` joins plans with the open MRs; `stack.rs` finds one author's stacked MRs, for the queue's stack rows and as the other source of tracks; `order.rs` puts steps after the ones they need; `graph.rs` lays them out in lanes, section by section; `turn.rs` says who moves an MR next and why; `record/` holds the `Memory` of which MRs each track has, so a merged one stays in it, and says which record each track is (`matching.rs`), `words.rs` the name and description the reader gives one, and `dates.rs` the days that say how long it is remembered; `title.rs` names an MR and a stack |
 | `plans.rs` | The plan files of the checkout, read with `git` from the default branch of `origin` and kept in the cache by the id of their folder |
 | `named_files.rs` | The Markdown files an MR's description names, by path or by link: the specs of a quick review and the plan of an MR |
 | `review/` | `Review`: the value the TUI edits; `file.rs` (hunks and syntax colours), `rows.rs` (the pane in reading order), folds, drafts, where threads hang; `level.rs`, how serious a comment is, read from and written as the words it starts with; `markdown.rs`, the drafts as one message for an agent session |
@@ -140,7 +140,12 @@ Building the tracks, `revu tracks` and the page:
    `track::can_start` lists the steps nobody started whose needs are all merged; `Track::brief` is such a step as text for whoever builds it.
 7. `Memory::new_sighting` is what the tracks of a fresh queue add to the memory, `None` when nothing.
    `Records::with_sighting` takes it over what the cache holds: an MR is in one track, so it moves to the one that has it now, a stack that joins a plan included.
-   `Memory::reworded` puts the reader's name and description over what the plan or the MRs say; a stack hands them to the plan it joins, or to itself on another base, unless that one has its own.
+   `Records::matches` says which record each track is, for the screen (`Memory::recognized`) and for the cache alike: a stack goes by the record that has its MRs, whatever its base is now, and a plan by its path.
+   A stack keeps its id while the MR it names is in it, or shows nowhere and is in no other record; else it goes by its base, so no two tracks share an id.
+   A record goes to one track only: a stack cut in two leaves its name to the part with its base, else with its oldest MR.
+   A stack that joins a plan, or another stack, hands it its MRs, and its words where that one has none.
+   So does a plan whose file moved, to the plan that has its MRs now and was not known while its file was there (`Record::came_after`), or a plan whose file was deleted, to the stack its MRs are now.
+   While the plans are not read, the MRs of a plan stay in its record, and each stack they show as goes by its name.
 
 Showing them, `-` or `:tracks`:
 
@@ -149,7 +154,7 @@ Showing them, `-` or `:tracks`:
    From the cache it also sends `Incoming::TrackMemory`, once per scope; from then on a fresh queue sends `Action::AskUnlisted` and `Action::RememberTracks`, only when an MR left or a track changed.
    A queue from the cache does neither, as it may be older than the memory.
 2. `Tracks::replace` keeps the cursor of each page on its track or step by id; when that row left, the row that took its place gets it.
-   A stack goes by its base MR, so `Tracks::track_now` and `Track::step_now` follow its other MRs when that one closes or the stack joins a plan.
+   When a stack joins a plan or another stack, or before the memory is read, the id is another one: `Tracks::track_now` and `Track::step_now` then follow the MRs.
    The page of one track, `TrackPage`, lays its `Graph` out again there and nowhere else: a frame only reads it.
 3. `Focus::Tracks` shows the page of `Level::All` or `Level::Track` alone, over the queue, the diff and the right pane, so a key, a command or an answer that concerns the hidden diff leaves it alone; `Tracks::next_mr` is the MR the keys act on there.
 4. `Trail` holds the stops behind the reader (queue, all tracks, one track, diff), each once at most, so `esc` goes back one stop and never in a circle.
