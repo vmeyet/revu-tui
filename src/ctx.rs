@@ -4,6 +4,7 @@ use crate::cache::Cache;
 use crate::config::Config;
 use crate::forge::{Forge, Host, Identities, Kind, Me, Mr, MrKey, NotFound, ProjectPath, Where, local};
 use crate::log::OrWarn as _;
+use crate::open::Checkout;
 use anyhow::{Context as _, Result};
 use serde::Serialize;
 use std::io::Write as _;
@@ -20,6 +21,8 @@ pub struct Ctx {
     pub(crate) json: bool,
     /// The project of the checkout the command runs in: the queue shows only it unless `--all`.
     pub(crate) project: Option<ProjectPath>,
+    /// The project of the checkout, with `--all` too.
+    pub(crate) project_here: Option<ProjectPath>,
 }
 
 /// How the command line asked revu to start, so the TUI opens the forge or the worktrees again the same way.
@@ -43,7 +46,7 @@ impl Launch {
     /// read that queue from the cache.
     pub(crate) fn forge_queue(&self, env: &Env, store: &dyn SecretStore, config: &Config) -> Result<ForgeQueue> {
         let host = auth::login_host(env, store, config, self.host.as_deref())?.name;
-        let project = if self.all { None } else { project_here(&host) };
+        let project = if self.all { None } else { env.project_on(&host) };
         Ok(ForgeQueue { kind: Kind::for_host(host.as_str(), config), host, project })
     }
 
@@ -63,11 +66,6 @@ pub(crate) struct ForgeQueue {
     pub(crate) project: Option<ProjectPath>,
 }
 
-/// The project of the checkout revu runs in, on `host`.
-fn project_here(host: &Host) -> Option<ProjectPath> {
-    std::env::current_dir().ok().and_then(|dir| crate::mrref::checkout_project(&dir, host.as_str()))
-}
-
 /// The repository revu runs in, opened as `revu local` does, and the worktree it runs in.
 pub(crate) struct LocalHere {
     pub(crate) ctx: Ctx,
@@ -79,8 +77,15 @@ impl Ctx {
     pub fn open(host: Option<&str>, json: bool) -> Result<Self> {
         let config = Config::load()?;
         let store = auth::keychain();
-        let ctx = Self::build(&Env::from_process(), &store, config, host, json)?;
-        Ok(Self { project: project_here(&ctx.credentials.host), ..ctx })
+        let env = Env::from_process();
+        let ctx = Self::build(&env, &store, config, host, json)?;
+        let project_here = env.project_on(&ctx.credentials.host);
+        Ok(Self { project: project_here.clone(), project_here, ..ctx })
+    }
+
+    /// The checkout revu runs in, when its origin lives on the host of this forge. Asks git: once a run is enough.
+    pub(crate) fn checkout(&self) -> Option<Checkout> {
+        Checkout::around(&std::env::current_dir().ok()?, self.project_here.clone()?)
     }
 
     /// `revu local`: no token, no other host, no Jev and nothing that only makes sense on a forge.
@@ -102,6 +107,7 @@ impl Ctx {
             cache: Cache::for_host(&Host::local()),
             json: false,
             project: None,
+            project_here: None,
         })
     }
 
@@ -119,7 +125,7 @@ impl Ctx {
         let Login { credentials, source, host_origin } = auth::resolve(env, store, &config, host)?;
         let cache = Cache::for_host(&credentials.host);
         let forge = Forge::connect(Kind::for_host(credentials.host.as_str(), &config), &credentials)?;
-        Ok(Self { forge, credentials, source, host_origin, config, cache, json, project: None })
+        Ok(Self { forge, credentials, source, host_origin, config, cache, json, project: None, project_here: None })
     }
 }
 

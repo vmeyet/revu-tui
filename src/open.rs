@@ -189,8 +189,8 @@ pub(crate) struct Checkout {
 }
 
 impl Checkout {
-    pub(crate) fn find(dir: &Path, host: &str) -> Option<Self> {
-        let project = crate::mrref::checkout_project(dir, host)?;
+    /// The one `dir` is in, of `project`.
+    pub(crate) fn around(dir: &Path, project: ProjectPath) -> Option<Self> {
         let root = git(dir, &["rev-parse", "--show-toplevel"])?;
         Some(Self { root: PathBuf::from(root), project })
     }

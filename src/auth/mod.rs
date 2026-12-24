@@ -9,7 +9,8 @@ pub(crate) use store::MemoryStore;
 pub(crate) use store::SecretStore;
 
 use crate::config::Config;
-use crate::forge::{Host, Kind};
+use crate::forge::{Host, Kind, ProjectPath};
+use crate::mrref::Remote;
 use anyhow::{Context, Result, bail};
 use std::fmt;
 
@@ -78,8 +79,8 @@ pub(crate) struct Env {
     pub(crate) github_token: Option<String>,
     /// `GITLAB_HOST`.
     pub(crate) host: Option<String>,
-    /// The host of the `origin` remote of the checkout under the working directory.
-    pub(crate) origin: Option<String>,
+    /// The `origin` of the checkout under the working directory.
+    pub(crate) origin: Option<Remote>,
 }
 
 impl fmt::Debug for Env {
@@ -98,10 +99,15 @@ impl fmt::Debug for Env {
 pub(crate) const TOKEN_VARIABLES: [&str; 3] = ["GITLAB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"];
 
 impl Env {
+    /// The project of the checkout revu runs in, when its origin lives on `host`.
+    pub(crate) fn project_on(&self, host: &Host) -> Option<ProjectPath> {
+        self.origin.as_ref()?.project_on(host)
+    }
+
     pub(crate) fn from_process() -> Self {
         let [gitlab, github, gh] = TOKEN_VARIABLES;
         let read = |key: &str| std::env::var(key).ok().filter(|v| !v.is_empty());
-        let origin = std::env::current_dir().ok().and_then(|dir| crate::mrref::origin_host(&dir));
+        let origin = std::env::current_dir().ok().and_then(|dir| Remote::of_checkout(&dir));
         Self { gitlab_token: read(gitlab), github_token: read(github).or_else(|| read(gh)), host: read("GITLAB_HOST"), origin }
     }
 
@@ -184,7 +190,7 @@ pub(crate) struct PickedHost {
 pub(crate) fn pick_host(env: &Env, config: &Config, host: Option<&str>, usable: impl Fn(&str) -> bool) -> Result<PickedHost> {
     let picked = |origin| move |name: String| (name, origin);
     let named = host.map(str::to_owned).or_else(|| env.host.clone()).map(picked(HostOrigin::Named));
-    let checkout = || env.origin.clone().filter(|origin| usable(origin)).map(picked(HostOrigin::Checkout));
+    let checkout = || env.origin.as_ref().map(|origin| origin.host.clone()).filter(|host| usable(host)).map(picked(HostOrigin::Checkout));
     let configured = || config.host.clone().map(picked(HostOrigin::Config));
     let (name, origin) =
         named.or_else(checkout).or_else(configured).unwrap_or_else(|| picked(HostOrigin::Default)(DEFAULT_HOST.to_owned()));

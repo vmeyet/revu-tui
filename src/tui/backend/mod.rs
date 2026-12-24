@@ -20,6 +20,7 @@ pub(super) use saves::MrState;
 
 use super::app::Incoming;
 use super::lanes::Lanes;
+use crate::agent::Listing;
 use crate::ai::typesafe::TypeSafe;
 use crate::auth::HostOrigin;
 use crate::blocking;
@@ -224,10 +225,10 @@ impl Backend {
     }
 
     /// What every agent session is doing, read off the loop: the cache says which ones revu opened for `subjects`.
-    pub(super) async fn watch_sessions(&self, subjects: Vec<crate::agent::Subject>) -> Result<crate::agent::Listing> {
+    pub(super) async fn watch_sessions(&self, subjects: Vec<crate::agent::Subject>) -> Result<Listing> {
         let agent = self.agent.clone().context("agent sessions are off")?;
         let homes = Arc::clone(&self.homes);
-        blocking::run(move || agent.watch(&subjects, |key| homes.cache_to_read(key))).await
+        blocking::run(move || Ok(Listing::new(agent.sessions()?, &subjects, |key| homes.cache_to_read(key)))).await
     }
 }
 

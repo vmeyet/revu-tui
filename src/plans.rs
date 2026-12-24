@@ -242,7 +242,7 @@ async fn git(root: &Path, args: &[&str], input: &str) -> Result<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::forge::local::tests::Repo;
 
@@ -254,7 +254,7 @@ mod tests {
     }
 
     /// A clone's worth of refs: `origin/main` is where `repo` stands.
-    fn pushed(repo: &Repo) {
+    pub(crate) fn pushed(repo: &Repo) {
         repo.git(&["add", "-A"]);
         repo.commit("plans");
         repo.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
