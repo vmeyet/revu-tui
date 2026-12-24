@@ -49,6 +49,11 @@ fn is_whole_ref(name: &str) -> bool {
     is_commit || name == "HEAD" || is_long_lived_branch(name)
 }
 
+/// Whether `text` may name a Markdown file, read much faster than the names themselves: most descriptions name none.
+pub(crate) fn may_name_markdown(text: &str) -> bool {
+    text.split('.').skip(1).any(|after| after.get(..2).is_some_and(|extension| extension.eq_ignore_ascii_case("md")))
+}
+
 /// The Markdown files `text` names, in order. A link counts when it leads to a file of the project the MR at `mr_url` is
 /// in: see `NamedFile::paths`.
 pub(crate) fn markdown_files_in<'a>(text: &'a str, mr_url: &str) -> impl Iterator<Item = NamedFile<'a>> {

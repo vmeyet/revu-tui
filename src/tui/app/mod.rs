@@ -71,6 +71,7 @@ mod track_fixtures;
 mod track_memory;
 mod track_page;
 mod track_rows;
+mod track_scores;
 mod track_words;
 mod tracks;
 mod trail;
@@ -391,6 +392,10 @@ pub(crate) enum Action {
     SaveTheme(String),
     /// Ask Jev how urgent and how big a queue MR is.
     Triage(Box<QueueMr>),
+    /// Read what Jev said before of the steps these MRs may do.
+    ReadStepScores(Vec<crate::track::ToScore>),
+    /// Ask Jev whether these MRs do a step of a plan.
+    ScoreSteps(Vec<crate::track::ToScore>),
     /// Ask Jev whether the open MR waits on me and how risky each file is, at commit `head`.
     Read {
         key: MrKey,
@@ -822,6 +827,11 @@ pub(crate) enum Incoming {
     Composed {
         input: Input,
         edited: vtui::editor::Edited,
+    },
+    /// What Jev answered of the steps the `asked` MRs may do, or the cache when none was asked about.
+    StepsScored {
+        asked: Vec<MrKey>,
+        scored: Vec<crate::track::ScoredMr>,
     },
     Triaged {
         key: MrKey,

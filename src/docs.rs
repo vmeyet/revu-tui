@@ -278,7 +278,7 @@ const SETTINGS: &[Setting] = &[
         key: "guesses",
         kind: "true or false",
         default: "`true`",
-        meaning: "Show, under `TO CHECK`, the open MRs that probably do a step of a plan.",
+        meaning: "Show the open MRs that probably do a step of a plan; with Jev on, it reads text of the plan to say so.",
         example: "false",
     },
     Setting {

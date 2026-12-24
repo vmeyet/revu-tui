@@ -13,7 +13,7 @@ impl App {
         self.answer_guess(&guess, choice)
     }
 
-    /// `x`: the MR of the guess, or the one the reader put in the step, is not in this track. A fact stays.
+    /// `x`: the MR of the guess, or the one the reader or Jev put in the step, is not in this track. A fact stays.
     pub(super) fn refuse_mr(&mut self) -> Vec<Action> {
         if let Some(guess) = self.tracks.guess_here().map(|row| row.guess.clone()) {
             return self.answer_guess(&guess, Choice::Refused);
@@ -22,7 +22,7 @@ impl App {
             self.toast("open the track first: x acts on the MR of a step");
             return vec![];
         };
-        let Some(guess) = self.added_by_reader(track, step) else {
+        let Some(guess) = self.added_by_reader(track, step).or_else(|| track.joined_guess(step).cloned()) else {
             self.toast(self.why_it_stays(step));
             return vec![];
         };

@@ -1,5 +1,6 @@
 use super::list::{self, ListedQueue};
 use crate::agent::{Agent, Listing, Subject};
+use crate::cache::keys;
 use crate::cli::ListArgs;
 use crate::ctx::{Ctx, Home};
 use crate::forge::{FoundMr, Kind, MrKey, ProjectPath, Sections};
@@ -8,8 +9,8 @@ use crate::open::Checkout;
 use crate::render::{self, Cell, Style, Theme, cell, right};
 use crate::sizes::Counter;
 use crate::track::{
-    self, About, AgentCounts, AgentFacts, Inputs, Memory, Origin, Outcome, Plans, Role, Sighting, Spot, Stage, Step, StepId, ToCheck,
-    Track, TrackId, TrackStep, Turn, Unlisted, Waiting, Who,
+    self, About, AgentCounts, AgentFacts, Inputs, Memory, Origin, Outcome, Plans, Role, ScoreOf, Sighting, Spot, Stage, Step, StepId,
+    ToCheck, Track, TrackId, TrackStep, Turn, Unlisted, Waiting, Who,
 };
 use crate::track_store::{self, Asker};
 use anyhow::Result;
@@ -114,11 +115,15 @@ async fn read_tracks(
 ) -> Result<(Vec<Track>, AgentCounts)> {
     let others = list::other_hosts(ctx);
     let memory = track_store::read(&ctx.cache, &others, ctx.project.as_ref());
+    // What revu asked Jev before, never a new question: a command prints at once.
+    let is_jev_on = crate::ai::is_jev_on(&ctx.config.ai);
+    let score_of = |mr: &MrKey| ctx.cache.read(&keys::scored(mr));
     let outcome = |listed: &ListedQueue, origin: Origin, memory: Option<Memory>, shown: &[Track], agents: &Listing| {
         let (sections, hosts, me) = (&listed.sections, &listed.hosts(ctx), &listed.me);
         let (sessions, last_read) = (&agents.sessions, &agents.last_read);
-        Inputs { sections, origin, hosts, me, plans, memory, shown, sessions, last_read, today, guesses: ctx.config.tracks.guesses }
-            .outcome()
+        let guesses = ctx.config.tracks.guesses;
+        let scores: Option<&ScoreOf<'_>> = if is_jev_on { Some(&score_of) } else { None };
+        Inputs { sections, origin, hosts, me, plans, memory, shown, sessions, last_read, today, guesses, scores }.outcome()
     };
     let cached = list::read_queue(ctx, others.clone(), &ListArgs { cached: true }).await;
     if args.cached {
@@ -216,7 +221,7 @@ fn text(tracks: &[Track], agents: &AgentCounts, project: Option<&ProjectPath>, k
     let waiting = track::waits_on_me(tracks).iter().map(|waiting| waiting_row(waiting, now)).collect();
     let startable = track::can_start(tracks).iter().map(startable_row).collect();
     let to_check = tracks.iter().flat_map(|track| rows_to_check(track, kind)).collect();
-    let blocks: String = tracks.iter().map(|track| track_block(track, project, theme, now)).collect();
+    let blocks: String = tracks.iter().map(|track| track_block(track, project, kind, theme, now)).collect();
     let titled = |title: &str, rows: Vec<Vec<Cell>>| {
         if rows.is_empty() { String::new() } else { theme.block(title, &rows.len().to_string(), &rows) }
     };
@@ -271,13 +276,13 @@ fn waiting_row(waiting: &Waiting<'_>, now: DateTime<Utc>) -> Vec<Cell> {
 }
 
 /// The project is named only on a list of every project. Merged steps are counted, not listed, but for one an agent asks or works on.
-fn track_block(track: &Track, scope: Option<&ProjectPath>, theme: Theme, now: DateTime<Utc>) -> String {
+fn track_block(track: &Track, scope: Option<&ProjectPath>, kind: Kind, theme: Theme, now: DateTime<Utc>) -> String {
     let on_me = Some(track.waits_on_me().count()).filter(|&count| count > 0).map(|count| format!("{count} on you"));
     let project = scope.is_none().then(|| track.project.to_string());
     let count = format!("· {}", track.progress());
     let facts: Vec<String> = [Some(count), on_me, project].into_iter().flatten().collect();
     let left = track.steps.iter().filter(|step| step.stage != Stage::Merged || step.agent_state().is_some());
-    let rows: Vec<Vec<Cell>> = left.map(|step| step_row(track, step, now)).collect();
+    let rows: Vec<Vec<Cell>> = left.map(|step| step_row(track, step, kind, now)).collect();
     let heading = theme.heading(&render::truncate(&track.name, NAME_W), &facts.join(" · "));
     format!("{heading}{}{}\n", about_line(track, theme, now), theme.table(&rows))
 }
@@ -290,12 +295,14 @@ fn about_line(track: &Track, theme: Theme, now: DateTime<Utc>) -> String {
     }
 }
 
-fn step_row(track: &Track, step: &Step, now: DateTime<Utc>) -> Vec<Cell> {
+fn step_row(track: &Track, step: &Step, kind: Kind, now: DateTime<Utc>) -> Vec<Cell> {
     let (why, age) = match (&step.turn, step.stage) {
         (Some(turn), _) => (why(turn, step), age_of(turn, now)),
         (None, Stage::Blocked) => (render::truncate(step.blocked_by().unwrap_or_default(), BLOCKER_W), String::new()),
         (None, _) => (String::new(), String::new()),
     };
+    let joined = track.joined_guess(step).map(|guess| format!("{}? may do it", kind.reference(guess.mr.number)));
+    let why = joined.into_iter().chain(Some(why).filter(|why| !why.is_empty())).collect::<Vec<_>>().join(" · ");
     let below = track.open_needs(step);
     let needs = if below.is_empty() { String::new() } else { format!("on {}", track::join_ids(below)) };
     let agent = step.agent_state().map(|state| format!(" {}", state.symbol())).unwrap_or_default();
@@ -453,7 +460,7 @@ mod tests {
         let ctx = widgets_in(dir.path(), &MockServer::start().await);
         let row = mr(81, "nina", "rows", "main");
         let polled_since = serde_json::json!({"agent_read_at": "2026-09-02T10:00:00Z", "opened_at": "2026-09-03T10:00:00Z"});
-        ctx.cache.write(&crate::cache::keys::state(&row.key()), &polled_since).unwrap();
+        ctx.cache.write(&keys::state(&row.key()), &polled_since).unwrap();
         let sections = Sections { mine: vec![row.clone()], ..Sections::default() };
         let listed = ListedQueue { sections, me: "nina".into(), others: vec![] };
         let listing = r#"[{"id": "ab", "sessionId": "ab-0", "kind": "background", "status": "idle", "state": "blocked"}]"#;
@@ -509,6 +516,23 @@ mod tests {
             row.split_whitespace().collect::<Vec<_>>().join(" "),
             "!83? may do C: its description says \"does step C.\" Bulk export"
         );
+    }
+
+    #[test]
+    fn an_mr_jev_is_sure_of_prints_on_the_row_of_its_step_too() {
+        let mut tracks = guessed();
+        tracks[0].guesses[0].joined = true;
+        let page = text(&tracks, &AgentCounts::default(), Some(&"acme/widgets".into()), GitLab, Theme::plain(), now());
+        assert!(page.lines().any(|line| line.contains("Progress bar") && line.contains("!83? may do it")), "{page}");
+    }
+
+    #[test]
+    fn a_blocked_step_an_mr_joined_says_what_blocks_it_too() {
+        let mut tracks = guessed();
+        let blocked = tracks[0].steps.iter().find(|step| step.stage == Stage::Blocked).unwrap().id.clone();
+        (tracks[0].guesses[0].step, tracks[0].guesses[0].joined) = (blocked, true);
+        let page = text(&tracks, &AgentCounts::default(), Some(&"acme/widgets".into()), GitLab, Theme::plain(), now());
+        assert!(page.contains("!83? may do it · the quota request"), "{page}");
     }
 
     #[test]

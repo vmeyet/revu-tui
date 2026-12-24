@@ -330,6 +330,13 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                 let failed = |e: Unavailable| Incoming::Failed { what: Failure::Triage { row: Some(mr.key()) }, message: e.notice() };
                 send(backend.ai.triage(&mr).await.unwrap_or_else(failed));
             }
+            Action::ReadStepScores(wanted) => {
+                send(Incoming::StepsScored { asked: vec![], scored: backend.ai.read_step_scores(wanted).await });
+            }
+            Action::ScoreSteps(wanted) => send(Incoming::StepsScored {
+                asked: wanted.iter().map(|wanted| wanted.mr.clone()).collect(),
+                scored: backend.ai.score_steps(&wanted).await,
+            }),
             Action::Read { key, head, waits, files } => {
                 send(
                     backend

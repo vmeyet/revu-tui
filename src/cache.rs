@@ -474,6 +474,11 @@ pub(crate) mod keys {
         format!("{}/ai/verdict.json", dir(key))
     }
 
+    /// How sure Jev is that an MR does a step.
+    pub(crate) fn scored(key: &MrKey) -> String {
+        format!("{}/ai/steps.json", dir(key))
+    }
+
     /// What Jev read in an MR at one head commit.
     pub(crate) fn reading(key: &MrKey, head: &Sha) -> String {
         format!("{}/ai/reading.{head}.json", dir(key))

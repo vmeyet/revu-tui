@@ -1,0 +1,54 @@
+---
+source: src/tui/app/track_scores.rs
+expression: "render(&mut app, 60, 50)"
+---
+╭ Tracks › Bulk export · 1 of 6 merged ────────────────────╮
+│   ── BEFORE · 1 ──────────────────────────────────────── │
+│   ○     p1 Bigger disk for the workers       can start   │
+│   │        no MR yet · frees 6 steps                     │
+│   │     ── STEPS · 6 ─────────────────────────────────── │
+│   ├─●   A  Export job                           merged   │
+│   │ │      the plan ticks it                             │
+│   │ ├─◐ B  stream the rows                 try merging   │
+│   │ │ │    !420 · nina · +180 −31 · 1d                   │
+│ ▎ │ ○ │ C  Progress bar                      can start   │
+│ ▎ │ │ │    !451? may do it · nina · +180 −31 · 2d        │
+│   │ ○─╯ D  Download link                     waits B C   │
+│   │ │      no MR yet · frees F +1                        │
+│   × │   E  Bigger cluster                      blocked   │
+│     │      the quota request                             │
+│   ×─┤   F  Mail when it is ready               blocked   │
+│     │      Q7, which is no step of the plan              │
+│     │   ── AFTER · 2 ─────────────────────────────────── │
+│     ○   +1 Drop the old export                 waits D   │
+│            no MR yet                                     │
+│   ●     X  Tell support                         merged   │
+│            the plan ticks it                             │
+│                                                          │
+│   ── TO CHECK · 2 ────────────────────────────────────── │
+│   ? !451 feat: show a progress bar              may do C │
+│     its words are close to the step, and Jev is 95% sure │
+│   ≠ line 35: F needs Q7, which is no step of the plan    │
+│                                                          │
+╰──────────────────────────────────────────────────────────╯
+╭ C Progress bar ──────────────────────────────────────────╮
+│ saved once a second. See                                 │
+│ [!77](https://gitlab.com/acme/widgets/-/merge_requests/7 │
+│ 7).                                                      │
+│                                                          │
+│ NEXT                                                     │
+│ can start · no MR links it, but one may do it            │
+│                                                          │
+│ NEEDS                                                    │
+│ ● A Export job                                    merged │
+│                                                          │
+│ FREES                                                    │
+│ ○ D Download link                              waits B C │
+│ × F Mail when it is ready                        blocked │
+│ ○ +1 Drop the old export                         waits D │
+│                                                          │
+│ MAY DO IT                                                │
+│ !451? feat: show a progress bar                          │
+╰──────────────────────────────────────────────────────────╯
+ gitlab.com · nina · C: no MR links it, but one may d? help
+   open       refresh       copy       back       more

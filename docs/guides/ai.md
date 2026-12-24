@@ -3,7 +3,7 @@
 Jev is an optional helper that marks what matters in the queue.
 
 It is off until you switch it on.
-Switching it on sends MR content to its provider: [what is sent](#what-is-sent).
+Switching it on sends MR content, and text of your plan files, to its provider: [what is sent](#what-is-sent).
 
 ## Switch it on
 
@@ -29,6 +29,7 @@ enabled = true
 | Queue | `!` on urgent MRs, and a mark on MRs whose last comment waits on you |
 | Queue order | The most urgent MRs come first in each section |
 | File tree | Risky files are tinted |
+| [Tracks](tracks.md#mrs-that-may-do-a-step) | The MRs that may do a step nobody started, by their words |
 
 `:ai off` stops Jev until you type `:ai on`.
 
@@ -43,6 +44,14 @@ For each question, it sends this and no more:
 | A row of the queue | Title, first 2,000 characters of the description, labels, draft, age, pipeline, conflicts, open threads and size |
 | The MR you open | Its author, your username, and the last three comments with who wrote them, up to 600 characters each |
 | Each text file of the MR you open | Its path and the first 1,500 characters of its changes |
+| An MR that may do a step | Title, first 2,000 characters of the description, and branch of the MR; for up to three steps of your plans, the title and the first 400 characters |
+
+The last one is the only one with text of your plans.
+It comes after the marks of the queue, two MRs at a time, and ten at most each time the queue is fresh.
+`:ai off` stops the next ones.
+revu asks again only when that text changes.
+`[tracks] guesses = false` in the [config](../reference/config.md) stops it alone.
+`revu tracks` never asks Jev: it shows what the app asked before.
 
 ## See also
 

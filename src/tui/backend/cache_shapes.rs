@@ -67,6 +67,11 @@ fn the_tracks_read_back_unchanged() {
 }
 
 #[test]
+fn what_jev_said_of_the_steps_an_mr_may_do_reads_back_unchanged() {
+    reads_back::<crate::track::Scored>(include_str!("fixtures/scored.json"));
+}
+
+#[test]
 fn the_mrs_of_tracks_that_left_the_queue_read_back_unchanged() {
     reads_back::<Vec<FoundMr>>(include_str!("fixtures/unlisted_mrs.json"));
 }

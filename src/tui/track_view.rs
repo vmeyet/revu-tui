@@ -297,6 +297,10 @@ impl<'a> Steps<'a> {
     /// The MR of the step, named unless the step goes by it, else why it has none.
     fn facts(&self, step: &Step) -> String {
         let Some(mr) = step.next_mr() else {
+            if let Some(guess) = self.track.joined_guess(step) {
+                let facts = step.blocked_by().map_or_else(|| mr_facts(self.app, &guess.mr), str::to_owned);
+                return format!("{}? may do it · {facts}", self.app.hosts.reference(&guess.mr.key()));
+            }
             return match step.stage {
                 Stage::Merged | Stage::Blocked => self.track.reason(step),
                 _ if step.frees == 0 => "no MR yet".to_owned(),

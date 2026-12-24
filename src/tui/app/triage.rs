@@ -18,6 +18,7 @@ impl App {
     /// `:ai off`: nothing more goes to an AI provider until `:ai on` or `revu` starts again.
     pub(super) fn ai_off(&mut self) {
         self.triage = false;
+        self.rebuild_tracks();
         self.toast("AI off: :ai on brings it back");
     }
 
@@ -29,7 +30,9 @@ impl App {
         }
         self.triage = true;
         self.times_ai_on += 1;
+        self.rebuild_tracks();
         self.ask_triage();
+        self.ask_step_scores();
         self.toast("AI on: Jev");
     }
 
@@ -38,17 +41,18 @@ impl App {
         if !self.triage {
             return;
         }
-        let Some(sections) = &self.sections else { return };
-        let stale: Vec<QueueMr> = [&sections.to_review, &sections.mine, &sections.watching, &sections.open]
-            .into_iter()
-            .flatten()
-            .filter(|mr| triage::stale(&self.verdicts, mr) && !self.triage_asked.contains_key(&mr.key()))
-            .cloned()
-            .collect();
+        let stale: Vec<QueueMr> = self.rows_to_judge().filter(|mr| !self.triage_asked.contains_key(&mr.key())).cloned().collect();
         for mr in stale {
             self.triage_asked.insert(mr.key(), self.times_ai_on);
             self.composed.push(Action::Triage(Box::new(mr)));
         }
+    }
+
+    /// The rows Jev has not judged as they are now.
+    pub(super) fn rows_to_judge(&self) -> impl Iterator<Item = &QueueMr> {
+        let rows =
+            self.sections.iter().flat_map(|sections| [&sections.to_review, &sections.mine, &sections.watching, &sections.open]).flatten();
+        rows.filter(|mr| triage::stale(&self.verdicts, mr))
     }
 
     /// After a fresh review: the open MR's reading, unless Jev already read this head commit.
@@ -82,6 +86,7 @@ impl App {
         let is_from_before = asked_at.is_some_and(|times_ai_on| times_ai_on < self.times_ai_on);
         if self.triage && !is_from_before {
             self.triage = false;
+            self.rebuild_tracks();
             self.warn(message.to_owned());
         }
     }
