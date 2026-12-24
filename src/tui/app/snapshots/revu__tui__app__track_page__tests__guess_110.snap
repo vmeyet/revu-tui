@@ -37,4 +37,4 @@ expression: "render(&mut on_a_guess(), 110, 36)"
 │ ▎   its description says "does step C."                    ││                                              │
 │   ≠ line 35: F needs Q7, which is no step of the plan      ││                                              │
 ╰────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────╯
- gitlab.com · nina · !450 may do C, not counted                                                        ? help
+ gitlab.com · nina · !450: enter adds it, x refuses it                                                 ? help

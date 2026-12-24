@@ -39,9 +39,9 @@ Each entry says what changed, then where, then how to use it.
 - **A finished track leaves the list after seven days.**
   On the pages of `:tracks` and in `revu tracks`: all its steps are merged and no MR of it is open.
   A plan comes back with a new MR, or when you commit a new step to it.
-- **A track shows the MRs that probably do one of its steps, and the words that say so.**
+- **A track shows the MRs that probably do one of its steps, for you to accept or refuse.**
   On the page of a track and in `revu tracks`: an open MR whose description says `does step C` in prose, with no link to the step.
-  Look under `TO CHECK`, press `enter` on its row to open it, or set `[tracks] guesses = false` to see none.
+  Press `enter` on its row under `TO CHECK` to put it in the step, `x` to refuse it, or set `[tracks] guesses = false` to see none.
 
 ### Fixed
 

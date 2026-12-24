@@ -2,10 +2,11 @@
 //! of its track and its step would not show as merged.
 mod matching;
 
+use super::choice::{Choice, Choices};
 use super::dates::Dates;
 use super::stack::is_long_lived;
-use super::words::{Edit, Words};
-use super::{Member, Plans, Track, TrackId};
+use super::words::{Change, Edit, Words};
+use super::{Member, Plans, StepId, Track, TrackId};
 use crate::forge::{FoundMr, MrKey, MrState, ProjectPath, QueueMr, Sections, Where};
 use chrono::NaiveDate;
 use matching::{Match, Shown};
@@ -29,8 +30,10 @@ struct Record {
     #[serde(flatten)]
     words: Words,
     #[serde(flatten)]
+    choices: Choices,
+    #[serde(flatten)]
     dates: Dates,
-    /// The plans with a name whose file was gone when this one was first seen: one whose MRs come here later is this plan,
+    /// The plans the reader wrote something of whose file was gone when this one was first seen: one whose MRs come here later is this plan,
     /// before its file moved.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     came_after: BTreeSet<TrackId>,
@@ -44,6 +47,8 @@ struct WrittenRecord {
     #[serde(flatten)]
     words: Words,
     #[serde(flatten)]
+    choices: Choices,
+    #[serde(flatten)]
     dates: Dates,
     #[serde(default)]
     came_after: Vec<String>,
@@ -52,11 +57,11 @@ struct WrittenRecord {
 impl TryFrom<WrittenRecord> for Record {
     type Error = String;
 
-    fn try_from(WrittenRecord { id, members, words, dates, came_after }: WrittenRecord) -> Result<Self, String> {
+    fn try_from(WrittenRecord { id, members, words, choices, dates, came_after }: WrittenRecord) -> Result<Self, String> {
         let read = TrackId::read(&id, members.iter().map(|member| &member.mr));
         let id = read.ok_or_else(|| format!("`{id}` is not the id of a track"))?;
         let came_after = came_after.iter().filter_map(|id| TrackId::read(id, [])).collect();
-        Ok(Self { id, members, words, dates, came_after })
+        Ok(Self { id, members, words, choices, dates, came_after })
     }
 }
 
@@ -104,7 +109,7 @@ impl Unlisted {
 
 impl Record {
     fn new(id: TrackId, members: Vec<RecordedMr>) -> Self {
-        Self { id, members, words: Words::default(), dates: Dates::default(), came_after: BTreeSet::new() }
+        Self { id, members, words: Words::default(), choices: Choices::default(), dates: Dates::default(), came_after: BTreeSet::new() }
     }
 
     fn of_track(track: &Track, dates: Dates) -> Self {
@@ -114,9 +119,21 @@ impl Record {
         Self { dates, ..Self::new(track.id.clone(), capped(members.into_values().collect())) }
     }
 
-    /// A plan's record keeps the reader's words with no MR; a stack with none is no more.
+    /// A plan's record keeps what the reader wrote and chose with no MR; a stack with none is no more.
     fn is_kept(&self) -> bool {
-        !self.members.is_empty() || !(self.words.is_empty() || self.id.is_stack())
+        !self.members.is_empty() || (self.has_reader_input() && !self.id.is_stack())
+    }
+
+    fn has_reader_input(&self) -> bool {
+        !self.words.is_empty() || !self.choices.is_empty()
+    }
+
+    /// The MR stays one of the record whatever the choice: a merged one is in no queue to bring it back, and the facts say where it goes.
+    fn with_change(self, change: &Change) -> Self {
+        match change {
+            Change::Text(field, text) => Self { words: self.words.with(*field, text.clone()), ..self },
+            Change::Mr(mr, choice) => Self { choices: self.choices.with(mr, choice.clone()), ..self },
+        }
     }
 }
 
@@ -147,7 +164,12 @@ impl Records {
         for (id, member) in self.members_now(&matches, &ids, sighting).into_values() {
             records.entry(id.clone()).or_insert_with(|| Record::new(id, vec![])).members.push(member);
         }
-        let whole = |record: Record| Record { members: capped(record.members), dates: record.dates.dated(sighting.seen_on), ..record };
+        let whole = |record: Record| Record {
+            members: capped(record.members),
+            choices: record.choices.without_added(&sighting.closed),
+            dates: record.dates.dated(sighting.seen_on),
+            ..record
+        };
         let records = records.into_values().map(whole).filter(Record::is_kept).collect::<Vec<_>>();
         Self(records).without_plans_forgotten(sighting.shown.plans.as_ref())
     }
@@ -164,7 +186,7 @@ impl Records {
             let is_plan_unread = shown.plans.is_none() && !found.id.is_stack();
             let dates = if is_plan_unread { known.touched_with(track.dates) } else { known.then_seen(track.dates) };
             let came_after = found.own.map_or_else(|| self.named_plans_gone(shown), |own| own.came_after.clone());
-            Record { words: found.words(), dates, came_after, ..Record::new(found.id.clone(), vec![]) }
+            Record { words: found.words(), choices: found.choices(), dates, came_after, ..Record::new(found.id.clone(), vec![]) }
         });
         left.chain(seen).map(|record| (record.id.clone(), record)).collect()
     }
@@ -196,7 +218,7 @@ impl Records {
     fn named_plans_gone(&self, shown: &Shown) -> BTreeSet<TrackId> {
         let Some(plans) = &shown.plans else { return BTreeSet::new() };
         let gone = self.0.iter().filter(|record| !record.id.is_stack() && !plans.contains(&record.id));
-        gone.filter(|record| !record.words.is_empty()).map(|record| record.id.clone()).collect()
+        gone.filter(|record| record.has_reader_input()).map(|record| record.id.clone()).collect()
     }
 
     /// No record waits for a plan that has none left, nor for one whose file is back.
@@ -208,19 +230,29 @@ impl Records {
         Self(self.0.into_iter().map(with_known).collect())
     }
 
-    /// The field goes to the record of its track, else to the one that has an MR of it, else to a new one. Another revu may have
-    /// given the id of a stack to other MRs since.
+    /// The change goes to the record of its track, else to the one that has an MR of it, else to a new one. Another revu may have
+    /// given the id of a stack to other MRs since. A choice names a step of a plan, so it never goes to the record of a stack the
+    /// plan has not taken over yet.
     pub(crate) fn with_edit(self, edit: &Edit) -> Self {
         let has_its_mr = |record: &&Record| record.members.iter().any(|member| edit.members.contains(&member.mr));
         let is_its_own = |record: &&Record| record.id == edit.track && (!record.id.is_stack() || has_its_mr(record));
-        let found = self.0.iter().find(is_its_own).or_else(|| self.0.iter().find(has_its_mr)).cloned();
+        let is_choice = matches!(edit.change, Change::Mr(..));
+        let found = self.0.iter().find(is_its_own).or_else(|| self.0.iter().find(has_its_mr).filter(|_| !is_choice)).cloned();
         let its_mrs = || edit.members.iter().map(|mr| RecordedMr { mr: mr.clone(), builds_on: None }).collect();
-        let record = found.unwrap_or_else(|| Record::new(self.free_id(edit), capped(its_mrs())));
-        let (words, dates) = (record.words.with(edit.field, edit.text.clone()), record.dates.touched(edit.written_on));
-        let edited = Record { words, dates, ..record };
+        let record =
+            found.unwrap_or_else(|| if is_choice { self.new_plan(edit) } else { Record::new(self.free_id(edit), capped(its_mrs())) });
+        let dates = record.dates.touched(edit.written_on);
+        let edited = Record { dates, ..record }.with_change(&edit.change);
         let others = self.0.into_iter().filter(|record| record.id != edited.id).map(|record| (record.id.clone(), record));
         let records: BTreeMap<TrackId, Record> = others.chain([(edited.id.clone(), edited.clone())]).collect();
         Self(records.into_values().filter(Record::is_kept).collect())
+    }
+
+    /// For the first choice on a plan. Its MRs may still be in the record of the file it was before, which joins it later.
+    fn new_plan(&self, edit: &Edit) -> Record {
+        let had_its_mrs = self.members().filter(|(id, member)| !id.is_stack() && edit.members.contains(&member.mr));
+        let came_after = had_its_mrs.map(|(id, _)| id.clone()).collect();
+        Record { came_after, ..Record::new(edit.track.clone(), vec![]) }
     }
 
     fn free_id(&self, edit: &Edit) -> TrackId {
@@ -255,8 +287,15 @@ impl Records {
         self.0.iter().flat_map(|record| record.members.iter().map(move |member| (&record.id, member)))
     }
 
+    /// Every MR of a track, those the reader put there too.
     pub(crate) fn mrs(&self) -> HashSet<&MrKey> {
-        self.members().map(|(_, member)| &member.mr).collect()
+        let added = self.0.iter().flat_map(|record| record.choices.added()).map(|(mr, _)| mr);
+        self.members().map(|(_, member)| &member.mr).chain(added).collect()
+    }
+
+    /// What the reader chose of the MRs of each track.
+    fn choices(&self) -> HashMap<&TrackId, &Choices> {
+        self.0.iter().filter(|record| !record.choices.is_empty()).map(|record| (&record.id, &record.choices)).collect()
     }
 }
 
@@ -398,6 +437,16 @@ impl Memory {
         self.records.members().filter(no_longer_builds_on_it).map(|(_, member)| member.mr.clone()).collect()
     }
 
+    /// What the reader chose of `mr` in `track`.
+    pub(crate) fn choice_of(&self, track: &TrackId, mr: &MrKey) -> Option<&Choice> {
+        self.records.0.iter().find(|record| record.id == *track)?.choices.of_mr(mr)
+    }
+
+    /// Whether the choices of the reader are of the same tracks in `other`: a plan whose file moved takes them along.
+    pub(in crate::track) fn has_choices_of(&self, other: &Self) -> bool {
+        self.records.choices() == other.records.choices()
+    }
+
     /// Where an MR of a track that left the queue stands, as far as revu knows.
     pub(crate) fn state_of(&self, key: &MrKey) -> Option<MrState> {
         self.unlisted.get(key).map(|found| found.state)
@@ -474,6 +523,7 @@ pub(super) struct History<'a> {
     unlisted: HashMap<&'a MrKey, MrState>,
     /// The MR each one built on when its track was last seen.
     built_on: HashMap<&'a MrKey, &'a MrKey>,
+    choices: HashMap<&'a TrackId, &'a Choices>,
 }
 
 impl<'a> Pool<'a> {
@@ -494,7 +544,7 @@ impl<'a> Pool<'a> {
         let open = sections.all().filter(|mr| !unlisted.contains_key(&mr.key()) && taken.insert(mr.key()));
         let rows = left.iter().map(|(_, found)| &found.mr).chain(open).collect();
         let built_on = memory.records.members().filter_map(|(_, member)| Some((&member.mr, member.builds_on.as_ref()?))).collect();
-        Self { rows, history: History { unlisted, built_on } }
+        Self { rows, history: History { unlisted, built_on, choices: memory.records.choices() } }
     }
 }
 
@@ -505,6 +555,15 @@ impl History<'_> {
 
     pub(super) fn is_merged(&self, mr: &QueueMr) -> bool {
         self.state_of(mr) == MrState::Merged
+    }
+
+    pub(super) fn choices_of(&self, track: &TrackId) -> Option<&Choices> {
+        self.choices.get(track).copied()
+    }
+
+    /// Each MR the reader put in `track`, with its step.
+    pub(super) fn added_to(&self, track: &TrackId) -> impl Iterator<Item = (&MrKey, &StepId)> {
+        self.choices_of(track).into_iter().flat_map(Choices::added)
     }
 
     /// For each of `rows`, the one it builds on: the one whose branch it targets, else the one it was on, once that left

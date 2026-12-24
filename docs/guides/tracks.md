@@ -81,6 +81,9 @@ On a narrow screen it sits under the steps.
 | `-` | All tracks |
 | `o` `y` | Open that MR in the browser, copy its link |
 | `y` on a step with no MR | Copy its brief |
+| `enter` on an MR that may do a step | Put it in that step; again to undo |
+| `x` on an MR that may do a step | Refuse it; again to undo |
+| `x` on a step | Take out the MR you put there |
 | `r` | Refresh |
 
 ### Beside a diff
@@ -128,6 +131,7 @@ When revu says git does not know the default branch, run `git remote set-head or
 In a partial clone, `revu tracks` says how to fetch the plans git has not fetched yet.
 It shows when it has an open MR, or one revu saw merge.
 It shows too when you committed to it in the last 30 days and it has steps left.
+So it does when you accepted or refused an MR there.
 It shows on the list of its project only: with `--all`, revu does not see every open MR, so it cannot say what is left.
 `[tracks] plans` in the [config](../reference/config.md) names another folder.
 
@@ -136,6 +140,7 @@ One with no MR in the queue and nothing new leaves it after 30 days, unless you 
 A plan comes back with a new MR, or when you commit a new step to it.
 revu forgets your name for a track 180 days after its last MR or edit, and after 30 for a finished stack.
 A plan file that moves keeps your name when its MRs are on the steps of the file at its new place.
+The same goes for your answers about its MRs, and an MR you put there yourself does not count for this.
 
 ## Write a plan
 
@@ -210,7 +215,7 @@ Neither counts in `2 of 6 merged`.
 ## MRs that may do a step
 
 Some descriptions say in prose which step they do: `Follows step A, does step B`.
-That is not a link, so revu only tells you: the MR shows under `TO CHECK` with a `?`, the step, and the words it read.
+That is not a link, so revu only asks you: the MR shows under `TO CHECK` with a `?`, the step, and the words it read.
 
 ```
   ── TO CHECK · 1 ──────────────────────
@@ -218,20 +223,30 @@ That is not a link, so revu only tells you: the MR shows under `TO CHECK` with a
     its description says "does step C."
 ```
 
-It counts for nothing: its step does not change, and neither does `2 of 6 merged`.
-`enter` on its row opens its diff, `o` opens it in the browser and `y` copies its link.
-To make it count, link it to the step, as above.
+Until you accept it, it counts for nothing: its step does not change, and neither does `2 of 6 merged`.
 
-An MR shows there when all of this is true:
+| Key | Does |
+|---|---|
+| `enter` | Put the MR in the step: it now counts like any other |
+| `x` | Refuse it: revu never asks again about this MR in this track; one that names the plan stays marked `beside` |
+| `→` or `l`, `o`, `y` | Open its diff, open it in the browser, copy its link |
+
+The row stays with your answer until you leave the page: the same key again undoes it, and the other key changes it.
+Later, `x` on a step takes out the MR you put there, and `x` again undoes it.
+An MR a link, a branch or a stack put in a step stays: revu says why.
+revu forgets that you put an MR in a step once that MR closes.
+revu keeps your answers on this machine, with your name for the track.
+
+revu asks about an MR when all of this is true:
 
 - It is open, in the project of the plan, and in no step.
 - Its description names the plan; else it is in no stack, and its author has an MR in this plan and in no other.
 - Its description says it plainly: `does step B`, `This MR implements step B`, or a single paragraph that starts with `Step B:`.
-- The step is not merged, and the description names no part of it: `does step B1` does not count.
+- The step is not merged, and the description names no part of it: `does step B1` asks nothing.
 
 revu reads only the start of the description, about 2,000 characters.
 
-An MR whose author works on the plan but that does not name it shows only for a step with a letter.
+An MR whose author works on the plan but that does not name it is asked about only for a step with a letter.
 A track shows ten such MRs at most.
 Set `guesses = false` under `[tracks]` in the [config](../reference/config.md) to see none.
 
@@ -311,6 +326,7 @@ Each step lists its own `agents`, with `state`, `since`, `question`, their `mrs`
 `mr` is null in `waits_on_you` when only the name of its branch puts an agent on the step.
 The `guesses` of a track are the MRs that may do a step, and none of them is in `steps`.
 Each has the `step`, and what its description `said`.
+An MR you put in a step yourself has `"matched_by": "reader"`.
 Each step that can start comes with its `brief`: the goal, the step, its decisions and the line that links the MR back.
 
 ```sh

@@ -64,6 +64,7 @@ mod threads;
 #[cfg(test)]
 mod timing;
 mod title;
+mod track_choices;
 #[cfg(test)]
 mod track_fixtures;
 mod track_memory;
@@ -109,7 +110,7 @@ pub(crate) use state::{App, Drawn, Settings};
 pub(crate) use sticky::{MIN_HEIGHT as STICKY_MIN_HEIGHT, StickyRows, scroll_after_jump, settle as settle_with_sticky, sticky_rows};
 pub(crate) use switch::{OtherRows, Space, Switch};
 pub(crate) use taps::{Tap, TapSpot};
-pub(crate) use track_page::TrackPage;
+pub(crate) use track_page::{GuessRow, TrackPage};
 pub(crate) use track_rows::{StepMark, TrackRow};
 use tracks::Showing;
 pub(crate) use tracks::Tracks;

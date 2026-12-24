@@ -111,6 +111,8 @@ pub(crate) enum Act {
     /// The reader's own name for a track.
     EditName,
     EditDescription,
+    /// The MR is not in this track.
+    NotInTrack,
     Pin,
     ViewedNext,
     ChangeTarget,
@@ -462,6 +464,7 @@ pub(crate) const ROWS: &[Row] = &[
     command!(Act::QuitCommand, "quit", "leave"),
     listed(Act::EditName, "edit_name", &["e"]).panes(&[Pane::Tracks]).report(Group::Queue).reach(Reach::Hosted),
     listed(Act::EditDescription, "edit_description", &["E"]).panes(&[Pane::Tracks]).report(Group::Queue).reach(Reach::Hosted),
+    listed(Act::NotInTrack, "not_in_track", &["x"]).panes(&[Pane::Tracks]).report(Group::Queue).reach(Reach::Hosted),
     listed(Act::Pin, "pin", &["b"]).panes(&[Pane::Queue]).report(Group::Queue).reach(Reach::Forge),
     listed(Act::ViewedNext, "viewed", &["m"]).panes(&[Pane::Diff]).report(Group::View).reach(Reach::Whole),
     listed(Act::ChangeTarget, "change_target", &["B"]).panes(&[Pane::Queue, Pane::Diff]).report(Group::App).reach(Reach::Local),

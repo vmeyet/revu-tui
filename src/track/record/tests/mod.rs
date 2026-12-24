@@ -3,7 +3,7 @@ mod matching;
 
 use super::*;
 use crate::track::fixture::{self, mr, today};
-use crate::track::{Drift, Plan, Plans, Stage, TrackField, TrackText};
+use crate::track::{Choice, Drift, Plan, Plans, Stage, TrackField, TrackText};
 
 const PATH: &str = "docs/plans/export-plan.md";
 
@@ -669,4 +669,75 @@ fn a_track_whose_mrs_the_forge_never_answers_for_leaves_after_30_days_and_is_for
     assert_eq!([29, 30].map(|days| shown_after(days, &memory, &open([]), None)), [1, 0]);
     assert_eq!(numbers(&memory.unlisted(&open([])).to_ask), [1, 2], "no answer is not a merge");
     assert_eq!([179, 180].map(|days| memory.records.clone().without_old(days_later(days)).0.len()), [1, 0]);
+}
+
+/// What the reader chose, as `kept` gives the members: the MRs put in a step, then the refused ones.
+fn choices(memory: &Memory) -> Vec<(String, Vec<u64>, Vec<u64>)> {
+    let records = serde_json::to_value(&memory.records).unwrap();
+    let numbers = |list: &serde_json::Value, at: fn(&serde_json::Value) -> &serde_json::Value| {
+        list.as_array().into_iter().flatten().filter_map(|mr| at(mr)["number"].as_u64()).collect()
+    };
+    let row = |record: &serde_json::Value| {
+        (record["id"].as_str().unwrap().to_owned(), numbers(&record["added"], |mr| &mr["mr"]), numbers(&record["refused"], |mr| mr))
+    };
+    records.as_array().unwrap().iter().map(row).collect()
+}
+
+/// `!9` put in step A of the first track, and `!8` refused.
+fn chosen(memory: Memory, sections: &Sections, plans: &Plans) -> Memory {
+    let track = tracks(&memory, sections, Some(plans)).remove(0);
+    let choose = |number, choice| Edit::of_mr(&track, mr(number, "lea", "x", "main").key(), Some(choice), today());
+    memory.with_edit(&choose(9, Choice::Added(StepId("A".into())))).with_edit(&choose(8, Choice::Refused))
+}
+
+#[test]
+fn what_the_reader_chose_follows_a_plan_whose_file_moved() {
+    let sections = open(stack());
+    let (old, new) = (plan_at(PATH), plan_at("docs/plans/done/export-plan.md"));
+    let memory = chosen(landed(Memory::default(), &sections, Some(&old)), &sections, &old);
+    let moved = landed(memory, &sections, Some(&new));
+    assert_eq!(choices(&moved), [("acme/widgets:docs/plans/done/export-plan.md".to_owned(), vec![9], vec![8])]);
+}
+
+#[test]
+fn a_choice_made_while_a_plan_was_remembered_as_a_stack_is_of_the_plan_at_once() {
+    let [a, b] = of_plan();
+    let sections = open([a, QueueMr { target_branch: "export-1".into(), ..b }]);
+    let memory = chosen(landed(Memory::default(), &sections, None), &sections, &plan());
+    let of_the_plan = (format!("acme/widgets:{PATH}"), vec![9], vec![8]);
+    assert_eq!(choices(&memory)[1], of_the_plan);
+    let joined = landed(memory, &sections, Some(&plan()));
+    assert_eq!((choices(&joined), kept(&joined)), (vec![of_the_plan], vec![(format!("acme/widgets:{PATH}"), vec![1, 2])]));
+}
+
+#[test]
+fn an_added_mr_that_closed_is_forgotten_and_not_asked_about_again() {
+    let sections = open(of_plan());
+    let memory = chosen(landed(Memory::default(), &sections, Some(&plan())), &sections, &plan());
+    assert_eq!(numbers(&memory.unlisted(&sections).to_ask), [9]);
+    let closed = seen(memory.with_found(vec![found(&mr(9, "lea", "x", "main"), MrState::Closed)]), &sections, Some(&plan()));
+    assert_eq!(choices(&closed), [(format!("acme/widgets:{PATH}"), vec![], vec![8])]);
+    assert_eq!(numbers(&Memory::new(closed.records, vec![]).unlisted(&sections).to_ask), [0; 0]);
+}
+
+#[test]
+fn a_choice_made_before_a_moved_plan_was_saved_loses_nothing_said_before() {
+    let sections = open(stack());
+    let (old, new) = (plan_at(PATH), plan_at("docs/plans/done/export-plan.md"));
+    let named = renamed(landed(Memory::default(), &sections, Some(&old)), &sections, Some(&old), "Mine");
+    let memory = chosen(named, &sections, &old);
+    let track = tracks(&memory, &sections, Some(&new)).remove(0);
+    let refused = memory.with_edit(&Edit::of_mr(&track, mr(7, "lea", "x", "main").key(), Some(Choice::Refused), today()));
+    let moved = landed(refused, &sections, Some(&new));
+    assert_eq!(choices(&moved), [("acme/widgets:docs/plans/done/export-plan.md".to_owned(), vec![9], vec![7, 8])]);
+    assert_eq!(names(&moved, &sections, Some(&new)), ["Mine"]);
+}
+
+#[test]
+fn a_refused_mr_that_closed_stays_refused() {
+    let sections = open(of_plan());
+    let named = QueueMr { description: PATH.into(), ..mr(8, "lea", "x", "main") };
+    let memory = landed(Memory::default(), &open([of_plan()[0].clone(), named.clone()]), Some(&plan()));
+    let memory = chosen(memory, &sections, &plan()).with_found(vec![found(&named, MrState::Closed)]);
+    assert_eq!(choices(&seen(memory, &sections, Some(&plan())))[0].2, [8]);
 }

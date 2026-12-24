@@ -1,6 +1,7 @@
 //! Which record each track is. A stack changes its base when that one merges or closes, is cut in two, or joins a plan: its id,
 //! and what the reader wrote of it, come from the record that has its MRs, for the screen and for the cache alike.
 use super::super::TrackId;
+use super::super::choice::Choices;
 use super::super::words::Words;
 use super::{Record, Records};
 use crate::forge::MrKey;
@@ -35,6 +36,12 @@ impl<'r> Match<'r> {
     /// Its own words first, then those of what joined it.
     pub(super) fn words(&self) -> Words {
         words_of(self.own, &self.joined)
+    }
+
+    /// Its own choices first, as for its words.
+    pub(super) fn choices(&self) -> Choices {
+        let own = self.own.map(|own| own.choices.clone()).unwrap_or_default();
+        self.joined.iter().fold(own, |choices, joined| choices.or(&joined.choices))
     }
 
     pub(super) fn words_on_screen(&self) -> Words {
