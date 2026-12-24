@@ -109,6 +109,7 @@ impl App {
         if self.focus == Focus::Queue {
             self.trail = Trail::default();
             self.tracks.showing = Showing::All;
+            self.tracks.forget_answers();
         }
     }
 
@@ -131,6 +132,9 @@ impl App {
             Zoom::Queue | Zoom::AllTracks | Zoom::Diff => Showing::All,
             Zoom::Track => Showing::Track,
         };
+        if matches!(stop, Zoom::Queue | Zoom::AllTracks) {
+            self.tracks.forget_answers();
+        }
         if self.focus == Focus::Tracks {
             self.mention_note = None;
             self.tracks.rest_cursor();

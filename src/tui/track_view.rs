@@ -1,6 +1,6 @@
 //! One track: its steps as a graph with who moves each next, and beside it, or under it on a narrow screen, the story of
-//! the step under the cursor. The MRs that may do a step come after the graph.
-use super::app::{App, Focus, List, ListRow, StepMark, TrackPage};
+//! the step under the cursor. The MRs that may do a step come after the graph, to answer.
+use super::app::{App, Focus, GuessRow, List, ListRow, StepMark, TrackPage};
 use super::marks::{self, Marks};
 use super::queue_view::{BAR_W, author_of, bar, settle, slot, stale_mark, tail_w, title_style};
 use super::theme::Theme;
@@ -8,7 +8,7 @@ use super::thread_view::wrap;
 use super::tracks_view::{Drawn, Spans, WIDE, about, age, blocks, column, indented, rule, size_words, spread};
 use super::ui::draw_empty;
 use crate::forge::QueueMr;
-use crate::track::{GraphRow, Guess, Member, Spot, Stage, Step, StepId, ToCheck, Track, Who, join_ids};
+use crate::track::{Choice, GraphRow, Guess, Member, Spot, Stage, Step, StepId, ToCheck, Track, Who, join_ids};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -146,7 +146,7 @@ struct Steps<'a> {
     track: &'a Track,
     rows: &'a [GraphRow],
     /// After the rows of the graph.
-    guesses: &'a [Guess],
+    guesses: Vec<GuessRow<'a>>,
     /// The columns of the widest rail.
     rail_w: usize,
     selected: usize,
@@ -156,7 +156,7 @@ struct Steps<'a> {
 impl<'a> Steps<'a> {
     fn new(app: &'a App, track: &'a Track, page: &'a TrackPage, size: Size) -> Self {
         let selected = page.selected(track);
-        Self { app, track, rows: &page.graph.rows, guesses: &track.guesses, rail_w: page.graph.width, selected, size }
+        Self { app, track, rows: &page.graph.rows, guesses: page.guesses(track), rail_w: page.graph.width, selected, size }
     }
 
     /// Of the row under the cursor; gives the line it is at.
@@ -167,10 +167,10 @@ impl<'a> Steps<'a> {
             let title = format!("{} {}", step.id, step.name);
             return draw_story_box(f, app.theme, &title, |width| story(app, track, step, width), area, scroll);
         }
-        let Some(guess) = self.selected.checked_sub(self.rows.len()).and_then(|at| self.guesses.get(at)) else {
+        let Some(GuessRow { guess, choice }) = self.selected.checked_sub(self.rows.len()).and_then(|at| self.guesses.get(at)) else {
             return 0;
         };
-        let title = format!("{} {}", app.hosts.reference(&guess.mr.key()), may_do(guess));
+        let title = format!("{} {}", app.hosts.reference(&guess.mr.key()), answer_words(guess, *choice));
         draw_story_box(f, app.theme, &title, |width| guess_story(app, track, guess, width), area, scroll)
     }
 
@@ -257,25 +257,31 @@ impl<'a> Steps<'a> {
     /// `? !42 feat: export … may do C`, over why.
     fn guess_row(&self, at: usize, width: usize) -> Drawn {
         let theme = self.app.theme;
-        let guess = &self.guesses[at];
+        let GuessRow { guess, choice } = self.guesses[at];
         let is_selected = self.rows.len() + at == self.selected;
-        let mark_of = |mark: &str| vec![bar(theme, is_selected), Span::styled(mark.to_owned(), Style::default().fg(theme.warn))];
+        let (mark, colour) = match choice {
+            None => ("? ", theme.warn),
+            Some(Choice::Added(_)) => ("✓ ", theme.success),
+            Some(Choice::Refused) => ("✕ ", theme.faded),
+        };
+        let mark_of = |mark: &str| vec![bar(theme, is_selected), Span::styled(mark.to_owned(), Style::default().fg(colour))];
         let number = Span::styled(format!("{} ", self.app.hosts.reference(&guess.mr.key())), Style::default().fg(theme.link));
         let title = Span::styled(guess.mr.title.clone(), title_style(is_selected));
-        let answer = Span::styled(truncate(&may_do(guess), MOVE_W), Style::default().fg(theme.warn));
+        let answer = Span::styled(truncate(&answer_words(guess, choice), MOVE_W), Style::default().fg(colour));
         let why = Span::styled(guess.why(), Style::default().fg(theme.faded));
         Drawn {
             lead: if at == 0 { self.to_check_head(width) } else { vec![] },
             lines: vec![
-                spread([mark_of("? "), vec![number, title]].concat(), vec![answer], width),
+                spread([mark_of(mark), vec![number, title]].concat(), vec![answer], width),
                 spread([mark_of("  "), vec![why]].concat(), vec![], width),
             ],
         }
     }
 
-    /// `── TO CHECK · 3 ─────`.
+    /// `── TO CHECK · 3 ─────`, what the reader answered left out.
     fn to_check_head(&self, width: usize) -> Vec<Line<'static>> {
-        let label = format!("TO CHECK · {}", self.track.to_check().count() + self.guesses.len());
+        let open = self.track.to_check().count() + self.guesses.iter().filter(|row| row.choice.is_none()).count();
+        let label = if open == 0 { "TO CHECK".to_owned() } else { format!("TO CHECK · {open}") };
         vec![Line::default(), indented(rule(self.app.theme, &label, width.saturating_sub(BAR_W)))]
     }
 
@@ -452,8 +458,13 @@ fn mr_card(app: &App, member: &Member, width: usize) -> [Line<'static>; 3] {
     ]
 }
 
-fn may_do(guess: &Guess) -> String {
-    format!("may do {}", guess.step)
+/// `may do C`, or what the reader answered.
+fn answer_words(guess: &Guess, choice: Option<&Choice>) -> String {
+    match choice {
+        None => format!("may do {}", guess.step),
+        Some(Choice::Added(step)) => format!("is in {step}"),
+        Some(Choice::Refused) => "refused".to_owned(),
+    }
 }
 
 fn guess_card(app: &App, guess: &Guess, width: usize) -> Vec<Line<'static>> {

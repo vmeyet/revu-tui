@@ -80,7 +80,15 @@ impl Inputs<'_> {
             None => memory.new_sighting(&tracks, sections, plans, today),
             Some(_) => memory.sighting_of_new(&tracks, sections, plans, today),
         };
-        let memory = to_save.iter().fold(memory, Memory::with_sighting);
+        let (memory, tracks) = match &to_save {
+            Some(sighting) => {
+                let learnt = memory.clone().with_sighting(sighting);
+                let tracks =
+                    if learnt.has_choices_of(&memory) { tracks } else { from_queue(sections, hosts, me, plans, &learnt, sessions) };
+                (learnt, tracks)
+            }
+            None => (memory, tracks),
+        };
         Outcome { tracks: memory.without_past(tracks, plans, today), memory: Some(memory), to_save, unlisted }
     }
 }
@@ -177,5 +185,37 @@ mod tests {
     fn tracks_show_while_the_memory_is_not_read() {
         let outcome = once_the_top_left(Origin::Forge, None);
         assert_eq!((outcome.tracks.len(), outcome.memory, outcome.to_save), (1, None, None));
+    }
+
+    #[test]
+    fn the_queue_that_shows_a_plan_moved_has_its_added_mrs_on_their_steps_already() {
+        let plan_at = |path: &str| Plans {
+            project: "acme/widgets".into(),
+            plans: vec![super::super::Plan::parse(path, "## Steps\n- [ ] **A. Job.** !61\n- [ ] **B. Rows.**\n").unwrap()],
+        };
+        let (hosts, me) = (Hosts::one("gitlab.com", Kind::GitLab), "nina".into());
+        let sections = Sections { mine: vec![mr(61, "nina", "job", "main"), mr(62, "nina", "rows", "main")], ..Sections::default() };
+        let outcome = |plans: &Plans, memory: Memory| {
+            let (sections, plans) = (&sections, Some(plans));
+            let memory = Some(memory);
+            Inputs {
+                sections,
+                origin: Origin::Forge,
+                hosts: &hosts,
+                me: &me,
+                plans,
+                memory,
+                shown: &[],
+                sessions: &[],
+                today: today(),
+                guesses: true,
+            }
+            .outcome()
+        };
+        let before = outcome(&plan_at("docs/plans/export.md"), Memory::default());
+        let b = before.tracks[0].steps[1].id.clone();
+        let edit = super::super::Edit::of_mr(&before.tracks[0], sections.mine[1].key(), Some(super::super::Choice::Added(b)), today());
+        let moved = outcome(&plan_at("docs/plans/done/export.md"), before.memory.unwrap().with_edit(&edit));
+        assert_eq!(moved.tracks[0].steps[1].mrs.len(), 1);
     }
 }

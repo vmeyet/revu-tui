@@ -3,6 +3,7 @@
 mod about;
 mod agents;
 mod check;
+mod choice;
 mod dates;
 #[cfg(test)]
 pub(crate) mod fixture;
@@ -24,6 +25,7 @@ mod words;
 pub(crate) use about::{About, Writer};
 pub(crate) use agents::{AgentCounts, AgentFacts, StepAgent};
 pub(crate) use check::{Drift, Spot, ToCheck};
+pub(crate) use choice::Choice;
 pub(crate) use graph::{Graph, GraphRow};
 pub(crate) use guess::Guess;
 pub(crate) use id::TrackId;
@@ -41,7 +43,7 @@ use chrono::{DateTime, Utc};
 use order::StepIndexes;
 use planned::Planned;
 use record::{Branches, Pool};
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -50,7 +52,7 @@ use std::sync::Arc;
 const MOST_FREED: usize = 3;
 
 /// Which step of its track, as the reader is told: `C` as its plan letters it, or its MR, `!42`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct StepId(String);
 
@@ -131,6 +133,8 @@ impl Stage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum MatchedBy {
+    /// The reader put it there.
+    Reader,
     /// Its description names the plan.
     Description,
     /// The plan writes its number.
@@ -144,6 +148,7 @@ pub(crate) enum MatchedBy {
 impl MatchedBy {
     pub(crate) fn words(self) -> &'static str {
         match self {
+            MatchedBy::Reader => "you put it here",
             MatchedBy::Description => "its description names the plan",
             MatchedBy::Plan => "the plan writes its number",
             MatchedBy::Branch => "its branch ends with the step",
@@ -240,7 +245,7 @@ pub(crate) struct Track {
     /// In dependency order: each step after the ones it needs.
     #[serde(serialize_with = "with_steps_freed")]
     pub(crate) steps: Vec<Step>,
-    /// The MRs that probably do a step left; they change nothing else here.
+    /// The MRs that probably do a step left; they change nothing else here until the reader accepts them.
     pub(crate) guesses: Vec<Guess>,
     /// Every open MR was read, so a step with none is not started.
     #[serde(skip)]

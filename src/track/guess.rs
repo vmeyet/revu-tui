@@ -1,6 +1,7 @@
-//! MRs that probably do a step of a plan. No fact says so, so nothing of a track rests on one.
+//! MRs that probably do a step of a plan. No fact says so, so nothing of a track rests on one until the reader accepts it.
 use super::prose::step_said;
-use super::{Plans, StepId};
+use super::record::History;
+use super::{MatchedBy, Plans, StepId};
 use crate::forge::QueueMr;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -14,14 +15,24 @@ pub(crate) struct Guess {
     pub(crate) mr: QueueMr,
     /// The step it probably does.
     pub(crate) step: StepId,
-    /// What its description says of that step.
-    pub(crate) said: String,
+    /// What its description says of that step; `None` for an MR the reader had put there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) said: Option<String>,
 }
 
 impl Guess {
+    /// `mr` as a guess again, once the reader takes it out of the `step` they had put it in.
+    pub(crate) fn of_added(mr: &QueueMr, step: &StepId) -> Self {
+        Self { mr: mr.clone(), step: step.clone(), said: None }
+    }
+
+    pub(crate) fn is_added_by_reader(&self) -> bool {
+        self.said.is_none()
+    }
+
     /// Why revu thinks so.
     pub(crate) fn why(&self) -> String {
-        format!("its description says \"{}\"", self.said)
+        self.said.as_ref().map_or_else(|| MatchedBy::Reader.words().to_owned(), |said| format!("its description says \"{said}\""))
     }
 }
 
@@ -35,16 +46,17 @@ pub(super) struct Unplaced<'a> {
 
 /// The guesses on each of `plans`. An MR that names no plan is only looked for in the one its author works on, when there is one,
 /// as `authors` say.
-pub(super) fn guesses(plans: &Plans, unplaced: &[Unplaced<'_>], authors: &Authors<'_>) -> Vec<Vec<Guess>> {
+pub(super) fn guesses(plans: &Plans, unplaced: &[Unplaced<'_>], authors: &Authors<'_>, history: &History<'_>) -> Vec<Vec<Guess>> {
     let mut found: Vec<Vec<Guess>> = vec![vec![]; plans.plans.len()];
     for Unplaced { mr, named_plan } in unplaced {
         let by_author = || authors.only_plan_of(mr).filter(|_| !mr.description.contains(".md"));
         let Some(place) = named_plan.or_else(by_author) else { continue };
         let plan = &plans.plans[place];
-        let Some(said) = step_said(plan, &mr.description) else { continue };
+        let is_refused = history.choices_of(&plans.id_of(plan)).is_some_and(|choices| choices.is_refused(&mr.key()));
+        let Some(said) = step_said(plan, &mr.description).filter(|_| !is_refused) else { continue };
         let step = &plan.steps[said.place];
         if !step.notes.is_ticked && (named_plan.is_some() || !step.id.is_number()) {
-            found[place].push(Guess { mr: (*mr).clone(), step: step.id.clone(), said: said.words });
+            found[place].push(Guess { mr: (*mr).clone(), step: step.id.clone(), said: Some(said.words) });
         }
     }
     found
@@ -75,8 +87,8 @@ impl<'a> Authors<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::fixture::{self, mr};
-    use super::super::{Memory, Plan, Stage, Track, can_start, waits_on_me};
+    use super::super::fixture::{self, mr, today};
+    use super::super::{Choice, Edit, Memory, Plan, Role, Sighting, Stage, Track, can_start, waits_on_me};
     use super::*;
     use crate::forge::{FoundMr, MrState, Sections, Where};
 
@@ -101,11 +113,20 @@ mod tests {
     fn guessed(description: &str) -> Option<String> {
         let track = track(vec![saying(description)], &Memory::default());
         assert!(track.guesses.len() < 2, "one guess an MR");
-        track.guesses.first().map(|guess| format!("{}: {}", guess.step, guess.said))
+        track.guesses.first().map(|guess| format!("{}: {}", guess.step, guess.said.as_deref().unwrap()))
     }
 
     fn part_of_the_plan() -> QueueMr {
         saying(&format!("Part of {PATH}.\nIt does step C."))
+    }
+
+    fn chosen(memory: Memory, track: &Track, choice: Option<Choice>) -> Memory {
+        memory.with_edit(&Edit::of_mr(track, part_of_the_plan().key(), choice, today()))
+    }
+
+    fn accepted() -> Memory {
+        let before = track(vec![part_of_the_plan()], &Memory::default());
+        chosen(Memory::default(), &before, Some(Choice::Added(StepId("C".into()))))
     }
 
     #[test]
@@ -157,6 +178,54 @@ mod tests {
     }
 
     #[test]
+    fn an_accepted_guess_is_an_mr_of_its_step_and_counts_once_it_merges() {
+        let open = track(vec![part_of_the_plan()], &accepted());
+        let c = open.steps.iter().find(|step| step.id.to_string() == "C").unwrap();
+        assert_eq!((c.stage, c.mrs.len(), open.guesses.len()), (Stage::InReview, 1, 0));
+        assert_eq!(accepted().unlisted(&Sections::default()).to_ask, [part_of_the_plan().key()], "asked once it left the queue");
+        let merged = accepted().with_found(vec![FoundMr { mr: part_of_the_plan(), state: MrState::Merged }]);
+        assert_eq!(track(vec![], &merged).progress(), "2 of 4 merged");
+    }
+
+    #[test]
+    fn a_refused_mr_is_no_guess_any_more_until_it_is_taken_back() {
+        let before = track(vec![part_of_the_plan()], &Memory::default());
+        let refused = chosen(Memory::default(), &before, Some(Choice::Refused));
+        assert_eq!(track(vec![part_of_the_plan()], &refused).guesses, []);
+        let back = chosen(refused, &before, None);
+        assert_eq!(track(vec![part_of_the_plan()], &back).guesses, before.guesses);
+    }
+
+    #[test]
+    fn an_mr_put_in_a_step_the_plan_dropped_stays_beside() {
+        let before = track(vec![part_of_the_plan()], &Memory::default());
+        let memory = chosen(Memory::default(), &before, Some(Choice::Added(StepId("Z".into()))));
+        let now = track(vec![part_of_the_plan()], &memory);
+        let step = now.steps.iter().find(|step| step.has_mr(&part_of_the_plan().key())).unwrap();
+        assert_eq!(step.role, Role::Beside);
+    }
+
+    #[test]
+    fn what_the_reader_chose_outlives_a_sighting() {
+        let sections = Sections { open: vec![part_of_the_plan()], ..Sections::default() };
+        let seen = |memory: &Memory| -> Option<Sighting> {
+            let tracks = fixture::tracks(&sections, Some(&plans()), memory);
+            memory.new_sighting(&tracks, &sections, Some(&plans()), today())
+        };
+        let memory = accepted();
+        let after = seen(&memory).iter().fold(memory, Memory::with_sighting);
+        let step = track(vec![part_of_the_plan()], &after).steps.into_iter().find(|step| step.id.to_string() == "C").unwrap();
+        assert_eq!(step.mrs.len(), 1);
+    }
+
+    #[test]
+    fn a_link_to_another_step_gives_way_to_the_reader() {
+        let linked = QueueMr { description: format!("Plan: {PATH}#D"), ..part_of_the_plan() };
+        let step = track(vec![linked.clone()], &accepted()).steps.into_iter().find(|step| step.has_mr(&linked.key())).unwrap();
+        assert_eq!((step.id.to_string(), step.mrs[0].matched_by), ("C".to_owned(), MatchedBy::Reader));
+    }
+
+    #[test]
     fn an_author_who_works_on_two_plans_or_a_step_with_no_letter_needs_the_plan_named() {
         let read = |path: &str, steps: &str| Plan::parse(path, &format!("## Steps\n{steps}")).unwrap();
         let guesses = |plans: Vec<Plan>, mrs: Vec<QueueMr>| {
@@ -176,6 +245,24 @@ mod tests {
         assert_eq!(guesses(vec![one()], vec![on("docs/plans/one.md", 1), saying("For docs/other.md. Does step B")]), 0, "another file");
         let above = QueueMr { target_branch: "bar".into(), ..mr(50, "lea", "top", "main") };
         assert_eq!(guesses(vec![one()], vec![on("docs/plans/one.md", 1), saying("Does step B"), above]), 0, "in a stack");
+    }
+
+    #[test]
+    fn a_link_to_the_same_step_makes_an_accepted_mr_one_of_facts() {
+        let linked = QueueMr { description: format!("Plan: {PATH}#C"), ..part_of_the_plan() };
+        let c = track(vec![linked], &accepted()).steps.into_iter().find(|step| step.id.to_string() == "C").unwrap();
+        assert_eq!(c.mrs[0].matched_by, MatchedBy::Description);
+    }
+
+    #[test]
+    fn a_plan_whose_only_mr_was_refused_stays_a_track_to_take_it_back() {
+        let mut plans = plans();
+        plans.plans[0].changed_by_me_lately = false;
+        let alone = QueueMr { source_branch: "bar".into(), ..part_of_the_plan() };
+        let before = track(vec![alone], &Memory::default());
+        let refused = chosen(Memory::default(), &before, Some(Choice::Refused));
+        assert_eq!(fixture::tracks(&Sections::default(), Some(&plans), &refused).len(), 1);
+        assert_eq!(fixture::tracks(&Sections::default(), Some(&plans), &Memory::default()).len(), 0);
     }
 
     #[test]

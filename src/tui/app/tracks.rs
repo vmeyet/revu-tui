@@ -1,13 +1,14 @@
 //! The tracks of the queue: all of them, and the one the reader opened, on its page or beside a diff.
 use super::keys::moved_row;
 use super::mouse::NOTCH_ROWS;
+use super::track_page::GuessRow;
 use super::track_rows::{RowId, TrackRow};
 use super::trail::Zoom;
 use super::zen::Walk;
 use super::{Action, App, Focus, List, MrKey, TrackPage};
 use crate::act::{Act, Pane};
 use crate::forge::{QueueMr, SizeAt};
-use crate::track::{self, GraphRow, Guess, Memory, Origin, Plans, Step, StepId, Track, TrackField, TrackId, TrackStep};
+use crate::track::{self, GraphRow, Memory, Origin, Plans, Step, StepId, Track, TrackField, TrackId, TrackStep};
 use crossterm::event::KeyEvent;
 use std::collections::HashSet;
 use vtui::toward::Toward;
@@ -159,7 +160,7 @@ impl Tracks {
     /// The cursor of the opened track on a step of the MR `key`, the one it is on first; `false` when no step has it.
     pub(super) fn select_mr(&mut self, key: &MrKey) -> bool {
         let Some((track, page)) = self.opened_track() else { return false };
-        let is_guessed = page.guess_in(track).is_some_and(|guess| guess.mr.key() == *key);
+        let is_guessed = page.guess_in(track).is_some_and(|row| row.guess.mr.key() == *key);
         if is_guessed || page.step_in(track).is_some_and(|step| step.has_mr(key)) {
             return true;
         }
@@ -258,13 +259,19 @@ impl Tracks {
 
     /// The MR the keys act on: of the step under the cursor, the one `enter` opens, or of the guess under it.
     pub(super) fn next_mr(&self) -> Option<&QueueMr> {
-        self.guess_here().map(|guess| &guess.mr).or_else(|| self.step_here()?.step.next_mr())
+        self.guess_here().map(|row| &row.guess.mr).or_else(|| self.step_here()?.step.next_mr())
     }
 
     /// The guess under the cursor of the page of one track.
-    pub(super) fn guess_here(&self) -> Option<&Guess> {
+    pub(super) fn guess_here(&self) -> Option<GuessRow<'_>> {
         let (track, page) = self.page()?;
         page.guess_in(track)
+    }
+
+    /// The reader left the page of the opened track.
+    pub(super) fn forget_answers(&mut self) {
+        let Some(page) = self.opened.as_deref_mut() else { return };
+        page.forget_answers(self.all.iter().find(|track| track.id == page.id));
     }
 
     /// The step the cursor's row acts on.
@@ -307,8 +314,8 @@ impl App {
 
     /// `!42: it can merge`, for the status row of the tracks.
     pub(crate) fn turn_reason(&self) -> Option<String> {
-        if let Some(Guess { mr, step, .. }) = self.tracks.guess_here() {
-            return Some(format!("{} may do {step}, not counted", self.hosts.reference(&mr.key())));
+        if let Some(row) = self.tracks.guess_here() {
+            return Some(self.guess_keys(row));
         }
         let here = self.tracks.step_here()?;
         let name = here.step.next_mr().map_or_else(|| here.step.id.to_string(), |mr| self.hosts.reference(&mr.key()));
@@ -316,18 +323,26 @@ impl App {
         Some(format!("{name}: {}{brief}", here.track.reason(here.step)))
     }
 
-    /// `enter`: into the track, or into the diff of the step's MR.
+    /// `enter`: into the track, or into the diff of the step's MR; on a guess, it takes it.
     pub(super) fn open_from_tracks(&mut self) -> Vec<Action> {
         if self.tracks.open_under_cursor() {
             self.go_in(Zoom::Track);
             return vec![];
         }
+        if self.tracks.guess_here().is_some() {
+            return self.accept_guess();
+        }
+        self.open_mr_here()
+    }
+
+    fn open_mr_here(&mut self) -> Vec<Action> {
         let Some(key) = self.tracks.next_mr().map(QueueMr::key) else { return self.say_no_mr() };
         self.select_in_queue(&key);
         self.open_key(key)
     }
 
-    /// Right: as `enter`, but beside the diff it only moves the keys back when the step has no other MR to open.
+    /// Right: as `enter`, but on a guess it opens the diff, and beside the diff it only moves the keys back when the step has no
+    /// other MR to open.
     pub(super) fn enter_from_tracks(&mut self) -> Vec<Action> {
         let next = self.tracks.next_mr().map(QueueMr::key);
         let step = self.tracks.step_here().map(|here| here.step);
@@ -337,7 +352,7 @@ impl App {
             self.focus = Focus::Review;
             return vec![];
         }
-        self.open_from_tracks()
+        if self.tracks.guess_here().is_some() { self.open_mr_here() } else { self.open_from_tracks() }
     }
 
     pub(super) fn tracks_prefixed(&mut self, act: Act) -> Vec<Action> {
@@ -398,6 +413,7 @@ impl App {
             Act::CopyLink => return self.copy_from_tracks(),
             Act::EditName => self.ask_track_text(TrackField::Name),
             Act::EditDescription => self.ask_track_text(TrackField::Description),
+            Act::NotInTrack => return self.refuse_mr(),
             Act::Back => self.go_back(),
             _ => self.did_nothing(),
         }

@@ -143,7 +143,7 @@ impl Saves {
 mod tests {
     use super::*;
     use crate::forge::gitlab::fixture::key;
-    use crate::track::{TrackField, TrackText};
+    use crate::track::{Choice, TrackField, TrackText};
     use crate::tui::backend::test_support::homes_in;
 
     #[test]
@@ -255,5 +255,19 @@ mod tests {
         desktop.edit_track(None, &edit(TrackField::Name, ""), 3).unwrap();
         phone.edit_track(None, &edit(TrackField::Description, ""), 2).unwrap();
         assert_eq!(words(&phone), [], "a track with nothing to keep leaves no record");
+    }
+
+    #[test]
+    fn answers_about_the_mrs_of_a_track_from_two_revus_are_all_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (desktop, phone) = (Saves::new(homes_in(dir.path()).into()), Saves::new(homes_in(dir.path()).into()));
+        let track = crate::track::fixture::plan_track("## Steps\n- [ ] **A. Job.**\n");
+        let refuse = |number, choice| Edit::of_mr(&track, MrKey::new("acme/widgets", number), choice, crate::track::fixture::today());
+        desktop.edit_track(None, &refuse(1, Some(Choice::Refused)), 2).unwrap();
+        desktop.edit_track(None, &refuse(1, None), 1).unwrap();
+        phone.edit_track(None, &refuse(2, Some(Choice::Refused)), 1).unwrap();
+        let records: serde_json::Value = desktop.homes.cache.read(&keys::tracks(None)).unwrap();
+        let refused: Vec<u64> = records[0]["refused"].as_array().unwrap().iter().filter_map(|mr| mr["number"].as_u64()).collect();
+        assert_eq!(refused, [1, 2]);
     }
 }

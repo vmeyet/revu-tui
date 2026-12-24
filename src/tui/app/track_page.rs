@@ -1,7 +1,7 @@
 //! One track, `enter` on it or `-` from one of its MRs: its steps as a graph, the MRs that probably do one, and the story of the row
 //! under the cursor.
 use super::MrKey;
-use crate::track::{Graph, Guess, Stage, Step, StepId, Track, TrackId};
+use crate::track::{Choice, Graph, Guess, Stage, Step, StepId, Track, TrackId};
 
 /// What the cursor is on, by identity: a refresh may move its row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -11,11 +11,28 @@ pub(super) enum PageRow {
     Guess(MrKey),
 }
 
+/// A guess the reader answered while the page shows, so its row stays there to take the answer back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Answer {
+    pub(super) guess: Guess,
+    pub(super) choice: Choice,
+    /// What stood before it: an MR put in the track long ago goes back there.
+    pub(super) before: Option<Choice>,
+}
+
+/// An MR that may do a step, and what the reader answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GuessRow<'a> {
+    pub(crate) guess: &'a Guess,
+    pub(crate) choice: Option<&'a Choice>,
+}
+
 /// Where the reader is in one track; what it shows comes from the track itself.
 #[derive(Debug)]
 pub(crate) struct TrackPage {
     pub(super) id: TrackId,
     pub(super) at: PageRow,
+    pub(super) answers: Vec<Answer>,
     /// Laid out when the track changes, never per frame.
     pub(crate) graph: Graph,
     pub(crate) scroll: usize,
@@ -27,14 +44,14 @@ impl TrackPage {
     /// `track` with the cursor on `step`, else on the one to look at first.
     pub(super) fn new(track: &Track, step: Option<StepId>) -> Self {
         let step = step.unwrap_or_else(|| step_to_look_at(track));
-        Self { id: track.id.clone(), at: PageRow::Step(step), graph: track.graph(), scroll: 0, story_scroll: 0 }
+        Self { id: track.id.clone(), at: PageRow::Step(step), answers: vec![], graph: track.graph(), scroll: 0, story_scroll: 0 }
     }
 
     /// The page once its track, `before`, became `track`: the cursor follows the MR of its step to
     /// another step; when both left, it takes the step now in its place.
     pub(super) fn refreshed(self, before: Option<&Track>, track: &Track) -> Self {
         let graph = track.graph();
-        if let Some(mr) = self.guessed_mr().filter(|mr| track.guesses.iter().any(|guess| guess.mr.key() == **mr)) {
+        if let Some(mr) = self.guessed_mr().filter(|mr| self.guesses(track).iter().any(|row| row.guess.mr.key() == **mr)) {
             return Self { id: track.id.clone(), at: PageRow::Guess(mr.clone()), graph, ..self };
         }
         let was = before.and_then(|before| self.step_in(before));
@@ -53,7 +70,7 @@ impl TrackPage {
         let row = match &self.at {
             PageRow::Step(id) => self.graph.rows.iter().position(|row| track.steps[row.step].id == *id),
             PageRow::Guess(mr) => {
-                let place = track.guesses.iter().position(|guess| guess.mr.key() == *mr);
+                let place = self.guesses(track).iter().position(|row| row.guess.mr.key() == *mr);
                 place.map(|place| self.graph.rows.len() + place)
             }
         };
@@ -61,7 +78,7 @@ impl TrackPage {
     }
 
     pub(super) fn rows(&self, track: &Track) -> usize {
-        self.graph.rows.len() + track.guesses.len()
+        self.graph.rows.len() + self.guesses(track).len()
     }
 
     /// The step under the cursor; `None` on a guess.
@@ -78,14 +95,49 @@ impl TrackPage {
         if let PageRow::Guess(mr) = &self.at { Some(mr) } else { None }
     }
 
-    pub(super) fn guess_in<'a>(&self, track: &'a Track) -> Option<&'a Guess> {
+    pub(super) fn guess_in<'a>(&'a self, track: &'a Track) -> Option<GuessRow<'a>> {
         let mr = self.guessed_mr()?;
-        track.guesses.iter().find(|guess| guess.mr.key() == *mr)
+        self.guesses(track).into_iter().find(|row| row.guess.mr.key() == *mr)
+    }
+
+    /// The guesses of `track`, with those answered since the page opened, by step then by MR so an answer moves no row.
+    pub(crate) fn guesses<'a>(&'a self, track: &'a Track) -> Vec<GuessRow<'a>> {
+        let answered = self.answers.iter().map(|answer| GuessRow { guess: &answer.guess, choice: Some(&answer.choice) });
+        let is_open = |guess: &&Guess| self.answers.iter().all(|answer| answer.guess.mr.key() != guess.mr.key());
+        let mut rows: Vec<GuessRow<'a>> =
+            answered.chain(track.guesses.iter().filter(is_open).map(|guess| GuessRow { guess, choice: None })).collect();
+        let place = |id: &StepId| track.steps.iter().position(|step| step.id == *id);
+        rows.sort_by_cached_key(|row| (place(&row.guess.step), row.guess.mr.key()));
+        rows
+    }
+
+    /// The reader's `choice` on `guess`, or its last one taken back when they make it again; gives what stands now. The cursor
+    /// goes to its row, so the same key is there to undo it.
+    pub(super) fn answer(&mut self, guess: &Guess, choice: Choice) -> Option<Choice> {
+        self.at = PageRow::Guess(guess.mr.key());
+        let known = self.answers.iter().position(|answer| answer.guess.mr.key() == guess.mr.key()).map(|at| self.answers.remove(at));
+        let is_again = known.as_ref().is_some_and(|known| known.choice == choice);
+        let was_added = || guess.is_added_by_reader().then(|| Choice::Added(guess.step.clone()));
+        let before = known.map_or_else(was_added, |known| known.before);
+        if is_again || before.as_ref() == Some(&choice) {
+            return before;
+        }
+        self.answers.push(Answer { guess: guess.clone(), choice: choice.clone(), before });
+        Some(choice)
+    }
+
+    /// The reader left the page: an answer stands, and the cursor goes to the step it was about.
+    pub(super) fn forget_answers(&mut self, track: Option<&Track>) {
+        let answered = track.and_then(|track| self.guess_in(track)).filter(|row| row.choice.is_some());
+        if let Some(step) = answered.map(|row| row.guess.step.clone()) {
+            self.at = PageRow::Step(step);
+        }
+        self.answers = vec![];
     }
 
     /// Another step's story reads from its top.
     pub(super) fn select(&mut self, row: usize, track: &Track) {
-        let guess = || Some(PageRow::Guess(track.guesses.get(row.checked_sub(self.graph.rows.len())?)?.mr.key()));
+        let guess = || Some(PageRow::Guess(self.guesses(track).get(row.checked_sub(self.graph.rows.len())?)?.guess.mr.key()));
         let picked = self.graph.rows.get(row).map(|row| PageRow::Step(track.steps[row.step].id.clone())).or_else(guess);
         if let Some(picked) = picked.filter(|picked| *picked != self.at) {
             self.at = picked;
@@ -500,7 +552,7 @@ mod tests {
     }
 
     fn guess_here(app: &App) -> Option<u64> {
-        app.tracks.guess_here().map(|guess| guess.mr.number)
+        app.tracks.guess_here().map(|row| row.guess.mr.number)
     }
 
     #[test]

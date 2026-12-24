@@ -56,6 +56,18 @@ struct Place {
     matched_by: MatchedBy,
 }
 
+impl Place {
+    /// It does every step `added` does, whole, or like it none of them.
+    fn does_the_steps_of(&self, added: &Self) -> bool {
+        self.plan == added.plan
+            && match (&self.work, &added.work) {
+                (Work::Steps(own), Work::Steps(added)) => added.iter().all(|claim| own.contains(claim)),
+                (Work::Own(_), Work::Own(_)) => true,
+                _ => false,
+            }
+    }
+}
+
 #[derive(Clone, Debug)]
 enum Work {
     /// It does these steps of the plan.
@@ -66,7 +78,7 @@ enum Work {
 
 /// One outline per plan that has an MR, or that I changed lately with work left.
 pub(super) fn outlines<'a>(plans: &Plans, rows: &[&'a QueueMr], history: &History<'_>, hosts: &Hosts) -> Planned<'a> {
-    let index = Index::new(plans, hosts);
+    let index = Index::new(plans, hosts, history);
     let below: Vec<Option<usize>> =
         history.parents(rows).into_iter().map(|below| below.filter(|&below| !stack::is_long_lived(rows[below]))).collect();
     let places = with_stacked(rows.iter().map(|mr| index.place(mr)).collect(), &below);
@@ -77,15 +89,12 @@ pub(super) fn outlines<'a>(plans: &Plans, rows: &[&'a QueueMr], history: &Histor
         }
     }
     let authors = Authors::of_mrs(rows.iter().zip(&places).filter_map(|(mr, place)| Some((*mr, place.as_ref()?.plan))));
-    let guesses = guess::guesses(plans, &index.unplaced(rows, &places, &below, history), &authors);
+    let guesses = guess::guesses(plans, &index.unplaced(rows, &places, &below, history), &authors, history);
     let merged_into = merged_into(rows, &places, history);
     let placed = PlacedMrs { rows, history, below: &below, places: &places, hosts, plans: &plans.plans, merged_into };
-    let tracked = plans
-        .plans
-        .iter()
-        .zip(&members)
-        .zip(guesses)
-        .filter(|((plan, members), _)| !members.is_empty() || (plan.changed_by_me_lately && plan.has_work_left()));
+    let tracked = plans.plans.iter().zip(&members).zip(guesses).filter(|((plan, members), _)| {
+        !members.is_empty() || (plan.has_work_left() && (plan.changed_by_me_lately || history.choices_of(&plans.id_of(plan)).is_some()))
+    });
     Planned {
         outlines: tracked.map(|((plan, members), guesses)| placed.outline(plans, plan, members, guesses)).collect(),
         others: rows.iter().zip(&places).filter(|(_, place)| place.is_none()).map(|(mr, _)| *mr).collect(),
@@ -255,13 +264,18 @@ struct Index<'p> {
     by_reference: HashMap<String, Vec<ClaimIn>>,
     /// `export-c`, in lower case.
     by_branch: HashMap<String, Vec<ClaimIn>>,
+    /// Where the reader put an MR, by the place of its plan.
+    added: HashMap<&'p MrKey, (usize, &'p StepId)>,
 }
 
 impl<'p> Index<'p> {
-    fn new(plans: &'p Plans, hosts: &'p Hosts) -> Self {
+    fn new(plans: &'p Plans, hosts: &'p Hosts, history: &'p History<'_>) -> Self {
         let links = PlanLinks::new(&plans.plans);
-        let mut index = Self { plans, hosts, links, by_reference: HashMap::new(), by_branch: HashMap::new() };
+        let mut index = Self { plans, hosts, links, by_reference: HashMap::new(), by_branch: HashMap::new(), added: HashMap::new() };
         for (plan, read) in plans.plans.iter().enumerate() {
+            for (mr, step) in history.added_to(&plans.id_of(read)) {
+                index.added.entry(mr).or_insert((plan, step));
+            }
             for (step, listed) in read.steps.iter().enumerate() {
                 let whole = ClaimIn { plan, claim: Claim { step, is_slice: false } };
                 let slice = ClaimIn { plan, claim: Claim { step, is_slice: true } };
@@ -277,12 +291,20 @@ impl<'p> Index<'p> {
         index
     }
 
-    /// The plan `mr` names in its description comes first; a step is the one it links there, else the one that writes its
-    /// number, else the one its branch ends with.
+    /// Where the reader put `mr`, unless a fact says that step too: only a fact is still there once the reader changes their mind.
     fn place(&self, mr: &QueueMr) -> Option<Place> {
         if !self.is_here(mr) {
             return None;
         }
+        let by_facts = self.place_by_facts(mr);
+        let Some((plan, step)) = self.added.get(&mr.key()) else { return by_facts };
+        let added = self.on_added_step(*plan, step);
+        Some(by_facts.filter(|fact| fact.does_the_steps_of(&added)).unwrap_or(added))
+    }
+
+    /// The plan `mr` names in its description comes first; a step is the one it links there, else the one that writes its
+    /// number, else the one its branch ends with.
+    fn place_by_facts(&self, mr: &QueueMr) -> Option<Place> {
         let linked = self.links.read(&mr.description, &mr.web_url);
         let named = linked.as_ref().map(|linked| linked.plan);
         let written = self.by_reference.get(&self.hosts.reference(&mr.key()));
@@ -295,6 +317,13 @@ impl<'p> Index<'p> {
 
     fn is_here(&self, mr: &QueueMr) -> bool {
         mr.host.is_main() && is_same(&mr.project, &self.plans.project)
+    }
+
+    /// Beside the others once the plan no longer lists `step`.
+    fn on_added_step(&self, plan: usize, step: &StepId) -> Place {
+        let step = self.plans.plans[plan].steps.iter().position(|listed| listed.id == *step);
+        let work = step.map_or(Work::Own(Role::Beside), |step| Work::Steps(vec![Claim { step, is_slice: false }]));
+        Place { plan, work, matched_by: MatchedBy::Reader }
     }
 
     /// The open MRs in no step, of a plan nor of a stack; one that names a plan and no step of it says which plan.

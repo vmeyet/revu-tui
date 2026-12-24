@@ -1,5 +1,5 @@
 //! The name and the description the reader gave a track, which go over what its plan or its MRs say.
-use super::{About, Track, TrackId};
+use super::{About, Choice, Track, TrackId};
 use crate::forge::MrKey;
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
@@ -68,26 +68,44 @@ impl Words {
     }
 }
 
-/// A field of a track as the reader wrote it; an empty one gives the track its own words back.
+/// What the reader changed in a track.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Edit {
     pub(super) track: TrackId,
     /// Its MRs, which find it should its id have changed since.
     pub(super) members: BTreeSet<MrKey>,
-    pub(super) field: TrackField,
-    pub(super) text: Option<TrackText>,
+    pub(super) change: Change,
     pub(super) written_on: NaiveDate,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Change {
+    /// An empty text gives the track its own words back.
+    Text(TrackField, Option<TrackText>),
+    /// With no choice, whether it is in the track is a question again.
+    Mr(MrKey, Option<Choice>),
 }
 
 impl Edit {
     pub(crate) fn of_track(track: &Track, field: TrackField, text: Option<TrackText>, today: NaiveDate) -> Self {
+        Self::new(track, Change::Text(field, text), today)
+    }
+
+    pub(crate) fn of_mr(track: &Track, mr: MrKey, choice: Option<Choice>, today: NaiveDate) -> Self {
+        Self::new(track, Change::Mr(mr, choice), today)
+    }
+
+    fn new(track: &Track, change: Change, today: NaiveDate) -> Self {
         let members = track.every_mr().map(crate::forge::QueueMr::key).collect();
-        Self { track: track.id.clone(), members, field, text, written_on: today }
+        Self { track: track.id.clone(), members, change, written_on: today }
     }
 
     /// What it writes: a newer edit of the same one replaces it.
     pub(crate) fn target(&self) -> String {
-        format!("{:?} {}", self.field, self.track)
+        match &self.change {
+            Change::Text(field, _) => format!("{field:?} {}", self.track),
+            Change::Mr(mr, _) => format!("{mr:?} {}", self.track),
+        }
     }
 }
 
