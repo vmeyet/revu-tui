@@ -28,6 +28,7 @@ mod tree_view;
 mod ui;
 mod whats_new_view;
 
+use crate::agent::Agent;
 use crate::ai;
 use crate::ai::typesafe::TypeSafe;
 use crate::blocking;
@@ -164,7 +165,7 @@ impl Session {
             rules: ctx.config.queue.rules.clone(),
             ready_command: ctx.config.queue.ready.command.clone(),
             open: ctx.config.open.clone(),
-            agent: agent(&ctx.config.agent, ctx.config.tui.widths().compact, checkout.as_ref()),
+            agent: Agent::of_config(&ctx.config, checkout.as_ref()),
             notifier: notifier(),
             clipboard: clipboard(),
             checkout,
@@ -528,24 +529,6 @@ fn notifier() -> crate::notify::Notifier {
 fn clipboard() -> Option<crate::desktop::Clipboard> {
     use crate::agent::Run as _;
     crate::desktop::Clipboard::detect(|name| std::env::var(name).ok(), |program| crate::agent::Programs.locate(program))
-}
-
-/// The agent of `[agent]`, when it is switched on, with what this machine says: the home folder, Claude
-/// Code's own folder, whether revu runs in tmux, and the checkout it was started in.
-fn agent(config: &crate::config::Agent, compact_width: u16, checkout: Option<&crate::open::Checkout>) -> Option<crate::agent::Agent> {
-    if !config.enabled {
-        return None;
-    }
-    let home = dirs::home_dir()?;
-    let machine = crate::agent::Machine {
-        claude_home: std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), std::path::PathBuf::from),
-        home,
-        tmux: crate::agent::tmux_socket(|name| std::env::var(name).ok()).is_some(),
-        terminal: crate::agent::Terminal::detect(|name| std::env::var(name).ok()),
-        compact_width,
-        started_in: checkout.map(|checkout| (checkout.project.to_string(), checkout.root.clone())),
-    };
-    Some(crate::agent::Agent::new(config, machine, std::sync::Arc::new(crate::agent::Programs)))
 }
 
 #[cfg(test)]

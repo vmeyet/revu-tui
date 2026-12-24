@@ -1,6 +1,6 @@
 //! Cached answers under `~/.cache/revu/<host>/`, one JSON file per key. The files hold MR
 //! content, so directories are 0700 and files 0600; writes go through a temp name then a rename.
-use crate::forge::{Host, ProjectPath};
+use crate::forge::{Host, MrKey, ProjectPath};
 use crate::log::OrWarn as _;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -83,6 +83,16 @@ impl Cache {
         let path = self.dir.join(name);
         create_private_dirs(&self.dir, &path)?;
         Ok(path)
+    }
+
+    /// When I last opened the MR `key`, which the TUI stamps in its `state.json`.
+    pub(crate) fn last_opened(&self, key: &MrKey) -> Option<DateTime<Utc>> {
+        #[derive(Deserialize)]
+        struct Stamp {
+            #[serde(default)]
+            opened_at: Option<DateTime<Utc>>,
+        }
+        self.read::<Stamp>(&keys::state(key))?.opened_at
     }
 
     /// Whether an entry is there, without reading it: a big diff is not parsed only to be dropped.

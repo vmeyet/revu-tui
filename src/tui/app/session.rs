@@ -95,23 +95,8 @@ impl App {
         }
     }
 
-    /// A queue row's subject: a worktree's branch, else the MR.
     fn subject_of(&self, row: &QueueMr) -> Subject {
-        let key = row.key();
-        match &row.worktree {
-            Some(worktree) => Subject::Branch(Branch {
-                key,
-                name: row.source_branch.clone(),
-                dir: worktree.dir.clone(),
-                target: row.target_branch.clone(),
-            }),
-            None => Subject::Mr(Mr {
-                fields: Fields::from_queue(row, self.hosts.kind_of(&key)),
-                mine: self.me.on_row(row).is(&row.author),
-                key,
-                target: row.target_branch.clone(),
-            }),
-        }
+        Subject::of_row(row, self.hosts.kind_of(&row.key()), self.me.on_row(row))
     }
 
     /// With `[agent]` on: what the session of every queue row is doing, asked once for them all.
