@@ -19,6 +19,8 @@ mod worktree;
 
 use crate::cache::Cache;
 use crate::config;
+use crate::log::without_output;
+use crate::program::ProgramOutput;
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -189,7 +191,7 @@ impl Run for Programs {
         if !output.status.success() {
             let complained = crate::sanitize::text(&String::from_utf8_lossy(&output.stderr)).into_owned();
             let printed = if call.is_output_private { "".into() } else { crate::sanitize::text(&printed) };
-            bail!("`{}` failed: {}", call.named(), reason(&complained, &printed));
+            return Err(ProgramOutput::error(reason(&complained, &printed)).context(format!("`{}` failed", call.named())));
         }
         Ok(printed.into_owned())
     }
@@ -448,7 +450,7 @@ impl Agent {
         };
         let main_checkout = |folder: PathBuf| {
             worktree::main_checkout(run.as_ref(), &folder)
-                .inspect_err(|error| tracing::warn!("{error:#}: {} is taken as the checkout", folder.display()))
+                .inspect_err(|error| tracing::warn!("{} is taken as the checkout: {}", folder.display(), without_output(error)))
                 .unwrap_or(folder)
         };
         let started_in = machine.started_in.map(|(project, folder)| (project, main_checkout(folder)));
@@ -536,9 +538,9 @@ impl Agent {
     }
 
     /// The folder for a stopped session of `subject` whose own folder `gone` is no longer there; a failure says so
-    /// first, since the reader asked for a session and not for a folder.
-    fn folder_again(&self, subject: &Subject, session: &str, gone: &Path) -> Result<worktree::Folder> {
-        self.folder(subject).with_context(|| format!("the folder of the stopped session `{session}`, {}, is gone", gone.display()))
+    /// first, since the reader asked for a session and not for a folder. It leaves the name out: the log gets it too.
+    fn folder_again(&self, subject: &Subject, gone: &Path) -> Result<worktree::Folder> {
+        self.folder(subject).with_context(|| format!("the folder of the stopped session, {}, is gone", gone.display()))
     }
 
     fn checkout(&self, project: &str) -> Result<&Path> {
@@ -626,7 +628,7 @@ pub(crate) mod tests {
             let line = call.argv.join(" ");
             match self.answers.iter().find(|(starts_with, _)| line.starts_with(starts_with)) {
                 Some((_, Ok(printed))) => Ok(printed.clone()),
-                Some((_, Err(why))) => Err(anyhow::anyhow!(why.clone())),
+                Some((_, Err(why))) => Err(ProgramOutput::error(why)),
                 None => Ok(String::new()),
             }
         }
@@ -789,7 +791,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn started_where_git_does_not_list_the_worktrees_the_folder_is_the_checkout_and_the_log_says_why() {
+    fn started_where_git_does_not_list_the_worktrees_the_folder_is_the_checkout_and_the_log_says_so() {
         crate::log::capture::start();
         let machine = Machine {
             home: "/Users/nina".into(),
@@ -799,11 +801,11 @@ pub(crate) mod tests {
             compact_width: 60,
             started_in: Some(("acme/widgets".into(), WORKTREE.into())),
         };
-        let script = Script::default().fails("git worktree list", "`git worktree` failed: fatal: broken");
+        let script = Script::default().fails("git worktree list", "fatal: broken");
         let agent = Agent::new(&config::Agent::default(), machine, Arc::new(script));
         assert_eq!(agent.checkout("acme/widgets").unwrap(), Path::new(WORKTREE));
         let text = crate::log::capture::text();
-        assert!(text.contains("WARN") && text.contains("fatal: broken") && text.contains(WORKTREE), "{text}");
+        assert!(text.contains(&format!("{WORKTREE} is taken as the checkout")) && !text.contains("fatal: broken"), "{text}");
     }
 
     #[test]
@@ -939,7 +941,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let printed = Programs.output(&sh("pwd").in_dir(dir.path())).unwrap();
         assert!(printed.trim().ends_with(dir.path().file_name().unwrap().to_str().unwrap()), "{printed}");
-        let failed = Programs.output(&sh("echo 'a heading' >&2; echo 'fatal: broken' >&2; exit 3")).unwrap_err().to_string();
+        let failed = format!("{:#}", Programs.output(&sh("echo 'a heading' >&2; echo 'fatal: broken' >&2; exit 3")).unwrap_err());
         assert_eq!(failed, "`sh -c` failed: fatal: broken");
         let warned = Programs.output(&sh("echo '[]'; echo 'a warning' >&2")).unwrap();
         assert_eq!(warned, "[]\n", "a warning beside the answer is not part of it");
@@ -952,14 +954,14 @@ pub(crate) mod tests {
 
     #[test]
     fn a_failed_program_that_prints_private_words_gives_none_of_them_as_its_reason() {
-        let failed = |script: &str| Programs.output(&Call { is_output_private: true, ..sh(script) }).unwrap_err().to_string();
+        let failed = |script: &str| format!("{:#}", Programs.output(&Call { is_output_private: true, ..sh(script) }).unwrap_err());
         assert_eq!(failed("echo Falcon; exit 3"), "`sh -c` failed: no message");
         assert_eq!(failed("echo Falcon; echo 'not logged in' >&2; exit 3"), "`sh -c` failed: not logged in");
     }
 
     #[test]
     fn a_failed_programs_reason_reaches_revu_without_terminal_escapes() {
-        let failed = Programs.output(&sh("printf 'fatal: \\033[2Jbroken\\n' >&2; exit 3")).unwrap_err().to_string();
+        let failed = format!("{:#}", Programs.output(&sh("printf 'fatal: \\033[2Jbroken\\n' >&2; exit 3")).unwrap_err());
         assert!(failed.contains("broken") && !failed.contains('\u{1b}'), "{failed:?}");
     }
 

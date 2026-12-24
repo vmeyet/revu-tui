@@ -12,6 +12,25 @@ const STDERR_CAP: u64 = 16 * 1024;
 /// How long the pipes of a program that exited may stay open: a child it left behind holding them is stopped after that.
 pub(crate) const AFTER_EXIT: Duration = Duration::from_millis(500);
 
+/// Words a program printed, cleaned: the cause of an error that ends on them. `{:#}` shows them to the reader, and
+/// `log::without_output` keeps them out of the log, as they may be words of a session or of an MR.
+#[derive(Debug)]
+pub(crate) struct ProgramOutput(String);
+
+impl ProgramOutput {
+    pub(crate) fn error(printed: &str) -> anyhow::Error {
+        anyhow::Error::new(Self(crate::sanitize::text(printed).into_owned()))
+    }
+}
+
+impl std::fmt::Display for ProgramOutput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ProgramOutput {}
+
 /// The process group of a program spawned with `process_group(0)`, so it and whatever it started stop together.
 /// Dropping it stops the group, so a program abandoned on a timeout leaves nothing behind.
 /// It is only stopped while its leader is unreaped or a member still holds the program's pipes: past that, the group id

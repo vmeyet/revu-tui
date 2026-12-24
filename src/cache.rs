@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -94,7 +94,9 @@ impl Cache {
 
     fn host_caches(&self) -> Vec<Self> {
         let Ok(folders) = std::fs::read_dir(&self.dir) else { return vec![] };
-        let names = folders.filter_map(Result::ok).filter_map(|folder| Host::parse(folder.file_name().to_str()?));
+        // `revu.log` beside them reads as a host name too.
+        let folders = folders.filter_map(Result::ok).filter(|entry| entry.path().is_dir());
+        let names = folders.filter_map(|folder| Host::parse(folder.file_name().to_str()?));
         names.map(|host| Self::in_dir(self.dir.join(host.as_str()))).collect()
     }
 
@@ -178,10 +180,40 @@ impl Cache {
         }
     }
 
-    /// Drops the files of tracks set aside as unreadable.
-    pub(crate) fn forget_unreadable_tracks(&self) -> Result<()> {
-        let is_of_tracks = |path: &&PathBuf| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("tracks."));
-        unreadable_files(&self.dir).iter().filter(is_of_tracks).try_for_each(|path| remove_if_there(path))
+    /// Drops the pins on the MRs of `host`, which the reader logged out of, and every answer of the ready command: its text
+    /// may link to them, and the next queue asks it again. Safe to run twice.
+    pub(crate) fn forget_host(&self, host: &Host) -> Result<()> {
+        let elsewhere = |pins: BTreeSet<MrKey>| pins.into_iter().filter(|mr| mr.host.other() != Some(host)).collect::<BTreeSet<_>>();
+        self.update_every_scope(keys::PINS, elsewhere)?;
+        self.files_named(keys::READY)?.iter().try_for_each(|file| remove_if_there(&self.dir.join(file)))
+    }
+
+    /// `update` on the file of `name` of each scope, then drops those set aside as unreadable: what they hold cannot be changed.
+    pub(crate) fn update_every_scope<T>(&self, name: &str, change: impl Fn(T) -> T) -> Result<()>
+    where
+        T: Serialize + DeserializeOwned + Default,
+    {
+        for file in self.files_named(name)?.iter().filter(|file| file.strip_suffix(".json").is_some()) {
+            self.update(file, &change)?;
+        }
+        self.forget_unreadable_of(name)
+    }
+
+    /// Drops the files of `name` set aside as unreadable, whatever their scope.
+    pub(crate) fn forget_unreadable_of(&self, name: &str) -> Result<()> {
+        let files = self.files_named(name)?;
+        files.iter().filter(|file| file.ends_with(UNREADABLE)).try_for_each(|file| remove_if_there(&self.dir.join(file)))
+    }
+
+    /// The files of `name` right under this cache, one or more per scope: `pins.json`, `pins.acme+widgets.json.lock`.
+    fn files_named(&self, name: &str) -> Result<Vec<String>> {
+        let listed = match std::fs::read_dir(&self.dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+            listed => listed.and_then(Iterator::collect::<std::io::Result<Vec<_>>>),
+        };
+        let listed = listed.with_context(|| format!("listing {}", self.dir.display()))?;
+        let files = listed.into_iter().filter_map(|file| file.file_name().into_string().ok());
+        Ok(files.filter(|file| file.strip_prefix(name).is_some_and(|rest| rest.starts_with('.'))).collect())
     }
 
     pub(crate) fn write<T: Serialize + ?Sized>(&self, key: &str, value: &T) -> Result<()> {
@@ -369,6 +401,12 @@ pub(crate) mod keys {
     /// a file written before is never read and the forge is asked again: files without it hold the forge's raw strings.
     const FORGE_TEXT: &str = "v2";
 
+    /// The name of every file of tracks up to its first dot, as the names below are for theirs.
+    pub(crate) const TRACKS: &str = "tracks";
+    pub(crate) const QUEUE_VIEW: &str = "queue_view";
+    pub(super) const PINS: &str = "pins";
+    pub(super) const READY: &str = "ready";
+
     /// `name` as a file holding forge text names itself.
     fn forge_text(name: &str) -> String {
         format!("{name}.{FORGE_TEXT}")
@@ -381,7 +419,7 @@ pub(crate) mod keys {
 
     /// The ready command's last output for a scope, and the MRs it named outside my lists.
     pub(crate) fn ready(project: Option<&ProjectPath>) -> String {
-        scoped(&forge_text("ready"), project)
+        scoped(&forge_text(READY), project)
     }
 
     /// The plan files of the default branch of a project's checkout.
@@ -391,12 +429,12 @@ pub(crate) mod keys {
 
     /// The tracks of one scope's queue: the keys of their MRs, the reader's words and two days, no forge text.
     pub(crate) fn tracks(project: Option<&ProjectPath>) -> String {
-        scoped("tracks", project)
+        scoped(TRACKS, project)
     }
 
     /// The project whose tracks sit in `file`.
     pub(super) fn project_of_tracks(file: &str) -> Option<ProjectPath> {
-        ProjectPath::parse(&file.strip_prefix("tracks.")?.strip_suffix(".json")?.replace('+', "/"))
+        ProjectPath::parse(&file.strip_prefix(TRACKS)?.strip_prefix('.')?.strip_suffix(".json")?.replace('+', "/"))
     }
 
     /// The MRs of those tracks the queue no longer lists, as the forge last described them.
@@ -421,12 +459,12 @@ pub(crate) mod keys {
 
     /// How the queue of one scope is sorted and grouped, next to its list.
     pub(crate) fn queue_view(project: Option<&ProjectPath>) -> String {
-        scoped("queue_view", project)
+        scoped(QUEUE_VIEW, project)
     }
 
     /// The MRs pinned in the queue of one scope.
     pub(crate) fn pins(project: Option<&ProjectPath>) -> String {
-        scoped("pins", project)
+        scoped(PINS, project)
     }
 
     fn scoped(name: &str, project: Option<&ProjectPath>) -> String {
@@ -545,7 +583,7 @@ pub(crate) mod keys {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forge::MrKey;
+    use crate::forge::Where;
     use chrono::TimeDelta;
 
     fn key() -> MrKey {
@@ -711,6 +749,70 @@ mod tests {
         cache.forget_kept(&kept[1]).unwrap();
         cache.forget_kept(&kept[1]).unwrap();
         assert_eq!(cache.kept_mrs().len(), 1);
+    }
+
+    fn there(number: u64) -> MrKey {
+        MrKey { host: Where::Other("github.com".into()), ..MrKey::new("acme/widgets", number) }
+    }
+
+    #[test]
+    fn the_files_beside_the_folders_of_the_hosts_are_no_host() {
+        let (dir, cache) = cache();
+        cache.write(&keys::queue(None), &1).unwrap();
+        for file in ["revu.log", "news.json"] {
+            std::fs::write(dir.path().join(file), "x").unwrap();
+        }
+        let found = Cache::in_dir(dir.path()).host_caches();
+        assert_eq!(found.iter().map(|cache| &cache.dir).collect::<Vec<_>>(), [&cache.dir]);
+    }
+
+    #[test]
+    fn logging_out_of_a_host_leaves_only_the_pins_of_the_others() {
+        let (_dir, cache) = cache();
+        let elsewhere = MrKey { host: Where::Other("gl.acme.test".into()), ..key() };
+        let scopes = [None, Some("acme/widgets".into())];
+        for scope in &scopes {
+            cache.write(&keys::pins(scope.as_ref()), &[key(), elsewhere.clone(), there(5)]).unwrap();
+        }
+        for _ in 0..2 {
+            cache.forget_host(&"github.com".into()).unwrap();
+            for scope in &scopes {
+                let left: BTreeSet<MrKey> = cache.read(&keys::pins(scope.as_ref())).unwrap();
+                assert_eq!(left, [key(), elsewhere.clone()].into());
+            }
+        }
+    }
+
+    #[test]
+    fn logging_out_of_a_host_leaves_no_answer_of_the_ready_command_in_the_other_caches() {
+        let (_dir, cache) = cache();
+        let answer = r#"{"output": "https://github.com/acme/widgets/pull/5", "outside": []}"#;
+        let (every, one) = (keys::ready(None), keys::ready(Some(&"acme/widgets".into())));
+        let files = [every.clone(), one, format!("{every}{UNREADABLE}"), "ready.json".to_owned()];
+        for file in &files {
+            cache.write_bytes(file, answer.as_bytes()).unwrap();
+        }
+        cache.write(&keys::queue(None), &1).unwrap();
+        for _ in 0..2 {
+            cache.forget_host(&"github.com".into()).unwrap();
+            assert_eq!(files.iter().filter(|file| cache.has(file)).count(), 0);
+            assert!(cache.has(&keys::queue(None)));
+        }
+    }
+
+    #[test]
+    fn logging_out_of_a_host_leaves_no_damaged_file_of_pins() {
+        let (_dir, cache) = cache();
+        cache.write_bytes(&keys::pins(None), br#"[{"host": "github.com""#).unwrap();
+        cache.forget_host(&"github.com".into()).unwrap();
+        assert_eq!(unreadable_files(&cache.dir), [] as [PathBuf; 0]);
+    }
+
+    #[test]
+    fn logging_out_of_a_host_makes_no_file_and_no_folder_in_an_empty_cache() {
+        let (_dir, cache) = cache();
+        cache.forget_host(&"github.com".into()).unwrap();
+        assert!(!cache.dir.exists());
     }
 
     #[test]

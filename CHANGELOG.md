@@ -84,6 +84,13 @@ Each entry says what changed, then where, then how to use it.
   On the page `i` opens in the queue.
 - **`[m` right after `]m` shows the MR you came from again.**
   In the diff: with the next MR still loading, revu went on to it.
+- **A typo no longer runs a command that only looks like it.**
+  After `:`: `:rw` started a quick review; now it asks `did you mean :review?` and runs nothing.
+  The start of a command still runs it, and so does a row of the list you move to.
+- **`revu logout` also forgets your pins on that host and the ready list that named its MRs.**
+  In the cache of the other hosts you are logged in to: close revu first, as one left open can write them again.
+- **`revu.log` no longer holds what a program printed when a session or a quick review fails.**
+  With `a`, `K` and `:send`: the message on the screen still says it.
 
 ## 0.22.0 - 2026-12-23
 

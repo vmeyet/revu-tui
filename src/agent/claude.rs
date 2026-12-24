@@ -5,6 +5,7 @@ use super::subject::{one_line, shortened};
 use super::worktree::{self, Folder};
 use super::{Agent, Branch, Call, Case, Choice, Kept, Mr, Ready, Run, Session, SessionState, Step, Subject};
 use crate::mrref::mr_page;
+use crate::program::ProgramOutput;
 use crate::{ai, auth};
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
@@ -159,7 +160,7 @@ fn stop_when_idle(run: &dyn Run, session: &Session, reference: &str) -> Result<b
 /// The stopped `session`, whose folder is gone: resumed once that same folder is back, since Claude Code is only
 /// known to resume a session where it was started; when the folder comes back elsewhere, a new session there.
 fn without_its_folder(agent: &Agent, subject: &Subject, session: Session, message: Option<&str>) -> Result<Ready> {
-    let folder = agent.folder_again(subject, &session.name, &session.dir)?;
+    let folder = agent.folder_again(subject, &session.dir)?;
     if folder.dir != session.dir {
         return start_in(agent, subject, folder, Case::Replaced, message);
     }
@@ -350,8 +351,8 @@ fn start_in(agent: &Agent, subject: &Subject, folder: Folder, case: Case, messag
     let name = subject.session_name();
     let printed = run.output(&start_call(subject, guard_flags(run, subject, &folder.dir), &name, message).in_dir(&folder.dir).slow())?;
     let active = list_sessions(run, &[])?;
-    let session =
-        started(&active, &printed, &name).with_context(|| format!("claude started a session it does not list: {}", printed.trim()))?;
+    let unlisted = || ProgramOutput::error(printed.trim()).context("claude started a session it does not list");
+    let session = started(&active, &printed, &name).ok_or_else(unlisted)?;
     Ok(Ready { notice: folder.notice, ..ready(session, case) })
 }
 
@@ -410,10 +411,12 @@ struct Printed<T> {
 /// The answer in what a `one_shot` `printed`, every string cleaned as forge text is: the agent read such text and may
 /// repeat it. A failure calls the run `what`.
 pub(super) fn answer_in<T: DeserializeOwned>(printed: &str, what: &str) -> Result<T> {
-    let Printed { is_error, result, structured_output } = crate::sanitize::json(printed.as_bytes(), None)?;
+    // What serde says may quote the answer.
+    let Printed { is_error, result, structured_output } = crate::sanitize::json(printed.as_bytes(), None)
+        .map_err(|error| ProgramOutput::error(&error.to_string()).context(format!("{what} gave an answer revu cannot read")))?;
     match structured_output {
         Some(answer) if !is_error => Ok(answer),
-        _ => bail!("{what} failed: {}", shortened(result.trim(), 200)),
+        _ => Err(ProgramOutput::error(&shortened(result.trim(), 200)).context(format!("{what} failed"))),
     }
 }
 
@@ -1050,10 +1053,7 @@ mod tests {
         remembering(&cache, &keys_session(), "old", gone, "ab12cd34");
         let no_checkout = Mr { fields: crate::share::Fields { project: "acme/api".into(), ..mr().fields }, ..mr() };
         let err = format!("{:#}", agent.open(&Subject::Mr(no_checkout), &cache, Choice::Find).unwrap_err());
-        assert!(
-            err.starts_with(&format!("the folder of the stopped session `old`, {gone}, is gone: no checkout of acme/api is known")),
-            "{err}"
-        );
+        assert!(err.starts_with(&format!("the folder of the stopped session, {gone}, is gone: no checkout of acme/api is known")), "{err}");
         assert_eq!(script.lines(), [LIST], "nothing resumes and nothing starts");
     }
 

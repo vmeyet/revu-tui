@@ -5,6 +5,7 @@ use super::quick_review::NamedLine;
 use super::subject::shortened;
 use super::{Run, worktree};
 use crate::forge::{Issue, Mr, Position, Sha};
+use crate::log::without_output;
 use crate::named_files::{NamedFile, markdown_files_in};
 use crate::review::Draft;
 use serde::Deserialize;
@@ -61,7 +62,9 @@ impl Spec {
     /// The first path of `file` that the commit has and that reads as a plan or a spec.
     fn from_named(run: &dyn Run, repo: &Path, head: &Sha, file: &NamedFile<'_>) -> Option<Self> {
         let read = |path: &str| {
-            Self::from_file(run, repo, head, path).inspect_err(|error| tracing::warn!("no spec is read at {path}: {error:#}")).ok()
+            Self::from_file(run, repo, head, path)
+                .inspect_err(|error| tracing::warn!("no spec is read at {path}: {}", without_output(error)))
+                .ok()
         };
         file.paths().filter(|path| is_spec(path)).find_map(read)
     }

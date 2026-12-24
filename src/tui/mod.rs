@@ -38,6 +38,7 @@ use crate::forge::MrKey;
 use crate::log::OrWarn as _;
 use actions::{failed, spawn};
 use anyhow::Result;
+pub(crate) use app::QueueView;
 use app::{Action, App, Failure, Incoming, Input, Settings, Space, Switch};
 use backend::Backend;
 use chrono::Utc;

@@ -371,6 +371,34 @@ pub(super) mod tests {
         assert_eq!(open_failure(&backend, key).await, "acme/widgets!42 was not found on 127.0.0.1, or this token cannot see it");
     }
 
+    /// What the reader is told of `action`, which fails, and what the log keeps of it. `Falcon` stands for private words.
+    async fn told_and_logged(backend: &Backend, action: Action) -> (String, String) {
+        crate::log::capture::start();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        crate::tui::actions::spawn(action, backend, tx);
+        let Some(Incoming::Failed { message, .. }) = rx.recv().await else { panic!("it should fail") };
+        (message, crate::log::capture::text())
+    }
+
+    #[tokio::test]
+    async fn a_session_that_does_not_start_tells_the_reader_what_the_program_printed_and_not_the_log() {
+        use crate::agent::tests::{Script, claude, mr};
+        let dir = tempfile::tempdir().unwrap();
+        let scripts = [
+            Script::default().says("claude agents", "[]").fails("claude --bg", "Falcon\u{1b}[2J is busy"),
+            Script::default().says("claude agents", "[]").says("claude --bg", "Falcon\u{1b}[2J is busy"),
+            Script::default().fails("claude agents", "Falcon\u{1b}[2J is busy"),
+        ];
+        for script in scripts {
+            let (agent, _) = claude(script, dir.path(), false);
+            let backend = Backend { agent: Some(agent), ..backend(homes_in(dir.path()), HostOrigin::Named) };
+            let action = Action::Session { subject: Box::new(crate::agent::Subject::Mr(mr())), choice: crate::agent::Choice::Find };
+            let (told, logged) = told_and_logged(&backend, action).await;
+            assert!(told.contains("Falcon") && !told.contains('\u{1b}'), "{told:?}");
+            assert!(logged.contains("WARN") && !logged.contains("Falcon"), "{logged}");
+        }
+    }
+
     mod quick_review {
         use super::*;
         use crate::agent::tests::{Script, claude, mr};
@@ -459,6 +487,25 @@ pub(super) mod tests {
             let calls = script.calls();
             let input = calls.iter().find_map(|call| call.input.as_deref()).unwrap();
             assert!(input.contains("Source: acme/widgets#7\n\nRefund a payment\n\nTry 3 times."), "{input}");
+        }
+
+        #[tokio::test]
+        async fn a_quick_review_that_fails_tells_the_reader_what_the_agent_printed_and_not_the_log() {
+            let (server, dir) = (MockServer::start().await, tempfile::tempdir().unwrap());
+            mount_mr(&server, "2026-09-22T09:00:00Z", [3, 3, 3, 0, 3]).await;
+            let script = |printed: &str| Script::default().says("claude -p", printed);
+            let scripts = [
+                Script::default().fails("claude -p", "Falcon is busy"),
+                script(r#"{"is_error": true, "result": "Falcon is busy"}"#),
+                script(r#"{"is_error": "Falcon is busy"}"#),
+            ];
+            for script in scripts {
+                let (agent, _) = claude(script, dir.path(), false);
+                let backend = Backend { agent: Some(agent), ..backend(homes_on(&server, dir.path()), HostOrigin::Named) };
+                let (told, logged) = told_and_logged(&backend, Action::QuickReview(Box::new(mr()))).await;
+                assert!(told.contains("Falcon is busy"), "{told}");
+                assert!(logged.contains("QuickReview") && !logged.contains("Falcon"), "{logged}");
+            }
         }
 
         #[tokio::test]

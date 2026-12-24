@@ -5,7 +5,7 @@ use crate::ai::typesafe::Unavailable;
 use crate::blocking;
 use crate::cache::Cache;
 use crate::forge::{Forge, MrKey, Sections};
-use crate::log::OrWarn as _;
+use crate::log::{OrWarn as _, without_output};
 use anyhow::{Context as _, Result};
 use tokio::sync::mpsc;
 
@@ -28,10 +28,20 @@ async fn send_plans(plans: PlanReader, tx: mpsc::UnboundedSender<Incoming>) {
 pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender<Incoming>) {
     let backend = backend.clone();
     tokio::spawn(async move {
-        let send = |incoming: Incoming| {
-            log_failure(&incoming);
+        let send_unlogged = |incoming: Incoming| {
             #[expect(clippy::let_underscore_must_use, reason = "the loop drops its receiver only when revu quits or switches space")]
             let _ = tx.send(incoming);
+        };
+        let send = |incoming: Incoming| {
+            log_failure(&incoming);
+            send_unlogged(incoming);
+        };
+        let send_from_agent = |what: Failure, outcome: Result<Incoming>| match outcome {
+            Ok(incoming) => send(incoming),
+            Err(e) => {
+                tracing::warn!("{what:?} failed: {}", without_output(&e));
+                send_unlogged(Incoming::Failed { what, message: crate::sanitize::text(&format!("{e:#}")).into_owned() });
+            }
         };
         match action {
             Action::LoadQueue { scope, from_cache } => {
@@ -355,29 +365,17 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                         .unwrap_or_else(|e| Incoming::Failed { what: Failure::Triage { row: None }, message: e.notice() }),
                 );
             }
-            Action::Session { subject, choice } => {
-                send(
-                    backend
-                        .session(*subject, choice)
-                        .await
-                        .unwrap_or_else(|e| Incoming::Failed { what: Failure::Local, message: format!("{e:#}") }),
-                );
-            }
+            Action::Session { subject, choice } => send_from_agent(Failure::Local, backend.session(*subject, choice).await),
             Action::WatchSessions(subjects) => match backend.watch_sessions(subjects).await {
                 Ok(listing) => send(Incoming::Sessions(listing)),
-                Err(e) => tracing::warn!("reading the agent sessions failed, the last ones stay: {e:#}"),
+                Err(e) => tracing::warn!("reading the agent sessions failed, the last ones stay: {}", without_output(&e)),
             },
             Action::QuickReview(mr) => {
-                let (key, named) = (mr.key.clone(), format!("{}{}", mr.fields.project, mr.fields.reference));
-                let outcome = backend.quick_review(*mr).await.inspect_err(|e| tracing::warn!("the quick review of {named} stopped: {e:#}"));
-                send(outcome.unwrap_or_else(|e| Incoming::Failed {
-                    what: Failure::QuickReview { key },
-                    message: crate::sanitize::text(&format!("{e:#}")).into_owned(),
-                }));
+                let key = mr.key.clone();
+                send_from_agent(Failure::QuickReview { key }, backend.quick_review(*mr).await);
             }
             Action::SendDrafts { branch, message, drafts } => {
-                let outcome = backend.send_drafts(*branch, message, drafts).await;
-                send(outcome.unwrap_or_else(|e| Incoming::Failed { what: Failure::Send, message: format!("{e:#}") }));
+                send_from_agent(Failure::Send, backend.send_drafts(*branch, message, drafts).await);
             }
             Action::ChangeLocal { key, change } => {
                 send(backend.reviews.change_local(key, change).await.unwrap_or_else(|e| failed(Failure::Local, &e)));

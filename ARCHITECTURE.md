@@ -338,6 +338,7 @@ Opening a merged or closed MR:
 - Plan files are untrusted text of the repository: `plans.rs` cleans them as it reads them, and takes no symlink and no path that leaves their folder.
 - What a session writes is untrusted: `agent::claude` reads its `state.json` only from the folder its plain id names, follows no link, stops at `MOST_STATE_BYTES`, cleans it like forge text, and takes a file it cannot read for one that says nothing.
   revu never writes there, and no word of a session goes to a forge, a log or a brief; the cache keeps only what opens the session of an MR again (`Kept`: its name, id, folder and pane).
+- What a program run through `agent::Run` (git, the agent, a terminal) printed ends its error as a `program::ProgramOutput`: `{:#}` shows it to the reader, cleaned, and the log gets the error through `log::without_output`, which leaves it out.
 - Forge text is cleaned once, where `forge::http` decodes it (`sanitize.rs`); the views, `revu show`, the clipboard and the links revu prints use the model as it is and never clean it again.
   The one exception is what mrk draws from Markdown: comrak turns an entity like `&#27;` back into its character, so `tui::prose` cleans every span it draws the same way.
   Code shown for review keeps its hidden characters as markers: the diff fields of an MR and of one commit (`Transport::get_all_with_code`, and `get_pages_with_code` where GitHub pages the files inside the commit), a file at a commit (`Forge::file`, every backend), `revu local`'s diffs (`local::split`) and the suggestion blocks of any string (`review::suggestion::rewrite`); `diff_view::line` paints each marker in the warning colour.
@@ -397,6 +398,8 @@ The internals:
 - The tracks of a scope are kept in two files: `keys::tracks` holds only keys, the reader's words and choices, and two days (`track/dates.rs`), so a new `FORGE_TEXT` loses none of it, and `keys::unlisted_mrs` the rows of the MRs that left the queue, asked again when missing.
   Those rows are forge text, so each one is in the cache of its own host, which `revu logout` wipes; `track_store::read` puts them together, and the prune keeps a row while the tracks of any host's cache have it.
   `keys::tracks` names the MRs of every host, so `revu logout` also takes those of its host out of the other caches (`track_store::forget_host`).
+  The same goes for the pins and the folds of the queue, and for the answers of the ready command, which are dropped whole as their text may link to any host (`commands::login`).
+  A revu left open during a logout keeps its token and its rows until it quits, so it can write them back: `revu logout` of that host again, once it is closed, takes them out.
   The daily prune drops a finished stack 30 days after its last MR or edit, and any other track after 180.
   That is longer than it shows, as the reader may be away while its MRs are open, and a finished plan with boxes not ticked would come back as not started.
   Stage, turn and what a step frees are never stored.

@@ -1,8 +1,8 @@
 use crate::auth::{self, Credentials, Env, SecretStore};
-use crate::cache::Cache;
+use crate::cache::{Cache, keys};
 use crate::cli::LoginArgs;
 use crate::config::Config;
-use crate::forge::{Forge, Kind};
+use crate::forge::{Forge, Host, Kind};
 use anyhow::{Context, Result, bail};
 use std::io::{ErrorKind, IsTerminal, Read};
 use std::process::Command;
@@ -38,15 +38,15 @@ fn remember(config: &mut Config, host: &str, username: &str) {
     config.set_username(host, username);
 }
 
-/// Forgets a host: keychain entry, cache, its MRs in the tracks of the other hosts, then config. The config names the host to
+/// Forgets a host: keychain entry, cache, its MRs in the caches of the other hosts, then config. The config names the host to
 /// log out of, so it goes last: after a failure, the same command goes on with the same host.
 pub fn logout(host: Option<&str>) -> Result<()> {
     let mut config = Config::load()?;
     let host = auth::pick_host(&Env::default(), &config, host, |_| true)?.name;
     auth::keychain().delete(host.as_str())?;
     Cache::for_host(&host).clear()?;
-    Cache::for_host(&crate::forge::Host::local()).clear()?;
-    crate::track_store::forget_host(&Cache::of_every_host(), &host)?;
+    Cache::for_host(&Host::local()).clear()?;
+    forget_in_other_caches(&Cache::of_every_host(), &host)?;
     if let Some(entry) = config.hosts.get_mut(host.as_str()) {
         entry.username = None;
     }
@@ -56,6 +56,16 @@ pub fn logout(host: Option<&str>) -> Result<()> {
     }
     config.save()?;
     println!("logged out of {host}");
+    Ok(())
+}
+
+/// Safe to run twice.
+fn forget_in_other_caches(caches: &[Cache], host: &Host) -> Result<()> {
+    crate::track_store::forget_host(caches, host)?;
+    for cache in caches {
+        cache.forget_host(host)?;
+        cache.update_every_scope(keys::QUEUE_VIEW, |view: crate::tui::QueueView| view.without_host(host))?;
+    }
     Ok(())
 }
 
@@ -136,6 +146,30 @@ fn prompt(host: &str, kind: Kind) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logging_out_of_a_host_leaves_its_name_in_no_file_of_the_other_caches() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Cache::in_dir(dir.path());
+        let mr = r#"{"host": "github.com", "project": "acme/widgets", "number": 5}"#;
+        let files = [
+            (keys::pins(None), format!("[{mr}]")),
+            (keys::tracks(None), format!(r#"[{{"id": "github.com/acme/widgets!5", "members": [{{"mr": {mr}}}]}}]"#)),
+            (keys::ready(None), r#"{"output": "https://github.com/acme/widgets/pull/5", "outside": []}"#.to_owned()),
+            (keys::queue_view(None), r#"{"open_stacks": ["github.com/acme/widgets!5"]}"#.to_owned()),
+            (keys::queue_view(Some(&"acme/widgets".into())), r#"{"open_stacks": ["github.com/acme/widgets!5""#.to_owned()),
+        ];
+        for (file, text) in &files {
+            cache.write_bytes(file, text.as_bytes()).unwrap();
+        }
+        for _ in 0..2 {
+            forget_in_other_caches(std::slice::from_ref(&cache), &"github.com".into()).unwrap();
+            for file in std::fs::read_dir(dir.path()).unwrap() {
+                let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+                assert!(!text.contains("github.com"), "{text}");
+            }
+        }
+    }
 
     #[test]
     fn each_forge_names_its_scope_page_and_cli() {

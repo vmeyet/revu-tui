@@ -159,6 +159,7 @@ The lines an AI wrote on a track go 30 days after it wrote them.
 `revu local` keeps what you read of each worktree, its viewed files, folds and cursor, and the agent session of each branch.
 It also keeps your drafts on each worktree.
 `revu logout` wipes it too.
+Close revu before you log out: one left open can write what it holds again.
 A cache file revu cannot read moves aside to `<file>.unreadable`; revu drops it after 30 days.
 
 ## See also
