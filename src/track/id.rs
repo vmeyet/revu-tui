@@ -17,11 +17,11 @@ impl TrackId {
 
     /// From the text of `Display`. `github.com/acme/widgets!7` does not say whether `github.com` is a host or a group: the MRs
     /// of the track do, all of a stack being of one project.
-    pub(super) fn read<'a>(text: &str, its_mrs: impl IntoIterator<Item = &'a MrKey>) -> Option<Self> {
+    pub(super) fn read<'a>(text: &str, members: impl IntoIterator<Item = &'a MrKey>) -> Option<Self> {
         let of_stack = text.rsplit_once('!').and_then(|(project, number)| Some((project, number.parse().ok()?)));
         if let Some((project, number)) = of_stack {
-            let beside = its_mrs.into_iter().map(|mr| Self::Stack(MrKey { number, ..mr.clone() })).find(|id| id.to_string() == text);
-            return beside.or_else(|| Some(Self::Stack(MrKey::new(ProjectPath::parse(project)?, number))));
+            let on_their_host = members.into_iter().map(|mr| Self::Stack(MrKey { number, ..mr.clone() })).find(|id| id.to_string() == text);
+            return on_their_host.or_else(|| Some(Self::Stack(MrKey::new(ProjectPath::parse(project)?, number))));
         }
         let (project, path) = text.split_once(':')?;
         Some(Self::Plan { project: ProjectPath::parse(project)?, path: path.to_owned() })
