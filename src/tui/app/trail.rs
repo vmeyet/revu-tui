@@ -257,7 +257,6 @@ mod tests {
         walk(&mut app, &[KeyCode::Enter, KeyCode::Down, UP]);
         app.show_all_tracks();
         app.open_key(MrKey::new("acme/widgets", 1521));
-        app.select_in_queue(&MrKey::new("acme/widgets", 1521));
         let row = app.queue_selected;
         click_row(&mut app, List::Queue, row);
         app.show_all_tracks();

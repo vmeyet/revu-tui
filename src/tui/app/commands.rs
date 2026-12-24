@@ -167,7 +167,7 @@ impl App {
         match self.palette_candidates(&palette).into_iter().nth(palette.selected).map(|c| c.target) {
             Some(Target::Mr(key)) => {
                 self.count("palette_mr");
-                self.open_key(key)
+                self.open_named(key)
             }
             Some(Target::OtherSpace(key)) => {
                 self.count("palette_mr");
@@ -316,7 +316,7 @@ impl App {
 
     fn open_reference(&mut self, reference: &str) -> Vec<Action> {
         match self.resolve(reference.trim()) {
-            Ok(key) => self.open_key(key),
+            Ok(key) => self.open_named(key),
             Err(reason) => {
                 self.warn(reason);
                 vec![]

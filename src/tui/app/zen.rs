@@ -104,23 +104,30 @@ impl App {
         (now.duration_since(*since) < ZEN_BANNER).then_some(text.as_str())
     }
 
-    /// The queue cursor on `key`'s row, or on the folded stack holding it, so leaving zen shows it.
+    /// The queue cursor on `key`'s row, or on the folded stack holding it, so leaving zen shows it. It stays on such a row when
+    /// another section has one too.
     pub(super) fn select_in_queue(&mut self, key: &MrKey) {
-        let at = self.queue_rows().iter().position(|row| row.shows(key));
+        let rows = self.queue_rows();
+        let is_there = rows.get(self.queue_selected).is_some_and(|row| row.shows(key));
+        let at = if is_there { None } else { rows.iter().position(|row| row.shows(key)) };
         if let Some(at) = at {
             self.queue_selected = at;
         }
     }
 
-    /// The queue cursor on `key`'s own row, the stack folded over it open while revu runs.
-    pub(super) fn reveal_in_queue(&mut self, key: &MrKey) {
+    /// `open_key` for an MR the reader named, whose stack unfolds in the queue; that fold is not saved.
+    pub(super) fn open_named(&mut self, key: MrKey) -> Vec<Action> {
+        self.unfold_stack_of(&key);
+        self.open_key(key)
+    }
+
+    fn unfold_stack_of(&mut self, key: &MrKey) {
         self.select_in_queue(key);
         let folded = match self.queue_rows().get(self.queue_selected) {
-            Some(QueueRow::Stack { id, mrs, open: false }) if mrs.iter().any(|mr| mr.key() == *key) => id.clone(),
+            Some(row @ QueueRow::Stack { id, .. }) if row.shows(key) => id.clone(),
             _ => return,
         };
         self.queue_view.open_stacks.insert(folded);
-        self.select_in_queue(key);
     }
 
     /// `‹  !42 title  ·  3/12  ›`: where zen just went, with `at` counted from 0.

@@ -424,6 +424,11 @@ mod tests {
             assert_eq!(read(need), steps("1"), "{need}");
         }
         assert_eq!(read("Needs #1 and #2."), steps("1 2"));
+        assert_eq!(read("Needs #1 (!42)."), steps("1"));
+        for need in ["Needs #1 from !42.", "Needs #1, in !42.", "Needs:\n  - #1 from !42"] {
+            let (_, blocker, mrs) = read(need);
+            assert_eq!((blocker.is_some(), mrs), (true, 0), "{need}: !42 is no MR of this step");
+        }
         assert_eq!(read("Needs #1 and #99.").1.as_deref(), Some("#1 and #99"), "one is an MR, so both may be");
         assert_eq!(read("Needs acme/widgets#1.").0, "", "the MR of a project is no step");
     }

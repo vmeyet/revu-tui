@@ -93,6 +93,32 @@ fn tracks_read_the_same_cached_queue_as_list() {
 }
 
 #[test]
+fn tracks_whose_queue_fails_say_so_at_once_and_leave_no_agent_running() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let (claude, pid) = (dir.path().join("claude"), dir.path().join("pid"));
+    std::fs::write(&claude, format!("#!/bin/sh\necho $$ > '{}'\nexec sleep 60\n", pid.display())).unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(dir.path().join("config/revu")).unwrap();
+    std::fs::write(dir.path().join("config/revu/config.toml"), "[agent]\nenabled = true\n").unwrap();
+    let started = std::time::Instant::now();
+    revu()
+        .args(["--host", "localhost:1", "--all", "tracks"])
+        .env("PATH", format!("{}:/usr/bin:/bin", dir.path().display()))
+        .env("XDG_CONFIG_HOME", dir.path().join("config"))
+        .env("REVU_CACHE_DIR", dir.path().join("cache"))
+        .env("GITLAB_TOKEN", "glpat-xxxx")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("the agents are not shown").not());
+    assert!(started.elapsed() < std::time::Duration::from_secs(10), "it waited for the agents: {:?}", started.elapsed());
+    if let Ok(pid) = std::fs::read_to_string(&pid) {
+        let is_alive = std::process::Command::new("kill").args(["-0", pid.trim()]).output().unwrap().status.success();
+        assert!(!is_alive, "the listing still runs");
+    }
+}
+
+#[test]
 fn show_rejects_a_reference_before_touching_the_network() {
     revu()
         .args(["--host", "localhost:1", "show", "nonsense"])

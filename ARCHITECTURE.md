@@ -374,7 +374,7 @@ State shared between tasks, and why:
 | `forge::budget::Budget` (atomics) | Every clone of a client shares the rate limit, so the loop shows what the tasks saw |
 | GitLab `Client::me: Arc<OnceCell<String>>` | The reader's username is asked once and shared by every clone of the client |
 | GitHub `Client::downloads: Arc<Downloads>` | Read only: the picture client is shared so the forge client stays cheap to clone |
-| `agent::Stop` (`Arc<AtomicBool>`) | The task that waits for an overview or for the listing of the agents stops the program when it is dropped, so neither quitting revu nor a queue that failed waits for it |
+| `agent::Stop` (`Arc<AtomicBool>`) | The task that waits for an overview or for the listing of the agents stops the program when it is dropped, so quitting revu does not wait for it; `revu tracks` asks for the stop once its queue failed |
 | `OtherSpace::Forge::found: Arc<OnceCell<_>>` | Every clone of the backend reads the forge's cached queue from where the first palette found it, once a session |
 | `Files::pictures: Arc<Semaphore>` | At most 4 pictures are fetched and decoded at once, so a thread full of screenshots does not hold gigabytes while they decode |
 | `TypeSafe::slots: Arc<Semaphore>` | At most 8 Jev requests run at once, across every task that asks |

@@ -57,7 +57,7 @@ Each entry says what changed, then where, then how to use it.
 
 ### Fixed
 
-- **An MR you open by its number, its link or the finder has the queue's cursor on its row.**
+- **An MR you open by its number, its link or the finder has the queue's cursor on its row, when the queue shows it.**
   In the queue beside a diff: the cursor stayed on another MR.
 - **`:ai on` asks for the marks of the queue again at once, the ones a failure of Jev took too.**
   In the queue, with `[ai.typesafe]` on: some rows had no mark until revu started again.

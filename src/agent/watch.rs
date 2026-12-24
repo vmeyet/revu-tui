@@ -92,7 +92,7 @@ impl Agent {
     /// `[agent] start`: revu cannot ask that agent. An error once `stop` is asked while it lists them.
     pub(crate) fn sessions(&self, stop: Stop) -> Result<Vec<Watched>> {
         let Harness::Claude { jobs } = &self.harness else { return Ok(vec![]) };
-        let sessions = claude::every_session_until(self.run.as_ref(), stop)?;
+        let sessions = claude::every_session(self.run.as_ref(), Some(stop))?;
         let worktrees = if sessions.is_empty() { vec![] } else { self.linked_worktrees() };
         let watched = sessions.into_iter().filter_map(|session| {
             let state = session.state?;

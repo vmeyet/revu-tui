@@ -29,7 +29,7 @@ pub(super) fn is_long_lived(mr: &QueueMr) -> bool {
     is_long_lived_branch(&mr.source_branch)
 }
 
-pub(crate) fn is_long_lived_branch(name: &str) -> bool {
+fn is_long_lived_branch(name: &str) -> bool {
     LONG_LIVED.contains(&name) || name.strip_prefix("release/").is_some_and(starts_with_version)
 }
 
@@ -142,6 +142,7 @@ fn stack<'a>(mrs: &[&'a QueueMr], parents: &[Option<usize>], roots: &[usize], ro
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::track::fixture::mr;
 
     #[test]
     fn a_release_branch_lives_on_only_with_a_version() {
@@ -152,7 +153,6 @@ mod tests {
             assert!(!is_long_lived_branch(name), "{name}");
         }
     }
-    use crate::track::fixture::mr;
 
     fn shape(items: &[Item<'_>]) -> Vec<Vec<u64>> {
         items

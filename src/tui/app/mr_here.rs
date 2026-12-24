@@ -343,6 +343,32 @@ mod tests {
     }
 
     #[test]
+    fn the_next_mr_of_the_queue_leaves_its_stack_folded() {
+        let mut app = scoped_app();
+        app.apply(queue_answer(Some("acme/widgets"), three_tracks(), false));
+        for _ in 0..4 {
+            press(&mut app, "]m");
+        }
+        let has_open_stack = app.queue_rows().iter().any(|row| matches!(row, QueueRow::Stack { open: true, .. }));
+        assert!(!has_open_stack && app.shown_key().or(app.opening.as_ref()).is_some());
+    }
+
+    #[test]
+    fn opening_an_mr_two_sections_list_leaves_the_cursor_on_the_row_pressed() {
+        let twice = mergeable(stacked(7, "nina", "feat: bar", ("bar", 7), 1));
+        let mut app = with_queue();
+        app.apply(queue_answer(None, Sections { to_review: vec![twice.clone()], mine: vec![twice], ..Sections::default() }, false));
+        app.queue_last();
+        while app.selected_mr().is_none() {
+            app.handle_key(code(KeyCode::Up));
+        }
+        let row = app.queue_selected;
+        assert_ne!(app.queue_rows().iter().position(|row| row.shows(&mr_of(7))), Some(row));
+        app.handle_key(code(KeyCode::Enter));
+        assert_eq!(app.queue_selected, row);
+    }
+
+    #[test]
     fn tab_goes_back_to_the_diff_of_an_mr_in_no_list_as_the_refusal_says() {
         let mut app = on_the_queue_after_going_to(9999);
         run_line(&mut app, "threads");

@@ -35,8 +35,8 @@ struct Record {
     choices: Choices,
     #[serde(flatten)]
     dates: Dates,
-    /// The plans the reader wrote something of whose file was gone when this one was first seen: one whose MRs come here later is this plan,
-    /// before its file moved.
+    /// The plans whose file may have moved here: those gone when this one was first seen, or, once the reader wrote of it first, every
+    /// other one until the plans are read again. One whose MRs come here later is this plan, before its file moved.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     came_after: BTreeSet<TrackId>,
     /// What its plan said when last read, to know it again once its file moved; `None` when another plan said the same, or once its file
@@ -569,15 +569,9 @@ impl<'a> Branches<'a> {
         std::iter::successors(below(mr), |mr| below(mr)).take(MOST_MERGED_DOWN).any(|mr| !self.history.is_merged(mr))
     }
 
-    /// Whether the open `mr` targets the branch of an MR that merged, and that no open one took over. A branch that merged more
-    /// than once lives on.
+    /// Whether the open `mr` targets the branch of an MR that merged, and that no open one took over.
     pub(super) fn has_merged_target(&self, mr: &QueueMr) -> bool {
-        self.below(mr).is_some_and(|low| self.history.is_merged(low) && !self.has_merged_again(low))
-    }
-
-    fn has_merged_again(&self, merged: &QueueMr) -> bool {
-        let branch = |mr: &QueueMr| (mr.host.clone(), mr.project.clone(), mr.source_branch.clone());
-        self.by_key.values().filter(|mr| self.history.is_merged(mr) && branch(mr) == branch(merged)).count() > 1
+        self.below(mr).is_some_and(|low| self.history.is_merged(low))
     }
 
     /// The MR of the branch `mr` targets. A merged one stays on the one it was on once that merged too, as another MR may have

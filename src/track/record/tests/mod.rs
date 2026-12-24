@@ -754,7 +754,7 @@ fn moves(memory: &Memory, sections: &Sections, plans: Option<&Plans>) -> Vec<Str
 }
 
 #[test]
-fn an_mr_left_on_the_branch_of_a_merged_one_changes_its_target_before_anything_that_rests_on_it() {
+fn an_mr_left_on_the_branch_of_a_merged_one_checks_its_target_before_anything_that_rests_on_it() {
     let [base, top] = stack();
     let memory = landed(Memory::default(), &open(stack()), None).with_found(vec![found(&base, MrState::Merged)]);
     let conflicts = QueueMr { conflicts: true, ..top.clone() };
@@ -767,7 +767,7 @@ fn an_mr_left_on_the_branch_of_a_merged_one_changes_its_target_before_anything_t
 }
 
 #[test]
-fn the_author_of_an_mr_left_on_the_branch_of_a_merged_one_changes_its_target() {
+fn the_author_of_an_mr_left_on_the_branch_of_a_merged_one_checks_its_target() {
     let [base, top] = stack().map(|mr| QueueMr { author: "omar".into(), approved_by: vec!["lea".into()], ..mr });
     let memory = landed(Memory::default(), &open([base.clone(), top.clone()]), None).with_found(vec![found(&base, MrState::Merged)]);
     let turn = tracks(&memory, &open([top]), None)[0].steps[1].turn.clone().unwrap();
@@ -809,15 +809,6 @@ fn an_mr_to_a_branch_that_merged_before_and_lives_on_can_merge_there() {
     assert_eq!(moves_after(&[promoted(5, "stage")], into("stage")), [] as [String; 0], "known by its name, it makes no track");
     let once = moves_after(&[promoted(5, "preview")], into("preview"));
     assert_eq!(once, ["check its target !7: its target merged already: preview"], "it may be the branch of a merged MR");
-}
-
-#[test]
-fn an_mr_to_a_branch_that_merged_twice_can_merge_there() {
-    let promoted = |number| QueueMr { description: format!("Plan: {PATH}#A"), ..mr(number, "nina", "preview", "main") };
-    let work = QueueMr { description: format!("Plan: {PATH}#B"), ..fixture::mergeable(mr(7, "nina", "feat/rows", "preview")) };
-    let memory = landed(Memory::default(), &open([promoted(5), promoted(6), work.clone()]), Some(&plan()));
-    let memory = memory.with_found([5, 6].map(|number| found(&promoted(number), MrState::Merged)).to_vec());
-    assert_eq!(moves(&memory, &open([work]), Some(&plan())), ["merge B: it can merge"]);
 }
 
 #[test]

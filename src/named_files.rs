@@ -1,7 +1,6 @@
 //! The Markdown files an MR's description names, by their path or by a link to them on the forge.
 use crate::mrref::is_url;
 use crate::open::safe_path;
-use crate::track::stack::is_long_lived_branch;
 use std::path::Path;
 
 /// What stands around a path or a link in Markdown, besides spaces.
@@ -43,10 +42,13 @@ impl<'a> NamedFile<'a> {
     }
 }
 
+/// Branches nobody starts another name with: `stable` or `qa` are not here, as `stable/2.x` is a branch too.
+const WHOLE_BRANCHES: [&str; 7] = ["main", "master", "develop", "dev", "next", "staging", "production"];
+
 /// Whether `name` is all of a branch or a commit: git has no `main/x` beside `main`.
 fn is_whole_ref(name: &str) -> bool {
     let is_commit = name.len() >= 7 && name.bytes().all(|digit| digit.is_ascii_hexdigit());
-    is_commit || name == "HEAD" || is_long_lived_branch(name)
+    is_commit || name == "HEAD" || WHOLE_BRANCHES.contains(&name)
 }
 
 /// Whether `text` may name a Markdown file, read much faster than the names themselves: most descriptions name none.
@@ -97,6 +99,7 @@ mod tests {
             markdown_files_in(&link, MR).flat_map(|file| file.paths()).map(str::to_owned).collect()
         };
         assert_eq!(paths("feat/export"), ["export/plans/a.md", "plans/a.md", "a.md"]);
+        assert_eq!(paths("stable/2.x"), ["2.x/plans/a.md", "plans/a.md", "a.md"]);
         assert_eq!(paths(&"x/".repeat(40)).len(), 0, "an empty part");
         assert_eq!(paths(&format!("x{}", "/x".repeat(40))).len(), MOST_BRANCH_PARTS);
         for whole in ["main", "HEAD", "0a1b2c3d4e"] {

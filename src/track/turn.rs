@@ -60,8 +60,8 @@ pub(crate) enum Move {
     Merge,
     Review,
     FixPipeline,
-    /// The MR of the branch it targets merged, so merging it would reach no branch that lives on.
-    ChangeTarget,
+    /// The MR of the branch it targets merged, so merging it reaches no branch in use, unless that one lives on.
+    CheckTarget,
     FixConflicts,
     Rebase,
     AnswerChanges,
@@ -81,7 +81,7 @@ impl Move {
             Move::Merge => "merge",
             Move::Review => "review",
             Move::FixPipeline => "fix pipeline",
-            Move::ChangeTarget => "check its target",
+            Move::CheckTarget => "check its target",
             Move::FixConflicts => "fix conflicts",
             Move::Rebase => "rebase",
             Move::AnswerChanges => "answer changes",
@@ -100,7 +100,7 @@ impl Move {
             Move::Merge => 1,
             Move::Review => 2,
             Move::FixPipeline
-            | Move::ChangeTarget
+            | Move::CheckTarget
             | Move::FixConflicts
             | Move::Rebase
             | Move::AnswerChanges
@@ -117,7 +117,7 @@ impl Move {
         match self {
             Move::AnswerAgent | Move::ReadAgent | Move::Merge | Move::Review => false,
             Move::FixPipeline
-            | Move::ChangeTarget
+            | Move::CheckTarget
             | Move::FixConflicts
             | Move::Rebase
             | Move::AnswerChanges
@@ -173,7 +173,7 @@ fn my_move(next_move: Move, why: impl Into<String>) -> WhoAndWhy {
 fn next_on_my_mr(mr: &QueueMr, me: &Me, reader: &Reader<'_>, below: Option<&StepId>) -> WhoAndWhy {
     let once_below_merged = |next_move: Move, why: &str| match (below, merged_target(mr, reader)) {
         (Some(id), _) => (Who::Step { id: id.clone() }, format!("{why}, after {id}")),
-        (None, Some(merged)) => my_move(Move::ChangeTarget, merged),
+        (None, Some(merged)) => my_move(Move::CheckTarget, merged),
         (None, None) => my_move(next_move, why),
     };
     let verdict = mr.merge_verdict;

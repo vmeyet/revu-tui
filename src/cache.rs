@@ -176,8 +176,8 @@ impl Cache {
             let touched = std::fs::metadata(path).and_then(|m| m.modified());
             touched.is_ok_and(|touched| now.duration_since(touched).is_ok_and(|age| age > idle))
         };
-        let goes_alone = |name: &str| name.ends_with(UNREADABLE) || name.starts_with(keys::READ_SESSION);
-        for path in files_below(&self.dir, &goes_alone).into_iter().filter(|path| old(path)) {
+        let is_dropped_once_old = |name: &str| name.ends_with(UNREADABLE) || name.starts_with(keys::READ_SESSION);
+        for path in files_below(&self.dir, &is_dropped_once_old).into_iter().filter(|path| old(path)) {
             remove_if_there(&path).or_warn("dropping an old cache file");
         }
     }
@@ -343,14 +343,14 @@ fn move_aside(path: &Path, aside: &Path) -> std::io::Result<()> {
     std::fs::File::options().write(true).open(aside)?.set_modified(SystemTime::now())
 }
 
-/// Every file under `dir` whose name `is_kept`, at any depth.
-fn files_below(dir: &Path, is_kept: &impl Fn(&str) -> bool) -> Vec<PathBuf> {
+/// Every file under `dir` whose name `is_wanted`, at any depth.
+fn files_below(dir: &Path, is_wanted: &impl Fn(&str) -> bool) -> Vec<PathBuf> {
     let Ok(listed) = std::fs::read_dir(dir) else { return vec![] };
     listed
         .filter_map(Result::ok)
         .flat_map(|entry| match entry.file_type() {
-            Ok(kind) if kind.is_dir() => files_below(&entry.path(), is_kept),
-            Ok(_) if is_kept(&entry.file_name().to_string_lossy()) => vec![entry.path()],
+            Ok(kind) if kind.is_dir() => files_below(&entry.path(), is_wanted),
+            Ok(_) if is_wanted(&entry.file_name().to_string_lossy()) => vec![entry.path()],
             _ => vec![],
         })
         .collect()
