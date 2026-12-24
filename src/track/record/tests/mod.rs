@@ -794,6 +794,18 @@ fn an_mr_on_a_branch_that_lives_on_can_merge_there() {
     }
 }
 
+#[test]
+fn an_mr_merged_into_a_branch_that_lives_on_is_done_though_the_cache_says_it_built_on_the_mr_of_that_branch() {
+    let whole = mr(7, "nina", "release/2", "main");
+    let into_it = QueueMr { description: format!("Plan: {PATH}#A"), ..mr(8, "nina", "x", "release/2") };
+    let plans = plan_at_with(PATH, "!9");
+    let mut memory = landed(Memory::default(), &open([whole.clone(), into_it.clone()]), Some(&plans));
+    let mut members = memory.records.0.iter_mut().flat_map(|record| &mut record.members);
+    members.find(|member| member.mr == into_it.key()).unwrap().builds_on = Some(whole.key());
+    let memory = memory.with_found(vec![found(&into_it, MrState::Merged)]);
+    assert_eq!(tracks(&memory, &open([whole]), Some(&plans))[0].steps[0].stage, Stage::Merged);
+}
+
 /// Two steps, of which `mr` does the second.
 fn plan_at_with(path: &str, mr: &str) -> Plans {
     let plan = Plan::parse(path, &format!("## Steps\n- [ ] **A. Job.**\n- [ ] **B. Rows.** {mr}\n")).unwrap();

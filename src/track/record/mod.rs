@@ -137,14 +137,17 @@ impl Record {
     }
 }
 
-/// The days of the track of `found`, `seen` now. The MRs of a plan show as several stacks until it is read, and one may be finished
-/// when the plan is not.
-fn dates_now(found: &Match<'_>, seen: Dates, shown: &Shown) -> Dates {
+/// The days of the track of `found`, `seen` now.
+fn dates_now(found: &Match<'_>, seen: Dates) -> Dates {
     let known = found.own.map(|own| own.dates).unwrap_or_default();
-    let known = found.joined.iter().fold(known, |known, joined| known.touched_with(joined.dates));
-    let unread_plan = found.own.filter(|own| shown.is_unread_plan(&own.id));
-    let has_work_elsewhere = unread_plan.is_some_and(|plan| shown.has_work_left_of(plan));
-    known.then_seen(if has_work_elsewhere { seen.unfinished() } else { seen })
+    found.joined.iter().fold(known, |known, joined| known.touched_with(joined.dates)).then_seen(seen)
+}
+
+/// The days of `record` with the MRs it has now. Those of a plan show as several stacks until it is read, and one may be finished when
+/// the plan is not.
+fn dates_whole(record: &Record, shown: &Shown) -> Dates {
+    let has_work_left = shown.is_unread_plan(&record.id) && shown.has_work_left_of(record);
+    if has_work_left { record.dates.unfinished() } else { record.dates }
 }
 
 /// `members`, sorted by key, without the first ones past `MOST_MEMBERS`: in one project, the oldest.
@@ -175,9 +178,9 @@ impl Records {
             records.entry(id.clone()).or_insert_with(|| Record::new(id, vec![])).members.push(member);
         }
         let whole = |record: Record| Record {
+            dates: dates_whole(&record, &sighting.shown).dated(sighting.seen_on),
             members: capped(record.members),
             choices: record.choices.without_added(&sighting.closed),
-            dates: record.dates.dated(sighting.seen_on),
             ..record
         };
         let records = records.into_values().map(whole).filter(Record::is_kept).collect::<Vec<_>>();
@@ -190,7 +193,7 @@ impl Records {
         let emptied = |record: &Record| Record { id: ids[&record.id].clone(), members: vec![], ..record.clone() };
         let left = self.0.iter().filter(|record| !matched.contains(&record.id)).map(emptied);
         let seen = matches.iter().zip(&shown.tracks).map(|(found, track)| {
-            let dates = dates_now(found, track.dates, shown);
+            let dates = dates_now(found, track.dates);
             let came_after = found.own.map_or_else(|| self.named_plans_gone(shown), |own| own.came_after.clone());
             Record { words: found.words(), choices: found.choices(), dates, came_after, ..Record::new(found.id.clone(), vec![]) }
         });
@@ -539,7 +542,7 @@ impl<'a> Branches<'a> {
     /// its branch by now.
     fn below(&self, mr: &QueueMr) -> Option<&'a QueueMr> {
         let was_on = self.history.built_on.get(&mr.key()).filter(|_| self.history.is_merged(mr)).and_then(|low| self.by_key.get(*low));
-        let still = was_on.filter(|low| self.history.is_merged(low) || low.source_branch == mr.target_branch);
+        let still = was_on.filter(|low| !is_long_lived(low) && (self.history.is_merged(low) || low.source_branch == mr.target_branch));
         still.or_else(|| self.by_source.get(&(&mr.host, &mr.project, mr.target_branch.as_str()))).copied()
     }
 }
