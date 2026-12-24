@@ -405,6 +405,38 @@ mod tests {
     }
 
     #[test]
+    fn a_need_marked_as_an_mr_is_the_step_of_that_number_when_each_is_one() {
+        let read = |need: &str| {
+            let text = format!("## Steps\n- [ ] **1. Job.**\n- [ ] **2. Rows.**\n- [ ] **3. Bar.** {need}\n");
+            let step = Plan::parse("docs/plans/x-plan.md", &text).unwrap().steps.remove(2);
+            let needs: Vec<String> = step.needs.iter().map(ToString::to_string).collect();
+            (needs.join(" "), step.notes.blocked_by, step.mrs.len())
+        };
+        let steps = |needs: &str| (needs.to_owned(), None, 0);
+        for need in [
+            "Needs #1.",
+            "Needs #1 (the job).",
+            "Depends on step #1.",
+            "Needs:\n  - #1",
+            "Needs #1 for its rows.",
+            "Needs:\n  - #1 for its rows",
+        ] {
+            assert_eq!(read(need), steps("1"), "{need}");
+        }
+        assert_eq!(read("Needs #1 and #2."), steps("1 2"));
+        assert_eq!(read("Needs #1 (!42)."), steps("1"));
+        for need in ["Needs #1 from !42.", "Needs #1, in !42.", "Needs:\n  - #1 from !42"] {
+            let (_, blocker, mrs) = read(need);
+            assert_eq!((blocker.is_some(), mrs), (true, 0), "{need}: !42 is no MR of this step");
+        }
+        for need in ["Needs the rows of #1 from !42.", "Needs:\n  - the rows of #1 from !42"] {
+            assert_eq!(read(need).2, 0, "{need}: neither is an MR of this step");
+        }
+        assert_eq!(read("Needs #1 and #99.").1.as_deref(), Some("#1 and #99"), "one is an MR, so both may be");
+        assert_eq!(read("Needs acme/widgets#1.").0, "", "the MR of a project is no step");
+    }
+
+    #[test]
     fn needs_read_only_in_part_are_a_problem() {
         let said = |text: &str| problems(&plan(&format!("- [ ] **A. One.**\n- [ ] **B. Two.**\n- [ ] **C. X.** {text}"))).len();
         for text in ["Needs A or B.", "Needs A-B.", "Needs:\n  - the quota", "Needs the table of B."] {

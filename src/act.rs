@@ -77,6 +77,7 @@ pub(crate) enum Act {
     Back,
     FocusLeft,
     FocusRight,
+    BackToDiff,
     Refresh,
     Reply,
     ApplySuggestion,
@@ -429,6 +430,7 @@ pub(crate) const ROWS: &[Row] = &[
         .report(Group::Move),
     listed(Act::FocusLeft, "focus_left", &["h", "left"]).panes(&[Pane::Anywhere]).report(Group::Move),
     listed(Act::FocusRight, "focus_right", &["l", "right"]).panes(&[Pane::Anywhere]).report(Group::Move),
+    listed(Act::BackToDiff, "back_to_diff", &["tab"]).panes(&[Pane::Queue, Pane::Tracks]).report(Group::Move),
     listed(Act::Refresh, "refresh", &["r"])
         .panes(&[Pane::Queue, Pane::Tracks, Pane::Diff, Pane::Pipeline, Pane::Commits, Pane::Prose])
         .report(Group::Queue),
@@ -496,6 +498,7 @@ const HELP: &[Line] = &[
     line(Group::Queue, "*", "this repo, or every project").reach(Reach::Forge),
     line(Group::Queue, "s", "hide quiet MRs, or show them").reach(Reach::Forge),
     line(Group::Queue, "b", "pin on top of the queue, or unpin").reach(Reach::Forge),
+    line(Group::Queue, "tab", "back to the open diff"),
     line(Group::Queue, "zo zc", "open, fold the section, project or stack"),
     line(Group::Queue, "x", "mark the mentions of the MR done").reach(Reach::Forge),
     line(Group::Queue, "e", "change the title of your MR").reach(Reach::Forge),
@@ -508,6 +511,7 @@ const HELP: &[Line] = &[
     line(Group::Tracks, "x", "on one track: this MR is not in it; again undoes it"),
     line(Group::Tracks, "e E", "your name, your description of the track"),
     line(Group::Tracks, "y", "with no MR on the step, copy its brief"),
+    line(Group::Tracks, "tab", "back to the open diff"),
     line(Group::Tracks, "esc", "back where you came from"),
     line(Group::Tracks, "-", "up: the page of the track, then all tracks"),
     line(Group::Tracks, "]m [m", "beside a diff: next, previous MR of the track"),

@@ -49,6 +49,7 @@ The line under the list says when the search runs, finds nothing or fails.
 ## Open any MR
 
 `:go` opens an MR the queue does not list, a merged or closed one too.
+Back in the queue, `tab` goes to the open diff again, whatever row you are on.
 
 | You type | Opens |
 |---|---|

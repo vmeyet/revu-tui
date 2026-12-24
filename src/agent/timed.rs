@@ -37,13 +37,17 @@ pub(crate) struct StopOnDrop(Stop);
 
 impl Drop for StopOnDrop {
     fn drop(&mut self) {
-        self.0.is_asked.store(true, Ordering::Relaxed);
+        self.0.ask();
     }
 }
 
 impl Stop {
     pub(crate) fn on_drop(&self) -> StopOnDrop {
         StopOnDrop(self.clone())
+    }
+
+    pub(crate) fn ask(&self) {
+        self.is_asked.store(true, Ordering::Relaxed);
     }
 
     pub(crate) fn is_asked(&self) -> bool {

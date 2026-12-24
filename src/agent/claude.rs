@@ -3,7 +3,7 @@
 //! nowhere, so whatever cannot be read there means "not found" and never an error.
 use super::subject::{one_line, shortened};
 use super::worktree::{self, Folder};
-use super::{Agent, Branch, Call, Case, Choice, Kept, Mr, Ready, Run, Session, SessionState, Step, Subject};
+use super::{Agent, Branch, Call, Case, Choice, Kept, Mr, Ready, Run, Session, SessionState, Step, Stop, Subject};
 use crate::mrref::mr_page;
 use crate::program::ProgramOutput;
 use crate::{ai, auth};
@@ -88,14 +88,14 @@ fn state_of(listed: &str, live: bool) -> Option<SessionState> {
     }
 }
 
-/// The background sessions Claude Code knows, the stopped ones too.
-pub(super) fn every_session(run: &dyn Run) -> Result<Vec<Session>> {
-    list_sessions(run, &["--all"])
+/// The background sessions Claude Code knows, the stopped ones too; given up once `stop` is asked.
+pub(super) fn every_session(run: &dyn Run, stop: Option<Stop>) -> Result<Vec<Session>> {
+    list_sessions(run, &["--all"], stop)
 }
 
-fn list_sessions(run: &dyn Run, flags: &[&str]) -> Result<Vec<Session>> {
+fn list_sessions(run: &dyn Run, flags: &[&str], stop: Option<Stop>) -> Result<Vec<Session>> {
     let words = [&[PROGRAM, "agents", "--json"], flags].concat();
-    sessions(&run.output(&Call { is_output_private: true, ..Call::new(&words) })?)
+    sessions(&run.output(&Call { is_output_private: true, stop, ..Call::new(&words) })?)
 }
 
 pub(super) fn session(agent: &Agent, jobs: &Path, subject: &Subject, kept: Option<&Kept>, choice: Choice) -> Result<Step> {
@@ -105,7 +105,7 @@ pub(super) fn session(agent: &Agent, jobs: &Path, subject: &Subject, kept: Optio
         Choice::New => return start(agent, subject).map(Step::from),
         Choice::Session(session) | Choice::ExistingSession(session) => (*session, Case::Picked),
         Choice::List => return Ok(Step::Pick(full_list(agent, subject)?)),
-        Choice::Find | Choice::FindExisting => match find(agent, jobs, &every_session(run)?, kept, subject)? {
+        Choice::Find | Choice::FindExisting => match find(agent, jobs, &every_session(run, None)?, kept, subject)? {
             Found::Session(session, case) => (session, case),
             Found::Pick(sessions) => return Ok(Step::Pick(sessions)),
             Found::New if starts_none => return Ok(Step::Pick(vec![])),
@@ -130,7 +130,7 @@ pub(super) fn session(agent: &Agent, jobs: &Path, subject: &Subject, kept: Optio
 /// works or waits on the reader is left alone. Several to pick among, none remembered, are left to `:session pick`.
 pub(super) fn deliver(agent: &Agent, jobs: &Path, subject: &Subject, kept: Option<&Kept>, message: &str) -> Result<Ready> {
     let run = agent.run.as_ref();
-    let (session, case) = match find(agent, jobs, &every_session(run)?, kept, subject)? {
+    let (session, case) = match find(agent, jobs, &every_session(run, None)?, kept, subject)? {
         Found::Session(session, case) => (session, case),
         Found::Pick(_) => bail!("several sessions work in {}: choose one with :session pick, then send again", subject.reference()),
         Found::New => return start_in(agent, subject, agent.folder(subject)?, Case::New, Some(message)),
@@ -226,11 +226,11 @@ fn full_list(agent: &Agent, subject: &Subject) -> Result<Vec<Session>> {
     match subject {
         Subject::Mr(mr) => {
             let checkout = agent.checkout(&mr.fields.project)?;
-            Ok(started_under(run, &every_session(run)?, &[checkout]))
+            Ok(started_under(run, &every_session(run, None)?, &[checkout]))
         }
         Subject::Branch(branch) => {
             let main = worktree::main_checkout(run, &branch.dir)?;
-            let mut listed = started_under(run, &every_session(run)?, &[&main, &branch.dir]);
+            let mut listed = started_under(run, &every_session(run, None)?, &[&main, &branch.dir]);
             listed.sort_by_key(|session| session.dir != branch.dir);
             Ok(listed)
         }
@@ -350,7 +350,7 @@ fn start_in(agent: &Agent, subject: &Subject, folder: Folder, case: Case, messag
     let run = agent.run.as_ref();
     let name = subject.session_name();
     let printed = run.output(&start_call(subject, guard_flags(run, subject, &folder.dir), &name, message).in_dir(&folder.dir).slow())?;
-    let active = list_sessions(run, &[])?;
+    let active = list_sessions(run, &[], None)?;
     let unlisted = || ProgramOutput::error(printed.trim()).context("claude started a session it does not list");
     let session = started(&active, &printed, &name).ok_or_else(unlisted)?;
     Ok(Ready { notice: folder.notice, ..ready(session, case) })
@@ -546,7 +546,7 @@ mod tests {
         assert!(!said.contains("private"), "{said}");
         let script = Script::default().says("claude agents", "[]");
         for flags in [&["--all"][..], &[]] {
-            list_sessions(&script, flags).unwrap();
+            list_sessions(&script, flags, None).unwrap();
         }
         assert!(script.calls().iter().all(|call| call.is_output_private));
     }

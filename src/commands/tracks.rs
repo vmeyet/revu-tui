@@ -1,5 +1,5 @@
 use super::list::{self, ListedQueue};
-use crate::agent::{Agent, Listing, Subject, Watched};
+use crate::agent::{Agent, Listing, Stop, Subject, Watched};
 use crate::cli::ListArgs;
 use crate::ctx::{Ctx, Home};
 use crate::forge::{FoundMr, Kind, MrKey, ProjectPath, Sections};
@@ -94,11 +94,12 @@ pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
     let now = Utc::now();
     let checkout = ctx.checkout();
     let (config, started_in) = (ctx.config.clone(), checkout.clone());
+    let stop = Stop::default();
     // None needs the others. All are waited for, even once the queue fails: leaving would let a program run on with nobody to stop it.
     let (sessions, plans, queues) = tokio::join!(
-        sessions_of(move || Agent::of_config(&config, started_in.as_ref())),
+        sessions_of(move || Agent::of_config(&config, started_in.as_ref()), stop.clone()),
         plans_of(ctx, checkout.as_ref(), now),
-        read_queues(ctx, &args)
+        async { read_queues(ctx, &args).await.inspect_err(|_| stop.ask()) }
     );
     let (tracks, agents) = tracks_of(ctx, queues?, plans.as_ref(), sessions, now.date_naive()).await;
     if ctx.json {
@@ -172,9 +173,16 @@ async fn tracks_of(
 }
 
 /// What the agents do, when `[agent]` is on; when the agent does not answer, the tracks still show and stderr says why.
-async fn sessions_of(agent: impl FnOnce() -> Option<Agent> + Send + 'static) -> Vec<Watched> {
-    let sessions = crate::blocking::run(|| agent().map_or_else(|| Ok(vec![]), |agent| agent.sessions())).await;
-    sessions.inspect_err(|e| eprintln!("! the agents are not shown: {e:#}")).unwrap_or_default()
+/// Asking for the `stop` ends it at once, without a word.
+async fn sessions_of(agent: impl FnOnce() -> Option<Agent> + Send + 'static, stop: Stop) -> Vec<Watched> {
+    let asked = stop.clone();
+    let sessions = crate::blocking::run(|| agent().map_or_else(|| Ok(vec![]), |agent| agent.sessions(stop))).await;
+    let say = |error: &anyhow::Error| {
+        if !asked.is_asked() {
+            eprintln!("! the agents are not shown: {error:#}");
+        }
+    };
+    sessions.inspect_err(say).unwrap_or_default()
 }
 
 /// `sessions` with the rows of `listed` revu remembers each for.
@@ -491,7 +499,7 @@ mod tests {
         let listing = r#"[{"id": "ab", "sessionId": "ab-0", "kind": "background", "status": "idle", "state": "blocked"}]"#;
         let sessions = async |script: Script| {
             let agent = agent::tests::claude(script, dir.path(), false).0;
-            sessions_of(|| Some(agent)).await
+            sessions_of(|| Some(agent), Stop::default()).await
         };
         let found = agents_on(&ctx, &listed, sessions(Script::default().says("claude agents", listing)).await);
         assert_eq!(
@@ -499,7 +507,7 @@ mod tests {
             (1, Some("2026-09-02T10:00:00+00:00".into()))
         );
         assert_eq!(sessions(Script::default().fails("claude agents", "claude: not found")).await, []);
-        assert_eq!(sessions_of(|| None).await, []);
+        assert_eq!(sessions_of(|| None, Stop::default()).await, []);
     }
 
     /// The bulk export plan with two MRs: one of its steps, open though it is ticked, and one that names no step.

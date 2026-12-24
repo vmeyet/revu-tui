@@ -32,6 +32,7 @@ A key like `]n` is two keys in a row: `]`, then `n`.
 | `*` | this repo, or every project |
 | `s` | hide quiet MRs, or show them |
 | `b` | pin on top of the queue, or unpin |
+| `tab` | back to the open diff |
 | `zo` `zc` | open, fold the section, project or stack |
 | `x` | mark the mentions of the MR done |
 | `e` | change the title of your MR |
@@ -49,6 +50,7 @@ A key like `]n` is two keys in a row: `]`, then `n`.
 | `x` | on one track: this MR is not in it; again undoes it |
 | `e` `E` | your name, your description of the track |
 | `y` | with no MR on the step, copy its brief |
+| `tab` | back to the open diff |
 | `esc` | back where you came from |
 | `-` | up: the page of the track, then all tracks |
 | `]m` `[m` | beside a diff: next, previous MR of the track |

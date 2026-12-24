@@ -376,7 +376,7 @@ mod tests {
         on_step_c(&mut app);
         app.take_actions();
         command(&mut app, ":approve");
-        assert_eq!(toast(&app), "the open MR is !420, not !451: l opens !451 first");
+        assert_eq!(toast(&app), "the open MR is !420, not !451: tab goes back to it, l opens !451");
         assert_eq!(press(&mut app, "l"), vec![Action::Open(MrKey::new("acme/widgets", 451))]);
     }
 

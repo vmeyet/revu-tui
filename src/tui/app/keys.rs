@@ -263,6 +263,7 @@ impl App {
             Act::ToggleUncommitted => return self.change_local(crate::forge::local::Change::Uncommitted),
             Act::Description => self.open_brief_from_queue(),
             Act::Open => return self.open_selected(),
+            Act::BackToDiff => self.back_to_diff(),
             Act::Refresh => return self.refresh_queue(),
             Act::OpenBrowser => return self.open_link_here(),
             Act::CopyLink => return self.copy_link_here(),

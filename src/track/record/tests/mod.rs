@@ -754,20 +754,20 @@ fn moves(memory: &Memory, sections: &Sections, plans: Option<&Plans>) -> Vec<Str
 }
 
 #[test]
-fn an_mr_left_on_the_branch_of_a_merged_one_changes_its_target_before_anything_that_rests_on_it() {
+fn an_mr_left_on_the_branch_of_a_merged_one_checks_its_target_before_anything_that_rests_on_it() {
     let [base, top] = stack();
     let memory = landed(Memory::default(), &open(stack()), None).with_found(vec![found(&base, MrState::Merged)]);
     let conflicts = QueueMr { conflicts: true, ..top.clone() };
     let behind = QueueMr { merge_verdict: MergeVerdict::Behind, ..top.clone() };
     for left in [fixture::mergeable(top.clone()), conflicts, behind, top.clone()] {
-        assert_eq!(moves(&memory, &open([left]), None), ["change target !2: its target merged already: pdf-1"]);
+        assert_eq!(moves(&memory, &open([left]), None), ["check its target !2: its target merged already: pdf-1"]);
     }
     let retargeted = fixture::mergeable(QueueMr { target_branch: "main".into(), ..top });
     assert_eq!(moves(&memory, &open([retargeted]), None), ["merge !2: it can merge"]);
 }
 
 #[test]
-fn the_author_of_an_mr_left_on_the_branch_of_a_merged_one_changes_its_target() {
+fn the_author_of_an_mr_left_on_the_branch_of_a_merged_one_checks_its_target() {
     let [base, top] = stack().map(|mr| QueueMr { author: "omar".into(), approved_by: vec!["lea".into()], ..mr });
     let memory = landed(Memory::default(), &open([base.clone(), top.clone()]), None).with_found(vec![found(&base, MrState::Merged)]);
     let turn = tracks(&memory, &open([top]), None)[0].steps[1].turn.clone().unwrap();
@@ -795,6 +795,28 @@ fn an_mr_on_a_branch_that_lives_on_can_merge_there() {
         let memory = memory.with_found(vec![found(&whole, MrState::Merged)]);
         assert_eq!(moves(&memory, &open([into_it]), Some(&plans)), ["merge A: it can merge"], "{branch}");
     }
+}
+
+#[test]
+fn an_mr_to_a_branch_that_merged_before_and_lives_on_can_merge_there() {
+    let into = |branch: &str| fixture::mergeable(mr(7, "nina", "feat/rows", branch));
+    let promoted = |number, branch: &str| mr(number, "nina", branch, "main");
+    let moves_after = |merged: &[QueueMr], work: QueueMr| {
+        let memory = landed(Memory::default(), &open([merged, std::slice::from_ref(&work)].concat()), None);
+        let memory = memory.with_found(merged.iter().map(|mr| found(mr, MrState::Merged)).collect());
+        moves(&memory, &open([work]), None)
+    };
+    assert_eq!(moves_after(&[promoted(5, "stage")], into("stage")), [] as [String; 0], "known by its name, it makes no track");
+    let once = moves_after(&[promoted(5, "preview")], into("preview"));
+    assert_eq!(once, ["check its target !7: its target merged already: preview"], "it may be the branch of a merged MR");
+}
+
+#[test]
+fn a_stack_goes_on_through_a_branch_named_after_a_release() {
+    let rows =
+        [mr(1, "nina", "feat/a", "main"), mr(2, "nina", "release/notes-page", "feat/a"), mr(3, "nina", "feat/c", "release/notes-page")];
+    let sizes: Vec<usize> = tracks(&Memory::default(), &open(rows), None).iter().map(|track| track.steps.len()).collect();
+    assert_eq!(sizes, [3]);
 }
 
 #[test]

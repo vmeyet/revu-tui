@@ -35,8 +35,8 @@ struct Record {
     choices: Choices,
     #[serde(flatten)]
     dates: Dates,
-    /// The plans the reader wrote something of whose file was gone when this one was first seen: one whose MRs come here later is this plan,
-    /// before its file moved.
+    /// The plans whose file may have moved here: those gone when this one was first seen, or, once the reader wrote of it first, every
+    /// other one until the plans are read again. One whose MRs come here later is this plan, before its file moved.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     came_after: BTreeSet<TrackId>,
     /// What its plan said when last read, to know it again once its file moved; `None` when another plan said the same, or once its file
@@ -277,9 +277,12 @@ impl Records {
         let was_there = |record: &&Record| has_its_mr(record) && record.former_ids().any(|id| id == edit.track);
         let own = self.0.iter().find(is_its_own).or_else(|| self.0.iter().find(was_there));
         let found = own.or_else(|| self.0.iter().find(has_its_mr).filter(|_| !is_choice)).cloned();
-        let its_mrs = || edit.members.iter().map(|mr| RecordedMr { mr: mr.clone(), builds_on: None }).collect();
-        let record =
-            found.unwrap_or_else(|| if is_choice { self.new_plan(edit) } else { Record::new(self.free_id(edit), capped(its_mrs())) });
+        let its_mrs = || capped(edit.members.iter().map(|mr| RecordedMr { mr: mr.clone(), builds_on: None }).collect());
+        let record = found.unwrap_or_else(|| Record {
+            came_after: self.plans_beside(&edit.track),
+            // The MRs of a choice may still be in the record of the file its plan was before, which joins it later.
+            ..Record::new(self.free_id(edit), if is_choice { vec![] } else { its_mrs() })
+        });
         let dates = record.dates.touched(edit.written_on);
         let edited = Record { dates, ..record }.with_change(&edit.change);
         let others = self.0.into_iter().filter(|record| record.id != edited.id).map(|record| (record.id.clone(), record));
@@ -287,11 +290,11 @@ impl Records {
         Self(records.into_values().filter(Record::is_kept).collect())
     }
 
-    /// For the first choice on a plan. Its MRs may still be in the record of the file it was before, which joins it later.
-    fn new_plan(&self, edit: &Edit) -> Record {
-        let had_its_mrs = self.members().filter(|(id, member)| !id.is_stack() && edit.members.contains(&member.mr));
-        let came_after = had_its_mrs.map(|(id, _)| id.clone()).collect();
-        Record { came_after, ..Record::new(edit.track.clone(), vec![]) }
+    /// The other plans of the project of the plan `track`, as its file may be a new place of any of them. Those still there are
+    /// left out once the plans are read again. None for a stack.
+    fn plans_beside(&self, track: &TrackId) -> BTreeSet<TrackId> {
+        let is_beside = |id: &&TrackId| !track.is_stack() && !id.is_stack() && *id != track && id.project() == track.project();
+        self.0.iter().map(|record| &record.id).filter(is_beside).cloned().collect()
     }
 
     fn free_id(&self, edit: &Edit) -> TrackId {

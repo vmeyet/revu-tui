@@ -122,6 +122,14 @@ impl App {
         }
     }
 
+    /// `tab` in a list: the diff that shows, or is on its way, whatever the row under the cursor.
+    pub(super) fn back_to_diff(&mut self) {
+        if self.shown_key().is_none() {
+            return self.did_nothing();
+        }
+        self.go_in(Zoom::Diff);
+    }
+
     fn stand_at(&mut self, stop: Zoom) {
         self.focus = match stop {
             Zoom::Queue => Focus::Queue,
@@ -249,7 +257,6 @@ mod tests {
         walk(&mut app, &[KeyCode::Enter, KeyCode::Down, UP]);
         app.show_all_tracks();
         app.open_key(MrKey::new("acme/widgets", 1521));
-        app.select_in_queue(&MrKey::new("acme/widgets", 1521));
         let row = app.queue_selected;
         click_row(&mut app, List::Queue, row);
         app.show_all_tracks();

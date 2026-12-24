@@ -1,5 +1,5 @@
 //! What every session is doing, with the facts that tie it to an MR or a branch; read from the agent, never written.
-use super::{Agent, Branch, Harness, Kept, Session, SessionState, Subject, claude, worktree};
+use super::{Agent, Branch, Harness, Kept, Session, SessionState, Stop, Subject, claude, worktree};
 use crate::cache::{Cache, keys};
 use crate::forge::{MrKey, ProjectPath};
 use crate::log::without_output;
@@ -89,10 +89,10 @@ impl ProjectBranch {
 
 impl Agent {
     /// Every session with a state, read in one listing, before revu says what it remembers of each. Empty under
-    /// `[agent] start`: revu cannot ask that agent.
-    pub(crate) fn sessions(&self) -> Result<Vec<Watched>> {
+    /// `[agent] start`: revu cannot ask that agent. An error once `stop` is asked while it lists them.
+    pub(crate) fn sessions(&self, stop: Stop) -> Result<Vec<Watched>> {
         let Harness::Claude { jobs } = &self.harness else { return Ok(vec![]) };
-        let sessions = claude::every_session(self.run.as_ref())?;
+        let sessions = claude::every_session(self.run.as_ref(), Some(stop))?;
         let worktrees = if sessions.is_empty() { vec![] } else { self.linked_worktrees() };
         let watched = sessions.into_iter().filter_map(|session| {
             let state = session.state?;
@@ -168,7 +168,7 @@ mod tests {
     /// The sessions of `items`, with git listing the worktree of `feat/checkout`.
     fn sessions_in(jobs: &Path, items: &[String]) -> Vec<Watched> {
         let script = Script::default().says(LIST, &format!("[{}]", items.join(","))).says(WORKTREES, LINKED);
-        claude(script, jobs, false).0.sessions().unwrap()
+        claude(script, jobs, false).0.sessions(Stop::default()).unwrap()
     }
 
     fn at(time: &str) -> DateTime<Utc> {
@@ -186,7 +186,8 @@ mod tests {
         cache.write(&Subject::Branch(branch()).cache_key(), &kept("ma1n0000-0000")).unwrap();
         let read_at = at("2026-09-02T10:00:00Z");
         cache.write(&keys::state(&mr().key), &serde_json::json!({"agent_read_at": read_at})).unwrap();
-        let listing = Listing::new(agent.sessions().unwrap(), &[Subject::Mr(mr()), Subject::Branch(branch())], |_| Some(&cache));
+        let listing =
+            Listing::new(agent.sessions(Stop::default()).unwrap(), &[Subject::Mr(mr()), Subject::Branch(branch())], |_| Some(&cache));
         assert_eq!(listing.last_read, HashMap::from([(mr().key, read_at)]));
         let found: Vec<_> = listing.sessions.iter().map(|watched| (watched.state, watched.remembered_for.clone())).collect();
         assert_eq!(found, [(SessionState::Waiting, vec![mr().key]), (SessionState::Working, vec![branch().key])]);
@@ -196,7 +197,7 @@ mod tests {
     #[test]
     fn the_agent_of_start_gives_no_session_and_runs_nothing() {
         let (agent, script) = agent(Harness::Custom { start: "aider".into(), open: None }, Script::default(), false);
-        assert_eq!(agent.sessions().unwrap(), []);
+        assert_eq!(agent.sessions(Stop::default()).unwrap(), []);
         assert_eq!(script.lines(), [] as [String; 0]);
     }
 
@@ -217,7 +218,7 @@ mod tests {
         let script = Script::default()
             .says(LIST, &format!("[{}]", item("a", "working", WORKTREE)))
             .fails(WORKTREES, "`git worktree` failed: broken");
-        let watched = claude(script, jobs.path(), false).0.sessions().unwrap();
+        let watched = claude(script, jobs.path(), false).0.sessions(Stop::default()).unwrap();
         assert_eq!(watched[0].branch, None);
     }
 
@@ -229,7 +230,7 @@ mod tests {
         let read_at = |state: &str| -> Vec<Option<DateTime<Utc>>> {
             let listed = ["one", "two", "unread"].map(|id| item(id, state, WORKTREE)).join(",");
             let script = Script::default().says(LIST, &format!("[{listed}]")).says(WORKTREES, LINKED);
-            let sessions = claude(script, Path::new("/revu-no-such-folder"), false).0.sessions().unwrap();
+            let sessions = claude(script, Path::new("/revu-no-such-folder"), false).0.sessions(Stop::default()).unwrap();
             let days = ["2026-09-02T10:00:00Z", "2026-09-03T10:00:00Z"].map(at);
             for (watched, day) in sessions.iter().zip(days) {
                 mark_session_read(&cache, &opened, &watched.session, day).unwrap();

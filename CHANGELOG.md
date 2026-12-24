@@ -51,9 +51,14 @@ Each entry says what changed, then where, then how to use it.
 - **A track you open gets a line that says what it is and where it stands, and so does each of its steps.**
   On the pages of `:tracks`, with `[agent] enabled` and Claude Code: an AI wrote the lines with a `✦`, and `revu tracks` shows those it has.
   Press `E` to describe the track yourself, or set `[tracks] ai` to another Claude model, or to `"off"` for none.
+- **`tab` goes back to the open diff, whatever row you are on.**
+  In the queue and on the pages of `:tracks`, also when no row is the one of the open MR.
+  Press `tab`.
 
 ### Fixed
 
+- **An MR you open by its number, its link or the finder has the queue's cursor on its row, when the queue shows it.**
+  In the queue beside a diff: the cursor stayed on another MR.
 - **`:ai on` asks for the marks of the queue again at once, the ones a failure of Jev took too.**
   In the queue, with `[ai.typesafe]` on: some rows had no mark until revu started again.
 - **A busy project shows up to 300 open MRs, not only the 100 changed last.**
@@ -71,7 +76,8 @@ Each entry says what changed, then where, then how to use it.
 - **`:approve` and `:publish` no longer act on a diff that is not on screen.**
   On the queue of a screen that shows one page at a time: they ask you to open the MR first.
 - **`:approve`, `:publish`, `:threads`, `:commits` and `:view` no longer act on the open MR from the row of another one.**
-  In the queue beside a diff: they say which MR is open, and that `l` opens the one under the cursor.
+  In the queue beside a diff: they say which MR is open.
+  Press `tab` to go back to it, or `l` to open the one under the cursor.
 - **`o`, `y` and `r` in the pipeline pane no longer act on the run of the MR you left.**
   In the pane `p` opens, while the next MR loads: they say `!42 is still loading`.
 - **The error of a run that did not load no longer shows under another MR.**

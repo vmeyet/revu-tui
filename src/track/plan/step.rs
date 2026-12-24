@@ -2,6 +2,7 @@
 use super::lines::{Block, Item, without_bullet};
 use crate::mrref::{MrLink, is_url};
 use crate::track::title::conventional;
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 /// `Done when: …`, whatever Markdown marks stand around it.
@@ -108,7 +109,8 @@ impl UnresolvedStep {
                 kept.push(block.text.clone());
                 continue;
             }
-            let listed = (lists_needs && !bullet.is_empty()).then(|| format!("{} {text}", NEEDS[0]));
+            let is_listed_need = lists_needs && !bullet.is_empty();
+            let listed = is_listed_need.then(|| format!("{} {}", NEEDS[0], with_steps_unmarked(text, ids)));
             if listed.as_ref().is_some_and(|need| details.take_fact(need, ids)) {
                 continue;
             }
@@ -116,14 +118,18 @@ impl UnresolvedStep {
                 lists_needs = true;
                 continue;
             }
-            let mut prose = vec![];
+            let (mut prose, mut prose_mrs) = (vec![], vec![]);
             for sentence in sentences(text) {
-                if !details.take_fact(sentence, ids) {
+                let is_need = is_listed_need || text_after(sentence, NEEDS).is_some();
+                let read = if is_need { with_steps_unmarked(sentence, ids) } else { sentence.into() };
+                if !details.take_fact(&read, ids) {
                     prose.push(sentence);
+                    let mrs = if is_need && marks_steps(sentence, ids) { vec![] } else { mrs_in(sentence) };
+                    prose_mrs.extend(mrs);
                 }
             }
             let mrs = if slice_indent.is_some() { &mut details.slice_mrs } else { &mut details.mrs };
-            mrs.extend(prose.iter().flat_map(|sentence| mrs_in(sentence)));
+            mrs.extend(prose_mrs);
             if !prose.is_empty() {
                 kept.push(format!("{bullet}{}", prose.join(" ")));
             }
@@ -285,6 +291,26 @@ fn first_mr(text: &str) -> Option<usize> {
         from = at + link.unwrap_or(1);
     }
     None
+}
+
+/// Whether `need` has `#n` marks and each numbers a step of the plan, so none of them is an MR.
+fn marks_steps(need: &str, ids: &HashSet<&str>) -> bool {
+    let is_step = |(at, _): (usize, &str)| {
+        let number = need[at + 1..].split(|c: char| !c.is_ascii_alphanumeric() && c != '-').next().unwrap_or_default();
+        let is_of_a_project_or_link = need[..at].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '[' | '/' | '-' | '_' | '.'));
+        !is_of_a_project_or_link && ids.contains(number)
+    };
+    need.contains('#') && need.match_indices('#').all(is_step)
+}
+
+/// `1 and 2` for `#1 and #2` when `need` `marks_steps`. One with an MR beside the steps stays as it is, so the MR still blocks.
+fn with_steps_unmarked<'a>(need: &'a str, ids: &HashSet<&str>) -> Cow<'a, str> {
+    if !marks_steps(need, ids) {
+        return need.into();
+    }
+    let unmarked = need.replace('#', "");
+    let is_only_steps = LeadingIds::read(text_after(&unmarked, NEEDS).unwrap_or(&unmarked)).is_whole;
+    if is_only_steps || mrs_in(&unmarked).is_empty() { unmarked.into() } else { need.into() }
 }
 
 /// `Needs:`, with its steps listed under it.
