@@ -71,8 +71,8 @@ impl<'a> Folder<'a> {
     async fn find(root: &'a Path, path: &'a str) -> Result<Option<Self>> {
         let branch = git(root, &["cat-file", "--batch-check=%(objecttype)"], DEFAULT_BRANCH).await?;
         ensure!(branch.starts_with(b"commit"), "git does not know the default branch of origin: run `git remote set-head origin --auto`");
-        let path = path.trim_end_matches('/');
-        let listed = git(root, &["ls-tree", "--full-tree", "-d", "-z", DEFAULT_BRANCH, "--", path], "").await?;
+        let listed = git(root, &["ls-tree", "--full-tree", "-d", "-z", DEFAULT_BRANCH, "--", path], "").await;
+        let listed = listed.with_context(|| how_to_fetch(path))?;
         let listed = String::from_utf8_lossy(&listed);
         let tree = listed.split_once('\t').and_then(|(about, _)| about.strip_prefix("040000 tree "));
         Ok(tree.map(|tree| Self { root, path, tree: tree.to_owned() }))
@@ -103,12 +103,10 @@ impl<'a> Folder<'a> {
     /// `mine` says when I last changed the files I did. A file a partial clone has not fetched fails them all: it may be a plan,
     /// and one that is not read must not pass for one that is no more.
     async fn read_files(&self, mine: HashMap<String, DateTime<Utc>>) -> Result<Vec<PlanFile>> {
-        let listed = git(self.root, &["ls-tree", "-r", "-l", "-z", &self.tree], "").await?;
+        let listed = git(self.root, &["ls-tree", "-r", "-l", "-z", &self.tree], "").await.with_context(|| how_to_fetch(self.path))?;
         let listed = String::from_utf8_lossy(&listed);
         let listed: Vec<Blob> = listed.split('\0').filter_map(Blob::listed).collect();
-        if let Some(blob) = listed.iter().find(|blob| blob.size.is_none()) {
-            bail!("this partial clone has not fetched {}: run `git archive -o /dev/null origin/HEAD {}`", blob.path, self.path);
-        }
+        ensure!(listed.iter().all(|blob| blob.size.is_some()), how_to_fetch(self.path));
         let mut left = MOST_BYTES_IN_ALL;
         let fits = |blob: &Blob| {
             let rest = left.checked_sub(blob.size.unwrap_or_default());
@@ -134,6 +132,11 @@ impl<'a> Folder<'a> {
         let args = [&args[..], &["--name-only", "--format=@%ct %aN <%aE>", DEFAULT_BRANCH, "--", self.path]].concat();
         Ok(changed_by(author, &String::from_utf8_lossy(&git(self.root, &args, "").await?)))
     }
+}
+
+/// For a partial clone, which reads a file from the forge only when a command needs it.
+fn how_to_fetch(folder: &str) -> String {
+    format!("git has not fetched the plans: run `git archive -o /dev/null 'origin/HEAD:{folder}'`")
 }
 
 /// A Markdown file of the folder.
@@ -350,14 +353,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_folder_may_be_written_with_a_slash_at_its_end() {
-        let (repo, dir) = (with_plans(&[("docs/plans/a.md", PLAN)]), tempfile::tempdir().unwrap());
-        let checkout = Checkout { root: repo.path(), project: "acme/widgets".into() };
-        let read = read(&checkout, "docs/plans/", &Cache::in_dir(dir.path()), Utc::now()).await.unwrap();
-        assert_eq!(read.plans, [Plan::parse("docs/plans/a.md", PLAN).unwrap().with_my_change(true)]);
-    }
-
-    #[tokio::test]
     async fn a_branch_is_not_the_default_one_for_being_named_main_or_master() {
         let repo = with_plans(&[("docs/plans/pushed-by-anyone.md", PLAN)]);
         repo.git(&["update-ref", "refs/remotes/origin/master", "HEAD"]);
@@ -385,8 +380,9 @@ mod tests {
         for filter in ["--filter=blob:none", "--filter=tree:0"] {
             let (clone, dir) = (partial_clone(&upstream, filter), tempfile::tempdir().unwrap());
             let (checkout, cache) = (Checkout { root: clone.path(), project: "acme/widgets".into() }, Cache::in_dir(dir.path()));
-            assert!(read(&checkout, "docs/plans", &cache, Utc::now()).await.is_err(), "{filter}");
-            clone.git(&["archive", "-o", "/dev/null", "origin/HEAD", "docs/plans"]);
+            let failed = format!("{:#}", read(&checkout, "docs/plans", &cache, Utc::now()).await.unwrap_err());
+            assert!(failed.contains("git archive -o /dev/null 'origin/HEAD:docs/plans'"), "{filter}: {failed}");
+            clone.git(&["archive", "-o", "/dev/null", "origin/HEAD:docs/plans"]);
             assert_eq!(read_in(&clone, &cache).await.plans.len(), 1, "{filter}");
         }
     }

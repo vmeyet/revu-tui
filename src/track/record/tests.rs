@@ -591,6 +591,24 @@ fn a_step_merged_into_an_open_branch_no_track_has_frees_nothing_yet() {
 }
 
 #[test]
+fn a_merged_step_follows_where_it_merged_and_not_only_what_it_was_on() {
+    let [a, _] = of_plan();
+    let low = mr(7, "nina", "low", "main");
+    let a = QueueMr { target_branch: "low".into(), ..a };
+    let before = landed(Memory::default(), &open([low.clone(), a.clone()]), Some(&three_steps()));
+    let now = |found_now: Vec<FoundMr>, left: QueueMr| {
+        let sections = open([left]);
+        stages(&tracks(&seen(before.clone().with_found(found_now), &sections, Some(&three_steps())), &sections, Some(&three_steps())))
+    };
+    let another = mr(8, "nina", "low", "main");
+    let closed = now(vec![found(&a, MrState::Merged), found(&low, MrState::Closed)], another);
+    assert_eq!(closed[..2], [step("A", Stage::InReview), step("B", Stage::Waits)], "a new MR has the branch");
+    let on_main = QueueMr { target_branch: "main".into(), ..a };
+    let retargeted = now(vec![found(&on_main, MrState::Merged)], low);
+    assert!(retargeted.contains(&step("A", Stage::Merged)) && retargeted.contains(&step("B", Stage::CanStart)), "{retargeted:?}");
+}
+
+#[test]
 fn mrs_that_merged_into_each_other_are_merged() {
     let circle = [mr(1, "nina", "x", "y"), mr(2, "nina", "y", "x")];
     let memory = all_merged(circle, None);

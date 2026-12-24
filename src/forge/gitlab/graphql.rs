@@ -24,7 +24,7 @@ use tokio::time::Instant;
 const REQUESTED: &str = "reviewRequested: reviewRequestedMergeRequests(state: opened, first: 50, sort: UPDATED_DESC)";
 const ASSIGNED: &str = "assigned: assignedMergeRequests(state: opened, first: 50, sort: UPDATED_DESC)";
 const AUTHORED: &str = "authored: authoredMergeRequests(state: opened, first: 50, sort: UPDATED_DESC)";
-const OPEN: &str = "mergeRequests(state: opened, first: 100, after: $after, sort: UPDATED_DESC)";
+const OPEN: &str = "mergeRequests(state: opened, first: 100, after: $after, sort: CREATED_DESC)";
 
 const FIELDS: &str = "id iid diffHeadSha title description draft webUrl updatedAt createdAt
     sourceBranch targetBranch conflicts

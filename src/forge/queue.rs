@@ -208,6 +208,7 @@ impl OpenPage {
 
 impl OpenMrs {
     /// The pages `ask` answers, each from the cursor it is given. One past the first that fails cuts the list there.
+    /// They come the last created first: an MR that changes between two pages would move past the cursor in any other order.
     pub(super) async fn read<Page>(ask: impl Fn(Option<String>) -> Page) -> anyhow::Result<Self>
     where
         Page: Future<Output = anyhow::Result<OpenPage>>,
@@ -226,8 +227,9 @@ impl OpenMrs {
             };
         }
         let is_last = page.is_last();
-        let open = open.with(page);
-        Ok(Self { is_cut: open.is_cut || !is_last, ..open })
+        let Self { mut mrs, is_cut } = open.with(page);
+        mrs.sort_by_key(|mr| std::cmp::Reverse(mr.updated_at));
+        Ok(Self { mrs, is_cut: is_cut || !is_last })
     }
 
     fn with(self, page: OpenPage) -> Self {

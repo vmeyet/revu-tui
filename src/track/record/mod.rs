@@ -399,12 +399,12 @@ impl<'a> Branches<'a> {
         std::iter::successors(below(mr), |mr| below(mr)).take(MOST_MERGED_DOWN).any(|mr| !self.history.is_merged(mr))
     }
 
-    /// A merged MR stays on the one it was on, as another MR may have its branch by now.
+    /// The MR of the branch `mr` targets. A merged one stays on the one it was on once that merged too, as another MR may have
+    /// its branch by now.
     fn below(&self, mr: &QueueMr) -> Option<&'a QueueMr> {
-        match self.history.built_on.get(&mr.key()).filter(|_| self.history.is_merged(mr)) {
-            Some(was_on) => self.by_key.get(*was_on).copied(),
-            None => self.by_source.get(&(&mr.host, &mr.project, mr.target_branch.as_str())).copied(),
-        }
+        let was_on = self.history.built_on.get(&mr.key()).filter(|_| self.history.is_merged(mr)).and_then(|low| self.by_key.get(*low));
+        let still = was_on.filter(|low| self.history.is_merged(low) || low.source_branch == mr.target_branch);
+        still.or_else(|| self.by_source.get(&(&mr.host, &mr.project, mr.target_branch.as_str()))).copied()
     }
 }
 
