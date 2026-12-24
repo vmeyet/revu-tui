@@ -7,12 +7,14 @@ mod dates;
 #[cfg(test)]
 pub(crate) mod fixture;
 mod graph;
+mod guess;
 mod id;
 mod inputs;
 mod links;
 mod order;
 mod plan;
 mod planned;
+mod prose;
 mod record;
 pub(crate) mod stack;
 pub(crate) mod title;
@@ -23,6 +25,7 @@ pub(crate) use about::{About, Writer};
 pub(crate) use agents::{AgentCounts, AgentFacts, StepAgent};
 pub(crate) use check::{Drift, Spot, ToCheck};
 pub(crate) use graph::{Graph, GraphRow};
+pub(crate) use guess::Guess;
 pub(crate) use id::TrackId;
 pub(crate) use inputs::{Inputs, Origin, Outcome};
 pub(crate) use plan::{Plan, PlanNotes, StepNotes};
@@ -54,6 +57,11 @@ pub(crate) struct StepId(String);
 impl StepId {
     fn of_mr(mr: &QueueMr, hosts: &Hosts) -> Self {
         Self(hosts.reference(&mr.key()))
+    }
+
+    /// By its place in a plan that letters none: `2`.
+    fn is_number(&self) -> bool {
+        self.0.bytes().all(|digit| digit.is_ascii_digit())
     }
 }
 
@@ -178,6 +186,7 @@ struct Outline {
     plan: Option<PlanNotes>,
     /// Its source says what each step needs; else only the first step nobody started may start.
     has_needs: bool,
+    guesses: Vec<Guess>,
 }
 
 struct OutlineStep {
@@ -231,6 +240,8 @@ pub(crate) struct Track {
     /// In dependency order: each step after the ones it needs.
     #[serde(serialize_with = "with_steps_freed")]
     pub(crate) steps: Vec<Step>,
+    /// The MRs that probably do a step left; they change nothing else here.
+    pub(crate) guesses: Vec<Guess>,
     /// Every open MR was read, so a step with none is not started.
     #[serde(skip)]
     knows_open: bool,
@@ -335,7 +346,7 @@ impl Waiting<'_> {
 impl Track {
     /// `agents_on` gives those of the step at an index of the outline.
     fn new(outline: Outline, reader: &Reader<'_>, mut agents_on: impl FnMut(usize) -> Vec<StepAgent>) -> Self {
-        let Outline { id, name, project, steps, plan, has_needs } = outline;
+        let Outline { id, name, project, steps, plan, has_needs, guesses } = outline;
         let merged: HashSet<StepId> = merged_steps(&steps, &reader.branches);
         let is_unstarted = |step: &&OutlineStep| step.role != Role::After && step.mrs.is_empty() && !merged.contains(&step.id);
         let progress = Progress {
@@ -359,9 +370,15 @@ impl Track {
             on_me.extend(step.turn.iter().filter(|turn| turn.is_mine()).map(|turn| turn.mr.clone()));
             step
         };
-        let steps = steps.into_iter().zip(frees).enumerate().map(step).collect();
+        let steps: Vec<Step> = steps.into_iter().zip(frees).enumerate().map(step).collect();
+        let is_left = |guess: &Guess| steps.iter().any(|step| step.id == guess.step && step.stage != Stage::Merged);
+        let guesses = guesses.into_iter().filter(is_left).take(guess::MOST_GUESSES).collect();
         let description = plan.as_ref().and_then(|plan| plan.goal.lines().next()).map(About::by_plan);
-        Self { id, name, description, project, plan, steps, knows_open: reader.knows_open }
+        Self { id, name, description, project, plan, steps, guesses, knows_open: reader.knows_open }
+    }
+
+    fn without_guesses(self) -> Self {
+        Self { guesses: vec![], ..self }
     }
 
     /// Its MRs, the merged ones too.

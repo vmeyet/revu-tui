@@ -1,10 +1,11 @@
 //! Plans joined with the MRs of the queue: which MR does which step, and the facts that say so.
+use super::guess::{self, Authors, Guess, Unplaced};
 use super::links::{Claim, LinkedPlan, PlanLinks, once_each};
 use super::order::StepNeed;
 use super::plan::{Plan, PlanStep, WrittenMr};
 use super::record::History;
 use super::{MatchedBy, Member, Outline, OutlineStep, Role, StepId, TrackId, order, stack};
-use crate::forge::{Hosts, MrKey, ProjectPath, QueueMr};
+use crate::forge::{Hosts, MrKey, MrState, ProjectPath, QueueMr};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The plans of the project the reader's checkout is on.
@@ -21,17 +22,17 @@ impl Plans {
         scope.is_some_and(|scope| is_same(scope, &self.project))
     }
 
+    pub(super) fn id_of(&self, plan: &Plan) -> TrackId {
+        TrackId::Plan { project: self.project.clone(), path: plan.notes.path.clone() }
+    }
+
     pub(super) fn ids(&self) -> BTreeSet<TrackId> {
-        self.plans.iter().map(|plan| track_id(&self.project, plan)).collect()
+        self.plans.iter().map(|plan| self.id_of(plan)).collect()
     }
 
     pub(super) fn changed_by_me_lately(&self) -> BTreeSet<TrackId> {
-        self.plans.iter().filter(|plan| plan.changed_by_me_lately).map(|plan| track_id(&self.project, plan)).collect()
+        self.plans.iter().filter(|plan| plan.changed_by_me_lately).map(|plan| self.id_of(plan)).collect()
     }
-}
-
-fn track_id(project: &ProjectPath, plan: &Plan) -> TrackId {
-    TrackId::Plan { project: project.clone(), path: plan.notes.path.clone() }
 }
 
 pub(super) struct Planned<'a> {
@@ -75,15 +76,18 @@ pub(super) fn outlines<'a>(plans: &Plans, rows: &[&'a QueueMr], history: &Histor
             members[place.plan].push(row);
         }
     }
+    let authors = Authors::of_mrs(rows.iter().zip(&places).filter_map(|(mr, place)| Some((*mr, place.as_ref()?.plan))));
+    let guesses = guess::guesses(plans, &index.unplaced(rows, &places, &below, history), &authors);
     let merged_into = merged_into(rows, &places, history);
     let placed = PlacedMrs { rows, history, below: &below, places: &places, hosts, plans: &plans.plans, merged_into };
     let tracked = plans
         .plans
         .iter()
         .zip(&members)
-        .filter(|(plan, members)| !members.is_empty() || (plan.changed_by_me_lately && plan.has_work_left()));
+        .zip(guesses)
+        .filter(|((plan, members), _)| !members.is_empty() || (plan.changed_by_me_lately && plan.has_work_left()));
     Planned {
-        outlines: tracked.map(|(plan, members)| placed.outline(&plans.project, plan, members)).collect(),
+        outlines: tracked.map(|((plan, members), guesses)| placed.outline(plans, plan, members, guesses)).collect(),
         others: rows.iter().zip(&places).filter(|(_, place)| place.is_none()).map(|(mr, _)| *mr).collect(),
     }
 }
@@ -153,7 +157,7 @@ fn merged_into<'b>(rows: &'b [&QueueMr], places: &[Option<Place>], history: &His
 
 impl PlacedMrs<'_, '_> {
     /// `plan` with the MRs at `members`: its own steps, then the ones it does not list.
-    fn outline(&self, project: &ProjectPath, plan: &Plan, members: &[usize]) -> Outline {
+    fn outline(&self, plans: &Plans, plan: &Plan, members: &[usize], guesses: Vec<Guess>) -> Outline {
         let listed = |step: &PlanStep| OutlineStep {
             id: step.id.clone(),
             name: step.name.clone(),
@@ -186,12 +190,13 @@ impl PlacedMrs<'_, '_> {
             }
         }
         Outline {
-            id: track_id(project, plan),
+            id: plans.id_of(plan),
             name: plan.notes.name.clone(),
-            project: project.clone(),
+            project: plans.project.clone(),
             steps: order::steps_after_needs(steps, &self.stacked_needs(plan, members)),
             plan: Some(plan.notes.clone()),
             has_needs: plan.has_needs,
+            guesses,
         }
     }
 
@@ -275,7 +280,7 @@ impl<'p> Index<'p> {
     /// The plan `mr` names in its description comes first; a step is the one it links there, else the one that writes its
     /// number, else the one its branch ends with.
     fn place(&self, mr: &QueueMr) -> Option<Place> {
-        if !mr.host.is_main() || !is_same(&mr.project, &self.plans.project) {
+        if !self.is_here(mr) {
             return None;
         }
         let linked = self.links.read(&mr.description, &mr.web_url);
@@ -286,6 +291,28 @@ impl<'p> Index<'p> {
             .or_else(|| on_steps(written?, named, MatchedBy::Plan))
             .or_else(|| on_steps(self.by_branch.get(&branch)?, named, MatchedBy::Branch))
             .or_else(|| Some(Place { plan: named?, work: Work::Own(Role::Beside), matched_by: MatchedBy::Description }))
+    }
+
+    fn is_here(&self, mr: &QueueMr) -> bool {
+        mr.host.is_main() && is_same(&mr.project, &self.plans.project)
+    }
+
+    /// The open MRs in no step, of a plan nor of a stack; one that names a plan and no step of it says which plan.
+    fn unplaced<'a>(
+        &self,
+        rows: &[&'a QueueMr],
+        places: &[Option<Place>],
+        below: &[Option<usize>],
+        history: &History<'_>,
+    ) -> Vec<Unplaced<'a>> {
+        let has_one_above: HashSet<usize> = below.iter().flatten().copied().collect();
+        let named_plan = |row: usize| match &places[row] {
+            None if below[row].is_none() && !has_one_above.contains(&row) => Some(None),
+            Some(Place { plan, work: Work::Own(_), matched_by: MatchedBy::Description }) => Some(Some(*plan)),
+            _ => None,
+        };
+        let open = rows.iter().enumerate().filter(|(_, mr)| history.state_of(mr) == MrState::Open && self.is_here(mr));
+        open.filter_map(|(row, mr)| Some(Unplaced { mr, named_plan: named_plan(row)? })).collect()
     }
 }
 

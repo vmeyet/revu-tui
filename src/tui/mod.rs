@@ -183,6 +183,7 @@ impl Session {
             project: ctx.project.clone(),
             ground: answers.ground,
             triage,
+            track_guesses: ctx.config.tracks.guesses,
             notify: ctx.config.notify.enabled,
             hosts,
             token: ctx.source,

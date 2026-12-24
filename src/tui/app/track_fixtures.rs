@@ -89,3 +89,21 @@ pub(super) fn on_plan() -> App {
     press(&mut app, "g");
     app
 }
+
+/// The page of the bulk export plan, its memory read, with an MR of lea whose description says it does step C.
+pub(super) fn on_a_guess() -> App {
+    let rows =
+        QueueMr { description: format!("Plan: {PLAN}#B"), ..mergeable(stacked(420, "nina", "feat: stream the rows", ("rows", 1), 1)) };
+    let mut app = on_tracks(Sections { mine: vec![rows], open: vec![guessed()], ..Sections::default() });
+    app.apply(plan_lands());
+    app.apply(Incoming::TrackMemory { scope: app.scope(), memory: Box::default() });
+    press(&mut app, "g");
+    app.handle_key(code(KeyCode::Enter));
+    press(&mut app, "G");
+    app
+}
+
+pub(super) fn guessed() -> QueueMr {
+    let description = format!("Part of {PLAN}.\n\nFollows step A, does step C.");
+    QueueMr { description, ..stacked(450, "lea", "feat: show how far an export is", ("how-far", 1), 2) }
+}

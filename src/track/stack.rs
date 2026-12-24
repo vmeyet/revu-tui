@@ -64,7 +64,7 @@ fn outline(stack: &Stack<'_>, parents_by_key: &HashMap<MrKey, MrKey>, history: &
     };
     let steps = stack.mrs.iter().enumerate().map(step).collect();
     let name = title::of_stack(&stack.mrs).text;
-    Some(Outline { name, project: base.project.clone(), steps, id: TrackId::Stack(base), plan: None, has_needs: true })
+    Some(Outline { name, project: base.project.clone(), steps, id: TrackId::Stack(base), plan: None, has_needs: true, guesses: vec![] })
 }
 
 /// `mrs` with every chain folded into one item, at the place its first member held. A chain only

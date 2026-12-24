@@ -1,0 +1,44 @@
+---
+source: src/tui/app/track_page.rs
+expression: "render(&mut on_a_guess(), 60, 40)"
+---
+╭ Tracks › Bulk export · 1 of 6 merged ────────────────────╮
+│   │ ○ │ C    Progress bar                    can start   │
+│   │ │ │      no MR yet · frees D F +1                    │
+│   │ ○─╯ D    Download link                   waits B C   │
+│   │ │        no MR yet · frees F +1                      │
+│   × │   E    Bigger cluster                    blocked   │
+│     │        the quota request                           │
+│   ×─┤   F    Mail when it is ready             blocked   │
+│     │        Q7, which is no step of the plan            │
+│     │   ── BESIDE · 1 ────────────────────────────────── │
+│   ◐ │   !450 show how far an export is             lea   │
+│     │        lea · +180 −31 · 2d                         │
+│     │   ── AFTER · 2 ─────────────────────────────────── │
+│     ○   +1   Drop the old export               waits D   │
+│              no MR yet                                   │
+│   ●     X    Tell support                       merged   │
+│              the plan ticks it                           │
+│                                                          │
+│   ── TO CHECK · 2 ────────────────────────────────────── │
+│ ▎ ? !450 feat: show how far an export is        may do C │
+│ ▎   its description says "does step C."                  │
+│   ≠ line 35: F needs Q7, which is no step of the plan    │
+╰──────────────────────────────────────────────────────────╯
+╭ !450 may do C ───────────────────────────────────────────╮
+│ MR                                                       │
+│ !450? feat: show how far an export is                    │
+│ lea · +180 −31 · 2d                                      │
+│ its description says "does step C."                      │
+│                                                          │
+│ THE STEP                                                 │
+│ C Progress bar                                           │
+│ saved once a second. See                                 │
+│ [!77](https://gitlab.com/acme/widgets/-/merge_requests/7 │
+│ 7).                                                      │
+│                                                          │
+│                                                          │
+│                                                          │
+╰──────────────────────────────────────────────────────────╯
+ gitlab.com · nina · !450 may do C, not counted      ? help
+   open       refresh       copy       back       more

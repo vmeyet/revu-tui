@@ -274,6 +274,14 @@ const SETTINGS: &[Setting] = &[
         example: "\"docs/plans\"",
     },
     Setting {
+        table: "tracks",
+        key: "guesses",
+        kind: "true or false",
+        default: "`true`",
+        meaning: "Show, under `TO CHECK`, the open MRs that probably do a step of a plan.",
+        example: "false",
+    },
+    Setting {
         table: "usage",
         key: "enabled",
         kind: "true or false",

@@ -1,21 +1,28 @@
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
-/// `[tracks]`: where the plans that make tracks are.
+/// `[tracks]`: where the plans that make tracks are, and whether revu guesses who does their steps.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Tracks {
     /// The folder of the plan files, from the root of the repository.
     #[serde(default = "default_plans")]
     pub(crate) plans: String,
+    /// Show the open MRs that probably do a step.
+    #[serde(default = "default_guesses")]
+    pub(crate) guesses: bool,
 }
 
 fn default_plans() -> String {
     "docs/plans".to_owned()
 }
 
+fn default_guesses() -> bool {
+    true
+}
+
 impl Default for Tracks {
     fn default() -> Self {
-        Self { plans: default_plans() }
+        Self { plans: default_plans(), guesses: default_guesses() }
     }
 }
 

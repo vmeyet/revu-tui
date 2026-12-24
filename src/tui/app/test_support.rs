@@ -58,6 +58,7 @@ pub(super) fn settings() -> Settings {
         project: None,
         ground: None,
         triage: false,
+        track_guesses: true,
         keymap: crate::keymap::Keymap::default(),
         pictures: None,
         queue_layout: crate::config::QueueLayout::default(),

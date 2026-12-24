@@ -146,7 +146,7 @@ pub(super) fn once_each(claims: impl Iterator<Item = Claim>) -> Vec<Claim> {
 
 /// The steps of `plan` that `said` starts with: `#B, C`. Before other words, as in `#C A progress bar`, only the first one
 /// counts, since a word may read as a step.
-fn claims_in(plan: &Plan, said: &str) -> Vec<Claim> {
+pub(super) fn claims_in(plan: &Plan, said: &str) -> Vec<Claim> {
     let first = first_id(said);
     if is_line(first) && !plan.has_step(first) {
         return vec![];
