@@ -648,6 +648,15 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_on_an_mr_of_two_steps_leaves_the_second_step_to_its_other_mr() {
+        let of = |steps: &str, mr: QueueMr| QueueMr { description: format!("Plan: docs/plans/export.md#{steps}"), ..mr };
+        let both = of("B, C", mergeable(rows()));
+        let failed = of("C", QueueMr { pipeline: Some(PipelineStatus::Failed), ..other_rows() });
+        let asks = remembered_for(&[42], session("rows", Waiting));
+        assert_eq!(moves(&tracks(vec![both, failed], vec![asks])), ["answer agent B", "fix pipeline C"]);
+    }
+
+    #[test]
     fn a_session_whose_mr_merged_waits_on_the_step_its_branch_names_now() {
         let both = vec![rows(), other_rows()];
         let sections = Sections { mine: both.clone(), ..Sections::default() };

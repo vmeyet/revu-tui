@@ -15,7 +15,8 @@ impl App {
             self.agents_read = last_read;
             self.show_sessions(listing.sessions);
         }
-        self.read_agent_on_screen();
+        let read = self.read_agent_on_screen();
+        self.composed.extend(read);
     }
 
     fn show_sessions(&mut self, sessions: Vec<Arc<Watched>>) {
@@ -33,15 +34,16 @@ impl App {
         AgentCounts::new(&self.tracks.all, &self.sessions)
     }
 
-    /// With the diff of an MR in front of the reader, what its agent did is read.
-    pub(super) fn read_agent_on_screen(&mut self) {
-        let is_in_front = matches!(self.focus, Focus::Review | Focus::Side);
-        let Some(key) = self.open.as_ref().filter(|_| is_in_front).map(|open| open.key.clone()) else { return };
-        if self.tracks.has_unread_agent(&key, self.agents_read.get(&key).copied()) {
-            self.agents_read.insert(key.clone(), self.today);
-            self.composed.push(Action::MarkAgentRead { key, at: self.today });
-            self.rebuild_tracks();
+    /// With the diff of an MR in front of the reader, what its agent did is read, and saved once.
+    pub(super) fn read_agent_on_screen(&mut self) -> Option<Action> {
+        let is_in_front = matches!(self.focus, Focus::Review | Focus::Side) && self.terminal_focused && self.still_loading().is_none();
+        let key = self.open.as_ref().filter(|_| is_in_front)?.key.clone();
+        if !self.tracks.has_unread_agent(&key, self.agents_read.get(&key).copied()) {
+            return None;
         }
+        self.agents_read.insert(key.clone(), self.today);
+        self.rebuild_tracks();
+        Some(Action::MarkAgentRead { key, at: self.today })
     }
 
     /// `a` and `:session`: on a step of a track, the session of the agent on it, else the one of the MR.
@@ -264,7 +266,9 @@ mod tests {
     fn finished_behind_the_tracks() -> App {
         let draft = |mr: QueueMr| QueueMr { draft: true, ..mr };
         let mut app = on_tracks(Sections { mine: three_tracks().mine.into_iter().map(draft).collect(), ..Sections::default() });
-        app.open_key(MrKey::new("acme/widgets", 411));
+        app.handle_key(code(KeyCode::Esc));
+        let going = app.open_key(MrKey::new("acme/widgets", 411));
+        app.after_input(going);
         app.apply(opened(MrKey::new("acme/widgets", 411)));
         app.show_all_tracks();
         app.apply(sessions([Watched { remembered_for: vec![MrKey::new("acme/widgets", 411)], ..on_branch("x", "export", Done) }]));
@@ -280,19 +284,40 @@ mod tests {
     }
 
     #[test]
-    fn going_back_to_the_loaded_diff_reads_what_its_agent_did() {
+    fn going_back_to_the_loaded_diff_reads_what_its_agent_did_once() {
         let mut app = finished_behind_the_tracks();
-        app.open_key(MrKey::new("acme/widgets", 411));
-        assert_eq!((unread(&app), marked_read(&app.take_actions())), (0, vec![411]));
+        let back = app.handle_key(code(KeyCode::Esc));
+        assert_eq!((app.focus, marked_read(&back), unread(&app)), (Focus::Review, vec![411], 0));
+        assert_eq!(marked_read(&press(&mut app, "j")), [] as [u64; 0]);
     }
 
     #[test]
     fn a_listing_asked_before_the_mr_was_read_does_not_bring_it_back() {
         let mut app = finished_behind_the_tracks();
-        app.open_key(MrKey::new("acme/widgets", 411));
-        app.show_all_tracks();
+        app.handle_key(code(KeyCode::Esc));
         app.apply(listing_of(app.sessions.clone()));
         assert_eq!(unread(&app), 0);
+    }
+
+    #[test]
+    fn a_diff_left_for_another_mr_still_loading_is_not_read() {
+        let mut app = finished_behind_the_tracks();
+        let going = app.open_key(MrKey::new("acme/widgets", 1521));
+        let sent = app.after_input(going);
+        app.apply(listing_of(app.sessions.clone()));
+        assert_eq!((marked_read(&sent), marked_read(&app.take_actions()), unread(&app)), (vec![], vec![], 1));
+    }
+
+    #[test]
+    fn an_agent_that_finishes_while_i_am_in_another_window_is_read_when_i_come_back() {
+        let mut app = finished_behind_the_tracks();
+        let finished = app.sessions.clone();
+        app.apply(sessions([]));
+        app.handle_key(code(KeyCode::Esc));
+        app.terminal_focus(false);
+        app.apply(listing_of(finished));
+        assert_eq!((marked_read(&app.take_actions()), unread(&app)), (vec![], 1));
+        assert_eq!((marked_read(&app.focus_gained()), unread(&app)), (vec![411], 0));
     }
 
     #[test]

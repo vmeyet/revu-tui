@@ -262,7 +262,8 @@ impl App {
             self.opening.take_if(|opening| *opening == key);
             self.offline = None;
             self.opened.insert(key, self.today);
-            self.read_agent_on_screen();
+            let read = self.read_agent_on_screen();
+            self.composed.extend(read);
             self.schedule_review();
             self.ask_reading();
             if self.prefetch_due {

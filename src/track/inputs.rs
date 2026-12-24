@@ -207,7 +207,7 @@ mod tests {
                 memory,
                 shown: &[],
                 sessions: &[],
-                last_opened: &HashMap::new(),
+                last_read: &HashMap::new(),
                 today: today(),
                 guesses: true,
             }

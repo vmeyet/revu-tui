@@ -376,7 +376,7 @@ impl Track {
             }
             let is_elsewhere = |mr: &MrKey| on_me.contains(mr) || to_come.get(mr).is_some_and(|&steps| steps > 0);
             let step = Step::new(step, frees, &progress, reader, is_elsewhere, agents_on(at));
-            on_me.extend(step.turn.as_ref().and_then(Turn::mr_on_me).cloned());
+            on_me.extend(step.turn.as_ref().filter(|turn| turn.my_move().is_some()).and_then(|turn| turn.mr.clone()));
             step
         };
         let steps: Vec<Step> = steps.into_iter().zip(frees).enumerate().map(step).collect();
