@@ -1,7 +1,7 @@
 //! Invented queue rows the track tests share.
 use crate::agent::{Session, SessionState, Watched};
 use crate::forge::{Hosts, Kind, MergeVerdict, MrKey, QueueMr, Sections, Where};
-use crate::track::{Memory, Plan, Plans, Sighting, Track, from_queue};
+use crate::track::{Memory, Overview, Plan, Plans, Sighting, Track, from_queue};
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -86,6 +86,17 @@ pub(crate) fn plan_track(text: &str) -> Track {
     let plan = Plan::parse("docs/plans/x.md", text).unwrap().with_my_change(true);
     let plans = Plans { project: "acme/widgets".into(), plans: vec![plan] };
     tracks(&Sections::default(), Some(&plans), &Memory::default()).remove(0)
+}
+
+/// The one track of a stack.
+pub(crate) fn stack_track(mine: Vec<QueueMr>) -> Track {
+    tracks(&Sections { mine, ..Sections::default() }, None, &Memory::default()).remove(0)
+}
+
+/// What an AI wrote of `track`: `line`, and `about A` on its step A.
+pub(crate) fn overview_of(track: &Track, line: &str) -> Overview {
+    let steps = track.steps.iter().map(|step| (step.id.to_string(), format!("about {}", step.id))).collect();
+    Overview::new(track, line, &steps, today()).unwrap()
 }
 
 /// Every test's day, the one the MRs of `mr` were last changed on.

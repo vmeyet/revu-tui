@@ -13,6 +13,8 @@ mod spec;
 mod subject;
 mod terminal;
 mod timed;
+#[cfg_attr(not(test), expect(dead_code, reason = "the pages of the tracks do not ask for one yet"))]
+mod track_overview;
 mod watch;
 mod worktree;
 
@@ -34,6 +36,7 @@ pub(crate) use finding::tests::FULL_COMMENT;
 pub(crate) use place::check_split;
 pub(crate) use subject::{Branch, Mr, Subject, one_line, shortened};
 pub(crate) use terminal::Terminal;
+pub(crate) use timed::Stop;
 pub(crate) use watch::{Listing, ProjectBranch, Watched};
 
 /// A listing, or a terminal asked for a pane, answers well within this; past it the program is stuck.
@@ -52,11 +55,14 @@ pub(crate) struct Call {
     pub(crate) limit: Duration,
     /// What it reads on its stdin; none gives it an empty one.
     pub(crate) input: Option<String>,
+    /// What stops it before its limit.
+    pub(crate) stop: Option<Stop>,
 }
 
 impl Call {
     fn new<S: AsRef<str>>(argv: &[S]) -> Self {
-        Self { argv: argv.iter().map(|word| word.as_ref().to_owned()).collect(), dir: None, path: None, limit: QUICK_TIMEOUT, input: None }
+        let argv = argv.iter().map(|word| word.as_ref().to_owned()).collect();
+        Self { argv, dir: None, path: None, limit: QUICK_TIMEOUT, input: None, stop: None }
     }
 
     fn slow(self) -> Self {
@@ -154,8 +160,12 @@ pub(crate) struct Programs;
 
 impl Run for Programs {
     fn output(&self, call: &Call) -> Result<String> {
-        let ended = timed::output_within(call.command(), call.input.as_deref(), call.limit).map_err(|error| not_started(call, error))?;
-        let output = ended.with_context(|| format!("`{}` took longer than {}s: revu stopped it", call.named(), call.limit.as_secs()))?;
+        let ended = timed::output_within(call.command(), call.input.as_deref(), call.limit, call.stop.as_ref())
+            .map_err(|error| not_started(call, error))?;
+        let output = ended.with_context(|| match &call.stop {
+            Some(stop) if stop.is_asked() => format!("nobody waits for `{}` any more: revu stopped it", call.named()),
+            _ => format!("`{}` took longer than {}s: revu stopped it", call.named(), call.limit.as_secs()),
+        })?;
         let printed = String::from_utf8_lossy(&output.stdout);
         if !output.status.success() {
             let complained = crate::sanitize::text(&String::from_utf8_lossy(&output.stderr)).into_owned();

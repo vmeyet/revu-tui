@@ -1,6 +1,7 @@
 //! What an MR was supposed to do, for the quick review to check it against: the issues it closes, and the plan or spec
 //! files of the repository its description names. Others wrote all of it, so it reaches the agent as data.
-use super::quick_review::{NamedLine, fenced};
+use super::claude::fenced;
+use super::quick_review::NamedLine;
 use super::subject::shortened;
 use super::{Run, worktree};
 use crate::forge::{Issue, Mr, Position, Sha};

@@ -16,6 +16,7 @@ pub(crate) enum Writer {
     Reader,
     /// The goal of the plan.
     Plan,
+    Ai,
     /// Nobody: what revu knows of its MRs.
     Facts,
 }
@@ -31,9 +32,11 @@ impl About {
 }
 
 impl Track {
-    /// Its description, else who writes its MRs and when one last changed: `nina · 2h`, in the words `author` and `day` give.
+    /// Its description, else what an AI wrote of it, else who writes its MRs and when one last changed: `nina · 2h`, in the words
+    /// `author` and `day` give.
     pub(crate) fn about(&self, author: impl FnOnce(&QueueMr) -> String, day: impl FnOnce(DateTime<Utc>) -> String) -> About {
-        self.description.clone().unwrap_or_else(|| {
+        let by_ai = || self.overview.as_ref().map(|text| About { text: text.as_str().to_owned(), by: Writer::Ai });
+        self.description.clone().or_else(by_ai).unwrap_or_else(|| {
             let facts = [self.every_mr().next().map(author), self.last_changed().map(day)];
             About { text: facts.into_iter().flatten().collect::<Vec<_>>().join(" · "), by: Writer::Facts }
         })
