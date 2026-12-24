@@ -420,7 +420,8 @@ mod tests {
             tracks.iter().map(|track| format!("{} {}", track.id, track.progress())).collect()
         };
         let stack = [(1, "a", "main"), (2, "b", "a"), (3, "c", "b"), (4, "d", "c")];
-        assert_eq!(ids(&widgets_in(dir.path(), &gitlab_listing(&stack, &[]).await)).await, ["acme/widgets!1 4 steps"]);
+        let whole = gitlab_listing(&stack, &[]).await;
+        assert_eq!(ids(&widgets_in(dir.path(), &whole)).await, ["acme/widgets!1 4 steps"]);
         let server = gitlab_listing(&[stack[0], stack[2], stack[3]], &stack[1..2]).await;
         let ctx = widgets_in(dir.path(), &server);
         list::read_queue(&ctx, vec![], &args).await.unwrap();
@@ -435,7 +436,8 @@ mod tests {
     async fn a_track_stays_whole_while_the_forge_does_not_say_where_an_mr_that_left_stands() {
         let dir = tempfile::tempdir().unwrap();
         let steps = async |queue: &[Row], cached: bool| -> Vec<Vec<String>> {
-            let ctx = widgets_in(dir.path(), &gitlab_listing(queue, &[]).await);
+            let server = gitlab_listing(queue, &[]).await;
+            let ctx = widgets_in(dir.path(), &server);
             let tracks = read_tracks(&ctx, &ListArgs { cached }, None, now().date_naive()).await.unwrap();
             tracks.iter().map(|track| track.steps.iter().map(|step| step.id.to_string()).collect()).collect()
         };
