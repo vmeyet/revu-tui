@@ -132,7 +132,7 @@ impl App {
                 self.start_share(None);
                 vec![]
             }
-            Act::Session if !self.key_is_held() => self.open_session(crate::agent::Choice::Find),
+            Act::Session if !self.key_is_held() => self.open_session_here(),
             Act::QuickReview if !self.key_is_held() => self.start_quick_review(),
             Act::ZoomOut => self.zoom_out(),
             Act::FocusLeft => self.focus_left(),

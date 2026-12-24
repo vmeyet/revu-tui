@@ -64,6 +64,7 @@ mod threads;
 #[cfg(test)]
 mod timing;
 mod title;
+mod track_agents;
 mod track_choices;
 #[cfg(test)]
 mod track_fixtures;
@@ -402,8 +403,13 @@ pub(crate) enum Action {
         subject: Box<crate::agent::Subject>,
         choice: crate::agent::Choice,
     },
-    /// What the session of each of `subjects` is doing, read in one go.
-    ReadSessionStates(Vec<crate::agent::Subject>),
+    /// What every agent session is doing, read in one go; the subjects are what revu may have opened one for.
+    WatchSessions(Vec<crate::agent::Subject>),
+    /// The reader has the MR on screen since its agent finished.
+    MarkAgentRead {
+        key: MrKey,
+        at: DateTime<Utc>,
+    },
     /// `K`: the agent's quick review of the MR, its findings written as the reader's drafts.
     QuickReview(Box<crate::agent::Mr>),
     /// `P` on a local diff: the worktree's `drafts`, written as `message`, to the agent session of `branch`.
@@ -800,8 +806,8 @@ pub(crate) enum Incoming {
         drafts: usize,
         some_issues_unread: bool,
     },
-    /// What the session of each queue row is doing; a row left out has none, or none the agent says.
-    SessionStates(HashMap<MrKey, crate::agent::SessionState>),
+    /// What every agent session is doing, and what the reader read of it.
+    Sessions(crate::agent::Listing),
     /// The session's program, ready for the terminal; the loop lends it.
     SessionReady(crate::agent::Handoff),
     /// Back from the session `said` names, with what went wrong if anything did.

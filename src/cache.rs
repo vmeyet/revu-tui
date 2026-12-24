@@ -20,6 +20,15 @@ pub(crate) struct Cache {
     dir: PathBuf,
 }
 
+/// The times the TUI stamps in the `state.json` of an MR.
+#[derive(Deserialize)]
+struct Stamps {
+    #[serde(default)]
+    opened_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    agent_read_at: Option<DateTime<Utc>>,
+}
+
 /// An MR the cache holds a folder for, and when anything in it was last written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Kept {
@@ -85,14 +94,14 @@ impl Cache {
         Ok(path)
     }
 
-    /// When I last opened the MR `key`, which the TUI stamps in its `state.json`.
+    /// When the MR `key` was last loaded in the TUI, in front of the reader or not.
     pub(crate) fn last_opened(&self, key: &MrKey) -> Option<DateTime<Utc>> {
-        #[derive(Deserialize)]
-        struct Stamp {
-            #[serde(default)]
-            opened_at: Option<DateTime<Utc>>,
-        }
-        self.read::<Stamp>(&keys::state(key))?.opened_at
+        self.read::<Stamps>(&keys::state(key))?.opened_at
+    }
+
+    /// When the reader last had the MR `key` on screen after its agent finished.
+    pub(crate) fn agent_read_at(&self, key: &MrKey) -> Option<DateTime<Utc>> {
+        self.read::<Stamps>(&keys::state(key))?.agent_read_at
     }
 
     /// Whether an entry is there, without reading it: a big diff is not parsed only to be dropped.

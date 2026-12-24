@@ -1,0 +1,44 @@
+---
+source: src/tui/app/track_agents.rs
+expression: "render(&mut on_step(plan_with_agents(), \"B\"), 110, 40)"
+---
+╭ Tracks › Bulk export ──────────────────────────────────────╮╭ B stream the rows ───────────────────────────╮
+│   Anyone can export a report of any size, with no timeout. ││ AGENT                                        │
+│                                                            ││ ? asks you · 4m · stream the rows            │
+│   ▪ ███ ▒▒▒ ▒▒▒ ░░░ ░░░ ░░░ +2               1 of 6 merged ││ One table for partial refunds, or two?       │
+│   p○ A  B?  C»  D◌   E   F                                 ││ here: it is on the branch of the step        │
+│                                                            ││                                              │
+│   ── BEFORE · 1 ────────────────────────────────────────── ││ Read 1,000 rows at a time (D1).              │
+│   ◐     p1○ Bigger disk for the workers       read agent   ││ - [ ] B1 the reader. Needs Z.                │
+│   │         no MR yet · frees 6 steps                      ││   ```sh                                      │
+│   │                                                        ││   # Needs C.                                 │
+│   │     ── STEPS · 6 ───────────────────────────────────── ││   export --all                               │
+│   ├─●   A   Export job                            merged   ││   ```                                        │
+│   │ │       the plan ticks it                              ││                                              │
+│ ▎ │ ├─◐ B?  stream the rows                 answer agent M ││ DONE WHEN                                    │
+│ ▎ │ │ │     !420 · nina · +180 −31 · 1d                    ││ a million rows export in a constant memory   │
+│   │ ◐ │ C»  Progress bar                       its agent   ││                                              │
+│   │ │ │     no MR yet · frees D F +1                       ││ DECIDED                                      │
+│   │ ○─╯ D◌  Download link                      waits B C   ││ D1 CSV only. Excel opens it.                 │
+│   │ │       no MR yet · frees F +1                         ││                                              │
+│   × │   E   Bigger cluster                       blocked   ││ NEXT                                         │
+│     │       the quota request                              ││ answer agent · its agent waits for your      │
+│   ×─┤   F   Mail when it is ready                blocked   ││ answer                                       │
+│     │       Q7, which is no step of the plan               ││                                              │
+│     │                                                      ││ NEEDS                                        │
+│     │   ── AFTER · 2 ───────────────────────────────────── ││ ● A Export job                        merged │
+│     ○   +1  Drop the old export                  waits D   ││                                              │
+│             no MR yet                                      ││ FREES                                        │
+│   ●     X   Tell support                          merged   ││ ○ D Download link                  waits B C │
+│             the plan ticks it                              ││ × F Mail when it is ready            blocked │
+│                                                            ││ ○ +1 Drop the old export             waits D │
+│   ── TO CHECK · 1 ──────────────────────────────────────── ││                                              │
+│   ≠ line 35: F needs Q7, which is no step of the plan      ││ MR                                           │
+│                                                            ││ !420 feat: stream the rows                 M │
+│                                                            ││ nina · +180 −31 · 1d                         │
+│                                                            ││ here: its description names the plan         │
+│                                                            ││                                              │
+│                                                            ││                                              │
+│                                                            ││                                              │
+╰────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────╯
+ gitlab.com · nina · !420: its agent waits for your answer · One table for partial refunds, or two?    ? help

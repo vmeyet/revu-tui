@@ -8,7 +8,6 @@ use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const PROGRAM: &str = "claude";
@@ -87,11 +86,6 @@ fn state_of(listed: &str, live: bool) -> Option<SessionState> {
 /// The background sessions Claude Code knows, the stopped ones too.
 pub(super) fn every_session(run: &dyn Run) -> Result<Vec<Session>> {
     sessions(&run.output(&Call::new(&[PROGRAM, "agents", "--json", "--all"]))?)
-}
-
-/// What every session Claude Code knows is doing, by the id that resumes it, which is the one revu remembers.
-pub(super) fn states(run: &dyn Run) -> Result<HashMap<String, SessionState>> {
-    Ok(every_session(run)?.into_iter().filter_map(|session| Some((session.resume_id, session.state?))).collect())
 }
 
 pub(super) fn session(agent: &Agent, jobs: &Path, subject: &Subject, kept: Option<&Kept>, choice: Choice) -> Result<Step> {
@@ -1057,33 +1051,6 @@ mod tests {
         ]);
         let states: Vec<Option<SessionState>> = sessions(&listed).unwrap().into_iter().map(|session| session.state).collect();
         assert_eq!(states, [Some(Working), Some(Waiting), Some(Done), Some(Stopped), Some(Stopped), None]);
-    }
-
-    #[test]
-    fn the_states_of_every_remembered_session_come_from_one_listing() {
-        let jobs = tempfile::tempdir().unwrap();
-        let listed = list(&[in_state("ab12cd34", "blocked", true), in_state("ma1n0000", "working", true)]);
-        let (agent, script) = claude(Script::default().says(LIST, &listed), jobs.path(), false);
-        let (_dir, cache) = cache();
-        let forgotten = Mr { key: crate::forge::MrKey::new("acme/widgets", 43), ..mr() };
-        let gone = Mr { key: crate::forge::MrKey::new("acme/widgets", 44), ..mr() };
-        remembering(&cache, &keys_session(), "x", WORKTREE, "ab12cd34");
-        remembering(&cache, &Subject::Branch(branch()).cache_key(), "y", WORKTREE, "ma1n0000");
-        remembering(&cache, &crate::cache::keys::session(&gone.key), "z", WORKTREE, "90900000");
-        let subjects = [Subject::Mr(mr()), Subject::Branch(branch()), Subject::Mr(forgotten), Subject::Mr(gone)];
-        let states = agent.states(&subjects, |_| Some(&cache)).unwrap();
-        let expected = HashMap::from([(mr().key, SessionState::Waiting), (branch().key, SessionState::Working)]);
-        assert_eq!(states, expected);
-        assert_eq!(script.lines(), [LIST]);
-    }
-
-    #[test]
-    fn with_no_session_remembered_claude_is_not_asked_for_states() {
-        let jobs = tempfile::tempdir().unwrap();
-        let (agent, script) = claude(Script::default(), jobs.path(), false);
-        let (_dir, cache) = cache();
-        assert!(agent.states(&[Subject::Mr(mr())], |_| Some(&cache)).unwrap().is_empty());
-        assert_eq!(script.lines(), [] as [String; 0]);
     }
 
     fn on_main(name: &str) -> Subject {

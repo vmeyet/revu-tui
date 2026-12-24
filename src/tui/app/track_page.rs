@@ -148,8 +148,8 @@ impl TrackPage {
 
 /// What waits on me first, else what can start, else the first step not merged.
 fn step_to_look_at(track: &Track) -> StepId {
-    let first = |wanted: fn(Stage) -> bool| track.steps.iter().find(|step| wanted(step.stage));
-    let step = track.first_on_me().or_else(|| first(|stage| stage == Stage::CanStart)).or_else(|| first(|stage| stage != Stage::Merged));
+    let first = |wanted: fn(&Step) -> bool| track.steps.iter().find(|step| wanted(step));
+    let step = track.first_on_me().or_else(|| first(Step::can_start)).or_else(|| first(|step| step.stage != Stage::Merged));
     step.unwrap_or(&track.steps[0]).id.clone()
 }
 

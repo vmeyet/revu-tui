@@ -60,8 +60,8 @@ impl App {
             plans: self.plans_told(),
             memory,
             shown: &self.tracks.all,
-            sessions: &[],
-            last_opened: &self.opened,
+            sessions: &self.sessions,
+            last_read: &self.agents_read,
             today: self.today.date_naive(),
             guesses: self.track_guesses,
         };

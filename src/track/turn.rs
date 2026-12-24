@@ -132,7 +132,7 @@ impl Turn {
         Self { who, why, mr: Some(mr.key()), since: Some(mr.updated_at) }
     }
 
-    pub(super) fn my_move(&self) -> Option<Move> {
+    pub(crate) fn my_move(&self) -> Option<Move> {
         if let Who::Me { next_move } = self.who { Some(next_move) } else { None }
     }
 
@@ -285,7 +285,7 @@ mod tests {
         let history = History::default();
         let to_review = to_review.iter().cloned().collect::<HashSet<_>>();
         let branches = Branches::new(&[], &history);
-        let reader = Reader { me: &me, to_review, knows_open: true, branches, last_opened: &std::collections::HashMap::new() };
+        let reader = Reader { me: &me, to_review, knows_open: true, branches, last_read: &std::collections::HashMap::new() };
         let turn = Turn::next(mr, &reader, below);
         (turn.who, turn.why)
     }

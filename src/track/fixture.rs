@@ -55,9 +55,9 @@ pub(crate) fn tracks_with(
     plans: Option<&Plans>,
     memory: &Memory,
     sessions: &[Arc<Watched>],
-    last_opened: &HashMap<MrKey, DateTime<Utc>>,
+    last_read: &HashMap<MrKey, DateTime<Utc>>,
 ) -> Vec<Track> {
-    from_queue(sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), plans, memory, sessions, last_opened)
+    from_queue(sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), plans, memory, sessions, last_read)
 }
 
 /// The session `name`, tied to nothing, that moved an hour after the MRs of `mr`.

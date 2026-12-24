@@ -6,7 +6,7 @@ use super::queue_view::{BAR_W, author_of, bar, scope_name, settle, slot, stale_m
 use super::theme::Theme;
 use super::ui::{draw_empty, short_age};
 use crate::forge::QueueMr;
-use crate::track::{About, Role, Stage, Step, Track, TrackStep, Waiting, Writer};
+use crate::track::{About, Role, Step, Track, TrackStep, Waiting, Writer};
 use chrono::{DateTime, Utc};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -115,7 +115,9 @@ fn title(app: &App, sections: &Sections) -> String {
     let on_me = if sections.waiting > 0 { format!(" · {} on you", sections.waiting) } else { String::new() };
     let can_start = if sections.startable > 0 { format!(" · {} can start", sections.startable) } else { String::new() };
     let stale = stale_mark(app);
-    format!("Tracks · {scope}{on_me}{can_start}{stale}")
+    let [asking, working, in_no_track] =
+        app.agent_counts().words().map(|words| words.map_or_else(String::new, |words| format!(" · {words}")));
+    format!("Tracks · {scope}{asking}{working}{on_me}{can_start}{in_no_track}{stale}")
 }
 
 fn nothing_shown(app: &App) -> &'static str {
@@ -160,7 +162,7 @@ fn card(app: &App, track: &Track, selected: bool, width: usize) -> Vec<Line<'sta
     let count = vec![Span::styled(track.progress(), Style::default().fg(theme.muted))];
     let to_do = to_do(theme, track);
     if width < WIDE {
-        let [squares, ids] = blocks(theme, track, width.saturating_sub(bar.width() + TAIL_W));
+        let [squares, ids] = blocks(app, track, width.saturating_sub(bar.width() + TAIL_W));
         return vec![
             spread(name, count, width),
             spread([vec![bar.clone()], squares].concat(), to_do, width),
@@ -168,7 +170,7 @@ fn card(app: &App, track: &Track, selected: bool, width: usize) -> Vec<Line<'sta
         ];
     }
     let blocks_w = (width / 3).clamp(40, 60);
-    let [squares, ids] = blocks(theme, track, blocks_w).map(Line::from);
+    let [squares, ids] = blocks(app, track, blocks_w).map(Line::from);
     let beside = |blocks: Line<'static>, tail: Spans| spread(blocks.spans, tail, blocks_w + TAIL_W).spans;
     let facts = vec![bar, Span::styled(about(app, track), Style::default().fg(theme.muted))];
     vec![spread(name, beside(squares, count), width), spread(facts, beside(ids, to_do), width)]
@@ -176,7 +178,7 @@ fn card(app: &App, track: &Track, selected: bool, width: usize) -> Vec<Line<'sta
 
 /// How many steps wait on me, else how many can start.
 fn to_do(theme: Theme, track: &Track) -> Spans {
-    let can_start = track.steps.iter().filter(|step| step.stage == Stage::CanStart).count();
+    let can_start = track.steps.iter().filter(|step| step.can_start()).count();
     match (track.waits_on_me().count(), can_start) {
         (0, 0) => vec![],
         (0, count) => vec![Span::styled(format!("{count} can start"), Style::default().fg(theme.link))],
@@ -193,19 +195,24 @@ pub(super) fn about(app: &App, track: &Track) -> String {
 
 /// One block per main step in the colour of who moves it, and its id under it, in `room` columns; the steps that do
 /// not fit are counted. What comes before the track is a small square each, and its follow-ups are a count.
-pub(super) fn blocks(theme: Theme, track: &Track, room: usize) -> [Spans; 2] {
+pub(super) fn blocks(app: &App, track: &Track, room: usize) -> [Spans; 2] {
+    let theme = app.theme;
     let painted = |step: &Step| marks::step(StepMark::from_step(step)).style(&theme);
     let with = |role: Role| track.steps.iter().filter(move |step| step.role == role);
-    let small = |step: &Step| (Span::styled("▪ ", painted(step)), Span::styled("p ", painted(step)));
-    let (mut squares, mut ids): (Spans, Spans) = with(Role::Before).take(MOST_BEFORE).map(small).unzip();
+    let small = |step: &Step| {
+        let mark = agent_mark(app, step).unwrap_or(Span::raw(" "));
+        (Span::styled("▪ ", painted(step)), [Span::styled("p", painted(step)), mark])
+    };
+    let (mut squares, ids): (Spans, Vec<[Span<'static>; 2]>) = with(Role::Before).take(MOST_BEFORE).map(small).unzip();
+    let mut ids: Spans = ids.into_iter().flatten().collect();
     let after = match with(Role::After).count() {
         0 => String::new(),
         count => format!("+{count}"),
     };
     let steps: Vec<&Step> = track.main_steps().collect();
     let room = room.saturating_sub(squares.len() * 2 + after.width());
-    let names: Vec<String> = steps.iter().take(room / (BLOCK_W + 1)).map(|step| step.id.to_string()).collect();
-    let block_w = names.iter().map(|id| id.width()).max().unwrap_or_default().max(BLOCK_W);
+    let names: Vec<Spans> = steps.iter().take(room / (BLOCK_W + 1)).map(|step| marked_id(app, step, painted(step))).collect();
+    let block_w = names.iter().map(|id| tail_w(id)).max().unwrap_or_default().max(BLOCK_W);
     let rest = |shown: usize| format!("… {} more ", steps.len() - shown);
     let shown = match room / (block_w + 1) {
         fit if fit >= steps.len() => steps.len(),
@@ -214,13 +221,26 @@ pub(super) fn blocks(theme: Theme, track: &Track, room: usize) -> [Spans; 2] {
     for (step, id) in steps.iter().zip(names).take(shown) {
         let block = marks::step(StepMark::from_step(step)).symbol.repeat(block_w);
         squares.extend([Span::styled(block, painted(step)), Span::raw(" ")]);
-        ids.extend([Span::styled(format!("{id:^block_w$}"), painted(step)), Span::raw(" ")]);
+        let gap = block_w - tail_w(&id);
+        ids.push(Span::styled(" ".repeat(gap / 2), painted(step)));
+        ids.extend(id);
+        ids.push(Span::styled(" ".repeat(gap - gap / 2 + 1), painted(step)));
     }
     if shown < steps.len() {
         squares.push(Span::styled(rest(shown), Style::default().fg(theme.faded)));
     }
     squares.push(Span::styled(after, Style::default().fg(theme.muted)));
     [squares, ids]
+}
+
+/// What the agent on `step` is doing.
+pub(super) fn agent_mark(app: &App, step: &Step) -> Option<Span<'static>> {
+    step.agent_state().map(|state| marks::session(state.into()).span(app))
+}
+
+/// The id of `step` with the mark of its agent after it, `C?`.
+pub(super) fn marked_id(app: &App, step: &Step, style: Style) -> Spans {
+    [Some(Span::styled(step.id.to_string(), style)), agent_mark(app, step)].into_iter().flatten().collect()
 }
 
 /// How wide each part of a waiting step is, one width for them all so they line up.
@@ -253,12 +273,12 @@ impl Columns {
 /// `review  !412 Download link   Bulk export  frees 2      +182 −31 · omar · 2d ✗`.
 fn waiting_line(app: &App, waiting: &Waiting<'_>, columns: &Columns, selected: bool, width: usize) -> Line<'static> {
     let theme = app.theme;
-    let &Waiting { track, step, next_move, .. } = waiting;
+    let &Waiting { track, step, next_move, turn } = waiting;
     let left = step_columns(theme, next_move.words(), StepMark::Me, TrackStep { track, step }, columns, selected);
-    let Some(mr) = step.next_mr() else { return Line::from(left) };
-    let marks = Marks::for_row(app, mr);
+    let mr = step.next_mr();
+    let marks = step.next_open_mr().map(|mr| Marks::for_row(app, mr)).unwrap_or_default();
     let badge = slot(app, marks.badge.or(marks.approval));
-    let meta = truncate(&meta(app, mr, width), columns.meta.saturating_sub(3));
+    let meta = truncate(&meta(app, mr, turn.since, width), columns.meta.saturating_sub(3));
     spread(left, vec![Span::styled(format!("{meta} "), Style::default().fg(theme.faded)), badge], width)
 }
 
@@ -293,12 +313,11 @@ pub(super) fn size_words(mr: &QueueMr) -> Option<String> {
     mr.size.map(|size| format!("+{} −{}", size.additions, size.deletions))
 }
 
-fn meta(app: &App, mr: &QueueMr, width: usize) -> String {
-    if width < VERY_WIDE {
-        return age(app, mr.updated_at);
-    }
-    let size = size_words(mr);
-    [size, Some(author_of(app, mr)), Some(age(app, mr.updated_at))].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+/// `+182 −31 · omar · 2d`, only the age where the row has no room for more.
+fn meta(app: &App, mr: Option<&QueueMr>, since: Option<DateTime<Utc>>, width: usize) -> String {
+    let mr = mr.filter(|_| width >= VERY_WIDE);
+    let facts = [mr.and_then(size_words), mr.map(|mr| author_of(app, mr)), since.map(|since| age(app, since))];
+    facts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
 pub(super) fn age(app: &App, day: DateTime<Utc>) -> String {

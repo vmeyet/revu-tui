@@ -266,7 +266,7 @@ impl App {
                 self.start_share(target.as_deref());
                 vec![]
             }
-            Command::Session => self.open_session(Choice::Find),
+            Command::Session => self.open_session_here(),
             Command::SessionPick => self.open_session(Choice::List),
             Command::QuickReview => self.start_quick_review(),
             Command::News => {

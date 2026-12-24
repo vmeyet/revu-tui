@@ -8,7 +8,8 @@ use super::zen::Walk;
 use super::{Action, App, Focus, List, MrKey, TrackPage};
 use crate::act::{Act, Pane};
 use crate::forge::{QueueMr, SizeAt};
-use crate::track::{self, GraphRow, Memory, Origin, Plans, Step, StepId, Track, TrackField, TrackId, TrackStep};
+use crate::track::{self, GraphRow, Memory, Move, Origin, Plans, Step, StepId, Track, TrackField, TrackId, TrackStep};
+use chrono::{DateTime, Utc};
 use crossterm::event::KeyEvent;
 use std::collections::HashSet;
 use vtui::toward::Toward;
@@ -274,6 +275,11 @@ impl Tracks {
         page.forget_answers(self.all.iter().find(|track| track.id == page.id));
     }
 
+    /// Whether an agent finished on the MR `key` after it was `last_read`.
+    pub(super) fn has_unread_agent(&self, key: &MrKey, last_read: Option<DateTime<Utc>>) -> bool {
+        self.all.iter().flat_map(|track| &track.steps).flat_map(|step| &step.agents).any(|agent| agent.is_unread_on(key, last_read))
+    }
+
     /// The step the cursor's row acts on.
     pub(super) fn step_here(&self) -> Option<TrackStep<'_>> {
         match self.showing {
@@ -320,10 +326,19 @@ impl App {
         let here = self.tracks.step_here()?;
         let name = here.step.next_mr().map_or_else(|| here.step.id.to_string(), |mr| self.hosts.reference(&mr.key()));
         let brief = if here.has_brief() { ", y copies its brief" } else { "" };
-        Some(format!("{name}: {}{brief}", here.track.reason(here.step)))
+        let asked: String = here.step.questions().into_iter().map(|question| format!(" · {question}")).collect();
+        Some(format!("{name}: {}{asked}{brief}", here.track.reason(here.step)))
     }
 
-    /// `enter`: into the track, or into the diff of the step's MR; on a guess, it takes it.
+    /// The row under the cursor waits for my answer to its agent.
+    fn is_on_an_agent_that_asks(&self) -> bool {
+        let rows = self.tracks.rows();
+        let here = rows.get(self.tracks.selected()).filter(|_| self.tracks.showing == Showing::All);
+        matches!(here, Some(TrackRow::Waiting(waiting)) if waiting.next_move == Move::AnswerAgent)
+    }
+
+    /// `enter`: into the track, into the session of an agent that asks, or into the diff of the step's MR; with no MR, into the
+    /// session of its agent. On a guess, it takes it.
     pub(super) fn open_from_tracks(&mut self) -> Vec<Action> {
         if self.tracks.open_under_cursor() {
             self.go_in(Zoom::Track);
@@ -332,11 +347,18 @@ impl App {
         if self.tracks.guess_here().is_some() {
             return self.accept_guess();
         }
+        if self.is_on_an_agent_that_asks()
+            && let Some(asked) = self.session_of_step()
+        {
+            return asked;
+        }
         self.open_mr_here()
     }
 
     fn open_mr_here(&mut self) -> Vec<Action> {
-        let Some(key) = self.tracks.next_mr().map(QueueMr::key) else { return self.say_no_mr() };
+        let Some(key) = self.tracks.next_mr().map(QueueMr::key) else {
+            return self.session_of_step().unwrap_or_else(|| self.say_no_mr());
+        };
         self.select_in_queue(&key);
         self.open_key(key)
     }

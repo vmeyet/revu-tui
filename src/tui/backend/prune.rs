@@ -55,7 +55,8 @@ async fn prune(forge: &Forge, cache: &Cache) {
     let listed = cache.clone();
     let Ok(kept) = blocking::run(move || Ok(listed.kept_mrs())).await else { return };
     let mut by_project: BTreeMap<ProjectPath, Vec<u64>> = BTreeMap::new();
-    for mr in &kept {
+    // `a` on a step with no MR keeps its session under the number 0, which no forge has.
+    for mr in kept.iter().filter(|mr| mr.number > 0) {
         by_project.entry(mr.project.clone()).or_default().push(mr.number);
     }
     let mut finished = std::collections::HashSet::new();
@@ -118,9 +119,13 @@ mod tests {
         let Homes { forge, cache, .. } = homes_on(&server, dir.path());
         cache.write("mr/acme+widgets/40/ai/answer.1.json", &1).unwrap();
         cache.write("mr/acme+widgets/42/mr.json", &2).unwrap();
+        cache.write("mr/acme+widgets/0/session.json", &3).unwrap();
         prune(&forge, &cache).await;
         prune(&forge, &cache).await;
-        let left: Vec<u64> = cache.kept_mrs().into_iter().map(|k| k.number).collect();
-        assert_eq!(left, [42]);
+        let mut left: Vec<u64> = cache.kept_mrs().into_iter().map(|k| k.number).collect();
+        left.sort_unstable();
+        assert_eq!(left, [0, 42]);
+        let asked = server.received_requests().await.unwrap();
+        assert!(asked.iter().all(|request| !request.url.query_pairs().any(|(_, value)| value == "0")), "no forge has an MR 0");
     }
 }

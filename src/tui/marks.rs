@@ -99,7 +99,9 @@ impl Slot {
     #[cfg(test)]
     pub(crate) fn shown_when(self) -> &'static str {
         match self {
-            Self::Session => "With `[agent] enabled = true` and Claude Code, once a session or a quick review has a state.",
+            Self::Session => {
+                "With `[agent] enabled = true` and Claude Code, once a session or a quick review has a state; on a track, after the name of a step."
+            }
             Self::Jev => "When Jev is on and has read the queue.",
             Self::Mention => "While someone's mention waits on you.",
             Self::Approval => "On every MR row.",
@@ -212,7 +214,7 @@ pub(crate) fn step(mark: StepMark) -> Glyph {
     match mark {
         StepMark::Merged => still("█", |t| t.success, "the step is merged"),
         StepMark::Me => still("▒", |t| t.warn, "you move the step next"),
-        StepMark::Others => still("▒", |t| t.accent, "someone else, or a pipeline, moves the step next"),
+        StepMark::Others => still("▒", |t| t.accent, "someone else, a pipeline or an agent moves the step next"),
         StepMark::CanStart => still("░", |t| t.link, "nobody started the step, and all it needs is merged"),
         StepMark::Waits => still("░", |t| t.faded, "another step merges first"),
         StepMark::Blocked => still("░", |t| t.danger, "something no step holds blocks the step"),

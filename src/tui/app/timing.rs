@@ -1,5 +1,6 @@
 //! How long opening and idling on a large MR take, in a release build: `cargo test --release -- --ignored timing --nocapture`.
 use super::test_support::*;
+use crate::agent::{ProjectBranch, SessionState, Watched};
 use crate::forge::{FoundMr, MrState};
 use crate::track::{Plan, Plans};
 use std::time::Instant;
@@ -121,12 +122,25 @@ fn large_tracks() -> (Sections, Plans) {
     (Sections { mine: (0..500).map(mr).collect(), ..Sections::default() }, Plans { project: "acme/widgets".into(), plans })
 }
 
+/// A session on the branch of an MR, of a step with none, or of nothing revu knows, one in three each.
+fn agent_on(at: u64) -> Arc<Watched> {
+    let name = match at % 3 {
+        0 => format!("part-{at}"),
+        1 => format!("feat/part{}-s{}", at % 50, 50 + at / 3),
+        _ => format!("chore/other-{at}"),
+    };
+    let state = [SessionState::Waiting, SessionState::Working, SessionState::Done][at as usize % 3];
+    let branch = Some(ProjectBranch { project: "acme/widgets".into(), name });
+    Arc::new(Watched { branch, ..crate::track::fixture::session(&format!("agent {at}"), state) })
+}
+
 fn on_large_track() -> App {
     let (sections, plans) = large_tracks();
     let mut app = scoped_app();
     app.apply(Incoming::TrackMemory { scope: Some("acme/widgets".into()), memory: Box::default() });
     app.apply(queue_answer(Some("acme/widgets"), sections, false));
     app.apply(Incoming::Plans(Box::new(plans)));
+    app.apply(listing_of((0..150).map(agent_on)));
     app.show_all_tracks();
     app.handle_key(code(KeyCode::Enter));
     draw(&mut app);
@@ -180,7 +194,7 @@ fn timing_of_tracks() {
         },
         draw,
     );
-    println!("50 plans of 100 steps and 500 MRs built again: {rebuild:.1} ms");
+    println!("50 plans of 100 steps, 500 MRs and 150 agents built again: {rebuild:.1} ms");
     println!("the same, each MR with 20 kB of prose and no link: {guessing:.1} ms");
     println!("a queue without 250 of them: {lands:.1} ms, and once they are said merged: {answered:.1} ms");
     println!("the graph of 100 steps laid out: {graph:.3} ms");

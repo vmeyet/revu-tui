@@ -20,8 +20,8 @@ pub(crate) struct Inputs<'a> {
     pub(crate) shown: &'a [Track],
     /// The sessions of the agents, tied to the steps by facts alone.
     pub(crate) sessions: &'a [Arc<Watched>],
-    /// When I last opened each MR, which says whether I read what an agent did in it.
-    pub(crate) last_opened: &'a HashMap<MrKey, DateTime<Utc>>,
+    /// When I last read what the agents did in each MR.
+    pub(crate) last_read: &'a HashMap<MrKey, DateTime<Utc>>,
     pub(crate) today: NaiveDate,
     /// `[tracks] guesses`.
     pub(crate) guesses: bool,
@@ -62,8 +62,8 @@ impl Inputs<'_> {
     }
 
     fn with_every_guess(self) -> Outcome {
-        let Self { sections, origin, hosts, me, plans, memory, shown, sessions, last_opened, today, .. } = self;
-        let tracks_over = |memory: &Memory| from_queue(sections, hosts, me, plans, memory, sessions, last_opened);
+        let Self { sections, origin, hosts, me, plans, memory, shown, sessions, last_read, today, .. } = self;
+        let tracks_over = |memory: &Memory| from_queue(sections, hosts, me, plans, memory, sessions, last_read);
         let Some(memory) = memory else {
             let tracks = tracks_over(&Memory::default());
             return Outcome { tracks, memory: None, to_save: None, unlisted: None };
@@ -112,7 +112,7 @@ mod tests {
             memory,
             shown,
             sessions: &[],
-            last_opened: &HashMap::new(),
+            last_read: &HashMap::new(),
             today,
             guesses: true,
         }
@@ -207,7 +207,7 @@ mod tests {
                 memory,
                 shown: &[],
                 sessions: &[],
-                last_opened: &HashMap::new(),
+                last_read: &HashMap::new(),
                 today: today(),
                 guesses: true,
             }

@@ -280,8 +280,8 @@ struct Reader<'a> {
     /// The queue lists every open MR; else nobody can say that a step is not started.
     knows_open: bool,
     branches: Branches<'a>,
-    /// When I last opened each MR.
-    last_opened: &'a HashMap<MrKey, DateTime<Utc>>,
+    /// When I last read what the agents did in each MR.
+    last_read: &'a HashMap<MrKey, DateTime<Utc>>,
 }
 
 /// A step that waits on me.
@@ -310,16 +310,16 @@ fn from_queue(
     plans: Option<&Plans>,
     memory: &Memory,
     sessions: &[Arc<Watched>],
-    last_opened: &HashMap<MrKey, DateTime<Utc>>,
+    last_read: &HashMap<MrKey, DateTime<Utc>>,
 ) -> Vec<Track> {
     let Pool { rows, history } = Pool::new(sections, memory);
     let to_review = sections.ready.iter().chain(&sections.to_review).map(QueueMr::key).collect();
     let (knows_open, branches) = (sections.has_every_open_mr(), Branches::new(&rows, &history));
-    let reader = Reader { me, to_review, knows_open, branches, last_opened };
+    let reader = Reader { me, to_review, knows_open, branches, last_read };
     let planned = plans.map(|plans| planned::outlines(plans, &rows, &history, hosts)).unwrap_or(Planned { outlines: vec![], others: rows });
     let stacks = stack::outlines(&planned.others, &history, hosts);
     let outlines: Vec<Outline> = planned.outlines.into_iter().chain(stacks).collect();
-    let mut agents_on = agents::agents_on(&outlines, plans, me, sessions, last_opened);
+    let mut agents_on = agents::agents_on(&outlines, plans, me, sessions, last_read);
     let track = |(track, outline)| Track::new(outline, &reader, |step| agents_on.remove(&StepAt { track, step }).unwrap_or_default());
     let tracks = outlines.into_iter().enumerate().map(track).collect();
     let mut tracks = memory.recognized(tracks, sections, plans);
@@ -376,7 +376,7 @@ impl Track {
             }
             let is_elsewhere = |mr: &MrKey| on_me.contains(mr) || to_come.get(mr).is_some_and(|&steps| steps > 0);
             let step = Step::new(step, frees, &progress, reader, is_elsewhere, agents_on(at));
-            on_me.extend(step.turn.as_ref().and_then(Turn::mr_on_me).cloned());
+            on_me.extend(step.turn.as_ref().filter(|turn| turn.my_move().is_some()).and_then(|turn| turn.mr.clone()));
             step
         };
         let steps: Vec<Step> = steps.into_iter().zip(frees).enumerate().map(step).collect();
@@ -565,6 +565,24 @@ impl Step {
         self.stage == Stage::CanStart && self.turn.is_none()
     }
 
+    /// What its agents ask me, when it waits on that.
+    pub(crate) fn questions(&self) -> Vec<&str> {
+        let asks = self.turn.as_ref().and_then(Turn::my_move) == Some(Move::AnswerAgent);
+        self.agents.iter().filter(|_| asks).filter_map(StepAgent::asks_here).collect()
+    }
+
+    /// The agent that gives the step its turn, else the most pressing one.
+    pub(crate) fn agent_to_open(&self) -> Option<&StepAgent> {
+        let gives_the_turn = |agent: &&StepAgent| self.turn.as_ref().is_some_and(|turn| agent.gives(turn));
+        self.agents.iter().find(gives_the_turn).or_else(|| self.agents.first())
+    }
+
+    /// The MR `agent` works on: the one to act on when it does several.
+    pub(crate) fn mr_of(&self, agent: &StepAgent) -> Option<&QueueMr> {
+        let next = self.next_mr().filter(|mr| agent.mrs().contains(&mr.key()));
+        next.or_else(|| self.every_mr().find(|mr| agent.mrs().first() == Some(&mr.key())))
+    }
+
     /// What the most pressing of its agents is doing; on a merged step, only one that still asks or works, and on no step left.
     pub(crate) fn agent_state(&self) -> Option<SessionState> {
         let shows = |agent: &&StepAgent| self.stage != Stage::Merged || agent.is_left_here();
@@ -586,6 +604,12 @@ impl Step {
         let on_turn = self.every_mr().find(|mr| Some(mr.key()) == on_turn.cloned());
         on_turn.or_else(|| self.mrs.iter().max_by_key(|member| (member.is_open(), member.mr.updated_at)).map(|member| &member.mr))
     }
+
+    /// The one of `next_mr`, unless it merged.
+    pub(crate) fn next_open_mr(&self) -> Option<&QueueMr> {
+        let next = self.next_mr()?.key();
+        self.open_mrs().find(|mr| mr.key() == next)
+    }
 }
 
 /// Who moves next on a step, of its open MRs with the agents on them and of `beside`, what an agent on none of them gives: one
@@ -600,7 +624,7 @@ fn turn_on(
 ) -> Option<Turn> {
     let turns = mrs.iter().filter(|member| member.is_open()).map(|member| {
         let below = member.waits_for.iter().find(|id| !progress.merged.contains(id));
-        agents::turn_with_agent(Turn::next(&member.mr, reader, below), agents, reader.last_opened.get(&member.mr.key()).copied())
+        agents::turn_with_agent(Turn::next(&member.mr, reader, below), agents, reader.last_read.get(&member.mr.key()).copied())
     });
     turns.chain(beside).min_by_key(|turn| (turn.my_move().is_none(), turn.mr_on_me().is_some_and(&is_elsewhere), turn.rank()))
 }

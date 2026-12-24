@@ -9,10 +9,15 @@ impl App {
         let shown: fn(&Self, Slot) -> bool = match self.focus {
             Focus::Queue => Self::shows_slot,
             Focus::Tracks if self.tracks.shows_one() => {
-                let marks = [Slot::Approval, Slot::Badge].into_iter().flat_map(Slot::glyphs);
+                let slots = [Slot::Session, Slot::Approval, Slot::Badge]
+                    .into_iter()
+                    .filter(|slot| *slot != Slot::Session || !self.sessions.is_empty());
+                let marks = slots.flat_map(Slot::glyphs);
                 return marks.chain(STEP_MARKS.map(marks::dot)).collect();
             }
-            Focus::Tracks => |_, slot| matches!(slot, Slot::Step | Slot::Approval | Slot::Badge),
+            Focus::Tracks => {
+                |app, slot| matches!(slot, Slot::Step | Slot::Approval | Slot::Badge) || slot == Slot::Session && !app.sessions.is_empty()
+            }
             Focus::Review | Focus::Side => return vec![],
         };
         SLOTS.into_iter().filter(|slot| shown(self, *slot)).flat_map(Slot::glyphs).collect()
@@ -133,7 +138,7 @@ mod tests {
         let mut app = with_queue();
         press(&mut app, "?");
         assert!(!lists(&mut app, Slot::Session));
-        app.apply(Incoming::SessionStates([(mr_key(), crate::agent::SessionState::Working)].into()));
+        app.apply(sessions_in([(mr_key(), crate::agent::SessionState::Working)]));
         assert!(lists(&mut app, Slot::Session));
     }
 

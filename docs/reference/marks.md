@@ -6,7 +6,7 @@ Press `?` on either to see the ones it shows now.
 
 ## Agent session
 
-With `[agent] enabled = true` and Claude Code, once a session or a quick review has a state.
+With `[agent] enabled = true` and Claude Code, once a session or a quick review has a state; on a track, after the name of a step.
 
 | Mark | Means |
 |---|---|
@@ -70,7 +70,7 @@ On All tracks and on a track's page, `-`: a block per step, in the colour its do
 |---|---|
 | `█` | the step is merged |
 | `▒` | you move the step next |
-| `▒` | someone else, or a pipeline, moves the step next |
+| `▒` | someone else, a pipeline or an agent moves the step next |
 | `░` | nobody started the step, and all it needs is merged |
 | `░` | another step merges first |
 | `░` | something no step holds blocks the step |

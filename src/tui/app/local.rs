@@ -129,13 +129,15 @@ impl App {
 
     /// What every key, click and paste leaves through: the terminal is in front, rows may have moved under the cursor,
     /// by a key, a sort or a filter, and the cursor's worktree shows beside them. With the keys elsewhere, the rows are
-    /// left alone: another way of opening may have moved the diff away from the cursor.
+    /// left alone: another way of opening may have moved the diff away from the cursor. Whichever way a diff came back in
+    /// front, what its agent did is read.
     pub(super) fn after_input(&mut self, actions: Vec<Action>) -> Vec<Action> {
         self.terminal_focused = true;
         self.follow_finished_search();
         self.forget_trail_on_the_queue();
         let sent = self.sending(actions);
-        [sent, self.follow_the_row()].concat()
+        let read = self.read_agent_on_screen().into_iter().collect();
+        [sent, read, self.follow_the_row()].concat()
     }
 
     /// The cursor's worktree, while the keys are on the rows.
@@ -213,12 +215,16 @@ impl App {
     }
 
     /// The terminal came back into focus: a local diff looks at once for what changed behind it, unless a look is on its way.
+    /// What an agent did meanwhile on the MR in front is read now.
     pub(crate) fn focus_gained(&mut self) -> Vec<Action> {
         self.terminal_focus(true);
-        let Some(open) = self.open.as_ref().filter(|open| open.key.is_local() && self.poll.mr_due.is_some()) else { return vec![] };
-        let action = Action::PollMr { key: open.key.clone(), head: open.review.mr.refs.head.clone() };
-        self.poll.mr_due = None;
-        vec![action]
+        let read = self.read_agent_on_screen();
+        let due = self.open.as_ref().filter(|open| open.key.is_local() && self.poll.mr_due.is_some());
+        let look = due.map(|open| Action::PollMr { key: open.key.clone(), head: open.review.mr.refs.head.clone() });
+        if look.is_some() {
+            self.poll.mr_due = None;
+        }
+        read.into_iter().chain(look).collect()
     }
 
     /// `B`: the palette, on `:target ` for the branch to come.
@@ -452,7 +458,7 @@ mod tests {
     fn snapshot_a_worktree_whose_session_waits_on_me() {
         let mut app = on_the_screen();
         let here = worktrees().mine[0].key();
-        app.apply(Incoming::SessionStates(HashMap::from([(here, crate::agent::SessionState::Waiting)])));
+        app.apply(sessions_in([(here, crate::agent::SessionState::Waiting)]));
         app.now = app.started;
         insta::assert_snapshot!("worktree_session_waiting", render(&mut app, 110, 18));
     }

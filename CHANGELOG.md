@@ -30,6 +30,9 @@ Each entry says what changed, then where, then how to use it.
 - **`revu tracks` shows the coding agents on your steps, and the one that asks you something comes first.**
   On the command line, on GitLab and GitHub, with `[agent] enabled` and Claude Code: a session joins the step whose MR or branch it works on.
   Run `revu tracks` to see its question, or `--json` for every agent of each step.
+- **All tracks and the page of a track show your coding agents, and the ones that ask you something come first.**
+  On the pages of `:tracks`, with `[agent] enabled` and Claude Code: `?` asks, `»` works, `○` finished and `◌` stopped, after the name of a step.
+  Press `a` on a step to open its session, or `enter` on an `answer agent` row; the story of the step has the question.
 - **Give a track your own name and description.**
   On the pages of `:tracks` and in `revu tracks`: only revu on this machine shows them, and the plan file does not change.
   Press `e` for the name or `E` for the description, and empty the text to go back to what the plan says.

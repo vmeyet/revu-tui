@@ -235,6 +235,10 @@ pub(crate) struct App {
     pub(crate) viewing: Option<crate::open::View>,
     /// `[agent] enabled`: `a` opens an agent session on an MR.
     pub(crate) agent: bool,
+    /// Every agent session, as last listed.
+    pub(super) sessions: Vec<std::sync::Arc<crate::agent::Watched>>,
+    /// When the reader last read what the agents did in each MR.
+    pub(super) agents_read: HashMap<MrKey, DateTime<Utc>>,
     /// What the session of each queue row is doing, as its agent last said; a row with no session is not in it.
     pub(crate) session_states: HashMap<MrKey, crate::agent::SessionState>,
     /// The MRs the agent is reviewing now, `K`: one review per MR at a time.
@@ -392,6 +396,8 @@ impl App {
             thumbs: settings.pictures.map_or_else(crate::tui::images::Thumbs::disabled, crate::tui::images::Thumbs::with_picker),
             viewing: None,
             agent: settings.agent,
+            sessions: vec![],
+            agents_read: HashMap::new(),
             session_states: HashMap::new(),
             quick_reviews: HashSet::new(),
             merge_check: None,
@@ -459,7 +465,7 @@ impl App {
             self.poll.queue_due = None;
             actions.push(Action::LoadQueue { scope: self.scope(), from_cache: false });
         }
-        actions.extend(self.session_states_tick());
+        actions.extend(self.sessions_tick());
         actions.extend(self.merge_check_tick());
         actions.extend(self.finished_search_tick());
         let Some((key, head)) = self.open.as_ref().map(|o| (o.key.clone(), o.review.mr.refs.head.clone())) else { return actions };

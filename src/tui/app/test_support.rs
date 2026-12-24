@@ -804,3 +804,16 @@ pub(super) fn shown(app: &App) -> Vec<String> {
 pub(super) fn palette_labels(app: &App) -> Vec<String> {
     app.palette_candidates(app.palette.as_ref().unwrap()).into_iter().map(|c| c.label).collect()
 }
+
+/// The listing of one session per MR, each remembered for its MR and doing what `states` says.
+pub(super) fn listing_of(sessions: impl IntoIterator<Item = Arc<crate::agent::Watched>>) -> Incoming {
+    Incoming::Sessions(crate::agent::Listing { sessions: sessions.into_iter().collect(), last_read: HashMap::new() })
+}
+
+pub(super) fn sessions_in(states: impl IntoIterator<Item = (MrKey, crate::agent::SessionState)>) -> Incoming {
+    let watched = |(key, state): (MrKey, crate::agent::SessionState)| {
+        let session = crate::track::fixture::session(&format!("agent of {}", key.number), state);
+        Arc::new(crate::agent::Watched { remembered_for: vec![key], ..session })
+    };
+    listing_of(states.into_iter().map(watched))
+}
