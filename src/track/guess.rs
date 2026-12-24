@@ -15,24 +15,36 @@ pub(crate) struct Guess {
     pub(crate) mr: QueueMr,
     /// The step it probably does.
     pub(crate) step: StepId,
-    /// What its description says of that step; `None` for an MR the reader had put there.
+    /// What its description says of that step.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) said: Option<String>,
+    /// How sure Jev is of it, in hundredths; with no words either, the reader had put the MR there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) sure: Option<u8>,
+    /// Jev is sure enough for the MR to show on the step itself, and not only as a thing to check.
+    pub(crate) joined: bool,
 }
 
 impl Guess {
     /// `mr` as a guess again, once the reader takes it out of the `step` they had put it in.
     pub(crate) fn of_added(mr: &QueueMr, step: &StepId) -> Self {
-        Self { mr: mr.clone(), step: step.clone(), said: None }
+        Self { mr: mr.clone(), step: step.clone(), said: None, sure: None, joined: false }
     }
 
     pub(crate) fn is_added_by_reader(&self) -> bool {
-        self.said.is_none()
+        self.said.is_none() && self.sure.is_none()
     }
 
     /// Why revu thinks so.
     pub(crate) fn why(&self) -> String {
-        self.said.as_ref().map_or_else(|| MatchedBy::Reader.words().to_owned(), |said| format!("its description says \"{said}\""))
+        let said = self.said.as_ref().map(|said| format!("its description says \"{said}\""));
+        let sure = self.sure.map(|sure| format!("Jev is {sure}% sure"));
+        match (said, sure) {
+            (Some(said), Some(sure)) => format!("{said}, and {sure}"),
+            (Some(said), None) => said,
+            (None, Some(sure)) => format!("its words are close to the step, and {sure}"),
+            (None, None) => MatchedBy::Reader.words().to_owned(),
+        }
     }
 }
 
@@ -58,7 +70,7 @@ pub(super) fn guesses(plans: &Plans, unplaced: &[Unplaced<'_>], authors: &Author
         let Some(said) = step_said(plan, &mr.description).filter(|_| !is_refused) else { continue };
         let step = &plan.steps[said.place];
         if !step.notes.is_ticked && (named_plan.is_some() || !step.id.is_number()) {
-            found[place].push(Guess { mr: (*mr).clone(), step: step.id.clone(), said: Some(said.words) });
+            found[place].push(Guess { mr: (*mr).clone(), step: step.id.clone(), said: Some(said.words), sure: None, joined: false });
         }
     }
     found
@@ -157,7 +169,15 @@ mod tests {
     #[test]
     fn a_track_keeps_a_few_guesses_however_many_mrs_say_a_step() {
         let many = (1..=50).map(|number| QueueMr { number, source_branch: format!("bar-{number}"), ..part_of_the_plan() }).collect();
-        assert_eq!(track(many, &Memory::default()).guesses.len(), MOST_GUESSES);
+        assert_eq!(track(many, &Memory::default()).with_few_guesses().guesses.len(), MOST_GUESSES);
+    }
+
+    #[test]
+    fn an_mr_that_joined_its_step_is_never_one_too_many() {
+        let mut full = track(vec![part_of_the_plan()], &Memory::default());
+        let last = Guess { joined: true, mr: mr(99, "lea", "last", "main"), ..full.guesses[0].clone() };
+        full.guesses = std::iter::repeat_n(full.guesses[0].clone(), MOST_GUESSES).chain([last]).collect();
+        assert_eq!(full.with_few_guesses().guesses[0].mr.number, 99);
     }
 
     #[test]

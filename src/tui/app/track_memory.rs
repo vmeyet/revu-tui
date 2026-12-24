@@ -8,6 +8,7 @@ impl App {
     /// A queue came from the forge: what it says of the tracks is remembered, once the MRs that left it were asked about.
     pub(super) fn fresh_queue_landed(&mut self) {
         self.tracks.origin = Origin::Forge;
+        self.tracks.scores.fresh_queue_landed();
         if let Some(unlisted) = self.read_tracks() {
             self.tracks.last_ask += 1;
             self.composed.push(Action::AskUnlisted { scope: self.scope(), unlisted, ask: self.tracks.last_ask });
@@ -52,6 +53,7 @@ impl App {
             self.show_tracks(vec![]);
             return None;
         };
+        let score_of = |mr: &MrKey| self.tracks.scores.of_mr(mr);
         let inputs = Inputs {
             sections,
             origin: self.tracks.origin,
@@ -64,8 +66,10 @@ impl App {
             last_read: &self.agents_read,
             today: self.today.date_naive(),
             guesses: self.track_guesses,
+            scores: if self.triage { Some(&score_of) } else { None },
         };
-        let Outcome { tracks, memory, to_save, unlisted } = inputs.outcome();
+        let Outcome { tracks, memory, to_save, unlisted, to_score } = inputs.outcome();
+        self.tracks.scores.left = to_score;
         self.tracks.memory = memory.map(Box::new);
         if let Some(sighting) = to_save {
             self.composed.push(Action::RememberTracks { scope: self.scope(), sighting: Box::new(sighting) });

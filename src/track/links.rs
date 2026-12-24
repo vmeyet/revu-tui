@@ -2,7 +2,7 @@
 //! `Depends on export.md#A` names the plan and no step, since revu does not understand it.
 use super::plan::{LeadingIds, Plan, seen_lines};
 use crate::mrref::is_url;
-use crate::named_files::{NamedFile, markdown_files_in};
+use crate::named_files::{NamedFile, markdown_files_in, may_name_markdown};
 use std::collections::HashMap;
 
 /// How many links of one description are read: anyone may write one, as long as they like.
@@ -52,6 +52,9 @@ impl<'p> PlanLinks<'p> {
     /// The plan `description` links steps of, on a line `Plan: export.md#C`, else in its first sentence when that is all it
     /// says; else the first plan it names, with no step.
     pub(super) fn read(&self, description: &str, mr_url: &str) -> Option<LinkedPlan> {
+        if !may_name_markdown(description) {
+            return None;
+        }
         let lines: Vec<&str> = seen_lines(description).collect();
         let on_plan_lines = lines.iter().filter_map(|line| self.after_plan_mark(line, mr_url));
         let on_plan_lines: Vec<LinkedPlan> = on_plan_lines.take(MOST_LINKS).collect();
@@ -253,6 +256,13 @@ mod tests {
         ] {
             assert_eq!(linked(&lettered(), &format!("Plan: {list}")), "B C", "{list}");
         }
+    }
+
+    #[test]
+    fn a_plan_is_linked_whatever_the_case_of_its_extension() {
+        let plans = vec![plan("docs/plans/EXPORT.MD", "- [ ] **A. Job.**\n- [ ] **B. Rows.**\n")];
+        assert_eq!(linked(&plans, "Plan: docs/plans/EXPORT.MD#B"), "B");
+        assert_eq!(linked(&plans, "Ends. Then é.é and md."), "-");
     }
 
     #[test]

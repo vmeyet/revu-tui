@@ -147,24 +147,49 @@ fn on_large_track() -> App {
     app
 }
 
+/// `on_large_track` with Jev on: an MR on the first step of each plan, and 450 whose titles are close to 20 steps each.
+fn on_close_tracks() -> App {
+    let (sections, _) = large_tracks();
+    let step = |at: usize| format!("- [ ] **S{at}. Word{} other{}.**\n", at % 250, at % 250);
+    let plan = |at: usize| {
+        let steps: String = (at * 100..(at + 1) * 100).map(step).collect();
+        Plan::parse(&format!("docs/plans/part{at}.md"), &format!("## Steps\n- [ ] **A. First.**\n{steps}")).unwrap()
+    };
+    let close = |(at, mr): (usize, QueueMr)| match at {
+        0..50 => QueueMr { description: format!("Plan: docs/plans/part{at}.md#A"), ..mr },
+        _ => QueueMr { title: format!("feat: word{} other{}", at % 250, at % 250), description: "A bar. ".repeat(300), ..mr },
+    };
+    let mine = sections.mine.into_iter().enumerate().map(close).collect();
+    let mut app = App::new(Settings { project: Some("acme/widgets".into()), triage: true, ..settings() });
+    app.today = today();
+    app.apply(Incoming::TrackMemory { scope: Some("acme/widgets".into()), memory: Box::default() });
+    app.apply(queue_answer(Some("acme/widgets"), Sections { mine, ..Sections::default() }, false));
+    app.apply(Incoming::Plans(Box::new(Plans { project: "acme/widgets".into(), plans: (0..50).map(plan).collect() })));
+    assert_eq!(app.tracks.scores.left.len(), 450);
+    app
+}
+
 #[test]
 #[ignore = "a timing, run on demand in release"]
 fn timing_of_tracks() {
+    let scoring = median_ms(on_close_tracks, App::rebuild_tracks);
     let rebuild = median_ms(on_large_track, App::rebuild_tracks);
     let long = "Adds a bar, and says how far each step of the export is.\n\n".repeat(400);
     let in_prose = |mr: QueueMr| QueueMr {
         description: format!("Part of {}.\n\n{long}", mr.description.trim_start_matches("Plan: ").split('#').next().unwrap()),
         ..mr
     };
-    let guessing = median_ms(
-        || {
+    let with_no_plan = |mr: QueueMr| QueueMr { description: long.clone(), ..mr };
+    let rebuilt_with = |describe: &dyn Fn(QueueMr) -> QueueMr| {
+        let app = || {
             let mut app = on_large_track();
             let sections = app.sections.take().unwrap();
-            app.sections = Some(Sections { mine: sections.mine.into_iter().map(in_prose).collect(), ..sections });
+            app.sections = Some(Sections { mine: sections.mine.into_iter().map(describe).collect(), ..sections });
             app
-        },
-        App::rebuild_tracks,
-    );
+        };
+        median_ms(app, App::rebuild_tracks)
+    };
+    let (guessing, unplanned) = (rebuilt_with(&in_prose), rebuilt_with(&with_no_plan));
     let sections = on_large_track().sections.unwrap();
     let left = Sections { mine: sections.mine[250..].to_vec(), ..Sections::default() };
     let lands = median_ms(on_large_track, |app| {
@@ -194,8 +219,9 @@ fn timing_of_tracks() {
         },
         draw,
     );
+    println!("tracks built with 450 mrs close to 20 steps each, for jev: {scoring:.2} ms");
     println!("50 plans of 100 steps, 500 MRs and 150 agents built again: {rebuild:.1} ms");
-    println!("the same, each MR with 20 kB of prose and no link: {guessing:.1} ms");
+    println!("the same, each MR with 20 kB of prose: {guessing:.1} ms when it names a plan, {unplanned:.1} ms when it names none");
     println!("a queue without 250 of them: {lands:.1} ms, and once they are said merged: {answered:.1} ms");
     println!("the graph of 100 steps laid out: {graph:.3} ms");
     println!("a frame of one track: {frame:.2} ms, a step down and its frame: {steps:.2} ms");

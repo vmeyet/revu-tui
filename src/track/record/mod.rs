@@ -437,6 +437,10 @@ impl Memory {
         self.records.members().filter(no_longer_builds_on_it).map(|(_, member)| member.mr.clone()).collect()
     }
 
+    pub(in crate::track) fn refusals(&self, plans: &Plans) -> Refusals<'_> {
+        Refusals::new(self.records.choices(), plans)
+    }
+
     /// What the reader chose of `mr` in `track`.
     pub(crate) fn choice_of(&self, track: &TrackId, mr: &MrKey) -> Option<&Choice> {
         self.records.0.iter().find(|record| record.id == *track)?.choices.of_mr(mr)

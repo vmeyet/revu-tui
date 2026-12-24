@@ -113,7 +113,7 @@ Tokens never go here: they live in the system's keychain.
 | Key | Type | Default | Does |
 |---|---|---|---|
 | `plans` | text | `docs/plans` | The folder of the plan files that `revu tracks` reads, from the root of the repository. |
-| `guesses` | true or false | `true` | Show, under `TO CHECK`, the open MRs that probably do a step of a plan. |
+| `guesses` | true or false | `true` | Show the open MRs that probably do a step of a plan; with Jev on, it reads text of the plan to say so. |
 
 ## `[usage]`
 

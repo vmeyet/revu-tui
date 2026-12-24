@@ -17,6 +17,7 @@ mod plan;
 mod planned;
 mod prose;
 mod record;
+mod score;
 pub(crate) mod stack;
 pub(crate) mod title;
 mod turn;
@@ -33,6 +34,9 @@ pub(crate) use inputs::{Inputs, Origin, Outcome};
 pub(crate) use plan::{Plan, PlanNotes, StepNotes};
 pub(crate) use planned::Plans;
 pub(crate) use record::{Memory, Records, Sighting, Unlisted, with_answers};
+#[cfg(test)]
+pub(crate) use score::StepText;
+pub(crate) use score::{MOST_STEPS, ScoreOf, Scored, ScoredMr, ToScore};
 pub(crate) use turn::{Move, Turn, Who};
 pub(crate) use words::{Edit, TrackField, TrackText};
 
@@ -381,9 +385,20 @@ impl Track {
         };
         let steps: Vec<Step> = steps.into_iter().zip(frees).enumerate().map(step).collect();
         let is_left = |guess: &Guess| steps.iter().any(|step| step.id == guess.step && step.stage != Stage::Merged);
-        let guesses = guesses.into_iter().filter(is_left).take(guess::MOST_GUESSES).collect();
+        let guesses = guesses.into_iter().filter(is_left).collect();
         let description = plan.as_ref().and_then(|plan| plan.goal.lines().next()).map(About::by_plan);
         Self { id, name, description, project, plan, steps, guesses, knows_open: reader.knows_open }
+    }
+
+    /// The MR that joined `step` on the word of Jev: it shows there, and still counts for nothing.
+    pub(crate) fn joined_guess(&self, step: &Step) -> Option<&Guess> {
+        self.guesses.iter().find(|guess| guess.joined && guess.step == step.id)
+    }
+
+    /// Those that joined their step stay first.
+    fn with_few_guesses(self) -> Self {
+        let (joined, others): (Vec<Guess>, Vec<Guess>) = self.guesses.into_iter().partition(|guess| guess.joined);
+        Self { guesses: joined.into_iter().chain(others).take(guess::MOST_GUESSES).collect(), ..self }
     }
 
     fn without_guesses(self) -> Self {
@@ -452,6 +467,7 @@ impl Track {
         match (step.stage, self.open_needs(step).as_slice()) {
             (Stage::Merged, _) if step.mrs.is_empty() => "the plan ticks it".to_owned(),
             (Stage::Merged, _) => "nothing is left to do on it".to_owned(),
+            (Stage::CanStart, _) if self.joined_guess(step).is_some() => "no MR links it, but one may do it".to_owned(),
             (Stage::CanStart, _) => "nobody started it".to_owned(),
             (Stage::InReview, _) if has_only_slices(&step.mrs) && step.open_mrs().next().is_none() => {
                 "a part of it merged, and the plan does not tick it yet".to_owned()

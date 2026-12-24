@@ -189,6 +189,7 @@ impl App {
                 self.composed.extend(follow);
             }
             Incoming::SessionLeft { said, outcome } => self.apply_session_left(&said, outcome),
+            Incoming::StepsScored { asked, scored } => self.take_scores(&asked, scored),
             Incoming::Triaged { key, verdict } => self.apply_triaged(key, verdict),
             Incoming::Read { key, head, reading } => self.apply_read(key, head, reading),
             Incoming::Failed { what, message } => self.apply_failure(what, message),
@@ -201,6 +202,7 @@ impl App {
             .into_iter()
             .flat_map(|incoming| {
                 self.apply(incoming);
+                self.ask_step_scores();
                 self.take_actions()
             })
             .collect()

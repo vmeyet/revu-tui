@@ -45,6 +45,9 @@ Each entry says what changed, then where, then how to use it.
 - **A track shows the MRs that probably do one of its steps, for you to accept or refuse.**
   On the page of a track and in `revu tracks`: an open MR whose description says `does step C` in prose, with no link to the step.
   Press `enter` on its row under `TO CHECK` to put it in the step, `x` to refuse it, or set `[tracks] guesses = false` to see none.
+- **With Jev on, see the MRs whose title or branch is close to a step nobody started, on that step when Jev is very sure.**
+  On the page of a track and in `revu tracks`, with `[ai.typesafe]` on: Jev also reads the start of those steps.
+  Press `enter` or `x` on its row under `TO CHECK` to accept or refuse it, or set `[tracks] guesses = false` to send nothing of your plans.
 
 ### Fixed
 

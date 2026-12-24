@@ -1,5 +1,6 @@
 //! From a queue to the tracks: what to show, what to save and what to ask the forge, for the TUI and `revu tracks` alike.
-use super::{Memory, Plans, Sighting, Track, Unlisted, from_queue};
+use super::score::{ScoredTracks, Scoring};
+use super::{Memory, Plans, ScoreOf, Sighting, ToScore, Track, Unlisted, from_queue};
 use crate::agent::Watched;
 use crate::forge::{Hosts, Identities, MrKey, Sections};
 use chrono::{DateTime, NaiveDate, Utc};
@@ -25,6 +26,8 @@ pub(crate) struct Inputs<'a> {
     pub(crate) today: NaiveDate,
     /// `[tracks] guesses`.
     pub(crate) guesses: bool,
+    /// The last answer of Jev on an MR; `None` when Jev is off.
+    pub(crate) scores: Option<&'a ScoreOf<'a>>,
 }
 
 /// Where a queue comes from, and how far the MRs that left it are known.
@@ -48,25 +51,37 @@ pub(crate) struct Outcome {
     pub(crate) to_save: Option<Sighting>,
     /// The MRs to ask the forge about, then to read again as `Origin::ForgeAsked`; `None` when there is none.
     pub(crate) unlisted: Option<Unlisted>,
+    /// What Jev did not answer yet; none when it is off, or while `unlisted` may still change which MRs are in a step.
+    pub(crate) to_score: Vec<ToScore>,
+}
+
+impl Outcome {
+    fn with_tracks(self, change: fn(Track) -> Track) -> Self {
+        Self { tracks: self.tracks.into_iter().map(change).collect(), ..self }
+    }
 }
 
 impl Inputs<'_> {
     pub(crate) fn outcome(self) -> Outcome {
-        let wants_guesses = self.guesses;
-        let outcome = self.with_every_guess();
-        if wants_guesses {
-            outcome
-        } else {
-            Outcome { tracks: outcome.tracks.into_iter().map(Track::without_guesses).collect(), ..outcome }
+        let Self { sections, me, plans, guesses, scores, .. } = self;
+        let outcome = self.with_guesses_in_prose();
+        if !guesses {
+            return outcome.with_tracks(Track::without_guesses);
         }
+        let (Some(memory), Some(plans), Some(scores)) = (&outcome.memory, plans, scores) else {
+            return outcome.with_tracks(Track::with_few_guesses);
+        };
+        let ScoredTracks { tracks, to_score } = Scoring { sections, me, plans, memory }.apply(outcome.tracks, scores);
+        Outcome { tracks, to_score: if outcome.unlisted.is_none() { to_score } else { vec![] }, ..outcome }
+            .with_tracks(Track::with_few_guesses)
     }
 
-    fn with_every_guess(self) -> Outcome {
+    fn with_guesses_in_prose(self) -> Outcome {
         let Self { sections, origin, hosts, me, plans, memory, shown, sessions, last_read, today, .. } = self;
         let tracks_over = |memory: &Memory| from_queue(sections, hosts, me, plans, memory, sessions, last_read);
         let Some(memory) = memory else {
             let tracks = tracks_over(&Memory::default());
-            return Outcome { tracks, memory: None, to_save: None, unlisted: None };
+            return Outcome { tracks, memory: None, to_save: None, unlisted: None, to_score: vec![] };
         };
         let memory = match origin {
             Origin::Forge | Origin::ForgeAsked => memory.after_queue(sections, shown),
@@ -74,7 +89,13 @@ impl Inputs<'_> {
         };
         let tracks = tracks_over(&memory);
         if origin == Origin::Cache {
-            return Outcome { tracks: memory.without_past(tracks, plans, today), memory: Some(memory), to_save: None, unlisted: None };
+            return Outcome {
+                tracks: memory.without_past(tracks, plans, today),
+                memory: Some(memory),
+                to_save: None,
+                unlisted: None,
+                to_score: vec![],
+            };
         }
         let unlisted = Some(memory.unlisted(sections)).filter(|unlisted| origin == Origin::Forge && !unlisted.is_empty());
         let to_save = match unlisted {
@@ -89,7 +110,7 @@ impl Inputs<'_> {
             }
             None => (memory, tracks),
         };
-        Outcome { tracks: memory.without_past(tracks, plans, today), memory: Some(memory), to_save, unlisted }
+        Outcome { tracks: memory.without_past(tracks, plans, today), memory: Some(memory), to_save, unlisted, to_score: vec![] }
     }
 }
 
@@ -115,6 +136,7 @@ mod tests {
             last_read: &HashMap::new(),
             today,
             guesses: true,
+            scores: None,
         }
         .outcome()
     }
@@ -210,6 +232,7 @@ mod tests {
                 last_read: &HashMap::new(),
                 today: today(),
                 guesses: true,
+                scores: None,
             }
             .outcome()
         };
@@ -218,5 +241,41 @@ mod tests {
         let edit = super::super::Edit::of_mr(&before.tracks[0], sections.mine[1].key(), Some(super::super::Choice::Added(b)), today());
         let moved = outcome(&plan_at("docs/plans/done/export.md"), before.memory.unwrap().with_edit(&edit));
         assert_eq!(moved.tracks[0].steps[1].mrs.len(), 1);
+    }
+
+    #[test]
+    fn jev_is_asked_nothing_while_the_mrs_that_left_may_still_move_a_step() {
+        let text = "## Steps\n- [ ] **A. Job.**\n- [ ] **B. Progress bar.**\n";
+        let plan = super::super::Plan::parse("docs/plans/export.md", text).unwrap();
+        let plans = Plans { project: "acme/widgets".into(), plans: vec![plan] };
+        let on_a = |number, branch: &str| crate::forge::QueueMr {
+            description: "Plan: docs/plans/export.md#A".into(),
+            ..mr(number, "lea", branch, "main")
+        };
+        let bar = crate::forge::QueueMr { title: "feat: progress bar".into(), ..mr(3, "lea", "bar", "main") };
+        let (hosts, me) = (Hosts::one("gitlab.com", Kind::GitLab), "nina".into());
+        let to_score = |origin, open: Vec<crate::forge::QueueMr>, memory: Memory| {
+            let sections = Sections { open, ..Sections::default() };
+            let outcome = Inputs {
+                sections: &sections,
+                origin,
+                hosts: &hosts,
+                me: &me,
+                plans: Some(&plans),
+                memory: Some(memory),
+                shown: &[],
+                sessions: &[],
+                last_read: &HashMap::new(),
+                today: today(),
+                guesses: true,
+                scores: Some(&|_| None),
+            }
+            .outcome();
+            (outcome.to_score.len(), outcome.memory.unwrap())
+        };
+        let (asked, memory) = to_score(Origin::Forge, vec![on_a(1, "one"), on_a(2, "two"), bar.clone()], Memory::default());
+        let one_left = vec![on_a(1, "one"), bar];
+        let waiting = to_score(Origin::Forge, one_left.clone(), memory.clone()).0;
+        assert_eq!((asked, waiting, to_score(Origin::ForgeAsked, one_left, memory).0), (1, 0, 1));
     }
 }

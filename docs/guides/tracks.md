@@ -250,6 +250,30 @@ revu reads only the start of the description, about 2,000 characters.
 
 An MR whose author works on the plan but that does not name it is asked about only for a step with a letter.
 A track shows ten such MRs at most.
+
+### With Jev
+
+With [Jev](ai.md) on, revu also asks it about MRs that say nothing of a step but whose words are close to one.
+Half the words of the step's title, and two at least, must be in the title or the branch of the MR.
+Common words such as `add` or `test` do not count, nor does one that more than 20 steps share.
+The step has no MR, and the MR names the plan or its author works on it.
+An author works on a plan when they have an MR there; so do you when you changed it lately.
+What Jev answers decides where the MR shows:
+
+| Jev is | The MR shows |
+|---|---|
+| 90% sure or more, and 15 points ahead of any other step and of any other MR on this one | On the row of the step, as `!451? may do it`, and under `TO CHECK` |
+| 60% sure or more | Under `TO CHECK` only |
+| Less sure | Nowhere, unless its description says the step |
+
+Even on the row of its step, it counts for nothing until you accept it: a step that could start still can.
+On that row, `enter` opens the MR, `x` refuses it, and `y` still copies the brief of a step that has one.
+With an agent on the step, `enter` opens its session instead.
+An MR that says its step in prose is asked about for that one alone, and only while the step has no MR.
+[What is sent](ai.md#what-is-sent) says what Jev reads, the text of your plan included.
+
+### See none
+
 Set `guesses = false` under `[tracks]` in the [config](../reference/config.md) to see none.
 
 ## What waits on you
@@ -330,7 +354,8 @@ That is `reader` for you, `plan` for the goal of the plan, or `facts` for what r
 Each step lists its own `agents`, with `state`, `since`, `question`, their `mrs`, and the fact they are `tied_by`.
 `mr` is null in `waits_on_you` when only the name of its branch puts an agent on the step.
 The `guesses` of a track are the MRs that may do a step, and none of them is in `steps`.
-Each has the `step`, and what its description `said`.
+Each has the `step`, what its description `said`, and how `sure` Jev is, out of 100.
+`joined` is true for one that shows on the row of its step.
 An MR you put in a step yourself has `"matched_by": "reader"`.
 Each step that can start comes with its `brief`: the goal, the step, its decisions and the line that links the MR back.
 

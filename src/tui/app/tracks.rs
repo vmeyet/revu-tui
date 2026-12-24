@@ -3,6 +3,7 @@ use super::keys::moved_row;
 use super::mouse::NOTCH_ROWS;
 use super::track_page::GuessRow;
 use super::track_rows::{RowId, TrackRow};
+use super::track_scores::StepScores;
 use super::trail::Zoom;
 use super::zen::Walk;
 use super::{Action, App, Focus, List, MrKey, TrackPage};
@@ -26,6 +27,8 @@ pub(crate) struct Tracks {
     pub(super) origin: Origin,
     /// How many times the forge was asked about the MRs that left; the last answer is the one that counts.
     pub(super) last_ask: u64,
+    /// Boxed as `plans` is.
+    pub(super) scores: Box<StepScores>,
     /// Kept by identity, so the rows may move under it; `None` until the page shows a row.
     cursor: Option<RowId>,
     pub(crate) scroll: usize,
@@ -258,9 +261,13 @@ impl Tracks {
         self.showing == Showing::All && matches!(self.rows().get(self.selected()), Some(TrackRow::Track(_)))
     }
 
-    /// The MR the keys act on: of the step under the cursor, the one `enter` opens, or of the guess under it.
+    /// The MR the keys act on: of the step under the cursor, the one `enter` opens, or of the guess under it. One that joined the
+    /// step counts only where the row names it, on the page of its track.
     pub(super) fn next_mr(&self) -> Option<&QueueMr> {
-        self.guess_here().map(|row| &row.guess.mr).or_else(|| self.step_here()?.step.next_mr())
+        self.guess_here().map(|row| &row.guess.mr).or_else(|| {
+            let TrackStep { track, step } = self.step_here()?;
+            step.next_mr().or_else(|| Some(&track.joined_guess(step).filter(|_| self.shows_one())?.mr))
+        })
     }
 
     /// The guess under the cursor of the page of one track.
@@ -337,8 +344,8 @@ impl App {
         matches!(here, Some(TrackRow::Waiting(waiting)) if waiting.next_move == Move::AnswerAgent)
     }
 
-    /// `enter`: into the track, into the session of an agent that asks, or into the diff of the step's MR; with no MR, into the
-    /// session of its agent. On a guess, it takes it.
+    /// `enter`: into the track, into the session of an agent that asks, or into the diff of the step's MR; with none, into the
+    /// session of its agent before the diff of an MR that may do it. On a guess, it takes it.
     pub(super) fn open_from_tracks(&mut self) -> Vec<Action> {
         if self.tracks.open_under_cursor() {
             self.go_in(Zoom::Track);
@@ -347,7 +354,8 @@ impl App {
         if self.tracks.guess_here().is_some() {
             return self.accept_guess();
         }
-        if self.is_on_an_agent_that_asks()
+        let has_no_mr = self.tracks.step_here().is_some_and(|here| here.step.next_mr().is_none());
+        if (has_no_mr || self.is_on_an_agent_that_asks())
             && let Some(asked) = self.session_of_step()
         {
             return asked;
@@ -357,7 +365,7 @@ impl App {
 
     fn open_mr_here(&mut self) -> Vec<Action> {
         let Some(key) = self.tracks.next_mr().map(QueueMr::key) else {
-            return self.session_of_step().unwrap_or_else(|| self.say_no_mr());
+            return self.say_no_mr();
         };
         self.select_in_queue(&key);
         self.open_key(key)
@@ -397,9 +405,10 @@ impl App {
         vec![]
     }
 
-    /// The link of the MR, else what to tell whoever builds the step.
+    /// The link of the MR, else what to tell whoever builds the step, even when an MR joined it: that may be wrong.
     fn copy_from_tracks(&mut self) -> Vec<Action> {
-        if let Some(mr) = self.tracks.next_mr() {
+        let is_to_start = self.tracks.step_here().is_some_and(|here| here.step.next_mr().is_none() && here.has_brief());
+        if let Some(mr) = self.tracks.next_mr().filter(|_| !is_to_start) {
             return vec![Action::copy_link(mr.web_url.clone())];
         }
         let here = self.tracks.step_here();
