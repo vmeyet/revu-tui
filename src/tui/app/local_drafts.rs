@@ -173,8 +173,7 @@ mod tests {
     #[test]
     fn sent_drafts_with_nothing_to_split_lend_the_terminal_to_the_session() {
         let mut app = with_a_kept_draft();
-        let argv = vec!["claude".into(), "attach".into(), "5e5510n0".into()];
-        let call = crate::agent::Call { argv, dir: None, path: None, limit: Duration::from_secs(15), input: None, stop: None };
+        let call = crate::agent::Call::new(&["claude", "attach", "5e5510n0"]);
         let handoff = Handoff { call, said: "a new session".into() };
         app.apply(Incoming::DraftsSent { key: local_key(), drafts: vec![HeldDraftId(1)], outcome: Outcome::Handoff(handoff.clone()) });
         assert_eq!(app.take_handoff(), Some(handoff));

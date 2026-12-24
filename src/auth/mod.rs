@@ -94,16 +94,15 @@ impl fmt::Debug for Env {
     }
 }
 
+/// The variables that may hold a token of a forge.
+pub(crate) const TOKEN_VARIABLES: [&str; 3] = ["GITLAB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"];
+
 impl Env {
     pub(crate) fn from_process() -> Self {
+        let [gitlab, github, gh] = TOKEN_VARIABLES;
         let read = |key: &str| std::env::var(key).ok().filter(|v| !v.is_empty());
         let origin = std::env::current_dir().ok().and_then(|dir| crate::mrref::origin_host(&dir));
-        Self {
-            gitlab_token: read("GITLAB_TOKEN"),
-            github_token: read("GITHUB_TOKEN").or_else(|| read("GH_TOKEN")),
-            host: read("GITLAB_HOST"),
-            origin,
-        }
+        Self { gitlab_token: read(gitlab), github_token: read(github).or_else(|| read(gh)), host: read("GITLAB_HOST"), origin }
     }
 
     /// A token variable goes only to the host `--host` or `GITLAB_HOST` names, else its forge's default

@@ -1,8 +1,9 @@
 //! A program given a time to end in: past it, the program and whatever it started are stopped.
+use super::Call;
 use crate::program::{AFTER_EXIT, Group};
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -45,23 +46,17 @@ impl Stop {
     }
 }
 
-/// What `command` printed once it ended, or `None` when it was stopped: still running after `limit`, or because `stop` was asked;
-/// `input` is written on its stdin, which is empty without it.
-pub(super) fn output_within(
-    mut command: Command,
-    input: Option<&str>,
-    limit: Duration,
-    stop: Option<&Stop>,
-) -> std::io::Result<Option<Output>> {
-    let stdin = if input.is_some() { Stdio::piped() } else { Stdio::null() };
-    let mut child = command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn()?;
+/// What `call` printed once it ended, or `None` when it was stopped: still running after its limit, or because its stop was asked.
+pub(super) fn output_within(call: &Call) -> std::io::Result<Option<Output>> {
+    let stdin = if call.input.is_some() { Stdio::piped() } else { Stdio::null() };
+    let mut child = call.command().stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn()?;
     let mut group = Group::led_by(Some(child.id()));
-    let fed = input.map(|input| feed(child.stdin.take(), input.to_owned()));
-    let printed = drain(child.stdout.take());
-    let complained = drain(child.stderr.take());
-    let deadline = Instant::now() + limit;
+    let fed = call.input.clone().map(|input| feed(child.stdin.take(), input));
+    let printed = drain(child.stdout.take(), call.most_bytes);
+    let complained = drain(child.stderr.take(), call.most_bytes);
+    let deadline = Instant::now() + call.limit;
     while child.try_wait()?.is_none() {
-        if Instant::now() >= deadline || stop.is_some_and(Stop::is_asked) {
+        if Instant::now() >= deadline || call.stop.as_ref().is_some_and(Stop::is_asked) {
             group.stop();
             child.wait()?;
             return Ok(None);
@@ -90,11 +85,12 @@ fn feed(pipe: Option<impl Write + Send + 'static>, input: String) -> JoinHandle<
     })
 }
 
-fn drain(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<std::io::Result<Vec<u8>>> {
+/// Up to `most_bytes`, then the pipe closes: a program that prints more ends on a broken pipe, instead of waiting on a full one.
+fn drain(pipe: Option<impl Read + Send + 'static>, most_bytes: u64) -> JoinHandle<std::io::Result<Vec<u8>>> {
     std::thread::spawn(move || {
         let mut bytes = vec![];
-        if let Some(mut pipe) = pipe {
-            pipe.read_to_end(&mut bytes)?;
+        if let Some(pipe) = pipe {
+            pipe.take(most_bytes).read_to_end(&mut bytes)?;
         }
         Ok(bytes)
     })
@@ -134,24 +130,34 @@ fn closed_within(all_closed: &impl Fn() -> bool, grace: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
-    fn sh(script: &str) -> Command {
-        let mut command = Command::new("sh");
-        command.args(["-c", script]);
-        command
+    fn sh(script: &str, limit: Duration) -> Call {
+        Call { limit, ..Call::new(&["sh", "-c", script]) }
     }
 
     #[test]
     fn a_program_that_ends_in_time_gives_what_it_printed() {
-        let output = output_within(sh("echo said; echo complained >&2; exit 3"), None, Duration::from_secs(5), None).unwrap().unwrap();
+        let output = output_within(&sh("echo said; echo complained >&2; exit 3", Duration::from_secs(5))).unwrap().unwrap();
         assert_eq!((output.stdout.as_slice(), output.stderr.as_slice()), (&b"said\n"[..], &b"complained\n"[..]));
         assert_eq!(output.status.code(), Some(3));
     }
 
     #[test]
     fn the_input_reaches_the_program_on_its_stdin() {
-        let output = output_within(sh("tr a-z A-Z"), Some("long diff"), Duration::from_secs(5), None).unwrap().unwrap();
+        let output = output_within(&Call { input: Some("long diff".into()), ..sh("tr a-z A-Z", Duration::from_secs(5)) }).unwrap().unwrap();
         assert_eq!(output.stdout, b"LONG DIFF");
+    }
+
+    #[test]
+    fn a_program_that_prints_without_end_is_read_up_to_its_most_and_ends() {
+        let started = Instant::now();
+        for script in ["exec yes", "exec yes >&2"] {
+            let endless = Call { most_bytes: 1_000, ..sh(script, Duration::from_secs(20)) };
+            let output = output_within(&endless).unwrap().expect("it ends before its limit");
+            assert_eq!(output.stdout.len() + output.stderr.len(), 1_000, "{script}");
+        }
+        assert!(started.elapsed() < Duration::from_secs(10), "it did not wait for its limit: {:?}", started.elapsed());
     }
 
     #[test]
@@ -162,10 +168,10 @@ mod tests {
                 Err(std::io::Error::other("pipe broke"))
             }
         }
-        assert_eq!(drained(drain(Some(Broken))).unwrap_err().to_string(), "pipe broke");
+        assert_eq!(drained(drain(Some(Broken), u64::MAX)).unwrap_err().to_string(), "pipe broke");
         let panicked = std::thread::spawn(|| -> std::io::Result<Vec<u8>> { panic!("reader died") });
         assert_eq!(drained(panicked).unwrap_err().to_string(), "reading the program's output panicked");
-        assert_eq!(drained(drain(None::<&[u8]>)).unwrap(), b"");
+        assert_eq!(drained(drain(None::<&[u8]>, u64::MAX)).unwrap(), b"");
     }
 
     #[test]
@@ -174,7 +180,7 @@ mod tests {
         let pid_file = dir.path().join("pid");
         let started = Instant::now();
         let script = format!("sleep 30 & echo $! > '{}'; wait", pid_file.display());
-        assert!(output_within(sh(&script), None, Duration::from_millis(300), None).unwrap().is_none());
+        assert!(output_within(&sh(&script, Duration::from_millis(300))).unwrap().is_none());
         assert!(started.elapsed() < Duration::from_secs(5), "it did not wait for the program: {:?}", started.elapsed());
         let pid = std::fs::read_to_string(&pid_file).unwrap();
         let is_alive = || Command::new("kill").args(["-0", pid.trim()]).stderr(Stdio::null()).status().unwrap().success();
@@ -189,14 +195,15 @@ mod tests {
     fn a_program_nobody_waits_for_any_more_is_stopped_before_its_limit() {
         let (stop, started) = (Stop::default(), Instant::now());
         drop(stop.on_drop());
-        assert!(output_within(sh("sleep 30"), None, Duration::from_secs(20), Some(&stop)).unwrap().is_none());
+        let nobody_waits = Call { stop: Some(stop), ..sh("sleep 30", Duration::from_secs(20)) };
+        assert!(output_within(&nobody_waits).unwrap().is_none());
         assert!(started.elapsed() < Duration::from_secs(10), "it did not wait for the program: {:?}", started.elapsed());
     }
 
     #[test]
     fn a_program_that_leaves_a_child_holding_its_output_still_gives_what_it_printed() {
         let started = Instant::now();
-        let output = output_within(sh("echo said; sleep 30 &"), None, Duration::from_secs(20), None).unwrap().unwrap();
+        let output = output_within(&sh("echo said; sleep 30 &", Duration::from_secs(20))).unwrap().unwrap();
         assert_eq!(output.stdout, b"said\n");
         assert!(started.elapsed() < Duration::from_secs(10), "it did not wait for the child: {:?}", started.elapsed());
     }
@@ -207,7 +214,7 @@ mod tests {
         let pid_file = dir.path().join("pid");
         let script = format!("perl -MPOSIX -e 'setsid(); sleep 30' & echo $! > '{}'", pid_file.display());
         let started = Instant::now();
-        let error = output_within(sh(&script), None, Duration::from_secs(20), None).unwrap_err();
+        let error = output_within(&sh(&script, Duration::from_secs(20))).unwrap_err();
         let pid = std::fs::read_to_string(&pid_file).unwrap();
         Command::new("kill").args(["-9", pid.trim()]).status().unwrap();
         assert!(error.to_string().contains("kept its output open"), "{error}");

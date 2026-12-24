@@ -4,6 +4,7 @@
 use super::subject::{one_line, shortened};
 use super::worktree::{self, Folder};
 use super::{Agent, Branch, Call, Case, Choice, Kept, Mr, Ready, Run, Session, SessionState, Step, Subject};
+use crate::{ai, auth};
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -38,7 +39,9 @@ struct Listed {
 /// other item revu cannot read is left out and logged.
 /// A listing that is not a list is an error: read as no session, it would start a second one beside the first.
 fn sessions(printed: &str) -> Result<Vec<Session>> {
-    let items: Vec<Value> = serde_json::from_str(printed).context("`claude agents --json` printed something other than a list")?;
+    // What serde says may quote the words of a session.
+    let items: Option<Vec<Value>> = serde_json::from_str(printed).ok();
+    let items = items.context("`claude agents --json` printed something other than a list")?;
     let listed = items.into_iter().filter(|item| !is_other_kind(item)).filter_map(|item| {
         let listed = serde_json::from_value::<Listed>(item);
         listed.inspect_err(|error| tracing::warn!("skipping a session claude listed: {}", without_values(error))).ok()
@@ -86,7 +89,12 @@ fn state_of(listed: &str, live: bool) -> Option<SessionState> {
 
 /// The background sessions Claude Code knows, the stopped ones too.
 pub(super) fn every_session(run: &dyn Run) -> Result<Vec<Session>> {
-    sessions(&run.output(&Call::new(&[PROGRAM, "agents", "--json", "--all"]))?)
+    listed(run, &["--all"])
+}
+
+fn listed(run: &dyn Run, which: &[&str]) -> Result<Vec<Session>> {
+    let words = [&[PROGRAM, "agents", "--json"], which].concat();
+    sessions(&run.output(&Call { is_output_private: true, ..Call::new(&words) })?)
 }
 
 pub(super) fn session(agent: &Agent, jobs: &Path, subject: &Subject, kept: Option<&Kept>, choice: Choice) -> Result<Step> {
@@ -344,7 +352,7 @@ fn start_in(agent: &Agent, subject: &Subject, folder: Folder, case: Case, messag
     let run = agent.run.as_ref();
     let name = subject.session_name();
     let printed = run.output(&start_call(subject, guard_flags(run, subject, &folder.dir), &name, message).in_dir(&folder.dir).slow())?;
-    let active = sessions(&run.output(&Call::new(&[PROGRAM, "agents", "--json"]))?)?;
+    let active = listed(run, &[])?;
     let session =
         started(&active, &printed, &name).with_context(|| format!("claude started a session it does not list: {}", printed.trim()))?;
     Ok(Ready { notice: folder.notice, ..ready(session, case) })
@@ -380,13 +388,15 @@ impl Tools {
 /// `claude -p` answering `prompt`, read on its stdin, in `dir` as JSON shaped by `schema`, with `tools`: anything else is
 /// refused and nobody is asked. Safe mode loads no hook, CLAUDE.md, plugin or skill, the user's
 /// included, since they would see the MR's text; the folder's own settings are not read, and no MCP server starts.
+/// It gets none of the tokens and keys revu reads from its environment.
 pub(super) fn one_shot(prompt: String, schema: &str, model: Option<&str>, tools: Tools, dir: &Path) -> Call {
     let model = model.map(|model| format!("--model={model}"));
     let words = [PROGRAM, "-p", "--output-format", "json", "--json-schema", schema, "--tools", tools.flag()];
     let locked =
         ["--permission-mode", "dontAsk", "--safe-mode", "--setting-sources", "user", "--strict-mcp-config", "--no-session-persistence"];
     let argv: Vec<String> = words.into_iter().chain(locked).map(str::to_owned).chain(model).collect();
-    Call { input: Some(prompt), ..Call::new(&argv).in_dir(dir) }
+    let hidden_variables = auth::TOKEN_VARIABLES.into_iter().chain(ai::Provider::ALL.map(ai::Provider::variable)).collect();
+    Call { input: Some(prompt), hidden_variables, ..Call::new(&argv).in_dir(dir) }
 }
 
 /// What a `one_shot` prints, as far as revu reads it.
@@ -528,6 +538,28 @@ mod tests {
         assert!(sessions[0].live && sessions[0].started.is_some_and(|at| at.timestamp() == 1_782_983_839));
         assert_eq!((sessions[1].name.as_str(), sessions[1].live, sessions[1].started), ("dd", false, None), "a name falls back to the id");
         assert!(super::sessions("claude: not logged in").is_err(), "a listing that is not a list is an error, not no session");
+    }
+
+    #[test]
+    fn a_listing_that_fails_repeats_no_word_of_a_session() {
+        let said = format!("{:#}", sessions(r#""the private words""#).unwrap_err());
+        assert!(!said.contains("private"), "{said}");
+        let script = Script::default().says("claude agents", "[]");
+        for which in [&["--all"][..], &[]] {
+            listed(&script, which).unwrap();
+        }
+        assert!(script.calls().iter().all(|call| call.is_output_private));
+    }
+
+    #[test]
+    fn a_one_shot_gets_no_token_of_revu_and_a_session_keeps_the_readers_environment() {
+        let hidden = |call: Call| -> Vec<String> {
+            let command = call.command();
+            command.get_envs().filter(|(_, value)| value.is_none()).map(|(name, _)| name.to_string_lossy().into_owned()).collect()
+        };
+        let one_shot = one_shot(String::new(), "{}", None, Tools::None, Path::new(REPO));
+        assert_eq!(hidden(one_shot), ["GH_TOKEN", "GITHUB_TOKEN", "GITLAB_TOKEN", "TYPESAFE_API_KEY"]);
+        assert_eq!(hidden(start_call(&Subject::Mr(mr()), &[], "revu: nxt", None)), [] as [&str; 0]);
     }
 
     #[test]

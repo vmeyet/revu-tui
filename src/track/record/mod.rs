@@ -7,7 +7,7 @@ use super::dates::Dates;
 use super::stack::is_long_lived;
 use super::words::{Change, Edit, Words};
 use super::{Member, Plans, StepId, Track, TrackId};
-use crate::forge::{FoundMr, MrKey, MrState, ProjectPath, QueueMr, Sections, Where};
+use crate::forge::{FoundMr, Host, MrKey, MrState, ProjectPath, QueueMr, Sections, Where};
 use chrono::NaiveDate;
 use matching::{Match, Shown};
 use serde::{Deserialize, Serialize};
@@ -269,6 +269,19 @@ impl Records {
         };
         let dated = self.0.into_iter().map(|record| Record { dates: record.dates.dated(today), ..record });
         Self(dated.filter(|record| !is_old(record)).collect())
+    }
+
+    /// Without the MRs of `host`, what the reader chose of them, and the stacks there.
+    pub(crate) fn without_host(self, host: &Host) -> Self {
+        let is_there = |mr: &MrKey| mr.host.other() == Some(host);
+        let is_stack_there = |id: &TrackId| matches!(id, TrackId::Stack(base) if is_there(base));
+        let without = |record: Record| {
+            let members = record.members.into_iter().filter(|member| !is_there(&member.mr));
+            let unlinked = |member: RecordedMr| RecordedMr { builds_on: member.builds_on.filter(|below| !is_there(below)), ..member };
+            Record { members: members.map(unlinked).collect(), choices: record.choices.without(is_there), ..record }
+        };
+        let elsewhere = self.0.into_iter().filter(|record| !is_stack_there(&record.id));
+        Self(elsewhere.map(without).filter(Record::is_kept).collect())
     }
 
     fn dates_under(&self, id: &TrackId) -> Dates {

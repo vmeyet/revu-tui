@@ -83,6 +83,10 @@ impl Choices {
         Self(self.0.into_iter().filter(stays).collect())
     }
 
+    pub(super) fn without(self, is_left_out: impl Fn(&MrKey) -> bool) -> Self {
+        Self(self.0.into_iter().filter(|(mr, _)| !is_left_out(mr)).collect())
+    }
+
     /// With `choice` for `mr`, or none any more. Past `MOST_CHOICES`, a refused one is forgotten first, the lowest number of them.
     pub(super) fn with(mut self, mr: &MrKey, choice: Option<Choice>) -> Self {
         self.0.remove(mr);
