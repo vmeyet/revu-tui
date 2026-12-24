@@ -63,7 +63,9 @@ impl StepMark {
         match (step.turn.as_ref().map(|turn| &turn.who), step.stage) {
             (Some(Who::Me { .. }), _) => Self::Me,
             (Some(Who::Step { .. }), _) | (None, Stage::Waits) => Self::Waits,
-            (Some(Who::People { .. } | Who::Pipeline | Who::Nobody), _) | (None, Stage::Draft | Stage::InReview) => Self::Others,
+            (Some(Who::People { .. } | Who::Pipeline | Who::Agent | Who::Nobody), _) | (None, Stage::Draft | Stage::InReview) => {
+                Self::Others
+            }
             (None, Stage::Merged) => Self::Merged,
             (None, Stage::CanStart) => Self::CanStart,
             (None, Stage::Blocked) => Self::Blocked,

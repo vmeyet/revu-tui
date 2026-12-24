@@ -61,6 +61,7 @@ impl App {
             memory,
             shown: &self.tracks.all,
             sessions: &[],
+            last_opened: &self.opened,
             today: self.today.date_naive(),
             guesses: self.track_guesses,
         };

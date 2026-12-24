@@ -2,19 +2,20 @@ use super::list::{self, ListedQueue};
 use crate::agent::{Agent, Subject, Watched};
 use crate::cli::ListArgs;
 use crate::ctx::{Ctx, Home};
-use crate::forge::{FoundMr, Kind, ProjectPath, Sections};
+use crate::forge::{FoundMr, Kind, MrKey, ProjectPath, Sections};
 use crate::log::OrWarn as _;
 use crate::open::Checkout;
 use crate::render::{self, Cell, Style, Theme, cell, right};
 use crate::sizes::Counter;
 use crate::track::{
-    self, About, AgentCounts, AgentFacts, Inputs, Memory, Origin, Outcome, Plans, Role, Sighting, Spot, Stage, Step, StepId, ToCheck,
-    Track, TrackId, TrackStep, Turn, Unlisted, Waiting, Who,
+    self, About, AgentCounts, AgentFacts, Inputs, Memory, Move, Origin, Outcome, Plans, Role, Sighting, Spot, Stage, Step, StepAgent,
+    StepId, ToCheck, Track, TrackId, TrackStep, Turn, Unlisted, Waiting, Who,
 };
 use crate::track_store::{self, Asker};
 use anyhow::Result;
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 const NAME_W: usize = 48;
@@ -23,6 +24,7 @@ const ABOUT_W: usize = 100;
 const BLOCKER_W: usize = 80;
 /// Room for why an MR may do a step.
 const GUESS_W: usize = 80;
+const QUESTION_W: usize = 80;
 
 /// What `--json` prints.
 #[derive(Serialize)]
@@ -103,6 +105,13 @@ pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
     Ok(())
 }
 
+/// The sessions of the agents, and when I last opened each MR of a queue.
+#[derive(Default)]
+struct AgentsRead {
+    sessions: Vec<Arc<Watched>>,
+    last_opened: HashMap<MrKey, DateTime<Utc>>,
+}
+
 /// The tracks to show, as the page of the TUI has them, with the agents on them: the cached queue first, then the fresh one
 /// unless `--cached`.
 async fn read_tracks(
@@ -114,50 +123,56 @@ async fn read_tracks(
 ) -> Result<(Vec<Track>, AgentCounts)> {
     let others = list::other_hosts(ctx);
     let memory = track_store::read(&ctx.cache, &others, ctx.project.as_ref());
-    let outcome = |listed: &ListedQueue, origin: Origin, memory: Option<Memory>, shown: &[Track], sessions: &[Arc<Watched>]| {
+    let outcome = |listed: &ListedQueue, origin: Origin, memory: Option<Memory>, shown: &[Track], read: &AgentsRead| {
         let (sections, hosts, me) = (&listed.sections, &listed.hosts(ctx), &listed.me);
-        Inputs { sections, origin, hosts, me, plans, memory, shown, sessions, today, guesses: ctx.config.tracks.guesses }.outcome()
+        let (sessions, last_opened) = (&read.sessions, &read.last_opened);
+        Inputs { sections, origin, hosts, me, plans, memory, shown, sessions, last_opened, today, guesses: ctx.config.tracks.guesses }
+            .outcome()
     };
     let cached = list::read_queue(ctx, others.clone(), &ListArgs { cached: true }).await;
     if args.cached {
         let cached = cached?;
         warn_of_a_cut_queue(&cached.sections, plans);
-        let sessions = read_agents(ctx, agent, &cached);
-        let tracks = outcome(&cached, Origin::Cache, Some(memory), &[], &sessions).tracks;
-        let counts = AgentCounts::new(&tracks, &sessions);
+        let read = read_agents(ctx, agent, &cached);
+        let tracks = outcome(&cached, Origin::Cache, Some(memory), &[], &read).tracks;
+        let counts = AgentCounts::new(&tracks, &read.sessions);
         return Ok((tracks, counts));
     }
     let (memory, shown) = match cached {
         Ok(cached) => {
-            let before = outcome(&cached, Origin::Cache, Some(memory), &[], &[]);
+            let before = outcome(&cached, Origin::Cache, Some(memory), &[], &AgentsRead::default());
             (before.memory, before.tracks)
         }
         Err(_) => (Some(memory), vec![]),
     };
     let listed = list::read_queue(ctx, others, args).await?;
     warn_of_a_cut_queue(&listed.sections, plans);
-    let sessions = read_agents(ctx, agent, &listed);
-    let unanswered = outcome(&listed, Origin::Forge, memory.clone(), &shown, &sessions);
+    let read = read_agents(ctx, agent, &listed);
+    let unanswered = outcome(&listed, Origin::Forge, memory.clone(), &shown, &read);
     let Outcome { tracks, to_save, .. } = match unanswered.unlisted {
         Some(unlisted) => {
             let found = ask_unlisted(ctx, &listed.others, unlisted).await;
-            outcome(&listed, Origin::ForgeAsked, memory.map(|memory| memory.with_found(found)), &shown, &sessions)
+            outcome(&listed, Origin::ForgeAsked, memory.map(|memory| memory.with_found(found)), &shown, &read)
         }
         None => unanswered,
     };
     remember(ctx, to_save);
-    let counts = AgentCounts::new(&tracks, &sessions);
+    let counts = AgentCounts::new(&tracks, &read.sessions);
     Ok((tracks, counts))
 }
 
 /// What the agents do, when `[agent]` is on; when the agent does not answer, the tracks still show and stderr says why.
-fn read_agents(ctx: &Ctx, agent: Option<Agent>, listed: &ListedQueue) -> Vec<Arc<Watched>> {
-    let Some(agent) = agent else { return vec![] };
+fn read_agents(ctx: &Ctx, agent: Option<Agent>, listed: &ListedQueue) -> AgentsRead {
+    let Some(agent) = agent else { return AgentsRead::default() };
     let hosts = listed.hosts(ctx);
     let subjects: Vec<Subject> =
         listed.sections.all().map(|row| Subject::of_row(row, hosts.kind_of(&row.key()), listed.me.on_row(row))).collect();
-    let watched = agent.watch(&subjects, |key| Counter { forge: &ctx.forge, cache: &ctx.cache, others: &listed.others }.cache_of(key));
-    watched.inspect_err(|e| eprintln!("! the agents are not shown: {e:#}")).unwrap_or_default()
+    let cache_of = |key: &MrKey| Counter { forge: &ctx.forge, cache: &ctx.cache, others: &listed.others }.cache_of(key);
+    let watched = agent.watch(&subjects, cache_of);
+    let sessions = watched.inspect_err(|e| eprintln!("! the agents are not shown: {e:#}")).unwrap_or_default();
+    let last_opened =
+        subjects.iter().filter_map(|subject| Some((subject.key().clone(), cache_of(subject.key())?.last_opened(subject.key())?)));
+    AgentsRead { last_opened: last_opened.collect(), sessions }
 }
 
 fn warn_of_a_cut_queue(sections: &Sections, plans: Option<&Plans>) {
@@ -264,7 +279,7 @@ fn waiting_row(waiting: &Waiting<'_>, now: DateTime<Utc>) -> Vec<Cell> {
         cell(render::truncate(&step.name, NAME_W), Style::Plain),
         cell(render::truncate(&track.name, NAME_W), Style::Dim),
         cell(track.frees_words(step), Style::Plain),
-        right(render::age(turn.since, now), Style::Dim),
+        right(age_of(turn, now), Style::Dim),
     ]
 }
 
@@ -290,7 +305,7 @@ fn about_line(track: &Track, theme: Theme, now: DateTime<Utc>) -> String {
 
 fn step_row(track: &Track, step: &Step, now: DateTime<Utc>) -> Vec<Cell> {
     let (why, age) = match (&step.turn, step.stage) {
-        (Some(turn), _) => (turn.why.clone(), render::age(turn.since, now)),
+        (Some(turn), _) => (why(turn, step), age_of(turn, now)),
         (None, Stage::Blocked) => (render::truncate(step.blocked_by().unwrap_or_default(), BLOCKER_W), String::new()),
         (None, _) => (String::new(), String::new()),
     };
@@ -307,6 +322,18 @@ fn step_row(track: &Track, step: &Step, now: DateTime<Utc>) -> Vec<Cell> {
         cell(why, Style::Dim),
         right(age, Style::Dim),
     ]
+}
+
+fn age_of(turn: &Turn, now: DateTime<Utc>) -> String {
+    turn.since.map(|since| render::age(since, now)).unwrap_or_default()
+}
+
+/// The fact behind `turn`, with what the agents of the step ask when it is that.
+fn why(turn: &Turn, step: &Step) -> String {
+    let asks = matches!(turn.who, Who::Me { next_move: Move::AnswerAgent });
+    let questions = step.agents.iter().filter_map(StepAgent::asks_here).filter(|_| asks);
+    let questions: Vec<String> = questions.map(|question| render::truncate(question, QUESTION_W)).collect();
+    if questions.is_empty() { turn.why.clone() } else { format!("{}: {}", turn.why, questions.join(" · ")) }
 }
 
 /// Who moves the step next, else how far it is.
@@ -404,13 +431,13 @@ mod tests {
         let branch = Some(ProjectBranch { project: "acme/widgets".into(), name: "feat/bulk-export-c".into() });
         let works = Watched { branch, ..fixture::session("progress bar", SessionState::Working) };
         let sessions = [asks, works, fixture::session("copy pass", SessionState::Working)].map(Arc::new);
-        let tracks = fixture::tracks_with(&sections, Some(&plans), &Memory::default(), &sessions);
+        let tracks = fixture::tracks_with(&sections, Some(&plans), &Memory::default(), &sessions, &HashMap::new());
         let counts = AgentCounts::new(&tracks, &sessions);
         (tracks, counts)
     }
 
     #[test]
-    fn the_agents_print_as_a_count_and_a_mark_after_their_step() {
+    fn an_agent_that_asks_prints_first_with_its_question_and_the_others_are_counted() {
         let (tracks, agents) = with_agents();
         insta::assert_snapshot!(text(&tracks, &agents, Some(&"acme/widgets".into()), GitLab, Theme::plain(), now()));
     }
@@ -421,12 +448,13 @@ mod tests {
         let page = serde_json::to_value(page(&tracks, &agents)).unwrap();
         assert_eq!((&page["agents"]["asking"], &page["agents"]["working"]), (&1.into(), &2.into()));
         assert_eq!(page["agents"]["in_no_track"][0]["name"], "copy pass");
+        assert_eq!((&page["waits_on_you"][0]["act"], &page["waits_on_you"][0]["step"]), (&"answer_agent".into(), &"B".into()));
         let b = page["tracks"][0]["steps"].as_array().unwrap().iter().find(|step| step["id"] == "B").unwrap();
         let rows_key = serde_json::to_value(mr(81, "nina", "rows", "main").key()).unwrap();
         let asks = serde_json::json!({
             "name": "stream the rows", "state": "waiting", "since": "2026-09-01T01:00:00Z",
             "question": "One table for partial refunds, or two?", "tied_by": "remembered",
-            "mr": rows_key,
+            "mrs": [rows_key],
         });
         assert_eq!(b["agents"][0], asks);
     }
@@ -436,13 +464,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ctx = widgets_in(dir.path(), &MockServer::start().await);
         let row = mr(81, "nina", "rows", "main");
-        let sections = Sections { mine: vec![row], ..Sections::default() };
+        let opened_at = serde_json::json!({"opened_at": "2026-09-02T10:00:00Z"});
+        ctx.cache.write(&crate::cache::keys::state(&row.key()), &opened_at).unwrap();
+        let sections = Sections { mine: vec![row.clone()], ..Sections::default() };
         let listed = ListedQueue { sections, me: "nina".into(), others: vec![] };
         let listing = r#"[{"id": "ab", "sessionId": "ab-0", "kind": "background", "status": "idle", "state": "blocked"}]"#;
         let read = |script: Script| read_agents(&ctx, Some(agent::tests::claude(script, dir.path(), false).0), &listed);
-        assert_eq!(read(Script::default().says("claude agents", listing)).len(), 1);
-        assert_eq!(read(Script::default().fails("claude agents", "claude: not found")), []);
-        assert_eq!(read_agents(&ctx, None, &listed), []);
+        let found = read(Script::default().says("claude agents", listing));
+        assert_eq!(
+            (found.sessions.len(), found.last_opened.get(&row.key()).map(DateTime::to_rfc3339)),
+            (1, Some("2026-09-02T10:00:00+00:00".into()))
+        );
+        assert_eq!(read(Script::default().fails("claude agents", "claude: not found")).sessions, []);
+        assert_eq!(read_agents(&ctx, None, &listed).sessions, []);
     }
 
     /// The bulk export plan with two MRs: one of its steps, open though it is ticked, and one that names no step.

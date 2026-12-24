@@ -7,20 +7,19 @@ acme/widgets · --all for every project
 1 agent asks you · 2 working · 1 agent in no track
 
 WAITS ON YOU 1
-  try merging  B  stream the rows  Bulk export  frees D F +1  2d
+  answer agent  B  stream the rows  Bulk export  frees D F +1  1d
 
-CAN START 2
+CAN START 1
   p1  Bigger disk for the workers  Bulk export  frees 6 steps
-  C   Progress bar                 Bulk export  frees D F +1
 
 Bulk export · 1 of 6 merged · 1 on you
   Anyone can export a report of any size, with no timeout.
   p1   Bigger disk for the workers  before            can start
-  B ?  stream the rows                                you: try merging  nothing is left to fix, but the forge did not say whether it can merge  2d
-  C »  Progress bar                                   can start
+  B ?  stream the rows                                you: answer agent  its agent waits for your answer: One table for partial refunds, or two?  1d
+  C »  Progress bar                                   its agent          its agent is at work                                                     1d
   D    Download link                          on B C  waits
-  E    Bigger cluster                         on p1   blocked           the quota request
-  F    Mail when it is ready                  on D    blocked           Q7, which is no step of the plan
+  E    Bigger cluster                         on p1   blocked            the quota request
+  F    Mail when it is ready                  on D    blocked            Q7, which is no step of the plan
   +1   Drop the old export          after     on D    waits
 
 TO CHECK 1

@@ -10,10 +10,10 @@ pub(crate) struct Turn {
     pub(crate) who: Who,
     /// The fact that decided, in words.
     pub(crate) why: String,
-    /// The MR to move.
-    pub(crate) mr: MrKey,
-    /// When that MR last changed.
-    pub(crate) since: DateTime<Utc>,
+    /// The MR to move; `None` where only the name of its branch puts an agent on the step.
+    pub(crate) mr: Option<MrKey>,
+    /// When that MR last changed, or its agent did; `None` when the agent does not say.
+    pub(crate) since: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -27,6 +27,8 @@ pub(crate) enum Who {
         usernames: Vec<String>,
     },
     Pipeline,
+    /// The coding agent at work on the step.
+    Agent,
     /// A step below must merge first.
     Step {
         id: StepId,
@@ -42,6 +44,7 @@ impl Who {
             Who::Me { next_move } => next_move.words().to_owned(),
             Who::People { usernames } => usernames.join(", "),
             Who::Pipeline => "pipeline".to_owned(),
+            Who::Agent => "its agent".to_owned(),
             Who::Step { id } => id.to_string(),
             Who::Nobody => "nobody".to_owned(),
         }
@@ -52,6 +55,8 @@ impl Who {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Move {
+    /// The agent on the step asks me something.
+    AnswerAgent,
     Merge,
     Review,
     FixPipeline,
@@ -60,6 +65,8 @@ pub(crate) enum Move {
     AnswerChanges,
     AnswerThreads,
     GetReview,
+    /// An agent ended its turn, and I did not open the MR since.
+    ReadAgent,
     MarkReady,
     /// The forge gave no verdict, and the row shows nothing against it.
     TryMerging,
@@ -68,6 +75,7 @@ pub(crate) enum Move {
 impl Move {
     pub(crate) fn words(self) -> &'static str {
         match self {
+            Move::AnswerAgent => "answer agent",
             Move::Merge => "merge",
             Move::Review => "review",
             Move::FixPipeline => "fix pipeline",
@@ -76,6 +84,7 @@ impl Move {
             Move::AnswerChanges => "answer changes",
             Move::AnswerThreads => "answer threads",
             Move::GetReview => "get a review",
+            Move::ReadAgent => "read agent",
             Move::MarkReady => "mark ready",
             Move::TryMerging => "try merging",
         }
@@ -84,12 +93,34 @@ impl Move {
     /// The most pressing first; the fixes of one MR press the same.
     pub(super) fn rank(self) -> u8 {
         match self {
-            Move::Merge => 0,
-            Move::Review => 1,
-            Move::FixPipeline | Move::FixConflicts | Move::Rebase | Move::AnswerChanges | Move::AnswerThreads | Move::GetReview => 2,
-            Move::MarkReady => 3,
-            Move::TryMerging => 4,
+            Move::AnswerAgent => 0,
+            Move::Merge => 1,
+            Move::Review => 2,
+            Move::FixPipeline | Move::FixConflicts | Move::Rebase | Move::AnswerChanges | Move::AnswerThreads | Move::GetReview => 3,
+            Move::ReadAgent => 4,
+            Move::MarkReady => 5,
+            Move::TryMerging => 6,
         }
+    }
+
+    /// What an agent at work on my MR may do for me; merging, reviewing and answering it are mine alone.
+    pub(super) fn can_be_done_by_an_agent(self) -> bool {
+        match self {
+            Move::AnswerAgent | Move::ReadAgent | Move::Merge | Move::Review => false,
+            Move::FixPipeline
+            | Move::FixConflicts
+            | Move::Rebase
+            | Move::AnswerChanges
+            | Move::AnswerThreads
+            | Move::GetReview
+            | Move::MarkReady
+            | Move::TryMerging => true,
+        }
+    }
+
+    /// It concerns the agent of the step rather than its MR.
+    fn is_about_an_agent(self) -> bool {
+        matches!(self, Move::AnswerAgent | Move::ReadAgent)
     }
 }
 
@@ -98,16 +129,26 @@ impl Turn {
     pub(super) fn next(mr: &QueueMr, reader: &Reader<'_>, below: Option<&StepId>) -> Self {
         let me = reader.me.on_row(mr);
         let (who, why) = if me.is(&mr.author) { next_on_my_mr(mr, me, below) } else { next_on_their_mr(mr, me, reader) };
-        Self { who, why, mr: mr.key(), since: mr.updated_at }
+        Self { who, why, mr: Some(mr.key()), since: Some(mr.updated_at) }
     }
 
-    pub(super) fn is_mine(&self) -> bool {
-        matches!(self.who, Who::Me { .. })
+    pub(super) fn my_move(&self) -> Option<Move> {
+        if let Who::Me { next_move } = self.who { Some(next_move) } else { None }
+    }
+
+    /// The MR I move next, where the move is not about its agent: that one never stands for the MR on another step.
+    pub(super) fn mr_on_me(&self) -> Option<&MrKey> {
+        self.mr.as_ref().filter(|_| self.my_move().is_some_and(|my_move| !my_move.is_about_an_agent()))
+    }
+
+    /// The MR whose agent waits on me.
+    pub(super) fn mr_of_an_agent_on_me(&self) -> Option<&MrKey> {
+        self.mr.as_ref().filter(|_| self.my_move().is_some_and(Move::is_about_an_agent))
     }
 
     /// The most pressing of my moves first.
     pub(super) fn rank(&self) -> u8 {
-        if let Who::Me { next_move } = self.who { next_move.rank() } else { 0 }
+        self.my_move().map_or(0, Move::rank)
     }
 }
 
@@ -243,7 +284,8 @@ mod tests {
         let me = Identities::from("nina");
         let history = History::default();
         let to_review = to_review.iter().cloned().collect::<HashSet<_>>();
-        let reader = Reader { me: &me, to_review, knows_open: true, branches: Branches::new(&[], &history) };
+        let branches = Branches::new(&[], &history);
+        let reader = Reader { me: &me, to_review, knows_open: true, branches, last_opened: &std::collections::HashMap::new() };
         let turn = Turn::next(mr, &reader, below);
         (turn.who, turn.why)
     }

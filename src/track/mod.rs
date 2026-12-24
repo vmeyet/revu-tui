@@ -275,6 +275,8 @@ struct Reader<'a> {
     /// The queue lists every open MR; else nobody can say that a step is not started.
     knows_open: bool,
     branches: Branches<'a>,
+    /// When I last opened each MR.
+    last_opened: &'a HashMap<MrKey, DateTime<Utc>>,
 }
 
 /// A step that waits on me.
@@ -303,14 +305,16 @@ fn from_queue(
     plans: Option<&Plans>,
     memory: &Memory,
     sessions: &[Arc<Watched>],
+    last_opened: &HashMap<MrKey, DateTime<Utc>>,
 ) -> Vec<Track> {
     let Pool { rows, history } = Pool::new(sections, memory);
     let to_review = sections.ready.iter().chain(&sections.to_review).map(QueueMr::key).collect();
-    let reader = Reader { me, to_review, knows_open: sections.has_every_open_mr(), branches: Branches::new(&rows, &history) };
+    let (knows_open, branches) = (sections.has_every_open_mr(), Branches::new(&rows, &history));
+    let reader = Reader { me, to_review, knows_open, branches, last_opened };
     let planned = plans.map(|plans| planned::outlines(plans, &rows, &history, hosts)).unwrap_or(Planned { outlines: vec![], others: rows });
     let stacks = stack::outlines(&planned.others, &history, hosts);
     let outlines: Vec<Outline> = planned.outlines.into_iter().chain(stacks).collect();
-    let mut agents_on = agents::agents_on(&outlines, plans, me, sessions);
+    let mut agents_on = agents::agents_on(&outlines, plans, me, sessions, last_opened);
     let track = |(track, outline)| Track::new(outline, &reader, |step| agents_on.remove(&StepAt { track, step }).unwrap_or_default());
     let tracks = outlines.into_iter().enumerate().map(track).collect();
     let mut tracks = memory.recognized(tracks, sections, plans);
@@ -331,14 +335,14 @@ pub(crate) fn waits_on_me(tracks: &[Track]) -> Vec<Waiting<'_>> {
 /// Every step that may start now, the one that frees the most first.
 pub(crate) fn can_start(tracks: &[Track]) -> Vec<TrackStep<'_>> {
     let steps = tracks.iter().flat_map(|track| track.steps.iter().map(move |step| TrackStep { track, step }));
-    let mut startable: Vec<TrackStep<'_>> = steps.filter(|startable| startable.step.stage == Stage::CanStart).collect();
+    let mut startable: Vec<TrackStep<'_>> = steps.filter(|startable| startable.step.can_start()).collect();
     startable.sort_by_key(|startable| Reverse(startable.step.frees));
     startable
 }
 
 impl Waiting<'_> {
     /// Lowest first: the most pressing move, then the step that frees the most, then the one untouched for longest.
-    fn rank(&self) -> (u8, Reverse<usize>, DateTime<Utc>) {
+    fn rank(&self) -> (u8, Reverse<usize>, Option<DateTime<Utc>>) {
         (self.next_move.rank(), Reverse(self.step.frees), self.turn.since)
     }
 }
@@ -367,7 +371,7 @@ impl Track {
             }
             let is_elsewhere = |mr: &MrKey| on_me.contains(mr) || to_come.get(mr).is_some_and(|&steps| steps > 0);
             let step = Step::new(step, frees, &progress, reader, is_elsewhere, agents_on(at));
-            on_me.extend(step.turn.iter().filter(|turn| turn.is_mine()).map(|turn| turn.mr.clone()));
+            on_me.extend(step.turn.as_ref().and_then(Turn::mr_on_me).cloned());
             step
         };
         let steps: Vec<Step> = steps.into_iter().zip(frees).enumerate().map(step).collect();
@@ -505,13 +509,14 @@ impl Track {
         of_its_id.filter(has_its_mr).or_else(|| self.steps.iter().find(has_its_mr)).or(of_its_id)
     }
 
-    /// An MR that does two steps waits once, on the first.
+    /// An MR that does two steps waits once: where its agent waits, else on the first.
     pub(crate) fn waits_on_me(&self) -> impl Iterator<Item = Waiting<'_>> {
-        let mut seen = HashSet::new();
+        let turns = self.steps.iter().filter_map(|step| step.turn.as_ref());
+        let mut seen: HashSet<&MrKey> = turns.filter_map(Turn::mr_of_an_agent_on_me).collect();
         self.steps.iter().filter_map(move |step| {
             let turn = step.turn.as_ref()?;
-            let Who::Me { next_move } = turn.who else { return None };
-            if !seen.insert(&turn.mr) {
+            let next_move = turn.my_move()?;
+            if turn.mr_on_me().is_some_and(|mr| !seen.insert(mr)) {
                 return None;
             }
             Some(Waiting { track: self, step, next_move, turn })
@@ -531,7 +536,8 @@ impl Step {
         let stage = progress.stage_of(&outline);
         let drift = outline.drift(stage);
         let OutlineStep { id, name, role, needs, mrs, notes } = outline;
-        let turn = turn_on(&mrs, progress, reader, is_elsewhere);
+        let beside = agents::turn_with_no_open_mr(&agents, &mrs, stage);
+        let turn = turn_on(&mrs, &agents, progress, reader, is_elsewhere, beside);
         Self { id, name, role, stage, needs, frees, turn, agents, drift, notes, mrs }
     }
 
@@ -549,10 +555,15 @@ impl Step {
         self.mrs.iter().map(|member| &member.mr)
     }
 
-    /// What the most pressing of its agents is doing; on a merged step, only when it still asks or works.
+    /// Nobody opened an MR, all it needs is merged, and no agent took it: one that stopped left it to take.
+    pub(crate) fn can_start(&self) -> bool {
+        self.stage == Stage::CanStart && self.turn.is_none()
+    }
+
+    /// What the most pressing of its agents is doing; on a merged step, only one that still asks or works, and on no step left.
     pub(crate) fn agent_state(&self) -> Option<SessionState> {
-        let state = self.agents.first()?.state();
-        (self.stage != Stage::Merged || matches!(state, SessionState::Waiting | SessionState::Working)).then_some(state)
+        let shows = |agent: &&StepAgent| self.stage != Stage::Merged || agent.is_left_here();
+        self.agents.iter().find(shows).map(StepAgent::state)
     }
 
     /// Whether somebody still has to open its first MR.
@@ -564,20 +575,29 @@ impl Step {
         self.every_mr().any(|mr| mr.key() == *key)
     }
 
-    /// The MR to act on: the one that waits on me first where the step has several, else the last one merged.
+    /// The MR to act on: the one of its turn first, else the last open one, else the last merged.
     pub(crate) fn next_mr(&self) -> Option<&QueueMr> {
-        match &self.turn {
-            Some(turn) => self.open_mrs().find(|mr| mr.key() == turn.mr),
-            None => self.every_mr().max_by_key(|mr| mr.updated_at),
-        }
+        let on_turn = self.turn.as_ref().and_then(|turn| turn.mr.as_ref());
+        let on_turn = self.every_mr().find(|mr| Some(mr.key()) == on_turn.cloned());
+        on_turn.or_else(|| self.mrs.iter().max_by_key(|member| (member.is_open(), member.mr.updated_at)).map(|member| &member.mr))
     }
 }
 
-/// Who moves next on the MRs of a step: one that waits on me and that no other step can show (`is_elsewhere`) goes first.
-fn turn_on(mrs: &[Member], progress: &Progress<'_>, reader: &Reader<'_>, is_elsewhere: impl Fn(&MrKey) -> bool) -> Option<Turn> {
-    let open = mrs.iter().filter(|member| member.is_open());
-    let turns = open.map(|member| Turn::next(&member.mr, reader, member.waits_for.iter().find(|id| !progress.merged.contains(id))));
-    turns.min_by_key(|turn| (!turn.is_mine(), is_elsewhere(&turn.mr), turn.rank()))
+/// Who moves next on a step, of its open MRs with the agents on them and of `beside`, what an agent on none of them gives: one
+/// that waits on me and that no other step can show (`is_elsewhere`) goes first.
+fn turn_on(
+    mrs: &[Member],
+    agents: &[StepAgent],
+    progress: &Progress<'_>,
+    reader: &Reader<'_>,
+    is_elsewhere: impl Fn(&MrKey) -> bool,
+    beside: Option<Turn>,
+) -> Option<Turn> {
+    let turns = mrs.iter().filter(|member| member.is_open()).map(|member| {
+        let below = member.waits_for.iter().find(|id| !progress.merged.contains(id));
+        agents::turn_with_agent(Turn::next(&member.mr, reader, below), agents, reader.last_opened.get(&member.mr.key()).copied())
+    });
+    turns.chain(beside).min_by_key(|turn| (turn.my_move().is_none(), turn.mr_on_me().is_some_and(&is_elsewhere), turn.rank()))
 }
 
 /// `B C`.
@@ -727,7 +747,8 @@ mod tests {
     #[test]
     fn a_step_on_github_goes_by_its_number_sign() {
         let sections = mine(vec![mr(1, "nina", "a", "main"), mr(2, "nina", "b", "a")]);
-        let found = from_queue(&sections, &Hosts::one("github.com", Kind::GitHub), &"nina".into(), None, &Memory::default(), &[]);
+        let found =
+            from_queue(&sections, &Hosts::one("github.com", Kind::GitHub), &"nina".into(), None, &Memory::default(), &[], &HashMap::new());
         assert_eq!(graph(&found[0]), ["#1 needs , frees #2", "#2 needs #1, frees "]);
     }
 
@@ -736,7 +757,7 @@ mod tests {
         let there = |mr: QueueMr| QueueMr { host: Where::Other("github.com".into()), author: "nina-gh".into(), ..mr };
         let sections = mine(vec![there(mergeable(mr(1, "", "a", "main"))), there(mr(2, "", "b", "a"))]);
         let me = Identities::from("nina").with_host("github.com".into(), Me::from("nina-gh"));
-        let found = from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &me, None, &Memory::default(), &[]);
+        let found = from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &me, None, &Memory::default(), &[], &HashMap::new());
         assert_eq!(moves(&found), [(Move::Merge, "!1".to_owned())]);
     }
 
