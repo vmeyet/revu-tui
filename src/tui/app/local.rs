@@ -66,7 +66,12 @@ impl App {
             return Some("open the MR first".to_owned());
         }
         let on_the_shown_mr = matches!(pane, Focus::Review | Focus::Side) && act.row().reach.needs_the_mr();
-        self.still_loading().filter(|_| on_the_open_diff || on_the_shown_mr)
+        if (on_the_open_diff || on_the_shown_mr)
+            && let Some(loading) = self.still_loading()
+        {
+            return Some(loading);
+        }
+        if on_the_open_diff && !self.is_local() { self.why_not_the_open_mr(pane) } else { None }
     }
 
     /// Whether `pane` has the screen to itself, so an open MR under it may be any other than the row under the cursor.
@@ -83,6 +88,9 @@ impl App {
         match act {
             Act::Merge => self.merge_refusal(pane).map(|reason| format!("cannot merge: {reason}")),
             Act::Approve | Act::ApproveCommand => self.approval_refusal(),
+            Act::QuickReview | Act::QuickReviewCommand => {
+                self.finished_reason_of(&self.mr_under_keys_of(pane)?.key()).map(|reason| format!("cannot review: {reason}"))
+            }
             Act::NameCommand | Act::DescribeCommand => self.track_edit_refusal(),
             Act::TitleCommand if pane == Focus::Tracks && self.tracks.is_on_a_card() => {
                 Some("this card is a track: :name renames it, enter shows its MRs".to_owned())

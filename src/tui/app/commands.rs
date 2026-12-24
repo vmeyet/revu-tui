@@ -1,6 +1,7 @@
 //! The palette: MRs, the open MR's files, or commands, typed instead of walked to.
 use super::mr_here::MrHere;
-use super::{Action, App};
+use super::{Action, App, Focus};
+use crate::act::{self, Act, Verb};
 use crate::agent::Choice;
 use crate::forge::{MrKey, ProjectPath, QueueMr, Where};
 use crate::mrref::{self, MrLink};
@@ -14,6 +15,10 @@ use vtui::toward::Toward;
 
 /// Rows of the other space an empty line always shows, so a long queue never hides them.
 const OTHER_SPACE_SLOTS: usize = 3;
+
+fn does_nothing_here(line: &str) -> String {
+    format!("`{line}` does nothing here")
+}
 
 impl App {
     /// `ctrl-k` and `⌘k` open it on MRs, `:` and `⌘⇧k` on commands.
@@ -104,7 +109,26 @@ impl App {
         }
     }
 
+    /// Why the command `typed` starts does nothing here, when nothing offered starts that way: the list then holds only
+    /// looser matches, and `:vi` must not run `:review` where `:view` is refused.
+    fn refusal_of_the_start(&self, typed: &str) -> Option<String> {
+        let start = typed.to_lowercase();
+        let starts = |verb: &Verb| !start.is_empty() && verb.word.starts_with(&start);
+        if palette::parse(typed).is_ok() || act::verbs_where(|act| self.offers_command(act)).any(|verb| starts(&verb)) {
+            return None;
+        }
+        let refusal = |act: Act| self.refusal(act).filter(|_| act.row().reach.serves(self.open_diff()));
+        let mut started: Vec<(Act, Verb)> = act::commands().filter(|(_, verb)| starts(verb)).collect();
+        started.sort_by_key(|(act, _)| refusal(*act).is_none());
+        started.first().map(|(act, verb)| refusal(*act).unwrap_or_else(|| does_nothing_here(verb.word)))
+    }
+
     fn palette_enter(&mut self, mut palette: Palette) -> Vec<Action> {
+        let on_the_best_match = palette.naming_command() && palette.selected == 0;
+        if on_the_best_match && let Some(reason) = self.refusal_of_the_start(palette.input()) {
+            self.warn(reason);
+            return vec![];
+        }
         let typed_out_of_reach =
             palette.selected == 0 && palette::parse(palette.input()).is_ok_and(|command| !self.offers_command(command.act()));
         if palette.naming_command() && !typed_out_of_reach {
@@ -125,7 +149,7 @@ impl App {
                 Ok(command) if !self.offers_command(command.act()) => {
                     let served = command.act().row().reach.serves(self.open_diff());
                     let refusal = self.refusal(command.act()).filter(|_| served);
-                    self.warn(refusal.unwrap_or_else(|| format!("`{line}` does nothing here")));
+                    self.warn(refusal.unwrap_or_else(|| does_nothing_here(&line)));
                     vec![]
                 }
                 Ok(command) => {
@@ -223,7 +247,7 @@ impl App {
     /// What the token under the cursor completes to, for tab and the ghost text.
     pub(crate) fn completions_for(&self, line: &str) -> Vec<String> {
         match palette::slot(line) {
-            Slot::Verb => crate::act::verbs_where(|act| self.offers_command(act)).map(|verb| verb.word.to_owned()).collect(),
+            Slot::Verb => act::verbs_where(|act| self.offers_command(act)).map(|verb| verb.word.to_owned()).collect(),
             Slot::Mr => self.queue_mrs().into_iter().map(|mr| self.name_for_go(mr)).collect(),
             Slot::Setting => vec!["theme=".to_owned()],
             Slot::Theme => Theme::NAMES.iter().map(|name| format!("theme={name}")).collect(),
@@ -239,6 +263,7 @@ impl App {
     fn run_command(&mut self, command: Command) -> Vec<Action> {
         match command {
             Command::Go(reference) => self.open_reference(&reference),
+            Command::Copy if self.focus == Focus::Tracks => self.copy_from_tracks(),
             Command::Copy => self.copy_link_here(),
             Command::Approve => self.toggle_approval(),
             Command::Send => self.send_drafts(),

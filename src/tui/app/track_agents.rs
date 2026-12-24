@@ -73,7 +73,9 @@ impl App {
             Subject::Branch(Branch { key, name, dir: session.dir.clone(), target: String::new() })
         });
         self.toast(format!("looking for the session of {}…", subject.reference()));
-        Some(vec![Action::Session { subject: Box::new(subject), choice: Choice::Session(Box::new(session)) }])
+        self.note_if_finished(&subject);
+        let choice = self.choice_of(session, &subject);
+        Some(vec![Action::Session { subject: Box::new(subject), choice }])
     }
 
     /// With no agent and no MR on the step under the cursor, there is nothing to open.

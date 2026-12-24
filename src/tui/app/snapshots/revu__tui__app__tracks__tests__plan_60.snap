@@ -13,11 +13,11 @@ expression: "render(&mut app, 60, 24)"
 │   !11 !12                                                │
 │                                                          │
 │   ── WAITS ON YOU · 1 ────────────────────────────────── │
-│   merge          B  stream the rows                 1d M │
+│   merge          B !420 stream the rows             1d M │
 │                                                          │
 │   ── CAN START · 2 ───────────────────────────────────── │
-│   start          p1 Bigger disk for the workers          │
-│   start          C  Progress bar                         │
+│   start          p1     Bigger disk for the wo…          │
+│   start          C      Progress bar                     │
 │                                                          │
 │                                                          │
 │                                                          │

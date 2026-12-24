@@ -11,11 +11,11 @@ expression: "render(&mut app, 110, 20)"
 │   lea · 3d                                        !11 !12                                                  │
 │                                                                                                            │
 │   ── WAITS ON YOU · 1 ──────────────────────────────────────────────────────────────────────────────────── │
-│   merge          B  stream the rows                                 Bulk export         frees 3       1d M │
+│   merge          B !420 stream the rows                             Bulk export         frees 3       1d M │
 │                                                                                                            │
 │   ── CAN START · 2 ─────────────────────────────────────────────────────────────────────────────────────── │
-│   start          p1 Bigger disk for the workers                     Bulk export         frees 6            │
-│   start          C  Progress bar                                    Bulk export         frees 3            │
+│   start          p1     Bigger disk for the workers                 Bulk export         frees 6            │
+│   start          C      Progress bar                                Bulk export         frees 3            │
 │                                                                                                            │
 │                                                                                                            │
 │                                                                                                            │

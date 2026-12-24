@@ -544,7 +544,7 @@ const HELP: &[Line] = &[
     line(Group::App, ":", "commands: :go !42, :set theme=nord"),
     line(Group::App, "o y", "open in the browser, copy the link").reach(Reach::Forge),
     line(Group::App, "a", "the agent session of the MR or branch").reach(Reach::Whole),
-    line(Group::App, "K", "the agent reviews the MR first, as your drafts").reach(Reach::Forge),
+    line(Group::App, "K", "the agent reviews the MR first, as your drafts").reach(Reach::Forge).act(Act::QuickReview),
     line(Group::App, "r", "refresh"),
     line(Group::App, "B", "`revu local`: compare against another branch").reach(Reach::Local),
     line(Group::App, "I", "`revu local`: show uncommitted work, or hide it").reach(Reach::Local),
@@ -560,7 +560,12 @@ pub(crate) fn verbs() -> impl Iterator<Item = Verb> {
 
 /// The palette's verbs whose action is `offered`.
 pub(crate) fn verbs_where(offered: impl Fn(Act) -> bool) -> impl Iterator<Item = Verb> {
-    ROWS.iter().filter_map(|row| row.verb.map(|verb| (row.act, verb))).filter(move |(act, _)| offered(*act)).map(|(_, verb)| verb)
+    commands().filter(move |(act, _)| offered(*act)).map(|(_, verb)| verb)
+}
+
+/// Every action the palette has a verb for, with that verb.
+pub(crate) fn commands() -> impl Iterator<Item = (Act, Verb)> {
+    ROWS.iter().filter_map(|row| row.verb.map(|verb| (row.act, verb)))
 }
 
 impl Act {

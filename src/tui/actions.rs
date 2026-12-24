@@ -293,7 +293,10 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
             }
             Action::LoadChecks { key, head } => {
                 let outcome = backend.homes.with_forge(&key, async |forge| forge.checks(&key, &head).await).await;
-                send(outcome.map_or_else(|e| failed(Failure::Checks, &e), |checks| Incoming::Checks { key, checks }));
+                send(match outcome {
+                    Ok(checks) => Incoming::Checks { key, checks },
+                    Err(e) => failed(Failure::Checks { key }, &e),
+                });
             }
             Action::LoadCommits { key, head } => {
                 let outcome = backend.homes.with_forge(&key, async |forge| forge.commits(&key).await).await;

@@ -24,7 +24,7 @@ Each track shows a block per step, with its letter or its MR under it.
 A small `▪` is work to do before the track, and `+2` counts its follow-ups.
 
 `WAITS ON YOU` lists your steps under the tracks, the most pressing first, then `CAN START` the ones to hand out.
-The status row says why.
+A step with an MR shows its number, and the status row says why it waits.
 
 | Key | Does |
 |---|---|
@@ -32,7 +32,7 @@ The status row says why.
 | `enter` on a track | Open the track on the first step that waits on you, or on the step you left if it is the last track you opened |
 | `enter` on a step | Open its MR when it waits on you, the session of an agent that asks, or its track when it can start |
 | `esc` | Back where you came from, one stop at a time |
-| `o` `y` | Open the MR in the browser, copy its link: on a track, the one that waits on you first, else its first open one |
+| `o` `y` on a track | Open its MR in the browser, copy its link: the one that waits on you first, else its first open one, when the card shows its number |
 | `y` on a step that can start | Copy its brief, to paste to whoever builds it |
 | `a` | Open the [agent session](#the-agents-on-the-steps) on the step |
 | `r` | Refresh |
@@ -268,6 +268,7 @@ What Jev answers decides where the MR shows:
 
 Even on the row of its step, it counts for nothing until you accept it: a step that could start still can.
 On that row, `enter` opens the MR, `x` refuses it, and `y` still copies the brief of a step that has one.
+`K`, `Y` and `:title` ask you to accept it first.
 With an agent on the step, `enter` opens its session instead.
 An MR that says its step in prose is asked about for that one alone, and only while the step has no MR.
 [What is sent](ai.md#what-is-sent) says what Jev reads, the text of your plan included.

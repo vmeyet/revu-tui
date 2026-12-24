@@ -13,8 +13,8 @@ expression: "render(&mut plan_with_agents(), 60, 28)"
 │   !11 !12                                                │
 │                                                          │
 │   ── WAITS ON YOU · 2 ────────────────────────────────── │
-│   answer agent   B  stream the rows                 4m M │
-│   read agent     p1 Bigger disk for the workers     4m   │
+│   answer agent   B !420 stream the rows             4m M │
+│   read agent     p1     Bigger disk for the wo…     4m   │
 │                                                          │
 │                                                          │
 │                                                          │
@@ -28,5 +28,5 @@ expression: "render(&mut plan_with_agents(), 60, 28)"
 │                                                          │
 │                                                          │
 ╰──────────────────────────────────────────────────────────╯
- gitlab.com · nina · !420: its agent waits for your a? help
+ !420: its agent waits for your answer · One table fo? help
    open       refresh       copy       back       more

@@ -158,7 +158,7 @@ mod tests {
         press(&mut app, "gg");
         let c = app.tracks.page().map(|(track, page)| page.graph.rows.iter().position(|row| track.steps[row.step].id.to_string() == "C"));
         app.tracks.select(c.flatten().unwrap());
-        assert_eq!(app.tracks.next_mr().map(|mr| mr.number), Some(450));
+        assert_eq!(app.tracks.mr_to_act_on().map(|mr| mr.number), Some(450));
         press(&mut app, "x");
         assert_eq!(facts(&app).0, ["B", "!450"], "beside, as it names the plan");
         assert!(render(&mut app, 110, 40).contains("you put it here"));
@@ -195,7 +195,7 @@ mod tests {
         let merged = FoundMr { mr: guessed(), state: MrState::Merged };
         app.apply(Incoming::Unlisted { scope: app.scope(), ask: app.tracks.last_ask, found: vec![merged] });
         select_step(&mut app, "C");
-        assert_eq!(app.tracks.next_mr().map(|mr| mr.number), Some(460));
+        assert_eq!(app.tracks.mr_to_act_on().map(|mr| mr.number), Some(460));
         press(&mut app, "x");
         assert_eq!(row_here(&app), Some((460, Some(Choice::Refused))));
     }

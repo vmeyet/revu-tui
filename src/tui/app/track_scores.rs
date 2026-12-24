@@ -312,14 +312,14 @@ mod tests {
     }
 
     #[test]
-    fn an_mr_jev_is_sure_of_shows_on_its_step_and_the_keys_there_act_on_it() {
+    fn an_mr_jev_is_sure_of_shows_on_its_step_where_enter_opens_it_and_x_refuses_it() {
         let (mut app, first) = judging(&close_to_c());
         let before = app.tracks.page().unwrap().0.progress();
         app.apply(answers(&first, 95));
         assert_eq!(guesses(&app), [(451, "C".into(), true)]);
         assert_eq!(app.tracks.page().unwrap().0.progress(), before);
         on_step_c(&mut app);
-        assert_eq!(app.tracks.next_mr().map(|mr| mr.number), Some(451));
+        assert_eq!(app.tracks.mr_to_open().map(|mr| mr.number), Some(451));
         insta::assert_snapshot!("joined_110", render(&mut app, 110, 40));
         insta::assert_snapshot!("joined_60", render(&mut app, 60, 50));
         assert!(
@@ -330,6 +330,63 @@ mod tests {
         assert_eq!((guesses(&app), app.tracks.guess_here().map(|row| row.guess.mr.number)), (vec![], Some(451)));
     }
 
+    /// Step C of the plan, where !451 shows on the word of Jev alone, with an agent and a place to share to.
+    fn on_a_joined_step() -> App {
+        let (mut app, first) = judging(&close_to_c());
+        app.apply(answers(&first, 95));
+        app.take_actions();
+        on_step_c(&mut app);
+        (app.agent, app.share_targets) = (true, vec![share_target(None)]);
+        app
+    }
+
+    #[test]
+    fn an_mr_that_joined_a_step_is_neither_reviewed_nor_shared_nor_renamed_before_it_is_accepted() {
+        for keys in ["K", "Y", ":review", ":share", ":title Another name"] {
+            let mut app = on_a_joined_step();
+            let actions = press_or_run(&mut app, keys);
+            assert_eq!((actions, toast(&app)), (vec![], "!451 may do C: accept it under TO CHECK first"), "{keys}");
+            assert!(app.sharing.is_none() && app.quick_reviews.is_empty(), "{keys}");
+        }
+        let mut app = on_a_joined_step();
+        press(&mut app, "G");
+        assert!(matches!(press(&mut app, "K").as_slice(), [Action::QuickReview(mr)] if mr.key.number == 451), "its own row is the MR");
+    }
+
+    #[test]
+    fn the_status_row_of_a_step_an_mr_joined_says_what_enter_and_x_do_there() {
+        let mut app = on_a_joined_step();
+        assert!(render(&mut app, 60, 40).contains("!451? may do it: enter opens, x refuses"));
+        assert!(matches!(app.handle_key(code(KeyCode::Enter)).as_slice(), [Action::Open(key)] if key.number == 451));
+        let mut app = on_a_joined_step();
+        let branch = Some(ProjectBranch { project: "acme/widgets".into(), name: "bulk-export-c".into() });
+        app.apply(listing_of([Arc::new(Watched { branch, ..crate::track::fixture::session("bar", SessionState::Working) })]));
+        assert!(render(&mut app, 110, 40).contains("!451? may do it: enter opens its agent, x refuses"));
+        assert!(matches!(app.handle_key(code(KeyCode::Enter)).as_slice(), [Action::Session { .. }]));
+    }
+
+    #[test]
+    fn beside_a_diff_l_opens_the_mr_that_joined_the_step_even_with_an_agent_there() {
+        let mut app = on_a_joined_step();
+        let branch = Some(ProjectBranch { project: "acme/widgets".into(), name: "bulk-export-c".into() });
+        app.apply(listing_of([Arc::new(Watched { branch, ..crate::track::fixture::session("bar", SessionState::Working) })]));
+        render(&mut app, 170, 40);
+        app.tracks.open_on_mr(&MrKey::new("acme/widgets", 420));
+        app.handle_key(code(KeyCode::Enter));
+        app.apply(opened(MrKey::new("acme/widgets", 420)));
+        press(&mut app, "h");
+        on_step_c(&mut app);
+        app.take_actions();
+        command(&mut app, ":approve");
+        assert_eq!(toast(&app), "the open MR is !420, not !451: l opens !451 first");
+        assert_eq!(press(&mut app, "l"), vec![Action::Open(MrKey::new("acme/widgets", 451))]);
+    }
+
+    #[test]
+    fn copy_on_a_step_an_mr_joined_copies_what_y_does() {
+        assert_eq!(command(&mut on_a_joined_step(), ":copy"), press(&mut on_a_joined_step(), "y"));
+    }
+
     #[test]
     fn on_all_tracks_a_step_acts_on_no_mr_its_row_does_not_name() {
         let (mut app, first) = judging(&close_to_c());
@@ -337,7 +394,7 @@ mod tests {
         app.handle_key(code(KeyCode::Esc));
         let c = app.tracks.rows().iter().position(|row| row.step().is_some_and(|here| here.step.id.to_string() == "C")).unwrap();
         app.tracks.select(c);
-        assert_eq!(app.tracks.next_mr(), None);
+        assert_eq!(app.tracks.mr_to_act_on(), None);
     }
 
     #[test]
@@ -346,7 +403,7 @@ mod tests {
         app.apply(answers(&first, 75));
         assert_eq!(guesses(&app), [(451, "C".into(), false)]);
         on_step_c(&mut app);
-        assert_eq!(app.tracks.next_mr(), None);
+        assert_eq!(app.tracks.mr_to_act_on(), None);
     }
 
     #[test]

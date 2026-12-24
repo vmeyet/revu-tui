@@ -5,7 +5,7 @@ use super::marks::{self, Marks};
 use super::queue_view::{BAR_W, author_of, bar, scope_name, settle, slot, stale_mark, tail_w, title_style};
 use super::theme::Theme;
 use super::ui::{draw_empty, short_age};
-use crate::forge::QueueMr;
+use crate::forge::{MrKey, QueueMr};
 use crate::track::{About, Role, Step, Track, TrackStep, Waiting, Writer};
 use chrono::{DateTime, Utc};
 use ratatui::Frame;
@@ -13,6 +13,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
+use std::collections::HashSet;
 use unicode_width::UnicodeWidthStr;
 use vtui::pane;
 use vtui::text::{truncate, truncate_line};
@@ -53,12 +54,12 @@ pub(super) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
         return;
     }
     let (width, height) = (usize::from(inner.width), usize::from(inner.height));
-    let columns = Columns::for_rows(&rows, width);
+    let columns = Columns::for_rows(app, &rows, width);
     let selected = app.tracks.selected_in(&rows);
     let heights: Vec<usize> = rows.iter().enumerate().map(|(at, row)| height_of(row, sections.at(at).is_some(), width)).collect();
     let scroll = settle(app.tracks.scroll, selected, &heights, height);
     let mut lines: Vec<Line<'static>> = vec![];
-    let mut list_rows = vec![];
+    let (mut list_rows, mut named) = (vec![], vec![]);
     for (index, row) in rows.iter().enumerate().skip(scroll) {
         if lines.len() >= height {
             break;
@@ -71,19 +72,22 @@ pub(super) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
         let drawn = match row {
             TrackRow::Track(track) => Drawn { lead: vec![Line::default()], lines: card(app, track, selected, width) },
             TrackRow::Waiting(waiting) => Drawn { lead, lines: vec![waiting_line(app, waiting, &columns, selected, width)] },
-            TrackRow::Startable(startable) => Drawn { lead, lines: vec![startable_line(theme, *startable, &columns, selected)] },
+            TrackRow::Startable(startable) => Drawn { lead, lines: vec![startable_line(app, *startable, &columns, selected)] },
         };
         let top = lines.len() + drawn.lead.len();
         if top < height {
             let shown = drawn.lines.len().min(height - top) as u16;
             list_rows.push(ListRow { area: Rect { y: inner.y + top as u16, height: shown, ..inner }, list: List::Tracks, index });
         }
+        if let TrackRow::Track(track) = row {
+            named.extend(named_mrs(app, track, drawn.lines.iter().take(height.saturating_sub(top))));
+        }
         lines.extend(drawn.lead);
         lines.extend(drawn.lines);
     }
     lines.truncate(height);
     f.render_widget(Paragraph::new(lines), inner);
-    app.tracks.scroll = scroll;
+    (app.tracks.scroll, app.tracks.named_on_cards) = (scroll, named);
     app.drawn.list_rows.extend(list_rows);
 }
 
@@ -151,6 +155,12 @@ pub(super) fn rule(theme: Theme, label: &str, width: usize) -> Spans {
 /// `spans` where a row starts its text, past the cursor bar.
 pub(super) fn indented(spans: Spans) -> Line<'static> {
     Line::from([vec![Span::raw(" ".repeat(BAR_W))], spans].concat())
+}
+
+/// The MRs whose number the `lines` of a card say: those of a stack, while their blocks fit.
+fn named_mrs<'a>(app: &App, track: &Track, lines: impl Iterator<Item = &'a Line<'static>>) -> Vec<MrKey> {
+    let words: HashSet<&str> = lines.flat_map(|line| &line.spans).map(|span| span.content.as_ref()).collect();
+    track.steps.iter().filter_map(Step::next_mr).map(QueueMr::key).filter(|key| words.contains(app.hosts.reference(key).as_str())).collect()
 }
 
 /// The name and the goal of the track, else what is known of it, its blocks over their ids, how far it went and what
@@ -255,7 +265,7 @@ pub(super) fn marked_id(app: &App, step: &Step, style: Style) -> Spans {
 
 /// How wide each part of a waiting step is, one width for them all so they line up.
 struct Columns {
-    number: usize,
+    name: usize,
     title: usize,
     /// The name of the track and what the step frees, left out where they would leave the title no room.
     track: Option<usize>,
@@ -264,27 +274,27 @@ struct Columns {
 }
 
 impl Columns {
-    fn for_rows(rows: &[TrackRow<'_>], width: usize) -> Self {
+    fn for_rows(app: &App, rows: &[TrackRow<'_>], width: usize) -> Self {
         let listed = rows.iter().filter_map(|row| match row {
             TrackRow::Track(_) => None,
             TrackRow::Waiting(Waiting { step, .. }) | TrackRow::Startable(TrackStep { step, .. }) => Some(step),
         });
-        let number = listed.map(|step| step.id.to_string().width()).max().unwrap_or_default() + 1;
+        let name = listed.map(|step| step_name(app, step).width()).max().unwrap_or_default() + 1;
         let (track, frees, meta) = match width {
             VERY_WIDE.. => (Some(30), 10, 34),
             WIDE.. => (Some(20), 10, 8),
             _ => (None, 0, 8),
         };
-        let used = BAR_W + MOVE_W + number + track.unwrap_or_default() + frees + meta;
-        Self { number, title: width.saturating_sub(used).min(TITLE_MAX), track, frees, meta }
+        let used = BAR_W + MOVE_W + name + track.unwrap_or_default() + frees + meta;
+        Self { name, title: width.saturating_sub(used).min(TITLE_MAX), track, frees, meta }
     }
 }
 
-/// `review  !412 Download link   Bulk export  frees 2      +182 −31 · omar · 2d ✗`.
+/// `review  D !412 Download link   Bulk export  frees 2      +182 −31 · omar · 2d ✗`.
 fn waiting_line(app: &App, waiting: &Waiting<'_>, columns: &Columns, selected: bool, width: usize) -> Line<'static> {
     let theme = app.theme;
     let &Waiting { track, step, next_move, turn } = waiting;
-    let left = step_columns(theme, next_move.words(), StepMark::Me, TrackStep { track, step }, columns, selected);
+    let left = step_columns(app, next_move.words(), StepMark::Me, TrackStep { track, step }, columns, selected);
     let mr = step.next_mr();
     let marks = step.next_open_mr().map(|mr| Marks::for_row(app, mr)).unwrap_or_default();
     let badge = slot(app, marks.badge.or(marks.approval));
@@ -293,18 +303,19 @@ fn waiting_line(app: &App, waiting: &Waiting<'_>, columns: &Columns, selected: b
 }
 
 /// `start   E  Progress bar   Bulk export  frees 2`.
-fn startable_line(theme: Theme, startable: TrackStep<'_>, columns: &Columns, selected: bool) -> Line<'static> {
-    Line::from(step_columns(theme, "start", StepMark::CanStart, startable, columns, selected))
+fn startable_line(app: &App, startable: TrackStep<'_>, columns: &Columns, selected: bool) -> Line<'static> {
+    Line::from(step_columns(app, "start", StepMark::CanStart, startable, columns, selected))
 }
 
 /// What to do in the colour of `mark`, the step, its track and what it frees.
-fn step_columns(theme: Theme, action: &str, mark: StepMark, at: TrackStep<'_>, columns: &Columns, selected: bool) -> Spans {
+fn step_columns(app: &App, action: &str, mark: StepMark, at: TrackStep<'_>, columns: &Columns, selected: bool) -> Spans {
     let TrackStep { track, step } = at;
+    let theme = app.theme;
     let muted = Style::default().fg(theme.muted);
     let mut spans = vec![
         bar(theme, selected),
         Span::styled(column(action, MOVE_W), marks::step(mark).style(&theme).add_modifier(Modifier::BOLD)),
-        Span::styled(column(&step.id.to_string(), columns.number), muted),
+        Span::styled(column(&step_name(app, step), columns.name), muted),
         Span::styled(column(&step.name, columns.title), title_style(selected)),
     ];
     if let Some(track_w) = columns.track {
@@ -312,6 +323,17 @@ fn step_columns(theme: Theme, action: &str, mark: StepMark, at: TrackStep<'_>, c
         spans.push(Span::styled(column(&frees(step.frees), columns.frees), Style::default().fg(theme.faded)));
     }
     spans
+}
+
+/// `C !412`, and only the MR when the step goes by it.
+fn step_name(app: &App, step: &Step) -> String {
+    number_beside_id(app, step).map_or_else(|| step.id.to_string(), |number| format!("{} {number}", step.id))
+}
+
+/// `!412`, the MR the step waits on; `None` when it has none, and when the step goes by it.
+pub(super) fn number_beside_id(app: &App, step: &Step) -> Option<String> {
+    let number = app.hosts.reference(&step.next_mr()?.key());
+    (number != step.id.to_string()).then_some(number)
 }
 
 fn frees(steps: usize) -> String {

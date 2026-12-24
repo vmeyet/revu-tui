@@ -71,6 +71,12 @@ impl App {
 
     pub(super) fn handle_pipeline_key(&mut self, key: KeyEvent) -> Vec<Action> {
         let act = self.act_here(Pane::Pipeline, key);
+        if matches!(act, Some(Act::OpenBrowser | Act::CopyLink | Act::Refresh))
+            && let Some(reason) = self.still_loading()
+        {
+            self.warn(reason);
+            return vec![];
+        }
         let Some(open) = &self.open else { return vec![] };
         let Some(pipeline) = &open.pipeline else { return vec![] };
         let jobs = pipeline.jobs();
@@ -134,8 +140,8 @@ impl App {
         }
     }
 
-    pub(super) fn checks_failed(&mut self, message: String) {
-        if self.pipeline_open() {
+    pub(super) fn checks_failed(&mut self, key: &super::MrKey, message: String) {
+        if self.pipeline_open() && self.open.as_ref().is_some_and(|open| open.key == *key) {
             self.update_open(|open| open.with_pipeline(Some(Pipeline { run: Run::Failed(message), selected: 0, due: None })));
         }
     }
@@ -247,10 +253,28 @@ mod tests {
     }
 
     #[test]
+    fn the_failure_of_a_run_the_pane_no_longer_shows_leaves_the_pane_alone() {
+        let mut app = with_pipeline();
+        let before = app.open.as_ref().unwrap().pipeline.clone();
+        app.apply(Incoming::Failed { what: Failure::Checks { key: MrKey::new("acme/widgets", 411) }, message: "HTTP 500".into() });
+        assert_eq!(app.open.as_ref().unwrap().pipeline, before);
+    }
+
+    #[test]
+    fn the_pane_takes_no_key_on_its_mr_while_another_one_loads() {
+        for key in ["o", "y", "r"] {
+            let mut app = with_pipeline();
+            app.take_actions();
+            app.opening = Some(MrKey::new("acme/widgets", 411));
+            assert_eq!((press(&mut app, key), toast(&app)), (vec![], "!411 is still loading"), "{key}");
+        }
+    }
+
+    #[test]
     fn r_asks_again_and_a_failure_or_no_run_says_so_in_the_pane() {
         let mut app = with_pipeline();
         assert!(matches!(press(&mut app, "r").as_slice(), [Action::LoadChecks { .. }]));
-        app.apply(Incoming::Failed { what: Failure::Checks, message: "HTTP 500".into() });
+        app.apply(Incoming::Failed { what: Failure::Checks { key: mr_key() }, message: "HTTP 500".into() });
         assert_eq!(app.open.as_ref().unwrap().pipeline.as_ref().unwrap().run, Run::Failed("HTTP 500".into()));
         app.apply(Incoming::Checks { key: mr_key(), checks: None });
         assert_eq!(app.open.as_ref().unwrap().pipeline.as_ref().unwrap().run, Run::Nothing);

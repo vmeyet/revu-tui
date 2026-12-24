@@ -10,7 +10,7 @@ use super::zen::Walk;
 use super::{Action, App, Focus, List, MrKey, TrackPage};
 use crate::act::{Act, Pane};
 use crate::forge::{QueueMr, SizeAt};
-use crate::track::{self, GraphRow, Memory, Move, Origin, Plans, Step, StepId, Track, TrackField, TrackId, TrackStep};
+use crate::track::{self, GraphRow, Guess, Memory, Move, Origin, Plans, Step, StepId, Track, TrackField, TrackId, TrackStep};
 use chrono::{DateTime, Utc};
 use crossterm::event::KeyEvent;
 use std::collections::HashSet;
@@ -34,6 +34,8 @@ pub(crate) struct Tracks {
     /// Kept by identity, so the rows may move under it; `None` until the page shows a row.
     cursor: Option<RowId>,
     pub(crate) scroll: usize,
+    /// The MRs the cards of the last frame name.
+    pub(crate) named_on_cards: Vec<MrKey>,
     pub(super) showing: Showing,
     /// The track last opened, kept while all tracks show so going back in finds its step; boxed as `plans` is.
     opened: Option<Box<TrackPage>>,
@@ -258,18 +260,32 @@ impl Tracks {
         self.all.iter().find(|track| track.id == id)
     }
 
-    /// The cursor is on the card of a whole track, which names none of its MRs.
+    /// The cursor is on the card of a whole track.
     pub(super) fn is_on_a_card(&self) -> bool {
-        self.showing == Showing::All && matches!(self.rows().get(self.selected()), Some(TrackRow::Track(_)))
+        let rows = self.rows();
+        self.showing == Showing::All && matches!(rows.get(self.selected_in(&rows)), Some(TrackRow::Track(_)))
     }
 
-    /// The MR the keys act on: of the step under the cursor, the one `enter` opens, or of the guess under it. One that joined the
-    /// step counts only where the row names it, on the page of its track.
-    pub(super) fn next_mr(&self) -> Option<&QueueMr> {
-        self.guess_here().map(|row| &row.guess.mr).or_else(|| {
-            let TrackStep { track, step } = self.step_here()?;
-            step.next_mr().or_else(|| Some(&track.joined_guess(step).filter(|_| self.shows_one())?.mr))
-        })
+    /// The MR the row under the cursor names, for the keys that only open it or take its link: also one that only joined the step.
+    pub(super) fn mr_to_open(&self) -> Option<&QueueMr> {
+        self.mr_to_act_on().or_else(|| Some(&self.joined_here()?.mr))
+    }
+
+    /// The MR that is reviewed, shared or renamed from here: of the step under the cursor, or of the guess under it. One that
+    /// joined the step on the word of Jev is not one, as the next answer may put another there.
+    pub(super) fn mr_to_act_on(&self) -> Option<&QueueMr> {
+        self.guess_here().map(|row| &row.guess.mr).or_else(|| self.step_here()?.step.next_mr())
+    }
+
+    /// The MR that joined the step under the cursor, which has none of its own; only the page of its track names it.
+    pub(super) fn joined_here(&self) -> Option<&Guess> {
+        let (track, page) = self.page()?;
+        track.joined_guess(page.step_in(track).filter(|step| step.next_mr().is_none())?)
+    }
+
+    /// The step under the cursor has the MR `key`, be it the next one or not.
+    pub(super) fn is_on_the_step_of(&self, key: &MrKey) -> bool {
+        self.step_here().is_some_and(|here| here.step.has_mr(key))
     }
 
     /// The guess under the cursor of the page of one track.
@@ -289,8 +305,15 @@ impl Tracks {
         self.all.iter().flat_map(|track| &track.steps).flat_map(|step| &step.agents).any(|agent| agent.is_unread_on(key, last_read))
     }
 
-    /// The step the cursor's row acts on.
+    /// The step the keys act on: the one of the cursor's row, and on the card of a track only one whose MR the card names.
     pub(super) fn step_here(&self) -> Option<TrackStep<'_>> {
+        let is_named = |here: &TrackStep<'_>| here.step.next_mr().is_some_and(|mr| self.named_on_cards.contains(&mr.key()));
+        self.step_under_cursor().filter(|here| !self.is_on_a_card() || is_named(here))
+    }
+
+    /// The step of the cursor's row, which the status row tells of: on the card of a track, the first that waits on me, else its
+    /// first open one.
+    fn step_under_cursor(&self) -> Option<TrackStep<'_>> {
         match self.showing {
             Showing::All => {
                 let rows = self.rows();
@@ -332,9 +355,13 @@ impl App {
         if let Some(row) = self.tracks.guess_here() {
             return Some(self.guess_keys(row));
         }
-        let here = self.tracks.step_here()?;
+        let here = self.tracks.step_under_cursor()?;
+        if let Some(joined) = self.tracks.joined_here() {
+            let enter = if here.step.agent_to_open().is_some() { "enter opens its agent" } else { "enter opens" };
+            return Some(format!("{}? may do it: {enter}, x refuses", self.hosts.reference(&joined.mr.key())));
+        }
         let name = here.step.next_mr().map_or_else(|| here.step.id.to_string(), |mr| self.hosts.reference(&mr.key()));
-        let brief = if here.has_brief() { ", y copies its brief" } else { "" };
+        let brief = if here.has_brief() && !self.tracks.is_on_a_card() { ", y copies its brief" } else { "" };
         let asked: String = here.step.questions().into_iter().map(|question| format!(" · {question}")).collect();
         Some(format!("{name}: {}{asked}{brief}", here.track.reason(here.step)))
     }
@@ -366,25 +393,26 @@ impl App {
     }
 
     fn open_mr_here(&mut self) -> Vec<Action> {
-        let Some(key) = self.tracks.next_mr().map(QueueMr::key) else {
-            return self.say_no_mr();
+        let Some(key) = self.tracks.mr_to_open().map(QueueMr::key) else {
+            self.say_no_mr_here();
+            return vec![];
         };
         self.select_in_queue(&key);
         self.open_key(key)
     }
 
-    /// Right: as `enter`, but on a guess it opens the diff, and beside the diff it only moves the keys back when the step has no
-    /// other MR to open.
+    /// Right: as `enter`, but on a guess it opens the diff. Beside the diff it always goes to a diff: back to the one that
+    /// shows when it is of an MR of the step, else to the one of the MR under the cursor.
     pub(super) fn enter_from_tracks(&mut self) -> Vec<Action> {
-        let next = self.tracks.next_mr().map(QueueMr::key);
-        let step = self.tracks.step_here().map(|here| here.step);
-        let is_shown = |key: &MrKey| next.as_ref() == Some(key) || step.is_some_and(|step| step.has_mr(key));
-        let has_nothing_to_open = next.is_none() || self.shown_key().is_some_and(is_shown);
-        if self.tracks.is_beside_the_diff() && has_nothing_to_open {
+        if !self.tracks.is_beside_the_diff() {
+            return if self.tracks.guess_here().is_some() { self.open_mr_here() } else { self.open_from_tracks() };
+        }
+        let is_shown = |key: &MrKey| self.tracks.mr_to_open().is_some_and(|mr| mr.key() == *key) || self.tracks.is_on_the_step_of(key);
+        if self.tracks.mr_to_open().is_none() || self.shown_key().is_some_and(is_shown) {
             self.focus = Focus::Review;
             return vec![];
         }
-        if self.tracks.guess_here().is_some() { self.open_mr_here() } else { self.open_from_tracks() }
+        self.open_mr_here()
     }
 
     pub(super) fn tracks_prefixed(&mut self, act: Act) -> Vec<Action> {
@@ -399,23 +427,20 @@ impl App {
         }
     }
 
-    fn say_no_mr(&mut self) -> Vec<Action> {
-        match self.tracks.step_here().map(TrackStep::why_no_mr) {
-            Some(why) => self.toast(why),
-            None => self.did_nothing(),
+    fn act_or_say_no_mr(&mut self, action: Option<Action>) -> Vec<Action> {
+        if action.is_none() {
+            self.say_no_mr_here();
         }
-        vec![]
+        action.into_iter().collect()
     }
 
     /// The link of the MR, else what to tell whoever builds the step, even when an MR joined it: that may be wrong.
-    fn copy_from_tracks(&mut self) -> Vec<Action> {
-        let is_to_start = self.tracks.step_here().is_some_and(|here| here.step.next_mr().is_none() && here.has_brief());
-        if let Some(mr) = self.tracks.next_mr().filter(|_| !is_to_start) {
-            return vec![Action::copy_link(mr.web_url.clone())];
-        }
-        let here = self.tracks.step_here();
-        let brief = here.and_then(|here| Some(Action::Copy { text: here.brief()?, done: format!("copied the brief of {}", here.step.id) }));
-        brief.map_or_else(|| self.say_no_mr(), |copied| vec![copied])
+    pub(super) fn copy_from_tracks(&mut self) -> Vec<Action> {
+        let link = |mr: &QueueMr| Action::copy_link(mr.web_url.clone());
+        let brief = |here: TrackStep<'_>| Some(Action::Copy { text: here.brief()?, done: format!("copied the brief of {}", here.step.id) });
+        let of_step = self.tracks.mr_to_act_on().map(link).or_else(|| self.tracks.step_here().and_then(brief));
+        let copied = of_step.or_else(|| self.tracks.mr_to_open().map(link));
+        self.act_or_say_no_mr(copied)
     }
 
     pub(super) fn handle_tracks_key(&mut self, key: KeyEvent) -> Vec<Action> {
@@ -440,8 +465,8 @@ impl App {
             Act::Open => return self.open_from_tracks(),
             Act::Refresh => return self.refresh_queue(),
             Act::OpenBrowser => {
-                let opened = self.tracks.next_mr().map(|mr| vec![Action::OpenUrl(mr.web_url.clone())]);
-                return opened.unwrap_or_else(|| self.say_no_mr());
+                let opened = self.tracks.mr_to_open().map(|mr| Action::OpenUrl(mr.web_url.clone()));
+                return self.act_or_say_no_mr(opened);
             }
             Act::CopyLink => return self.copy_from_tracks(),
             Act::EditName => self.ask_track_text(TrackField::Name),
@@ -467,7 +492,7 @@ mod tests {
 
     /// The MR the keys act on.
     fn next(app: &App) -> Option<u64> {
-        app.tracks.next_mr().map(|mr| mr.number)
+        app.tracks.mr_to_act_on().map(|mr| mr.number)
     }
 
     #[test]
@@ -597,6 +622,31 @@ mod tests {
         assert_eq!(next(&app), Some(72), "the review, above a step that is not mine");
         press(&mut app, "j");
         assert_eq!(next(&app), Some(1521), "nothing on me: its first step");
+    }
+
+    #[test]
+    fn no_key_acts_on_an_mr_from_a_card_that_names_none() {
+        for keys in ["K", "Y", "a", "o", "y", ":copy", ":review", ":session"] {
+            let mut app = on_plan();
+            (app.agent, app.share_targets) = (true, vec![share_target(None)]);
+            let actions = press_or_run(&mut app, keys);
+            assert_eq!((actions, toast(&app)), (vec![], "this card is a track: enter shows its MRs"), "{keys}");
+            assert!(app.sharing.is_none(), "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_card_too_narrow_for_the_number_of_an_mr_acts_on_none() {
+        let mut long =
+            Sections { mine: (1..=30).map(|at| stacked(100 + at, "nina", "feat: long", ("long", at), 3)).collect(), ..Sections::default() };
+        long.mine[29] = QueueMr { pipeline: Some(PipelineStatus::Failed), ..long.mine[29].clone() };
+        for sections in [long.clone(), Sections { mine: long.mine[..2].to_vec(), ..Sections::default() }] {
+            let mut app = on_tracks(sections);
+            press(&mut app, "g");
+            let screen = render(&mut app, 60, 40);
+            let card: String = screen.lines().take(6).collect();
+            assert!(next(&app).is_none_or(|number| card.contains(&format!("!{number}"))), "{screen}");
+        }
     }
 
     #[test]
@@ -760,6 +810,7 @@ mod tests {
         app.apply(Incoming::Queue { scope: None, me: "nina".into(), sections: three_tracks(), opened: HashMap::new(), cached: false });
         app.share_targets = vec![share_target(None)];
         app.show_all_tracks();
+        render(&mut app, 110, 40);
         press(&mut app, "Y");
         assert_eq!(app.sharing.take().unwrap().fields.reference, "!411");
     }
@@ -786,13 +837,13 @@ mod tests {
         let size = Size { files: 1, additions: 2, deletions: 1 };
         app.apply(Incoming::Sizes(vec![SizeAt { mr: at, size }]));
         press(&mut app, "g");
-        assert_eq!(app.tracks.next_mr().unwrap().size, Some(size));
+        assert_eq!(app.tracks.mr_to_act_on().unwrap().size, Some(size));
     }
 
     #[test]
     fn an_mr_that_fails_to_open_does_not_take_the_reader_off_the_tracks() {
         let mut app = on_tracks(three_tracks());
-        let key = app.tracks.next_mr().unwrap().key();
+        let key = app.tracks.mr_to_act_on().unwrap().key();
         press_keys(&mut app, &[code(KeyCode::Enter), code(KeyCode::Enter), code(KeyCode::Esc)]);
         app.apply(Incoming::Failed { what: Failure::Open { key }, message: "offline".into() });
         assert_eq!(app.focus, Focus::Tracks);
@@ -803,7 +854,7 @@ mod tests {
         let mut app = on_tracks(three_tracks());
         render(&mut app, 170, 40);
         press(&mut app, "G");
-        let key = app.tracks.next_mr().unwrap().key();
+        let key = app.tracks.mr_to_act_on().unwrap().key();
         press_keys(&mut app, &[code(KeyCode::Enter), code(KeyCode::Char('h'))]);
         app.apply(Incoming::Failed { what: Failure::Open { key }, message: "offline".into() });
         assert_eq!(app.focus, Focus::Queue);

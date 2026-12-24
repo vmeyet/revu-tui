@@ -11,8 +11,8 @@ expression: "render(&mut plan_with_agents(), 110, 24)"
 │   lea · 3d                                        !11 !12                                                  │
 │                                                                                                            │
 │   ── WAITS ON YOU · 2 ──────────────────────────────────────────────────────────────────────────────────── │
-│   answer agent   B  stream the rows                                 Bulk export         frees 3       4m M │
-│   read agent     p1 Bigger disk for the workers                     Bulk export         frees 6       4m   │
+│   answer agent   B !420 stream the rows                             Bulk export         frees 3       4m M │
+│   read agent     p1     Bigger disk for the workers                 Bulk export         frees 6       4m   │
 │                                                                                                            │
 │                                                                                                            │
 │                                                                                                            │

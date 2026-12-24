@@ -5,7 +5,9 @@ use super::marks::{self, Marks};
 use super::queue_view::{BAR_W, author_of, bar, settle, slot, stale_mark, tail_w, title_style};
 use super::theme::Theme;
 use super::thread_view::wrap;
-use super::tracks_view::{Drawn, Spans, WIDE, about, age, blocks, by_ai, column, indented, marked_id, rule, size_words, spread};
+use super::tracks_view::{
+    Drawn, Spans, WIDE, about, age, blocks, by_ai, column, indented, marked_id, number_beside_id, rule, size_words, spread,
+};
 use super::ui::draw_empty;
 use crate::forge::QueueMr;
 use crate::track::{Choice, GraphRow, Guess, Member, Spot, Stage, Step, StepAgent, StepId, ToCheck, Track, Who, join_ids};
@@ -311,7 +313,7 @@ impl<'a> Steps<'a> {
                 _ => format!("no MR yet · {}", self.track.frees_words(step)),
             };
         };
-        let number = Some(self.app.hosts.reference(&mr.key())).filter(|number| *number != step.id.to_string());
+        let number = number_beside_id(self.app, step);
         let more = step.mrs.len().checked_sub(2).map(|more| format!("+{} more", more + 1));
         [number, Some(mr_facts(self.app, mr)), more].into_iter().flatten().collect::<Vec<_>>().join(" · ")
     }

@@ -498,6 +498,10 @@ fn draw_status(f: &mut Frame<'_>, app: &App, area: Rect) {
                 Focus::Review | Focus::Side => None,
             };
             if let Some(reason) = reason {
+                let taken = Line::from(spans.clone()).width() + reason.width() + " · ".width() + " ? help ".width();
+                if app.focus == Focus::Tracks && taken > usize::from(area.width) {
+                    spans.clear();
+                }
                 spans.push(dot.clone());
                 spans.push(Span::styled(reason, Style::default().fg(theme.faded)));
             }
