@@ -429,6 +429,9 @@ mod tests {
             let (_, blocker, mrs) = read(need);
             assert_eq!((blocker.is_some(), mrs), (true, 0), "{need}: !42 is no MR of this step");
         }
+        for need in ["Needs the rows of #1 from !42.", "Needs:\n  - the rows of #1 from !42"] {
+            assert_eq!(read(need).2, 0, "{need}: neither is an MR of this step");
+        }
         assert_eq!(read("Needs #1 and #99.").1.as_deref(), Some("#1 and #99"), "one is an MR, so both may be");
         assert_eq!(read("Needs acme/widgets#1.").0, "", "the MR of a project is no step");
     }

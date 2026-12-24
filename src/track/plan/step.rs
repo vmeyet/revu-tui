@@ -124,7 +124,8 @@ impl UnresolvedStep {
                 let read = if is_need { with_steps_unmarked(sentence, ids) } else { sentence.into() };
                 if !details.take_fact(&read, ids) {
                     prose.push(sentence);
-                    prose_mrs.extend(mrs_in(&read));
+                    let mrs = if is_need && marks_steps(sentence, ids) { vec![] } else { mrs_in(sentence) };
+                    prose_mrs.extend(mrs);
                 }
             }
             let mrs = if slice_indent.is_some() { &mut details.slice_mrs } else { &mut details.mrs };
@@ -292,15 +293,19 @@ fn first_mr(text: &str) -> Option<usize> {
     None
 }
 
-/// `1 and 2` for `#1 and #2` when every `#n` of `need` numbers a step of the plan. It stays as it is when a mark may be an MR, or when
-/// it has an MR beside the steps, which would then read as the one that does the step.
-fn with_steps_unmarked<'a>(need: &'a str, ids: &HashSet<&str>) -> Cow<'a, str> {
+/// Whether `need` has `#n` marks and each numbers a step of the plan, so none of them is an MR.
+fn marks_steps(need: &str, ids: &HashSet<&str>) -> bool {
     let is_step = |(at, _): (usize, &str)| {
         let number = need[at + 1..].split(|c: char| !c.is_ascii_alphanumeric() && c != '-').next().unwrap_or_default();
         let is_of_a_project_or_link = need[..at].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '[' | '/' | '-' | '_' | '.'));
         !is_of_a_project_or_link && ids.contains(number)
     };
-    if !need.contains('#') || !need.match_indices('#').all(is_step) {
+    need.contains('#') && need.match_indices('#').all(is_step)
+}
+
+/// `1 and 2` for `#1 and #2` when `need` `marks_steps`. One with an MR beside the steps stays as it is, so the MR still blocks.
+fn with_steps_unmarked<'a>(need: &'a str, ids: &HashSet<&str>) -> Cow<'a, str> {
+    if !marks_steps(need, ids) {
         return need.into();
     }
     let unmarked = need.replace('#', "");
