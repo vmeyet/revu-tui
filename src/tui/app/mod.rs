@@ -26,6 +26,7 @@ mod mention;
 mod merge;
 mod merge_check;
 mod mouse;
+mod mr_here;
 mod notes;
 mod notify;
 mod order;

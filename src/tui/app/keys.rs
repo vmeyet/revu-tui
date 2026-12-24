@@ -183,8 +183,12 @@ impl App {
             return vec![];
         }
         let on_its_row = self.selected_mr().map(crate::forge::QueueMr::key) == self.open.as_ref().map(|open| open.key.clone());
+        if self.focus == Focus::Queue && self.reads_a_commit() && on_its_row {
+            self.stay_on_the_open_mr();
+            self.focus = Focus::Review;
+            return vec![];
+        }
         self.focus = match (self.focus, &self.open) {
-            (Focus::Queue, _) if self.reads_a_commit() && on_its_row => Focus::Review,
             (Focus::Queue, _) => return self.open_selected(),
             (Focus::Review, Some(open)) if open.side_open() => Focus::Side,
             (Focus::Side, _) => Focus::Side,
@@ -247,8 +251,8 @@ impl App {
             Act::Description => self.open_brief_from_queue(),
             Act::Open => return self.open_selected(),
             Act::Refresh => return self.refresh_queue(),
-            Act::OpenBrowser => return self.selected_mr().map(|mr| vec![Action::OpenUrl(mr.web_url.clone())]).unwrap_or_default(),
-            Act::CopyLink => return self.selected_mr().map(|mr| vec![Action::copy_link(mr.web_url.clone())]).unwrap_or_default(),
+            Act::OpenBrowser => return self.open_link_here(),
+            Act::CopyLink => return self.copy_link_here(),
             Act::Back if !self.filter.is_empty() => {
                 self.filter.clear();
                 self.view = None;
@@ -289,6 +293,7 @@ impl App {
             if act::act_in(Pane::Diff, key) == Some(Act::Back) {
                 self.did(Act::Back);
                 self.focus = Focus::Queue;
+                return self.leave_zen();
             }
             return vec![];
         }
@@ -361,12 +366,8 @@ impl App {
             Act::Description => self.open_brief_from_review(),
             Act::ViewFile => return self.view_here(crate::review::Side::New),
             Act::Prose => return self.open_prose(),
-            Act::OpenBrowser => {
-                return self.open.as_ref().map(|o| vec![Action::OpenUrl(o.line_url(self.hosts.kind_of(&o.key)))]).unwrap_or_default();
-            }
-            Act::CopyLink => {
-                return self.open.as_ref().map(|o| vec![Action::copy_link(o.line_url(self.hosts.kind_of(&o.key)))]).unwrap_or_default();
-            }
+            Act::OpenBrowser => return self.open_link_here(),
+            Act::CopyLink => return self.copy_link_here(),
             _ => self.did_nothing(),
         }
         vec![]

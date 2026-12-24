@@ -263,8 +263,9 @@ impl App {
         self.brief = None;
         self.back_on_the_mr();
         if self.open.as_ref().is_none_or(|o| o.key != brief.key) {
-            return self.open_selected();
+            return self.open_mr(brief.key.clone());
         }
+        self.stay_on_the_open_mr();
         self.focus = Focus::Review;
         match brief.selected_thread() {
             Some(thread) => self.show_thread(&thread.id.clone()),
@@ -280,6 +281,7 @@ impl App {
             return vec![];
         }
         self.brief = None;
+        self.stay_on_the_open_mr();
         self.back_on_the_mr();
         if self.pipeline_open() { vec![] } else { self.toggle_pipeline() }
     }

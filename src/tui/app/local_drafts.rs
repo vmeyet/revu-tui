@@ -145,6 +145,15 @@ mod tests {
     }
 
     #[test]
+    fn the_drafts_of_a_worktree_are_not_sent_while_another_one_loads() {
+        let mut app = with_a_kept_draft();
+        app.opening = Some(MrKey { number: local_key().number + 1, ..local_key() });
+        press(&mut app, ":send");
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![]);
+        assert_eq!(toast(&app), "the worktree is still loading");
+    }
+
+    #[test]
     fn p_waits_while_a_draft_is_not_kept_yet() {
         let mut app = with_a_kept_draft();
         press(&mut app, "c");

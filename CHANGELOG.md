@@ -7,6 +7,23 @@ Each entry says what changed, then where, then how to use it.
 
 ## Unreleased
 
+## 0.22.1 - 2026-12-24
+
+### Fixed
+
+- **A key pressed while a diff loads no longer acts on another MR.**
+  In the diff, with `K`, `Y`, `a`, `A`, `M`, `:title`, `:copy` or a comment: it says `!42 is still loading` instead.
+- **`:approve` and `:publish` no longer act on a diff that is not on screen.**
+  On the queue of a screen that shows one page at a time: they ask you to open the MR first.
+- **A comment the forge refused no longer comes back on another MR.**
+  In the diff, when the next MR was already loading: its text waits for the box to open again on its line.
+- **`enter` on the cover of an MR opens that MR, even when the queue moved under it.**
+  On the page `i` opens in the queue.
+- **`[m` right after `]m` shows the MR you came from again.**
+  In the diff: with the next MR still loading, revu went on to it.
+- **`esc` while the MR you started revu on still loads shows the queue again.**
+  On `revu 42`: the keys went to a row of a queue that was not on screen.
+
 ## 0.22.0 - 2026-12-23
 
 ### New
