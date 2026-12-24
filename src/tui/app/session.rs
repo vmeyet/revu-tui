@@ -441,17 +441,7 @@ mod tests {
     #[test]
     fn outside_tmux_the_loop_takes_the_session_once_and_the_way_back_is_said() {
         let mut app = with_agent(with_queue());
-        let handoff = Handoff {
-            call: Call {
-                argv: vec!["claude".into(), "attach".into(), "ab12cd34".into()],
-                dir: None,
-                path: None,
-                limit: Duration::from_secs(15),
-                input: None,
-                stop: None,
-            },
-            said: "a new session for !42".into(),
-        };
+        let handoff = Handoff { call: Call::new(&["claude", "attach", "ab12cd34"]), said: "a new session for !42".into() };
         app.apply(Incoming::SessionReady(handoff.clone()));
         assert_eq!(app.take_handoff(), Some(handoff));
         assert_eq!(app.take_handoff(), None);

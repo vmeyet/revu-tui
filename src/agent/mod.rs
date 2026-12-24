@@ -52,6 +52,12 @@ pub(crate) struct Call {
     pub(crate) path: Option<String>,
     /// How long it may run before it is stopped, unless it runs on the terminal.
     pub(crate) limit: Duration,
+    /// How much of its output revu reads: past it the output closes, and what is left of it is lost.
+    pub(crate) most_bytes: u64,
+    /// What it prints may be words of a session, which a failure must not repeat.
+    pub(crate) is_output_private: bool,
+    /// The variables of revu's environment it does not get.
+    pub(crate) hidden_variables: Vec<&'static str>,
     /// What it reads on its stdin; none gives it an empty one.
     pub(crate) input: Option<String>,
     /// What stops it before its limit.
@@ -59,9 +65,19 @@ pub(crate) struct Call {
 }
 
 impl Call {
-    fn new<S: AsRef<str>>(argv: &[S]) -> Self {
+    pub(crate) fn new<S: AsRef<str>>(argv: &[S]) -> Self {
         let argv = argv.iter().map(|word| word.as_ref().to_owned()).collect();
-        Self { argv, dir: None, path: None, limit: QUICK_TIMEOUT, input: None, stop: None }
+        Self {
+            argv,
+            dir: None,
+            path: None,
+            limit: QUICK_TIMEOUT,
+            most_bytes: u64::MAX,
+            is_output_private: false,
+            hidden_variables: vec![],
+            input: None,
+            stop: None,
+        }
     }
 
     fn slow(self) -> Self {
@@ -97,6 +113,9 @@ impl Call {
         }
         if let Some(path) = &self.path {
             command.env("PATH", path);
+        }
+        for variable in &self.hidden_variables {
+            command.env_remove(variable);
         }
         command
     }
@@ -159,8 +178,7 @@ pub(crate) struct Programs;
 
 impl Run for Programs {
     fn output(&self, call: &Call) -> Result<String> {
-        let ended = timed::output_within(call.command(), call.input.as_deref(), call.limit, call.stop.as_ref())
-            .map_err(|error| not_started(call, error))?;
+        let ended = timed::output_within(call).map_err(|error| not_started(call, error))?;
         let output = ended.with_context(|| match &call.stop {
             Some(stop) if stop.is_asked() => format!("nobody waits for `{}` any more: revu stopped it", call.named()),
             _ => format!("`{}` took longer than {}s: revu stopped it", call.named(), call.limit.as_secs()),
@@ -168,7 +186,8 @@ impl Run for Programs {
         let printed = String::from_utf8_lossy(&output.stdout);
         if !output.status.success() {
             let complained = crate::sanitize::text(&String::from_utf8_lossy(&output.stderr)).into_owned();
-            bail!("`{}` failed: {}", call.named(), reason(&complained, &crate::sanitize::text(&printed)));
+            let printed = if call.is_output_private { "".into() } else { crate::sanitize::text(&printed) };
+            bail!("`{}` failed: {}", call.named(), reason(&complained, &printed));
         }
         Ok(printed.into_owned())
     }
@@ -915,6 +934,13 @@ pub(crate) mod tests {
         assert_eq!(Programs.output(&stuck).unwrap_err().to_string(), "`sh -c` took longer than 1s: revu stopped it");
         assert_eq!(Programs.foreground(&sh("exit 0")), Ok(()));
         assert!(Programs.foreground(&sh("exit 3")).unwrap_err().starts_with("sh ended with"));
+    }
+
+    #[test]
+    fn a_failed_program_that_prints_private_words_gives_none_of_them_as_its_reason() {
+        let failed = |script: &str| Programs.output(&Call { is_output_private: true, ..sh(script) }).unwrap_err().to_string();
+        assert_eq!(failed("echo Falcon; exit 3"), "`sh -c` failed: no message");
+        assert_eq!(failed("echo Falcon; echo 'not logged in' >&2; exit 3"), "`sh -c` failed: not logged in");
     }
 
     #[test]

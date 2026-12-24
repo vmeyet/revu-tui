@@ -60,6 +60,8 @@ Each entry says what changed, then where, then how to use it.
   In the queue of one project and in `revu list`, on GitLab and GitHub.
 - **A quick review checks the MR against the plan its description links to.**
   With `K` on GitLab and GitHub: a link to a plan or spec file of the project now counts, through any branch.
+- **A quick review no longer gets the tokens and keys revu reads from your environment.**
+  With `K` on GitLab and GitHub: `GITLAB_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN` and `TYPESAFE_API_KEY` stay with revu.
 - **The cached queue keeps each MR on its own host when you are logged in to several.**
   In `revu list --cached` and the queue as revu starts: an MR of another host no longer shows as one of the host revu runs on.
 - **The queue shows again when you go back to it with the right pane open.**

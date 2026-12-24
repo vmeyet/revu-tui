@@ -1,7 +1,7 @@
 //! The lines Claude Code writes on a track and its steps: one run with no tool, over what the plan and the MRs say.
 use super::claude::{self, Tools, fenced};
 use super::subject::{one_line, shortened};
-use super::{Agent, Harness, Stop};
+use super::{Agent, Call, Harness, Stop};
 use crate::track::{Overview, Stage, Step, Track, state_words};
 use anyhow::{Context, Result, anyhow, ensure};
 use chrono::NaiveDate;
@@ -18,7 +18,7 @@ const ONE_STEP_CHARS: usize = 1_500;
 const GOAL_CHARS: usize = 2_000;
 const TITLE_CHARS: usize = 200;
 /// No answer that keeps to a line per step is as long.
-const MOST_ANSWER_BYTES: usize = 256 * 1024;
+const MOST_ANSWER_BYTES: u64 = 256 * 1024;
 
 const PROMPT: &str = "Below is a track: a body of work cut in steps, each done by one or more merge requests (MRs). \
 Answer with one line on the track and one line on each step it lists, under the step's own id. \
@@ -50,8 +50,9 @@ impl Agent {
     pub(crate) fn track_overview(&self, track: &Track, model: &str, dir: &Path, stop: Stop, today: NaiveDate) -> Result<Overview> {
         ensure!(self.writes_overviews(), "overviews are written by Claude Code only: `[agent] start` names another agent");
         let call = claude::one_shot(prompt(track), &schema(), Some(model), Tools::None, dir).slow();
-        let printed = self.run.output(&super::Call { stop: Some(stop), ..call }).map_err(|error| not_run(&error))?;
-        ensure!(printed.len() <= MOST_ANSWER_BYTES, "the overview is too long");
+        let call = Call { stop: Some(stop), most_bytes: MOST_ANSWER_BYTES + 1, ..call };
+        let printed = self.run.output(&call).map_err(|error| not_run(&error))?;
+        ensure!(printed.len() as u64 <= MOST_ANSWER_BYTES, "the overview is too long");
         let Answer { track: line, steps } =
             claude::answer_in(&printed, "the overview").ok().context("Claude Code gave no answer revu can read")?;
         let steps = steps.into_iter().map(|step| (step.id, step.line)).collect();
@@ -124,7 +125,7 @@ mod tests {
     }
 
     /// What Claude Code gives of `track` when it prints `printed`, and how it was called.
-    fn written(track: &Track, printed: &str) -> (Result<Overview>, super::super::Call) {
+    fn written(track: &Track, printed: &str) -> (Result<Overview>, Call) {
         let jobs = tempfile::tempdir().unwrap();
         let (agent, script) = claude(Script::default().says("claude -p", printed), jobs.path(), false);
         let overview = agent.track_overview(track, "haiku", Path::new("/empty"), Stop::default(), today());
@@ -143,6 +144,7 @@ mod tests {
         let tools = call.argv.iter().position(|word| word == "--tools").unwrap();
         assert_eq!((call.argv[tools + 1].as_str(), call.argv.last().unwrap().as_str()), ("", "--model=haiku"));
         assert_eq!(call.dir.as_deref(), Some(Path::new("/empty")));
+        assert_eq!(call.most_bytes, MOST_ANSWER_BYTES + 1, "the rest of a longer answer is never read");
         assert!(!call.argv.iter().any(|word| word.contains("export")), "{:?}", call.argv);
         assert!(call.input.unwrap().contains("Step !1: export\nState: in review\nMR 1 (open): feat: export"));
     }
@@ -158,7 +160,7 @@ mod tests {
     #[test]
     fn a_bad_answer_is_an_error() {
         let failed = json!({"is_error": true, "result": "no credit", "structured_output": null}).to_string();
-        let long = answer(&"x".repeat(MOST_ANSWER_BYTES), "!1", "");
+        let long = answer(&"x".repeat(256 * 1024), "!1", "");
         for printed in ["", "{}", "[]", &failed, &answer(" ", "!1", "Adds."), &long] {
             assert!(written(&stack(2, |mr| mr), printed).0.is_err(), "{}", shortened(printed, 80));
         }

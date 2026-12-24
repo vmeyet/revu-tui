@@ -38,11 +38,15 @@ fn remember(config: &mut Config, host: &str, username: &str) {
     config.set_username(host, username);
 }
 
-/// Forgets a host: keychain entry, config and cache.
+/// Forgets a host: keychain entry, cache, its MRs in the tracks of the other hosts, then config. The config names the host to
+/// log out of, so it goes last: after a failure, the same command goes on with the same host.
 pub fn logout(host: Option<&str>) -> Result<()> {
     let mut config = Config::load()?;
     let host = auth::pick_host(&Env::default(), &config, host, |_| true)?.name;
     auth::keychain().delete(host.as_str())?;
+    Cache::for_host(&host).clear()?;
+    Cache::for_host(&crate::forge::Host::local()).clear()?;
+    crate::track_store::forget_host(&Cache::of_every_host(), &host)?;
     if let Some(entry) = config.hosts.get_mut(host.as_str()) {
         entry.username = None;
     }
@@ -51,8 +55,6 @@ pub fn logout(host: Option<&str>) -> Result<()> {
         config.username = None;
     }
     config.save()?;
-    Cache::for_host(&host).clear()?;
-    Cache::for_host(&crate::forge::Host::local()).clear()?;
     println!("logged out of {host}");
     Ok(())
 }

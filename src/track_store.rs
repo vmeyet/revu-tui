@@ -85,6 +85,17 @@ pub(crate) fn forget_old(caches: &[(Host, Cache)], today: NaiveDate) -> Result<(
     caches.iter().try_for_each(|(host, cache)| forget_rows_not_in(&left, host, cache))
 }
 
+/// Drops what `caches` remember of the MRs of `host`, which the reader logged out of. Safe to run twice. Blocking.
+pub(crate) fn forget_host(caches: &[Cache], host: &Host) -> Result<()> {
+    for cache in caches {
+        for tracks in cache.scopes_of_tracks().iter().map(|scope| keys::tracks(scope.as_ref())).filter(|tracks| cache.has(tracks)) {
+            cache.update(&tracks, |records: Records| records.without_host(host))?;
+        }
+        cache.forget_unreadable_tracks()?;
+    }
+    Ok(())
+}
+
 /// An MR by the name of its host, the same whichever host revu started on.
 type MrOnHost = (Host, ProjectPath, u64);
 
@@ -310,6 +321,57 @@ mod tests {
         assert_eq!(rows(), [row(5, Where::Main)], "!6 is in no track, and a row of another host has no place here");
         forget_old(&caches, today() + chrono::TimeDelta::days(180)).unwrap();
         assert_eq!(rows(), []);
+    }
+
+    #[test]
+    fn logging_out_of_a_host_takes_its_mrs_out_of_the_tracks_of_the_other_hosts() {
+        let (dir, widgets) = (tempfile::tempdir().unwrap(), ProjectPath::from("acme/widgets"));
+        let cache = Cache::in_dir(dir.path());
+        let here = |number| MrKey::new("acme/widgets", number);
+        let there = |number| MrKey { number, ..there_5() };
+        let record = |id: &str, name: &str, members: Value| json!({"id": id, "name": name, "touched_on": today(), "members": members});
+        let theirs = record("github.com/acme/widgets!5", "Falcon", json!([{"mr": there(5)}, {"mr": there(6), "builds_on": there(5)}]));
+        let mine = record("acme/widgets!7", "Exports", json!([{"mr": here(7)}, {"mr": here(8), "builds_on": here(7)}]));
+        let mut mixed =
+            record("acme/widgets:docs/plans/x.md", "Bulk export", json!([{"mr": here(1), "builds_on": there(5)}, {"mr": there(9)}]));
+        (mixed["added"], mixed["refused"]) = (json!([{"mr": there(9), "step": "A"}]), json!([here(2), there(3)]));
+        for scope in [None, Some(&widgets)] {
+            cache.write(&keys::tracks(scope), &[&mine, &mixed, &theirs]).unwrap();
+        }
+        let kept = |scope| cache.read::<Value>(&keys::tracks(scope)).unwrap();
+        let left = |record: &str| kept(None).as_array().unwrap().iter().find(|kept| kept["name"] == record).cloned();
+        forget_host(std::slice::from_ref(&cache), &"github.com".into()).unwrap();
+        let once = kept(None);
+        for text in [once.to_string(), kept(Some(&widgets)).to_string()] {
+            assert!(!text.contains("github.com") && !text.contains("Falcon"), "{text}");
+        }
+        assert_eq!(left("Exports").unwrap()["members"], mine["members"]);
+        let mixed = left("Bulk export").unwrap();
+        assert_eq!((&mixed["members"], &mixed["refused"]), (&json!([{"mr": here(1)}]), &json!([here(2)])));
+        forget_host(std::slice::from_ref(&cache), &"github.com".into()).unwrap();
+        assert_eq!(kept(None), once, "a second time changes nothing");
+    }
+
+    #[test]
+    fn logging_out_of_a_host_leaves_no_damaged_file_that_may_name_its_mrs() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Cache::in_dir(dir.path());
+        for scope in [None, Some(&"acme/widgets".into())] {
+            cache.write_bytes(&keys::tracks(scope), br#"[{"id": "github.com/acme/widgets!5""#).unwrap();
+        }
+        assert_eq!(read(&cache, &[], None), Memory::default(), "reading it sets it aside, and nothing takes its place");
+        forget_host(std::slice::from_ref(&cache), &"github.com".into()).unwrap();
+        let named = |file: std::fs::DirEntry| std::fs::read_to_string(file.path()).unwrap().contains("github.com");
+        assert!(!std::fs::read_dir(dir.path()).unwrap().any(|file| named(file.unwrap())));
+    }
+
+    #[test]
+    fn logging_out_of_a_host_makes_no_file_of_tracks_where_there_is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Cache::in_dir(dir.path());
+        cache.write(&keys::unlisted_mrs(None), &[row(5, Where::Main)]).unwrap();
+        forget_host(std::slice::from_ref(&cache), &"github.com".into()).unwrap();
+        assert!(!cache.has(&keys::tracks(None)) && cache.has(&keys::unlisted_mrs(None)));
     }
 
     #[tokio::test]

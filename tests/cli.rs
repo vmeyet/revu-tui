@@ -56,13 +56,18 @@ fn local_outside_a_repository_says_so_without_asking_for_a_login() {
 /// Deletes a keychain entry that does not exist, in whatever keychain `security` finds.
 #[test]
 #[ignore = "touches the login keychain"]
-fn logout_also_wipes_what_local_diffs_kept() {
+fn logout_also_wipes_what_local_diffs_and_the_tracks_of_another_host_kept() {
     let cache = tempfile::tempdir().unwrap();
     let state = cache.path().join("local/mr/local+widgets/7/state.json");
     std::fs::create_dir_all(state.parent().unwrap()).unwrap();
     std::fs::write(&state, "{}").unwrap();
+    let tracks = cache.path().join("gitlab.com/tracks.json");
+    std::fs::create_dir_all(tracks.parent().unwrap()).unwrap();
+    let member = r#"{"mr": {"host": "gl.acme.test", "project": "acme/widgets", "number": 5}}"#;
+    std::fs::write(&tracks, format!(r#"[{{"id": "gl.acme.test/acme/widgets!5", "members": [{member}]}}]"#)).unwrap();
     revu().args(["logout", "gl.acme.test"]).env("REVU_CACHE_DIR", cache.path()).assert().success();
     assert!(!state.exists());
+    assert_eq!(std::fs::read_to_string(&tracks).unwrap(), "[]");
 }
 
 #[test]

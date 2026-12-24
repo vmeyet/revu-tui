@@ -87,6 +87,17 @@ impl Cache {
         Self::in_dir(root())
     }
 
+    /// The cache of every host with a folder under the root, those no longer logged in to too.
+    pub(crate) fn of_every_host() -> Vec<Self> {
+        Self::shared().host_caches()
+    }
+
+    fn host_caches(&self) -> Vec<Self> {
+        let Ok(folders) = std::fs::read_dir(&self.dir) else { return vec![] };
+        let names = folders.filter_map(Result::ok).filter_map(|folder| Host::parse(folder.file_name().to_str()?));
+        names.map(|host| Self::in_dir(self.dir.join(host.as_str()))).collect()
+    }
+
     /// A folder for files that are not JSON, created private on first use.
     pub(crate) fn folder(&self, name: &str) -> Result<PathBuf> {
         let path = self.dir.join(name);
@@ -165,6 +176,12 @@ impl Cache {
         for path in unreadable_files(&self.dir).into_iter().filter(|path| old(path)) {
             remove_if_there(&path).or_warn("dropping an unreadable cache file");
         }
+    }
+
+    /// Drops the files of tracks set aside as unreadable.
+    pub(crate) fn forget_unreadable_tracks(&self) -> Result<()> {
+        let is_of_tracks = |path: &&PathBuf| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("tracks."));
+        unreadable_files(&self.dir).iter().filter(is_of_tracks).try_for_each(|path| remove_if_there(path))
     }
 
     pub(crate) fn write<T: Serialize + ?Sized>(&self, key: &str, value: &T) -> Result<()> {
@@ -773,6 +790,18 @@ mod tests {
         let later = entry.fetched_at + TimeDelta::minutes(3);
         assert_eq!(entry.age(later), Duration::from_secs(180));
         assert_eq!(entry.age(entry.fetched_at - TimeDelta::seconds(1)), Duration::ZERO);
+    }
+
+    #[test]
+    fn every_folder_named_after_a_host_is_the_cache_of_one() {
+        let (_dir, cache) = cache();
+        for host in ["gitlab.com", "gl.acme.test:8443"] {
+            Cache::in_dir(cache.dir.join(host)).write(&keys::tracks(None), &host).unwrap();
+        }
+        cache.write("..x/tracks.json", &"x").unwrap();
+        let mut held: Vec<String> = cache.host_caches().iter().filter_map(|host| host.read(&keys::tracks(None))).collect();
+        held.sort();
+        assert_eq!(held, ["gitlab.com", "gl.acme.test:8443"]);
     }
 
     #[test]
