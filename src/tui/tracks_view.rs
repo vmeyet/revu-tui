@@ -285,7 +285,7 @@ fn step_columns(theme: Theme, act: &str, mark: StepMark, (track, step): (&Track,
     ];
     if let Some(track_w) = columns.track {
         spans.push(Span::styled(column(&track.name, track_w), muted));
-        spans.push(Span::styled(column(&frees(step.frees.len()), columns.frees), Style::default().fg(theme.faded)));
+        spans.push(Span::styled(column(&frees(step.frees), columns.frees), Style::default().fg(theme.faded)));
     }
     spans
 }

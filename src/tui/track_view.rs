@@ -235,8 +235,8 @@ impl Steps<'_> {
         let Some(mr) = step.next_mr() else {
             return match step.stage {
                 Stage::Merged | Stage::Blocked => self.track.reason(step),
-                _ if step.frees.is_empty() => "no MR yet".to_owned(),
-                _ => format!("no MR yet · {}", step.frees_words()),
+                _ if step.frees == 0 => "no MR yet".to_owned(),
+                _ => format!("no MR yet · {}", self.track.frees_words(step)),
             };
         };
         let number = Some(self.app.hosts.reference(&mr.key())).filter(|number| *number != step.id.to_string());
@@ -352,7 +352,7 @@ fn story(app: &App, track: &Track, step: &Step, width: usize) -> Vec<Line<'stati
         ("DECIDED", decided.collect()),
         ("NEXT", [Some(next), drift].into_iter().flatten().flat_map(|line| wrap(line, width)).collect()),
         ("NEEDS", neighbours(theme, track, &step.needs, width)),
-        ("FREES", neighbours(theme, track, &step.frees, width)),
+        ("FREES", neighbours(theme, track, track.freed_by(step), width)),
         (if step.mrs.len() == 1 { "MR" } else { "MRS" }, step.mrs.iter().flat_map(|member| mr_card(app, member, width)).collect()),
         ("NO MR YET", how_to_link(track, step).map(|(how, line)| [muted(how), muted(&line)].concat()).unwrap_or_default()),
     ];
@@ -365,8 +365,8 @@ fn story(app: &App, track: &Track, step: &Step, width: usize) -> Vec<Line<'stati
 }
 
 /// The steps of `ids`, each with what happens next on it.
-fn neighbours(theme: Theme, track: &Track, ids: &[StepId], width: usize) -> Vec<Line<'static>> {
-    let ids: HashSet<&StepId> = ids.iter().collect();
+fn neighbours<'a>(theme: Theme, track: &Track, ids: impl IntoIterator<Item = &'a StepId>, width: usize) -> Vec<Line<'static>> {
+    let ids: HashSet<&StepId> = ids.into_iter().collect();
     let row = |step: &Step| {
         let id = Span::styled(format!(" {} ", step.id), Style::default().fg(theme.muted));
         spread(vec![dot(theme, step), id, Span::raw(step.name.clone())], vec![next_move(theme, track, step)], width)
