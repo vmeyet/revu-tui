@@ -227,6 +227,7 @@ pub(super) mod tests {
             cache: Cache::in_dir("/nonexistent"),
             json: false,
             project: None,
+            project_here: None,
         }
     }
 

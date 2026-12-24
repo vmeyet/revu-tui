@@ -179,15 +179,30 @@ fn host_name_in(ssh_settings: &str) -> Option<String> {
     ssh_settings.lines().find_map(|line| line.strip_prefix("hostname ")).map(str::to_owned)
 }
 
-/// The host of the checkout's `origin` remote under `dir`.
-pub(crate) fn origin_host(dir: &Path) -> Option<String> {
-    remote_host(&git(dir, ["remote", "get-url", "origin"])?).map(str::to_owned)
+/// What the `origin` of a checkout names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Remote {
+    pub(crate) host: String,
+    project: Option<ProjectPath>,
 }
 
-/// The project of the checkout under `dir`, when its origin lives on `host`.
-pub(crate) fn checkout_project(dir: &Path, host: &str) -> Option<ProjectPath> {
-    let remote = git(dir, ["remote", "get-url", "origin"])?;
-    (remote_host(&remote)? == host).then(|| project_from_remote(&remote)).flatten()
+impl Remote {
+    pub(crate) fn of_checkout(dir: &Path) -> Option<Self> {
+        let url = git(dir, ["remote", "get-url", "origin"])?;
+        Some(Self { host: remote_host(&url)?.to_owned(), project: project_from_remote(&url) })
+    }
+
+    /// Its project, when it lives on `host`.
+    pub(crate) fn project_on(&self, host: &Host) -> Option<ProjectPath> {
+        self.project.clone().filter(|_| self.host == host.as_str())
+    }
+}
+
+#[cfg(test)]
+impl From<&str> for Remote {
+    fn from(host: &str) -> Self {
+        Self { host: host.to_owned(), project: None }
+    }
 }
 
 /// `git@host:group/project.git`, `ssh://git@host:22/…` or `https://user@host/…` → `host`.
@@ -247,6 +262,16 @@ mod tests {
         for (text, host) in cases {
             assert_eq!(MrLink::parse(text).unwrap(), MrLink { host: host.into(), project: "acme/widgets".into(), number: 42 }, "{text}");
         }
+    }
+
+    #[test]
+    fn a_checkout_gives_its_project_to_the_host_of_its_origin_alone() {
+        let repo = crate::forge::local::tests::Repo::new();
+        assert_eq!(Remote::of_checkout(&repo.path()), None, "with no origin");
+        repo.git(&["remote", "add", "origin", "git@gitlab.com:acme/widgets.git"]);
+        let remote = Remote::of_checkout(&repo.path()).unwrap();
+        let on = |host: &str| remote.project_on(&host.into());
+        assert_eq!((on("gitlab.com"), on("gl.acme.test")), (Some("acme/widgets".into()), None));
     }
 
     #[test]

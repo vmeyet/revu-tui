@@ -1,5 +1,5 @@
 use super::list::{self, ListedQueue};
-use crate::agent::{Agent, Listing, Subject};
+use crate::agent::{Agent, Listing, Subject, Watched};
 use crate::cache::keys;
 use crate::cli::ListArgs;
 use crate::ctx::{Ctx, Home};
@@ -93,10 +93,13 @@ impl<'a> From<TrackStep<'a>> for StartableJson<'a> {
 /// Prints the tracks of the checkout's plans and of the queue `revu list` reads, what waits on me first.
 pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
     let now = Utc::now();
-    let checkout = std::env::current_dir().ok().and_then(|dir| Checkout::find(&dir, ctx.forge.host()));
-    let plans = plans_of(ctx, checkout.as_ref(), now).await.filter(|plans| plans.is_told_by(ctx.project.as_ref()));
-    let agent = Agent::of_config(&ctx.config, checkout.as_ref());
-    let (tracks, agents) = read_tracks(ctx, &args, plans.as_ref(), agent, now.date_naive()).await?;
+    let checkout = ctx.checkout();
+    // Each waits on programs or on the forge, and none needs the others.
+    let plans = async { Ok(plans_of(ctx, checkout.as_ref(), now).await) };
+    let (config, started_in) = (ctx.config.clone(), checkout.clone());
+    let sessions = async { Ok(sessions_of(move || Agent::of_config(&config, started_in.as_ref())).await) };
+    let (queues, plans, sessions) = tokio::try_join!(read_queues(ctx, &args), plans, sessions)?;
+    let (tracks, agents) = tracks_of(ctx, queues, plans.as_ref(), sessions, now.date_naive()).await;
     if ctx.json {
         return crate::ctx::emit(&page(&tracks, &agents));
     }
@@ -104,22 +107,41 @@ pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
     Ok(())
 }
 
-/// The tracks to show, as the page of the TUI has them, with the agents on them: the cached queue first, then the fresh one
-/// unless `--cached`.
-async fn read_tracks(
-    ctx: &Ctx,
-    args: &ListArgs,
-    plans: Option<&Plans>,
-    agent: Option<Agent>,
-    today: NaiveDate,
-) -> Result<(Vec<Track>, AgentCounts)> {
+/// The queue to show, with what revu held before it was read.
+struct Queues {
+    memory: Memory,
+    /// `None` under `--cached`, and when none was cached: `listed` is then all there is.
+    cached: Option<ListedQueue>,
+    listed: ListedQueue,
+    origin: Origin,
+}
+
+/// The cached queue, then the fresh one unless `--cached`.
+async fn read_queues(ctx: &Ctx, args: &ListArgs) -> Result<Queues> {
     let others = list::other_hosts(ctx);
     let memory = track_store::read(&ctx.cache, &others, ctx.project.as_ref());
+    let cached = list::read_queue(ctx, others.clone(), &ListArgs { cached: true }).await;
+    if args.cached {
+        return Ok(Queues { memory, cached: None, listed: cached?, origin: Origin::Cache });
+    }
+    let listed = list::read_queue(ctx, others, args).await?;
+    Ok(Queues { memory, cached: cached.ok(), listed, origin: Origin::Forge })
+}
+
+/// The tracks to show, as the page of the TUI has them, with the agents on them.
+async fn tracks_of(
+    ctx: &Ctx,
+    queues: Queues,
+    plans: Option<&Plans>,
+    sessions: Vec<Watched>,
+    today: NaiveDate,
+) -> (Vec<Track>, AgentCounts) {
+    let Queues { memory, cached, listed, origin } = queues;
     // What revu asked Jev before, never a new question: a command prints at once.
     let is_jev_on = crate::ai::is_jev_on(&ctx.config.ai);
     let score_of = |mr: &MrKey| ctx.cache.read(&keys::scored(mr));
     let overviews = &match ctx.config.tracks.ai_model() {
-        Some(_) => track_store::overviews(&ctx.cache, &others),
+        Some(_) => track_store::overviews(&ctx.cache, &listed.others),
         None => Overviews::default(),
     };
     let outcome = |listed: &ListedQueue, origin: Origin, memory: Option<Memory>, shown: &[Track], agents: &Listing| {
@@ -129,46 +151,41 @@ async fn read_tracks(
         let scores: Option<&ScoreOf<'_>> = if is_jev_on { Some(&score_of) } else { None };
         Inputs { sections, origin, hosts, me, plans, memory, shown, sessions, last_read, overviews, today, guesses, scores }.outcome()
     };
-    let cached = list::read_queue(ctx, others.clone(), &ListArgs { cached: true }).await;
-    if args.cached {
-        let cached = cached?;
-        warn_of_a_cut_queue(&cached.sections, plans);
-        let read = read_agents(ctx, agent, &cached);
-        let tracks = outcome(&cached, Origin::Cache, Some(memory), &[], &read).tracks;
-        let counts = AgentCounts::new(&tracks, &read.sessions);
-        return Ok((tracks, counts));
-    }
     let (memory, shown) = match cached {
-        Ok(cached) => {
+        Some(cached) => {
             let before = outcome(&cached, Origin::Cache, Some(memory), &[], &Listing::default());
             (before.memory, before.tracks)
         }
-        Err(_) => (Some(memory), vec![]),
+        None => (Some(memory), vec![]),
     };
-    let listed = list::read_queue(ctx, others, args).await?;
     warn_of_a_cut_queue(&listed.sections, plans);
-    let read = read_agents(ctx, agent, &listed);
-    let unanswered = outcome(&listed, Origin::Forge, memory.clone(), &shown, &read);
+    let agents = agents_on(ctx, &listed, sessions);
+    let unanswered = outcome(&listed, origin, memory.clone(), &shown, &agents);
     let Outcome { tracks, to_save, .. } = match unanswered.unlisted {
         Some(unlisted) => {
             let found = ask_unlisted(ctx, &listed.others, unlisted).await;
-            outcome(&listed, Origin::ForgeAsked, memory.map(|memory| memory.with_found(found)), &shown, &read)
+            outcome(&listed, Origin::ForgeAsked, memory.map(|memory| memory.with_found(found)), &shown, &agents)
         }
         None => unanswered,
     };
     remember(ctx, to_save);
-    let counts = AgentCounts::new(&tracks, &read.sessions);
-    Ok((tracks, counts))
+    let counts = AgentCounts::new(&tracks, &agents.sessions);
+    (tracks, counts)
 }
 
 /// What the agents do, when `[agent]` is on; when the agent does not answer, the tracks still show and stderr says why.
-fn read_agents(ctx: &Ctx, agent: Option<Agent>, listed: &ListedQueue) -> Listing {
-    let Some(agent) = agent else { return Listing::default() };
+async fn sessions_of(agent: impl FnOnce() -> Option<Agent> + Send + 'static) -> Vec<Watched> {
+    let sessions = crate::blocking::run(|| agent().map_or_else(|| Ok(vec![]), |agent| agent.sessions())).await;
+    sessions.inspect_err(|e| eprintln!("! the agents are not shown: {e:#}")).unwrap_or_default()
+}
+
+/// `sessions` with the rows of `listed` revu remembers each for.
+fn agents_on(ctx: &Ctx, listed: &ListedQueue, sessions: Vec<Watched>) -> Listing {
     let hosts = listed.hosts(ctx);
     let subjects: Vec<Subject> =
         listed.sections.all().map(|row| Subject::of_row(row, hosts.kind_of(&row.key()), listed.me.on_row(row))).collect();
     let cache_of = |key: &MrKey| Counter { forge: &ctx.forge, cache: &ctx.cache, others: &listed.others }.cache_of(key);
-    agent.watch(&subjects, cache_of).inspect_err(|e| eprintln!("! the agents are not shown: {e:#}")).unwrap_or_default()
+    Listing::new(sessions, &subjects, cache_of)
 }
 
 fn warn_of_a_cut_queue(sections: &Sections, plans: Option<&Plans>) {
@@ -193,10 +210,11 @@ fn remember(ctx: &Ctx, sighting: Option<Sighting>) {
     }
 }
 
-/// The plans of the checkout revu runs in. When git cannot read them, the stacks
+/// The plans of the checkout revu runs in; none under `--all`, whose queue cannot say how far they went. When git cannot read them, the stacks
 /// still show and stderr says why.
 async fn plans_of(ctx: &Ctx, checkout: Option<&Checkout>, now: DateTime<Utc>) -> Option<Plans> {
-    let plans = crate::plans::read(checkout?, &ctx.config.tracks.plans, &ctx.cache, now).await;
+    let checkout = checkout.filter(|_| ctx.project.is_some())?;
+    let plans = crate::plans::read(checkout, &ctx.config.tracks.plans, &ctx.cache, now).await;
     plans.inspect_err(|e| eprintln!("! no plan is read: {e:#}")).ok()
 }
 
@@ -470,14 +488,17 @@ mod tests {
         let sections = Sections { mine: vec![row.clone()], ..Sections::default() };
         let listed = ListedQueue { sections, me: "nina".into(), others: vec![] };
         let listing = r#"[{"id": "ab", "sessionId": "ab-0", "kind": "background", "status": "idle", "state": "blocked"}]"#;
-        let read = |script: Script| read_agents(&ctx, Some(agent::tests::claude(script, dir.path(), false).0), &listed);
-        let found = read(Script::default().says("claude agents", listing));
+        let sessions = async |script: Script| {
+            let agent = agent::tests::claude(script, dir.path(), false).0;
+            sessions_of(|| Some(agent)).await
+        };
+        let found = agents_on(&ctx, &listed, sessions(Script::default().says("claude agents", listing)).await);
         assert_eq!(
             (found.sessions.len(), found.last_read.get(&row.key()).map(DateTime::to_rfc3339)),
             (1, Some("2026-09-02T10:00:00+00:00".into()))
         );
-        assert_eq!(read(Script::default().fails("claude agents", "claude: not found")).sessions, []);
-        assert_eq!(read_agents(&ctx, None, &listed).sessions, []);
+        assert_eq!(sessions(Script::default().fails("claude agents", "claude: not found")).await, []);
+        assert_eq!(sessions_of(|| None).await, []);
     }
 
     /// The bulk export plan with two MRs: one of its steps, open though it is ticked, and one that names no step.
@@ -568,17 +589,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_overview_revu_kept_shows_with_its_mark_and_none_is_asked_for() {
+    async fn the_overview_revu_kept_shows_with_its_mark() {
         let dir = tempfile::tempdir().unwrap();
         let server = gitlab_listing(&[(1, "a", "main"), (2, "b", "a")], &[]).await;
         let ctx = widgets_in(dir.path(), &server);
-        let script = || Script::default().says("claude agents", "[]");
-        let read = async |ctx: &Ctx| {
-            let (agent, script) = agent::tests::claude(script(), dir.path(), false);
-            let tracks = read_tracks(ctx, &ListArgs { cached: false }, None, Some(agent), now().date_naive()).await.unwrap().0;
-            assert!(script.lines().iter().all(|line| !line.contains("claude -p")), "{:?}", script.lines());
-            tracks.into_iter().next().unwrap()
-        };
+        let read = async |ctx: &Ctx| read_tracks(ctx, false).await.into_iter().next().unwrap();
         let before = read(&ctx).await;
         track_store::save_overview(&ctx.cache, &[], &before.id, &fixture::overview_of(&before, "Exports a report.")).unwrap();
         let track = read(&ctx).await;
@@ -641,6 +656,11 @@ mod tests {
         server
     }
 
+    async fn read_tracks(ctx: &Ctx, cached: bool) -> Vec<Track> {
+        let queues = read_queues(ctx, &ListArgs { cached }).await.unwrap();
+        tracks_of(ctx, queues, None, vec![], now().date_naive()).await.0
+    }
+
     /// `revu` in acme/widgets, with the cache in `dir`.
     fn widgets_in(dir: &std::path::Path, server: &MockServer) -> Ctx {
         let project = Some("acme/widgets".into());
@@ -652,7 +672,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let args = ListArgs { cached: false };
         let ids = async |ctx: &Ctx| -> Vec<String> {
-            let tracks = read_tracks(ctx, &args, None, None, now().date_naive()).await.unwrap().0;
+            let tracks = read_tracks(ctx, false).await;
             tracks.iter().map(|track| format!("{} {}", track.id, track.progress())).collect()
         };
         let stack = [(1, "a", "main"), (2, "b", "a"), (3, "c", "b"), (4, "d", "c")];
@@ -674,7 +694,7 @@ mod tests {
         let steps = async |queue: &[Row], cached: bool| -> Vec<Vec<String>> {
             let server = gitlab_listing(queue, &[]).await;
             let ctx = widgets_in(dir.path(), &server);
-            let tracks = read_tracks(&ctx, &ListArgs { cached }, None, None, now().date_naive()).await.unwrap().0;
+            let tracks = read_tracks(&ctx, cached).await;
             tracks.iter().map(|track| track.steps.iter().map(|step| step.id.to_string()).collect()).collect()
         };
         let both = [(1, "low", "main"), (2, "high", "low")];

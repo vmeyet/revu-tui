@@ -111,6 +111,7 @@ Building the tracks: `revu tracks` and the page both fill `track::Inputs`, and `
    `track_store::read` gives the `Memory` of the tracks, and `Asker::ask` asks where the MRs of a track that left the queue stand: one call per project, and none while nothing left.
    Only the forge's answer says an MR merged or closed: an MR it did not answer for, and every MR of a queue with `Sections::lacks_open`, stays as the queue last listed it (`Unlisted::last_listed`), in `revu tracks` as on the page.
    `revu tracks` reads the cached queue before the fresh one takes its place, to know that row.
+   It reads the plans and the sessions of the agents beside the queue, as each waits on programs or on the forge and none needs the others.
 2. `plans::read` asks git for the id of the `[tracks] plans` folder on `origin`'s default branch, as last fetched.
    Only `origin/HEAD` names that branch, as anyone who may push can make a `master`; without it the plans fail with the command that sets it.
    A file a partial clone has not fetched fails the reading, so it never passes for a plan that is no more: the page keeps the plans it had.
@@ -141,7 +142,7 @@ Building the tracks: `revu tracks` and the page both fill `track::Inputs`, and `
    What it was built on is forgotten only when both MRs are open and the one above targets another branch.
    When the queue may lack an open MR of the project (`Sections::has_every_open_mr`), no step can start.
    In a plan that writes no needs the order is unknown: only the first step nobody started may start, and only the prerequisites free others.
-   The sessions of the agents (`Agent::watch`) then join the steps by facts alone (`track/agents.rs`): the MRs revu remembers one for, the branch of its worktree with the project of that checkout (my MRs only, as a fork may use the same name), or the MRs its own state lists.
+   The sessions of the agents (`Agent::sessions`, tied to the queue by `Listing::new`) then join the steps by facts alone (`track/agents.rs`): the MRs revu remembers one for, the branch of its worktree with the project of that checkout (my MRs only, as a fork may use the same name), or the MRs its own state lists.
    An agent has its say on its own MR (`turn_with_agent`): one that asks or finished makes it mine, and one at work takes over what its author would do; one on several steps waits on one of them.
    `AgentCounts` keeps those that ask or work on no step, so none is lost.
 6. `track::waits_on_me` lists the steps I move next: answer an agent, merge, review, fix, answer or get a review, read an agent, mark ready, try merging; then the step that frees the most, then the one untouched for longest.

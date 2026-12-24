@@ -16,6 +16,21 @@ pub(crate) struct Listing {
     pub(crate) last_read: HashMap<MrKey, DateTime<Utc>>,
 }
 
+impl Listing {
+    /// `sessions` with what revu remembers of them. `subjects` are what the reader may have opened one for, and `cache_of` is the
+    /// cache of a subject's host, none for a host revu cannot reach.
+    pub(crate) fn new<'c>(sessions: Vec<Watched>, subjects: &[Subject], cache_of: impl Fn(&MrKey) -> Option<&'c Cache>) -> Self {
+        let mut remembered = remembered_by_session(subjects, &cache_of);
+        let keys = subjects.iter().map(Subject::key);
+        let last_read = keys.filter_map(|key| Some((key.clone(), cache_of(key)?.agent_read_at(key)?))).collect();
+        let with_mrs = |watched: Watched| {
+            let remembered_for = remembered.remove(&watched.session.resume_id).unwrap_or_default();
+            Arc::new(Watched { remembered_for, ..watched })
+        };
+        Self { sessions: sessions.into_iter().map(with_mrs).collect(), last_read }
+    }
+}
+
 /// A session that has a state, and what is known of the work it does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Watched {
@@ -41,30 +56,26 @@ pub(crate) struct ProjectBranch {
 }
 
 impl Agent {
-    /// Every session with a state, read in one listing. `subjects` are what the reader may have opened one for, and
-    /// `cache_of` is the cache of a subject's host, none for a host revu cannot reach. Empty under `[agent] start`: revu
-    /// cannot ask that agent.
-    pub(crate) fn watch<'c>(&self, subjects: &[Subject], cache_of: impl Fn(&MrKey) -> Option<&'c Cache>) -> Result<Listing> {
-        let Harness::Claude { jobs } = &self.harness else { return Ok(Listing::default()) };
-        let mut remembered = remembered_by_session(subjects, &cache_of);
-        let keys = subjects.iter().map(Subject::key);
-        let last_read = keys.filter_map(|key| Some((key.clone(), cache_of(key)?.agent_read_at(key)?))).collect();
+    /// Every session with a state, read in one listing, before revu says which MRs it remembers each for. Empty under
+    /// `[agent] start`: revu cannot ask that agent.
+    pub(crate) fn sessions(&self) -> Result<Vec<Watched>> {
+        let Harness::Claude { jobs } = &self.harness else { return Ok(vec![]) };
         let sessions = claude::every_session(self.run.as_ref())?;
         let worktrees = if sessions.is_empty() { vec![] } else { self.linked_worktrees() };
         let watched = sessions.into_iter().filter_map(|session| {
             let state = session.state?;
             let job = claude::read_job(jobs, &session.id).unwrap_or_default();
-            Some(Arc::new(Watched {
+            Some(Watched {
                 state,
                 since: job.since(state).or(session.started),
-                remembered_for: remembered.remove(&session.resume_id).unwrap_or_default(),
+                remembered_for: vec![],
                 branch: branch_of(&session.dir, &worktrees),
                 mr_pages: job.links.iter().map(|link| mr_page(link)).filter(|page| !page.is_empty()).collect(),
                 question: job.question.filter(|_| state == SessionState::Waiting),
                 session,
-            }))
+            })
         });
-        Ok(Listing { sessions: watched.collect(), last_read })
+        Ok(watched.collect())
     }
 
     /// The linked worktrees of every checkout, each with its project; a checkout git cannot read has none, which is logged.
@@ -123,9 +134,9 @@ mod tests {
     }
 
     /// The sessions of `items`, with git listing the worktree of `feat/checkout`.
-    fn watch(jobs: &Path, items: &[String]) -> Vec<Arc<Watched>> {
+    fn watch(jobs: &Path, items: &[String]) -> Vec<Watched> {
         let script = Script::default().says(LIST, &format!("[{}]", items.join(","))).says(WORKTREES, LINKED);
-        claude(script, jobs, false).0.watch(&[], |_| None).unwrap().sessions
+        claude(script, jobs, false).0.sessions().unwrap()
     }
 
     fn at(time: &str) -> DateTime<Utc> {
@@ -143,7 +154,7 @@ mod tests {
         cache.write(&Subject::Branch(branch()).cache_key(), &kept("ma1n0000-0000")).unwrap();
         let read_at = at("2026-09-02T10:00:00Z");
         cache.write(&keys::state(&mr().key), &serde_json::json!({"agent_read_at": read_at})).unwrap();
-        let listing = agent.watch(&[Subject::Mr(mr()), Subject::Branch(branch())], |_| Some(&cache)).unwrap();
+        let listing = Listing::new(agent.sessions().unwrap(), &[Subject::Mr(mr()), Subject::Branch(branch())], |_| Some(&cache));
         assert_eq!(listing.last_read, HashMap::from([(mr().key, read_at)]));
         let found: Vec<_> = listing.sessions.iter().map(|watched| (watched.state, watched.remembered_for.clone())).collect();
         assert_eq!(found, [(SessionState::Waiting, vec![mr().key]), (SessionState::Working, vec![branch().key])]);
@@ -153,7 +164,7 @@ mod tests {
     #[test]
     fn the_agent_of_start_gives_no_session_and_runs_nothing() {
         let (agent, script) = agent(Harness::Custom { start: "aider".into(), open: None }, Script::default(), false);
-        assert_eq!(agent.watch(&[Subject::Mr(mr())], |_| None).unwrap(), Listing::default());
+        assert_eq!(agent.sessions().unwrap(), []);
         assert_eq!(script.lines(), [] as [String; 0]);
     }
 
@@ -173,7 +184,7 @@ mod tests {
         let script = Script::default()
             .says(LIST, &format!("[{}]", item("a", "working", WORKTREE)))
             .fails(WORKTREES, "`git worktree` failed: broken");
-        let watched = claude(script, jobs.path(), false).0.watch(&[], |_| None).unwrap().sessions;
+        let watched = claude(script, jobs.path(), false).0.sessions().unwrap();
         assert_eq!(watched[0].branch, None);
     }
 

@@ -9,8 +9,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// How often a running program is checked for its end.
+/// The longest a program that ended waits to be seen.
 const CHECK_EVERY: Duration = Duration::from_millis(20);
+
+/// Waits before the next look at a program that runs since `started`: shortly at first, so one that answers at once is not held.
+fn pause(started: Instant) {
+    std::thread::sleep((started.elapsed() / 10).clamp(Duration::from_millis(1), CHECK_EVERY));
+}
 
 /// Tells a running program to stop, from the task that waits for it: a run nobody waits for must not hold revu open.
 #[derive(Clone, Debug, Default)]
@@ -54,14 +59,14 @@ pub(super) fn output_within(call: &Call) -> std::io::Result<Option<Output>> {
     let fed = call.input.clone().map(|input| feed(child.stdin.take(), input));
     let printed = drain(child.stdout.take(), call.most_bytes);
     let complained = drain(child.stderr.take(), call.most_bytes);
-    let deadline = Instant::now() + call.limit;
+    let started = Instant::now();
     while child.try_wait()?.is_none() {
-        if Instant::now() >= deadline || call.stop.as_ref().is_some_and(Stop::is_asked) {
+        if started.elapsed() >= call.limit || call.stop.as_ref().is_some_and(Stop::is_asked) {
             group.stop();
             child.wait()?;
             return Ok(None);
         }
-        std::thread::sleep(CHECK_EVERY);
+        pause(started);
     }
     let status = child.wait()?;
     let all_closed = || printed.is_finished() && complained.is_finished() && fed.as_ref().is_none_or(JoinHandle::is_finished);
@@ -117,12 +122,12 @@ fn wait_for_pipes(all_closed: impl Fn() -> bool, mut group: Group) -> std::io::R
 }
 
 fn closed_within(all_closed: &impl Fn() -> bool, grace: Duration) -> bool {
-    let deadline = Instant::now() + grace;
+    let started = Instant::now();
     while !all_closed() {
-        if Instant::now() >= deadline {
+        if started.elapsed() >= grace {
             return false;
         }
-        std::thread::sleep(CHECK_EVERY);
+        pause(started);
     }
     true
 }

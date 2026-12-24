@@ -154,7 +154,7 @@ impl Session {
         let theme = answers.ground.map_or(theme, |ground| theme.with_ground(ground));
         let others = ctx.others();
         let hosts = ctx.hosts(&others);
-        let checkout = std::env::current_dir().ok().and_then(|dir| crate::open::Checkout::find(&dir, ctx.forge.host()));
+        let checkout = ctx.checkout();
         let space = if ctx.forge.kind() == crate::forge::Kind::Local { Space::Local } else { Space::Forge };
         let other_space = backend::OtherSpace::for_session(space, checkout.as_ref().map(|c| c.root.clone()), launch);
         let me = ctx.identities(&others);
