@@ -98,6 +98,27 @@ fn leave_boxes(app: &mut App) {
     }
 }
 
+/// The lines of `screen` the row under the cursor of all tracks takes; the status row names the MR of a card too, so it does not count.
+fn row_under_the_cursor(app: &App, screen: &str) -> String {
+    let is_here = |row: &&ListRow| row.list == List::Tracks && row.index == app.tracks.selected();
+    let area = app.drawn.list_rows.iter().find(is_here).map(|row| row.area).unwrap_or_default();
+    screen.lines().skip(area.y.into()).take(area.height.into()).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn a_card_cut_by_the_bottom_of_the_screen_names_only_the_mrs_still_on_it() {
+    for height in 4..24 {
+        let mut app = on_tracks(many_tracks(4));
+        press(&mut app, "g");
+        let screen = render(&mut app, 110, height);
+        let cards = app.drawn.list_rows.iter().filter(|row| row.list == List::Tracks).map(|row| row.area);
+        let drawn: String = cards.flat_map(|area| screen.lines().skip(area.y.into()).take(area.height.into())).collect();
+        for mr in &app.tracks.named_on_cards {
+            assert!(drawn.contains(&format!("!{}", mr.number)), "!{} at height {height}\n{screen}", mr.number);
+        }
+    }
+}
+
 /// Read with no toast on screen: one hides the status row, which names the MR, for a few seconds.
 #[test]
 fn a_key_on_a_list_acts_on_an_mr_the_screen_names() {
@@ -118,10 +139,12 @@ fn a_key_on_a_list_acts_on_an_mr_the_screen_names() {
                 continue;
             }
             let on_a_list = matches!(app.focus, Focus::Queue | Focus::Tracks);
+            let named_by =
+                if app.tracks.is_on_a_card() && app.focus == Focus::Tracks { row_under_the_cursor(&app, &screen) } else { screen };
             let key = dice.pick(&keys);
             walked.push(key);
             for number in press_named(&mut app, key).iter().filter_map(acted_on).filter(|_| on_a_list) {
-                assert!(screen.contains(&format!("!{number}")), "!{number} at {width}x{height} after {walked:?}\n{screen}");
+                assert!(named_by.contains(&format!("!{number}")), "!{number} at {width}x{height} after {walked:?}\n{named_by}");
             }
             leave_boxes(&mut app);
         }

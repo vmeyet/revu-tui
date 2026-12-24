@@ -1,7 +1,7 @@
 # Open an agent session on an MR
 
 `a` opens the coding-agent session that belongs to the MR under the cursor, or on `revu local` to the branch.
-On an MR that merged or closed, it opens the session the MR has, and starts none.
+On an MR that merged or closed, it opens the session the MR has while its folder is there, and starts none.
 The agent is Claude Code, the real one: your login, your skills, your permissions.
 On someone else's MR you ask it about the diff; on your own you ask it for a change.
 

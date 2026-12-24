@@ -98,14 +98,15 @@ fn list_sessions(run: &dyn Run, flags: &[&str]) -> Result<Vec<Session>> {
 
 pub(super) fn session(agent: &Agent, jobs: &Path, subject: &Subject, kept: Option<&Kept>, choice: Choice) -> Result<Step> {
     let run = agent.run.as_ref();
+    let starts_none = choice.starts_none();
     let (session, case) = match choice {
         Choice::New => return start(agent, subject).map(Step::from),
-        Choice::Session(session) => (*session, Case::Picked),
+        Choice::Session(session) | Choice::ExistingSession(session) => (*session, Case::Picked),
         Choice::List => return Ok(Step::Pick(full_list(agent, subject)?)),
         Choice::Find | Choice::FindExisting => match find(agent, jobs, &every_session(run)?, kept, subject)? {
             Found::Session(session, case) => (session, case),
             Found::Pick(sessions) => return Ok(Step::Pick(sessions)),
-            Found::New if choice == Choice::FindExisting => return Ok(Step::Pick(vec![])),
+            Found::New if starts_none => return Ok(Step::Pick(vec![])),
             Found::New => return start(agent, subject).map(Step::from),
         },
     };
@@ -113,6 +114,9 @@ pub(super) fn session(agent: &Agent, jobs: &Path, subject: &Subject, kept: Optio
         return Ok(Step::from(ready(session, case)));
     }
     if !run.has_folder(&session.dir) {
+        if starts_none {
+            return Ok(Step::Pick(vec![]));
+        }
         return without_its_folder(agent, subject, session, None).map(Step::from);
     }
     resume(run, subject, &session, None)?;
@@ -749,6 +753,20 @@ mod tests {
         let (_dir, cache) = cache();
         assert_eq!(offered_ids(&agent, &Subject::Mr(mr()), &cache, Choice::FindExisting), [] as [String; 0]);
         assert_eq!(script.lines(), [LIST]);
+    }
+
+    #[test]
+    fn on_a_finished_mr_a_stopped_session_whose_folder_is_gone_starts_nothing() {
+        let jobs = tempfile::tempdir().unwrap();
+        job(jobs.path(), "0pener00", &["https://gitlab.com/acme/widgets/-/merge_requests/42"]);
+        let listed = list(&[item("0pener00", "opened it", ELSEWHERE, false, 1)]);
+        let stopped = sessions(&listed).unwrap().remove(0);
+        for choice in [Choice::FindExisting, Choice::ExistingSession(Box::new(stopped))] {
+            let (agent, script) = claude(starting(&listed).without_folder(ELSEWHERE), jobs.path(), false);
+            let (_dir, cache) = cache();
+            assert_eq!(offered_ids(&agent, &Subject::Mr(mr()), &cache, choice), [] as [String; 0]);
+            assert!(script.lines().iter().all(|line| line == LIST), "{:?}", script.lines());
+        }
     }
 
     #[test]

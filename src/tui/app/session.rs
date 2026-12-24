@@ -56,6 +56,12 @@ impl App {
         vec![Action::Session { subject: Box::new(subject), choice }]
     }
 
+    /// `session`, asked for on `subject`.
+    pub(super) fn choice_of(&self, session: Session, subject: &Subject) -> Choice {
+        let session = Box::new(session);
+        if self.finished_reason_of(subject.key()).is_some() { Choice::ExistingSession(session) } else { Choice::Session(session) }
+    }
+
     /// What the agent works on, `a` and `K` alike: what is under the cursor; a toast says why there is none.
     pub(super) fn agent_subject_or_say_why(&mut self) -> Option<Subject> {
         if !self.agent {
@@ -163,7 +169,7 @@ impl App {
     pub(super) fn pick_session(&mut self, index: Option<usize>) -> Vec<Action> {
         let Some(pick) = self.session_pick.take() else { return vec![] };
         let picked = index.and_then(|index| pick.sessions.get(index));
-        let choice = picked.map_or(Choice::New, |session| Choice::Session(Box::new(session.clone())));
+        let choice = picked.map_or(Choice::New, |session| self.choice_of(session.clone(), &pick.subject));
         vec![Action::Session { subject: Box::new(pick.subject), choice }]
     }
 
@@ -435,7 +441,8 @@ mod tests {
         let subject = asked(&command(&mut app, ":session pick")).0.clone();
         app.apply(Incoming::SessionPick { subject: Box::new(subject.clone()), sessions: vec![session("11ve0000", "revu: nxt", true)] });
         assert_eq!(palette_labels(&app), ["revu: nxt"]);
-        app.handle_key(code(KeyCode::Esc));
+        let picked = app.handle_key(code(KeyCode::Enter));
+        assert_eq!(*asked(&picked).1, Choice::ExistingSession(Box::new(session("11ve0000", "revu: nxt", true))));
         app.apply(Incoming::SessionPick { subject: Box::new(subject), sessions: vec![] });
         assert_eq!((app.palette.is_none(), toast(&app)), (true, "no session of !42 to open: this MR is merged"));
     }

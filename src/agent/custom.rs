@@ -27,13 +27,13 @@ pub(super) fn session(
     choice: &Choice,
 ) -> Result<Step> {
     let remembered = kept.zip(open);
-    if remembered.is_none() && *choice == Choice::FindExisting {
-        return Ok(Step::Pick(vec![]));
-    }
     if let Some((kept, open)) = remembered
         && agent.run.has_folder(&kept.dir)
     {
         return reopened(open, subject, kept, Case::Remembered, None).map(Step::from);
+    }
+    if choice.starts_none() {
+        return Ok(Step::Pick(vec![]));
     }
     let folder = match remembered {
         Some((kept, _)) => agent.folder_again(subject, &kept.name, &kept.dir)?,
@@ -220,6 +220,14 @@ mod tests {
         assert_eq!((open(&cache), script.lines()), (Outcome::Pick(vec![]), vec![]));
         let (_dir, cache) = remembered_in(WORKTREE);
         assert_eq!(handed(open(&cache)).call.argv[..2], ["aider", "--restore"]);
+    }
+
+    #[test]
+    fn on_a_finished_mr_a_remembered_session_whose_folder_is_gone_starts_nothing() {
+        let (agent, script) = agent(custom(Some(OPEN)), Script::default().without_folder(ELSEWHERE), false);
+        let (_dir, cache) = remembered_in(ELSEWHERE);
+        let outcome = agent.open(&Subject::Mr(mr()), &cache, Choice::FindExisting).unwrap();
+        assert_eq!((outcome, script.lines()), (Outcome::Pick(vec![]), vec![]));
     }
 
     #[test]

@@ -169,7 +169,7 @@ Showing them, `-` or `:tracks`:
 2. `Tracks::replace` keeps the cursor of each page on its track or step by id; when that row left, the row that took its place gets it.
    When a stack joins a plan or another stack, or before the memory is read, the id is another one: `Tracks::track_now` and `Track::step_now` then follow the MRs.
    The page of one track, `TrackPage`, lays its `Graph` out again there and nowhere else: a frame only reads it.
-3. `Focus::Tracks` shows the page of `Showing::All` or `Showing::Track` alone, over the queue, the diff and the right pane, so a key, a command or an answer that concerns the hidden diff leaves it alone; `Tracks::next_mr` is the MR the keys act on there.
+3. `Focus::Tracks` shows the page of `Showing::All` or `Showing::Track` alone, over the queue, the diff and the right pane, so a key, a command or an answer that concerns the hidden diff leaves it alone; `Tracks::mr_to_act_on` is the MR the keys act on there, and `Tracks::mr_to_open` the one a key only opens.
 4. `Trail` holds the stops behind the reader (queue, all tracks, one track, diff), each once at most, so `esc` goes back one stop and never in a circle.
    A diff entered from the track that has its MR shows it in the queue's place, `Showing::Beside`, where the diff shows, so commands act on it while the cursor names no other MR, and `]m` walks the track's MRs.
    `enter` adds the stop it leaves; `-` up to a stop already behind the reader is back to it.
@@ -327,8 +327,8 @@ Opening a merged or closed MR:
   In the diff, while the MR asked for is still loading, it answers none, and `App::refusal` says so for every `Act` whose `Reach` is the MR (`Reach::needs_the_mr`).
   On all tracks, the card of a track acts on an MR only when the last frame drew its number on that card (`Tracks::named_on_cards`).
   An MR that shows on a step on the word of Jev alone is no MR of that step: `enter`, `l`, `o` and `x` reach it, the other keys ask to accept it first.
-- What acts on the open MR (`:approve`, `:publish`, `:threads`, `:commits`, `:view`) is refused while the queue or the track beside the diff has the keys on the row of another MR: `App::why_not_the_open_mr` names both.
-- No review and no new session starts on an MR that merged or closed (`App::finished_reason_of`); `Choice::FindExisting` still opens the one it has.
+- What acts on the open MR (`:approve`, `:publish`, `:threads`, `:commits`, `:view`) is refused while the queue or the track beside the diff has the keys on the row of another MR, or of a stack without it: `App::why_not_the_open_mr` says which one is open.
+- No review and no new session starts on an MR that merged or closed (`App::finished_reason_of`); `Choice::FindExisting` and `Choice::ExistingSession` still open the one it has, while its folder is there.
 - Side effects live at the edges: `main.rs`, `commands/`, `tui/mod.rs` (the loop and the terminal), `tui/actions.rs` and `tui/backend/` (network, cache, processes).
 - `tui/app/` is pure: it reads time from `app.now` and `app.today`, set by the loop, and never does I/O; its tests drive it with keys and `Incoming` values.
 - The one exception is `App::new`, which reads the clock once to set `now` and `today` before the loop takes over.

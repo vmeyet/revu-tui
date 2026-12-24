@@ -1,6 +1,7 @@
 //! The palette: MRs, the open MR's files, or commands, typed instead of walked to.
 use super::mr_here::MrHere;
 use super::{Action, App, Focus};
+use crate::act::{self, Verb};
 use crate::agent::Choice;
 use crate::forge::{MrKey, ProjectPath, QueueMr, Where};
 use crate::mrref::{self, MrLink};
@@ -104,7 +105,23 @@ impl App {
         }
     }
 
+    /// Why the command `typed` starts is refused, when nothing offered starts that way: the list then holds only looser
+    /// matches, and `:vi` must not run `:review` where `:view` is refused.
+    fn refusal_of_the_start(&self, typed: &str) -> Option<String> {
+        let starts = |verb: &Verb| !typed.is_empty() && verb.word.starts_with(typed);
+        if palette::parse(typed).is_ok() || act::verbs_where(|act| self.offers_command(act)).any(|verb| starts(&verb)) {
+            return None;
+        }
+        let mut started = act::commands().filter(|(act, verb)| starts(verb) && act.row().reach.serves(self.open_diff()));
+        started.find_map(|(act, _)| self.refusal(act))
+    }
+
     fn palette_enter(&mut self, mut palette: Palette) -> Vec<Action> {
+        let on_the_best_match = palette.naming_command() && palette.selected == 0;
+        if on_the_best_match && let Some(reason) = self.refusal_of_the_start(palette.input()) {
+            self.warn(reason);
+            return vec![];
+        }
         let typed_out_of_reach =
             palette.selected == 0 && palette::parse(palette.input()).is_ok_and(|command| !self.offers_command(command.act()));
         if palette.naming_command() && !typed_out_of_reach {
@@ -223,7 +240,7 @@ impl App {
     /// What the token under the cursor completes to, for tab and the ghost text.
     pub(crate) fn completions_for(&self, line: &str) -> Vec<String> {
         match palette::slot(line) {
-            Slot::Verb => crate::act::verbs_where(|act| self.offers_command(act)).map(|verb| verb.word.to_owned()).collect(),
+            Slot::Verb => act::verbs_where(|act| self.offers_command(act)).map(|verb| verb.word.to_owned()).collect(),
             Slot::Mr => self.queue_mrs().into_iter().map(|mr| self.name_for_go(mr)).collect(),
             Slot::Setting => vec!["theme=".to_owned()],
             Slot::Theme => Theme::NAMES.iter().map(|name| format!("theme={name}")).collect(),

@@ -366,6 +366,23 @@ mod tests {
     }
 
     #[test]
+    fn beside_a_diff_l_opens_the_mr_that_joined_the_step_even_with_an_agent_there() {
+        let mut app = on_a_joined_step();
+        let branch = Some(ProjectBranch { project: "acme/widgets".into(), name: "bulk-export-c".into() });
+        app.apply(listing_of([Arc::new(Watched { branch, ..crate::track::fixture::session("bar", SessionState::Working) })]));
+        render(&mut app, 170, 40);
+        app.tracks.open_on_mr(&MrKey::new("acme/widgets", 420));
+        app.handle_key(code(KeyCode::Enter));
+        app.apply(opened(MrKey::new("acme/widgets", 420)));
+        press(&mut app, "h");
+        on_step_c(&mut app);
+        app.take_actions();
+        command(&mut app, ":approve");
+        assert_eq!(toast(&app), "the open MR is !420, not !451: l opens !451 first");
+        assert_eq!(press(&mut app, "l"), vec![Action::Open(MrKey::new("acme/widgets", 451))]);
+    }
+
+    #[test]
     fn copy_on_a_step_an_mr_joined_copies_what_y_does() {
         assert_eq!(command(&mut on_a_joined_step(), ":copy"), press(&mut on_a_joined_step(), "y"));
     }

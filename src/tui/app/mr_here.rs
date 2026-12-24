@@ -1,5 +1,6 @@
 //! The MR a review, a share, a session or a new title is for, and why there is none: the one place that says which, so none of
 //! them reaches for a row that is not on screen. On the tracks, a key that only opens an MR reads `Tracks::mr_to_open`.
+use super::queue::QueueRow;
 use super::{App, Focus, Open};
 use crate::forge::{MrKey, QueueMr};
 use crate::track::TrackStep;
@@ -57,6 +58,11 @@ impl App {
 
     /// Why a key for the open MR is refused: a list beside the diff has the keys on the row of another MR.
     pub(super) fn why_not_the_open_mr(&self, pane: Focus) -> Option<String> {
+        if pane == Focus::Queue
+            && let Some(reason) = self.why_not_the_open_mr_on_a_stack()
+        {
+            return Some(reason);
+        }
         let row = match pane {
             Focus::Queue => self.selected_mr(),
             Focus::Tracks => self.tracks.mr_to_open(),
@@ -64,7 +70,18 @@ impl App {
         };
         let (row, open) = (row?.key(), &self.open.as_ref()?.key);
         let name = |key: &MrKey| self.hosts.reference(key);
-        (row != *open).then(|| format!("the open MR is {}, not {1}: l opens {1} first", name(open), name(&row)))
+        // On a step with several MRs, `l` goes back to the open one.
+        let key = if pane == Focus::Tracks && self.tracks.is_on_the_step_of(open) { "enter" } else { "l" };
+        (row != *open).then(|| format!("the open MR is {}, not {1}: {key} opens {1} first", name(open), name(&row)))
+    }
+
+    /// The row of a whole stack names each of its MRs, and none to open.
+    fn why_not_the_open_mr_on_a_stack(&self) -> Option<String> {
+        let rows = self.queue_rows();
+        let QueueRow::Stack { mrs, .. } = rows.get(self.queue_selected)? else { return None };
+        let open = &self.open.as_ref()?.key;
+        let is_another = !mrs.iter().any(|mr| mr.key() == *open);
+        is_another.then(|| format!("the open MR is {}, which is not in this stack", self.hosts.reference(open)))
     }
 
     /// `!42 is still loading`, while the diff shows another MR than the one asked for, or none.
@@ -77,7 +94,9 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use crate::act::{ROWS, Row as ActRow};
+    use crate::act::{Act, ROWS, Row as ActRow};
+    use crate::forge::Sections;
+    use crate::tui::app::queue::QueueRow;
     use crate::tui::app::test_support::*;
     use crate::tui::app::track_fixtures::*;
 
@@ -296,6 +315,64 @@ mod tests {
         for mut app in [on_another_step(), on_another_queue_row()] {
             assert_eq!(press(&mut app, "l"), vec![Action::Open(mr_of(412))]);
         }
+    }
+
+    #[test]
+    fn the_start_of_a_refused_command_runs_no_other_one() {
+        for typed in [":vi", ":vie", ":app", ":pub", ":thr", ":com"] {
+            let mut app = on_another_queue_row();
+            app.take_actions();
+            assert_eq!((command(&mut app, typed), toast(&app)), (vec![], "the open MR is !411, not !412: l opens !412 first"), "{typed}");
+        }
+        let mut app = on_another_queue_row();
+        assert!(matches!(command(&mut app, ":rev").as_slice(), [Action::QuickReview(mr)] if mr.key == mr_of(412)));
+    }
+
+    #[test]
+    fn a_command_on_the_open_mr_is_refused_on_a_stack_that_does_not_hold_it() {
+        let mut app = on_another_queue_row();
+        while !matches!(app.queue_rows().get(app.queue_selected), Some(QueueRow::Stack { mrs, .. }) if mrs[0].number == ASKED) {
+            app.handle_key(code(KeyCode::Down));
+        }
+        app.take_actions();
+        assert_eq!((command(&mut app, ":approve"), toast(&app)), (vec![], "the open MR is !411, which is not in this stack"));
+        app.queue_selected = 0;
+        while !matches!(app.queue_rows().get(app.queue_selected), Some(QueueRow::Stack { .. })) {
+            app.handle_key(code(KeyCode::Down));
+        }
+        assert_eq!(app.refusal(Act::PublishCommand), None, "its own stack");
+    }
+
+    /// Step C of the plan has two MRs: the diff of the one that is not next shows, the keys on the step beside it.
+    fn on_a_step_with_two_mrs() -> (App, u64) {
+        let on_c = |number: u64| QueueMr {
+            description: format!("Plan: {PLAN}#C"),
+            ..mergeable(stacked(number, "nina", "feat: bar", ("bar", number), 1))
+        };
+        let mut app = on_tracks(Sections { mine: vec![on_c(450), on_c(460)], ..Sections::default() });
+        app.apply(plan_lands());
+        press(&mut app, "g");
+        render(&mut app, 170, 40);
+        app.handle_key(code(KeyCode::Enter));
+        app.tracks.open_on_mr(&mr_of(450));
+        let next = app.tracks.mr_to_open().unwrap().number;
+        let other = if next == 450 { 460 } else { 450 };
+        app.handle_key(code(KeyCode::Enter));
+        app.apply(opened(mr_of(next)));
+        app.open_key(mr_of(other));
+        app.apply(opened(mr_of(other)));
+        press(&mut app, "h");
+        app.take_actions();
+        assert_eq!((app.focus, app.shown_key(), app.tracks.is_beside_the_diff()), (Focus::Tracks, Some(&mr_of(other)), true));
+        (app, next)
+    }
+
+    #[test]
+    fn on_a_step_with_two_mrs_enter_opens_the_one_the_refusal_names() {
+        let (mut app, next) = on_a_step_with_two_mrs();
+        command(&mut app, ":approve");
+        assert!(toast(&app).ends_with(&format!("enter opens !{next} first")), "{}", toast(&app));
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![Action::Open(mr_of(next))]);
     }
 
     #[test]

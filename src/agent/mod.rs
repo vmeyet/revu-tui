@@ -288,13 +288,22 @@ pub(crate) struct Kept {
 pub(crate) enum Choice {
     /// The one that belongs to the MR or the branch, wherever it is found.
     Find,
-    /// As `Find`, but none is started: with none found, the list to pick from is empty.
+    /// As `Find`, but none is started: with none found, or its folder gone, the list to pick from is empty.
     FindExisting,
     /// None yet: the reader asked for the list, even when revu would find the session.
     List,
     /// The one the reader picked in the list.
     Session(Box<Session>),
+    /// As `Session`, but no other one is started in its place when its folder is gone.
+    ExistingSession(Box<Session>),
     New,
+}
+
+impl Choice {
+    /// What opens as it is, or not at all: no worktree is added and no session started.
+    fn starts_none(&self) -> bool {
+        matches!(self, Self::FindExisting | Self::ExistingSession(_))
+    }
 }
 
 /// How the session was found, for the toast.

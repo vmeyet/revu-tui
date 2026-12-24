@@ -283,6 +283,11 @@ impl Tracks {
         track.joined_guess(page.step_in(track).filter(|step| step.next_mr().is_none())?)
     }
 
+    /// The step under the cursor has the MR `key`, be it the next one or not.
+    pub(super) fn is_on_the_step_of(&self, key: &MrKey) -> bool {
+        self.step_here().is_some_and(|here| here.step.has_mr(key))
+    }
+
     /// The guess under the cursor of the page of one track.
     pub(super) fn guess_here(&self) -> Option<GuessRow<'_>> {
         let (track, page) = self.page()?;
@@ -396,18 +401,18 @@ impl App {
         self.open_key(key)
     }
 
-    /// Right: as `enter`, but on a guess it opens the diff, and beside the diff it only moves the keys back when the step has no
-    /// other MR to open.
+    /// Right: as `enter`, but on a guess it opens the diff. Beside the diff it always goes to a diff: back to the one that
+    /// shows when it is of an MR of the step, else to the one of the MR under the cursor.
     pub(super) fn enter_from_tracks(&mut self) -> Vec<Action> {
-        let next = self.tracks.mr_to_open().map(QueueMr::key);
-        let step = self.tracks.step_here().map(|here| here.step);
-        let is_shown = |key: &MrKey| next.as_ref() == Some(key) || step.is_some_and(|step| step.has_mr(key));
-        let has_nothing_to_open = next.is_none() || self.shown_key().is_some_and(is_shown);
-        if self.tracks.is_beside_the_diff() && has_nothing_to_open {
+        if !self.tracks.is_beside_the_diff() {
+            return if self.tracks.guess_here().is_some() { self.open_mr_here() } else { self.open_from_tracks() };
+        }
+        let is_shown = |key: &MrKey| self.tracks.mr_to_open().is_some_and(|mr| mr.key() == *key) || self.tracks.is_on_the_step_of(key);
+        if self.tracks.mr_to_open().is_none() || self.shown_key().is_some_and(is_shown) {
             self.focus = Focus::Review;
             return vec![];
         }
-        if self.tracks.guess_here().is_some() { self.open_mr_here() } else { self.open_from_tracks() }
+        self.open_mr_here()
     }
 
     pub(super) fn tracks_prefixed(&mut self, act: Act) -> Vec<Action> {
