@@ -19,6 +19,7 @@ const MOST_MEMBERS: usize = 500;
 pub(crate) struct Records(Vec<Record>);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "WrittenRecord")]
 struct Record {
     id: TrackId,
     members: Vec<RecordedMr>,
@@ -26,6 +27,26 @@ struct Record {
     words: Words,
     #[serde(flatten)]
     dates: Dates,
+}
+
+/// A `Record` as its file writes it: the MRs are needed to read the id.
+#[derive(Deserialize)]
+struct WrittenRecord {
+    id: String,
+    members: Vec<RecordedMr>,
+    #[serde(flatten)]
+    words: Words,
+    #[serde(flatten)]
+    dates: Dates,
+}
+
+impl TryFrom<WrittenRecord> for Record {
+    type Error = String;
+
+    fn try_from(WrittenRecord { id, members, words, dates }: WrittenRecord) -> Result<Self, String> {
+        let read = TrackId::read(&id, members.iter().map(|member| &member.mr));
+        Ok(Self { id: read.ok_or_else(|| format!("`{id}` is not the id of a track"))?, members, words, dates })
+    }
 }
 
 /// An MR of a track and the one it builds on, which the forge forgets once that one merged: it then targets `main`.

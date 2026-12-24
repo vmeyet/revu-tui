@@ -30,7 +30,7 @@ impl Plans {
 }
 
 fn track_id(project: &ProjectPath, plan: &Plan) -> TrackId {
-    TrackId(format!("{project}:{}", plan.notes.path))
+    TrackId::Plan { project: project.clone(), path: plan.notes.path.clone() }
 }
 
 pub(super) struct Planned<'a> {

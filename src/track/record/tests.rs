@@ -60,7 +60,7 @@ fn seen(memory: Memory, sections: &Sections, plans: Option<&Plans>) -> Memory {
 /// The ids of the tracks, each with its MRs.
 fn kept(memory: &Memory) -> Vec<(String, Vec<u64>)> {
     let numbers = |record: &Record| record.members.iter().map(|member| member.mr.number).collect();
-    memory.records.0.iter().map(|record| (record.id.0.clone(), numbers(record))).collect()
+    memory.records.0.iter().map(|record| (record.id.to_string(), numbers(record))).collect()
 }
 
 fn stages(tracks: &[Track]) -> Vec<(String, Stage)> {
@@ -75,7 +75,7 @@ fn a_stack_whose_base_merged_stays_one_track_under_the_same_id() {
     let memory = landed(before.with_found(vec![found(&base, MrState::Merged)]), &left, None);
     let found = tracks(&memory, &left, None);
     assert_eq!(stages(&found), [("!1".into(), Stage::Merged), ("!2".into(), Stage::InReview)]);
-    assert_eq!((found[0].id.0.as_str(), found[0].progress().as_str()), ("acme/widgets!1", "1 of 2 merged"));
+    assert_eq!((found[0].id.to_string().as_str(), found[0].progress().as_str()), ("acme/widgets!1", "1 of 2 merged"));
     assert_eq!(kept(&memory), [("acme/widgets!1".to_owned(), vec![1, 2])]);
 }
 
@@ -171,7 +171,7 @@ fn a_branch_name_used_again_does_not_rewrite_a_merged_stack() {
     let sections = open([mr(50, "nina", "pdf-1", "main")]);
     let memory = seen(merged, &sections, None);
     let found = tracks(&memory, &sections, None);
-    assert_eq!((found.len(), found[0].id.0.as_str()), (1, "acme/widgets!1"));
+    assert_eq!((found.len(), found[0].id.to_string().as_str()), (1, "acme/widgets!1"));
     assert_eq!(stages(&found), [step("!1", Stage::Merged), step("!2", Stage::Merged)]);
     assert_eq!(memory.new_sighting(&found, &sections, None, today()), None);
 }
@@ -198,7 +198,7 @@ fn a_sighting_taken_twice_changes_nothing_and_keeps_what_another_revu_wrote() {
     let sections = open(stack());
     let sighting = Memory::default().new_sighting(&tracks(&Memory::default(), &sections, None), &sections, None, today()).unwrap();
     let once = theirs.with_sighting(&sighting);
-    let ids: Vec<String> = once.0.iter().map(|record| record.id.0.clone()).collect();
+    let ids: Vec<String> = once.0.iter().map(|record| record.id.to_string()).collect();
     assert_eq!(ids, ["acme/widgets!1", "acme/widgets!7"]);
     assert_eq!(once.clone().with_sighting(&sighting), once);
 }
@@ -291,7 +291,7 @@ fn a_stack_split_in_two_keeps_its_name_on_the_part_with_its_base() {
 fn an_edit_finds_its_track_by_an_mr_when_its_id_changed_meanwhile() {
     let sections = open(stack());
     let memory = landed(Memory::default(), &sections, None);
-    let track = Track { id: TrackId("acme/widgets!0".into()), ..tracks(&memory, &sections, None).remove(0) };
+    let track = Track { id: TrackId::Stack(MrKey::new("acme/widgets", 0)), ..tracks(&memory, &sections, None).remove(0) };
     let edited = memory.with_edit(&Edit::of_track(&track, TrackField::Name, TrackText::parse("Mine"), today()));
     assert_eq!((names(&edited, &sections, None), edited.records.0.len()), (vec!["Mine".to_owned()], 1));
 }
@@ -479,7 +479,7 @@ fn a_finished_stack_the_cache_dropped_comes_back_with_the_day_it_finished() {
     let another = open([mr(8, "lea", "sync-1", "main"), mr(9, "lea", "sync-2", "sync-1")]);
     let sighting = memory.new_sighting(&tracks(&memory, &another, None), &another, None, days_later(9)).unwrap();
     let written = Records::default().with_sighting(&sighting);
-    assert!(written.dates_under(&TrackId("acme/widgets!1".into())).finished_long_ago(days_later(9)));
+    assert!(written.dates_under(&TrackId::Stack(MrKey::new("acme/widgets", 1))).finished_long_ago(days_later(9)));
 }
 
 #[test]
