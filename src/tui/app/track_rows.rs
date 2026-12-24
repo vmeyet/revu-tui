@@ -60,14 +60,13 @@ impl RowId {
 
 impl StepMark {
     pub(crate) fn from_step(step: &Step) -> Self {
-        match (step.stage, step.turn.as_ref().map(|turn| &turn.who)) {
-            (Stage::Merged, _) => Self::Merged,
-            (Stage::CanStart, _) => Self::CanStart,
-            (Stage::Waits, _) => Self::Waits,
-            (Stage::Blocked, _) => Self::Blocked,
-            (Stage::Draft | Stage::InReview, Some(Who::Me { .. })) => Self::Me,
-            (Stage::Draft | Stage::InReview, Some(Who::Step { .. })) => Self::Waits,
-            (Stage::Draft | Stage::InReview, Some(Who::People { .. } | Who::Pipeline | Who::Nobody) | None) => Self::Others,
+        match (step.turn.as_ref().map(|turn| &turn.who), step.stage) {
+            (Some(Who::Me { .. }), _) => Self::Me,
+            (Some(Who::Step { .. }), _) | (None, Stage::Waits) => Self::Waits,
+            (Some(Who::People { .. } | Who::Pipeline | Who::Nobody), _) | (None, Stage::Draft | Stage::InReview) => Self::Others,
+            (None, Stage::Merged) => Self::Merged,
+            (None, Stage::CanStart) => Self::CanStart,
+            (None, Stage::Blocked) => Self::Blocked,
         }
     }
 }
