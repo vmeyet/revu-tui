@@ -4,7 +4,7 @@ use crate::agent::{Agent, Stop};
 use crate::blocking;
 use crate::cache::{Cache, keys};
 use crate::log::OrWarn as _;
-use crate::track::{Overview, Overviews, Track};
+use crate::track::{self, Overview, Overviews, Track};
 use crate::track_store;
 use anyhow::{Context as _, Result, bail};
 use chrono::{NaiveDate, Utc};
@@ -39,10 +39,7 @@ pub(in crate::tui) struct OverviewWriter {
 impl OverviewWriter {
     /// Blocking.
     pub(in crate::tui) fn kept(&self) -> Overviews {
-        if self.model.is_none() {
-            return Overviews::default();
-        }
-        track_store::overviews(&self.homes.cache, &self.homes.others)
+        track_store::overviews(&self.homes.cache, &self.homes.others, self.model.as_deref())
     }
 
     /// An overview of `track` as it stands: the one kept, else a new one. `None`, once logged, when there is none to have.
@@ -64,7 +61,8 @@ impl OverviewWriter {
         }
         let dir = self.shared.folder(EMPTY_FOLDER)?;
         self.count_run(today)?;
-        let overview = agent.track_overview(track, model, &dir, stop, today)?;
+        let lines = agent.track_overview(track::overview_prompt(track), model, &dir, stop)?;
+        let overview = Overview::new(track, &lines.track, &lines.steps, today).context("the overview is empty")?;
         track_store::save_overview(cache, others, &track.id, &overview).or_warn("keeping the overview of a track");
         Ok(overview)
     }
@@ -121,6 +119,7 @@ mod tests {
         let (second, idle) = writer(dir.path(), Script::default());
         assert_eq!(second.write_blocking(&stack(), Stop::default(), today()).unwrap(), written);
         assert_eq!((script.calls().len(), idle.calls().len()), (1, 0));
+        assert_eq!(script.calls()[0].input, Some(track::overview_prompt(&stack())));
         assert!(second.kept().has_current(&stack().id, &Basis::of(&stack())));
     }
 

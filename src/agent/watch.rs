@@ -1,7 +1,8 @@
 //! What every session is doing, with the facts that tie it to an MR or a branch; read from the agent, never written.
-use super::{Agent, Harness, Kept, Session, SessionState, Subject, claude, claude::mr_page, worktree};
+use super::{Agent, Harness, Kept, Session, SessionState, Subject, claude, worktree};
 use crate::cache::Cache;
 use crate::forge::{MrKey, ProjectPath};
+use crate::mrref::mr_page;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;

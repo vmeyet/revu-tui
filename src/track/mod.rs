@@ -32,7 +32,7 @@ pub(crate) use graph::{Graph, GraphRow};
 pub(crate) use guess::Guess;
 pub(crate) use id::TrackId;
 pub(crate) use inputs::{Inputs, Origin, Outcome};
-pub(crate) use overview::{AI_MARK, Basis, Overview, OverviewKey, Overviews, state_words};
+pub(crate) use overview::{AI_MARK, Basis, Overview, OverviewKey, Overviews, overview_prompt};
 pub(crate) use plan::{Plan, PlanNotes, StepNotes};
 pub(crate) use planned::Plans;
 pub(crate) use record::{Memory, Records, Sighting, Unlisted, with_answers};

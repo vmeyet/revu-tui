@@ -4,7 +4,7 @@ use crate::cache::{Cache, keys};
 use crate::ctx::{Home, home_of};
 use crate::forge::{Forge, FoundMr, Host, MrKey, MrState, ProjectPath, QueueMr, Where};
 use crate::log::OrWarn as _;
-use crate::track::{Basis, Memory, Overview, OverviewKey, Overviews, Records, Sighting, Track, TrackId, Unlisted, with_answers};
+use crate::track::{Basis, Memory, Overview, OverviewKey, Overviews, Records, Scored, Sighting, Track, TrackId, Unlisted, with_answers};
 use anyhow::{Context as _, Result};
 use chrono::NaiveDate;
 use std::collections::{BTreeMap, HashSet};
@@ -35,11 +35,19 @@ pub(crate) fn save(cache: &Cache, scope: Option<&ProjectPath>, sighting: &Sighti
     cache.update(&keys::tracks(scope), |records: Records| records.with_sighting(sighting)).map(|_| ())
 }
 
+/// The last answer of Jev on `mr`. Blocking.
+pub(crate) fn jev_score(cache: &Cache, others: &[Home], mr: &MrKey) -> Option<Scored> {
+    cache_of(cache, others, &mr.host)?.read(&keys::scored(mr))
+}
+
 /// What an AI wrote of the tracks, by their id on the host of the cache.
 pub(crate) type KeptOverviews = BTreeMap<String, Vec<Overview>>;
 
-/// Every overview the caches hold. Blocking.
-pub(crate) fn overviews(cache: &Cache, others: &[Home]) -> Overviews {
+/// Every overview the caches hold; none when `ai_model`, `[tracks] ai`, is off. Blocking.
+pub(crate) fn overviews(cache: &Cache, others: &[Home], ai_model: Option<&str>) -> Overviews {
+    if ai_model.is_none() {
+        return Overviews::default();
+    }
     let of_host = |(host, cache): (Where, &Cache)| {
         let kept: KeptOverviews = cache.read(&keys::overviews()).unwrap_or_default();
         kept.into_iter().map(|(id, overviews)| (OverviewKey { host: host.clone(), id }, overviews)).collect::<Vec<_>>()

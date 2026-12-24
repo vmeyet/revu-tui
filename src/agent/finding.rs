@@ -1,7 +1,7 @@
 //! One finding of the quick review: what the agent is asked for, part by part, and the comment revu lays the parts out
 //! in, the same every time. The parts repeat text others wrote, so none can open or close a block of that comment.
 use super::quick_review::NamedLine;
-use super::subject::shortened;
+use super::subject::{self, shortened};
 use crate::review::{Level, Levelled};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
@@ -129,8 +129,7 @@ fn non_empty<const N: usize>(parts: [String; N]) -> Vec<String> {
 
 /// `text` on one line that holds no fence, cut past `chars`.
 pub(super) fn one_line(text: &str, chars: usize) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    shortened(&FENCES.iter().fold(line, |line, fence| fences_as_inline_marks(line, fence)), chars)
+    shortened(&FENCES.iter().fold(subject::one_line(text), |line, fence| fences_as_inline_marks(line, fence)), chars)
 }
 
 /// `line` with each run of `fence` or more down to an inline mark: "```x```" reads as `x`.

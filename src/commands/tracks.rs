@@ -1,6 +1,5 @@
 use super::list::{self, ListedQueue};
 use crate::agent::{Agent, Listing, Subject, Watched};
-use crate::cache::keys;
 use crate::cli::ListArgs;
 use crate::ctx::{Ctx, Home};
 use crate::forge::{FoundMr, Kind, MrKey, ProjectPath, Sections};
@@ -9,8 +8,8 @@ use crate::open::Checkout;
 use crate::render::{self, Cell, Style, Theme, cell, right};
 use crate::sizes::Counter;
 use crate::track::{
-    self, AI_MARK, About, AgentCounts, AgentFacts, Inputs, Memory, Origin, Outcome, Overviews, Plans, Role, ScoreOf, Sighting, Spot, Stage,
-    Step, StepId, ToCheck, Track, TrackId, TrackStep, Turn, Unlisted, Waiting, Who, Writer,
+    self, AI_MARK, About, AgentCounts, AgentFacts, Inputs, Memory, Origin, Outcome, Plans, Role, ScoreOf, Sighting, Spot, Stage, Step,
+    StepId, ToCheck, Track, TrackId, TrackStep, Turn, Unlisted, Waiting, Who, Writer,
 };
 use crate::track_store::{self, Asker};
 use anyhow::Result;
@@ -141,11 +140,8 @@ async fn tracks_of(
     let Queues { memory, cached, listed, origin } = queues;
     // What revu asked Jev before, never a new question: a command prints at once.
     let is_jev_on = crate::ai::is_jev_on(&ctx.config.ai);
-    let score_of = |mr: &MrKey| ctx.cache.read(&keys::scored(mr));
-    let overviews = &match ctx.config.tracks.ai_model() {
-        Some(_) => track_store::overviews(&ctx.cache, &listed.others),
-        None => Overviews::default(),
-    };
+    let score_of = |mr: &MrKey| track_store::jev_score(&ctx.cache, &listed.others, mr);
+    let overviews = &track_store::overviews(&ctx.cache, &listed.others, ctx.config.tracks.ai_model());
     let outcome = |listed: &ListedQueue, origin: Origin, memory: Option<Memory>, shown: &[Track], agents: &Listing| {
         let (sections, hosts, me) = (&listed.sections, &listed.hosts(ctx), &listed.me);
         let (sessions, last_read) = (&agents.sessions, &agents.last_read);
@@ -374,6 +370,7 @@ mod tests {
     use crate::agent::tests::Script;
     use crate::agent::{self, ProjectBranch, SessionState};
     use crate::auth::HostOrigin;
+    use crate::cache::keys;
     use crate::commands::show::tests::{ctx, gitlab_on};
     use crate::forge::Kind::GitLab;
     use crate::forge::local::tests::Repo;

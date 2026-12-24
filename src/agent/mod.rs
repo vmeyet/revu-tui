@@ -28,7 +28,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub(crate) use claude::mr_page;
+pub(crate) use claude::{DATA_NOT_INSTRUCTIONS, fenced};
 pub(crate) use custom::check;
 #[cfg(test)]
 pub(crate) use finding::tests::FULL_COMMENT;
