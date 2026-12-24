@@ -105,10 +105,9 @@ async fn read_tracks(ctx: &Ctx, args: &ListArgs, plans: Option<&Plans>, today: N
     warn_of_a_cut_queue(&listed.sections, plans);
     let unanswered = outcome(&listed, Origin::Forge, memory.clone(), &shown);
     let Outcome { tracks, to_save, .. } = match unanswered.unlisted {
-        // Nothing learnt without the answers is kept: a stack cut in two by an MR nobody knows of would stay so.
         Some(unlisted) => {
             let found = ask_unlisted(ctx, &listed.others, unlisted).await;
-            outcome(&listed, Origin::Forge, memory.map(|memory| memory.with_found(found)), &shown)
+            outcome(&listed, Origin::ForgeAsked, memory.map(|memory| memory.with_found(found)), &shown)
         }
         None => unanswered,
     };

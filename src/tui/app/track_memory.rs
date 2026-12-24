@@ -5,22 +5,27 @@ use crate::forge::{FoundMr, MrKey, MrState};
 use crate::track::{Inputs, Memory, Origin, Outcome, Unlisted};
 
 impl App {
-    /// A queue came from the forge: what it says of the tracks is remembered, and the MRs that left it are asked about.
+    /// A queue came from the forge: what it says of the tracks is remembered, once the MRs that left it were asked about.
     pub(super) fn fresh_queue_landed(&mut self) {
-        self.tracks.is_fresh = true;
+        self.tracks.origin = Origin::Forge;
         if let Some(unlisted) = self.read_tracks() {
-            self.composed.push(Action::AskUnlisted { scope: self.scope(), unlisted });
+            self.tracks.last_ask += 1;
+            self.composed.push(Action::AskUnlisted { scope: self.scope(), unlisted, ask: self.tracks.last_ask });
         }
     }
 
     /// What the cache remembers, once read, whichever of it and the queue comes first.
     pub(super) fn take_track_memory(&mut self, memory: Box<Memory>) {
         self.tracks.memory = Some(memory);
-        if self.tracks.is_fresh { self.fresh_queue_landed() } else { self.rebuild_tracks() }
+        if self.tracks.origin == Origin::Cache { self.rebuild_tracks() } else { self.fresh_queue_landed() }
     }
 
-    pub(super) fn take_unlisted(&mut self, found: Vec<FoundMr>) {
+    /// What the forge `found` when asked for the `ask`th time. An older ask may have failed while a newer one is on its way.
+    pub(super) fn take_unlisted(&mut self, ask: u64, found: Vec<FoundMr>) {
         self.change_memory(|memory| memory.with_found(found));
+        if self.tracks.origin == Origin::Forge && ask == self.tracks.last_ask {
+            self.tracks.origin = Origin::ForgeAsked;
+        }
         self.rebuild_tracks();
     }
 
@@ -49,7 +54,7 @@ impl App {
         };
         let inputs = Inputs {
             sections,
-            origin: if self.tracks.is_fresh { Origin::Forge } else { Origin::Cache },
+            origin: self.tracks.origin,
             hosts: &self.hosts,
             me: &self.me,
             plans: self.plans_told(),
@@ -82,8 +87,13 @@ mod tests {
         queue_answer(Some("acme/widgets"), sections, false)
     }
 
+    /// The answer to the first ask.
     fn answered(mr: QueueMr, state: MrState) -> Incoming {
-        Incoming::Unlisted { scope: Some("acme/widgets".into()), found: vec![FoundMr { mr, state }] }
+        answer_to(1, vec![FoundMr { mr, state }])
+    }
+
+    fn answer_to(ask: u64, found: Vec<FoundMr>) -> Incoming {
+        Incoming::Unlisted { scope: Some("acme/widgets".into()), ask, found }
     }
 
     /// What the memory asks for among `actions`: the MRs that left, and how many saves.
@@ -138,6 +148,38 @@ mod tests {
         assert_eq!(app.tracks.all[0].progress(), "4 steps");
         app.apply_all([answered(base, MrState::Merged)]);
         assert_eq!(asked(&app.apply_all([queue_lands(left)])), (vec![], 0), "it is known now");
+    }
+
+    #[test]
+    fn a_failed_answer_to_an_older_ask_saves_nothing_while_the_newer_one_is_on_its_way() {
+        let mut app = scoped_app();
+        app.apply_all([memory_lands(), queue_lands(three_tracks())]);
+        let (base, mut left) = base_left();
+        left.mine.remove(1);
+        assert_eq!(asked(&app.apply_all([queue_lands(left.clone())])), (vec![411, 413], 0));
+        assert_eq!(asked(&app.apply_all([queue_lands(left)])), (vec![411, 413], 0));
+        assert_eq!(asked(&app.apply_all([answer_to(1, vec![])])).1, 0);
+        let merged = FoundMr { mr: QueueMr { updated_at: today(), ..base }, state: MrState::Merged };
+        let closed = FoundMr { mr: three_tracks().mine.remove(2), state: MrState::Closed };
+        assert_eq!(asked(&app.apply_all([answer_to(2, vec![merged, closed])])).1, 1);
+    }
+
+    #[test]
+    fn a_stack_whose_middle_merged_while_revu_was_closed_is_not_remembered_as_cut_in_two() {
+        let stack = |numbers: &[u64]| {
+            let mine = numbers.iter().map(|&at| stacked(500 + at, "nina", "feat: long", ("long", at), 1)).collect();
+            Sections { mine, ..Sections::default() }
+        };
+        let middle = stack(&[2]).mine.remove(0);
+        let mut before = scoped_app();
+        before.apply_all([memory_lands(), queue_lands(stack(&[1, 2, 3, 4]))]);
+        let memory = before.tracks.memory.unwrap();
+        let mut app = scoped_app();
+        let saves =
+            asked(&app.apply_all([Incoming::TrackMemory { scope: Some("acme/widgets".into()), memory }, queue_lands(stack(&[1, 3, 4]))]));
+        assert_eq!(saves, (vec![502], 0));
+        app.apply_all([answered(middle, MrState::Merged)]);
+        assert_eq!(app.tracks.all.iter().map(|track| track.steps.len()).collect::<Vec<_>>(), [4]);
     }
 
     #[test]

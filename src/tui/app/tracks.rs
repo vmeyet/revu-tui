@@ -7,7 +7,7 @@ use super::zen::Walk;
 use super::{Action, App, Focus, List, MrKey, TrackPage};
 use crate::act::{Act, Pane};
 use crate::forge::{QueueMr, SizeAt};
-use crate::track::{self, GraphRow, Memory, Plans, Step, StepId, Track, TrackField, TrackId, TrackStep};
+use crate::track::{self, GraphRow, Memory, Origin, Plans, Step, StepId, Track, TrackField, TrackId, TrackStep};
 use crossterm::event::KeyEvent;
 use std::collections::HashSet;
 use vtui::toward::Toward;
@@ -20,8 +20,10 @@ pub(crate) struct Tracks {
     plans: Option<Box<Plans>>,
     /// What the cache remembers of them; `None` until it was read.
     pub(super) memory: Option<Box<Memory>>,
-    /// The queue they are made of came from the forge, not from the cache.
-    pub(super) is_fresh: bool,
+    /// Of the queue they are made of.
+    pub(super) origin: Origin,
+    /// How many times the forge was asked about the MRs that left; the last answer is the one that counts.
+    pub(super) last_ask: u64,
     /// Kept by identity, so the rows may move under it; `None` until the page shows a row.
     cursor: Option<RowId>,
     pub(crate) scroll: usize,
@@ -43,7 +45,7 @@ pub(super) enum Showing {
 impl Tracks {
     /// Before another queue takes the place of this one: it has a memory of its own.
     pub(super) fn forget(&mut self) {
-        (self.memory, self.is_fresh) = (None, false);
+        (self.memory, self.origin) = (None, Origin::Cache);
     }
 
     /// The tracks, then the steps that wait on me, the most pressing first, then the ones that can start.

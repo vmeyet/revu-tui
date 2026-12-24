@@ -18,12 +18,17 @@ pub(crate) struct Inputs<'a> {
     pub(crate) today: NaiveDate,
 }
 
-/// Where a queue comes from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Where a queue comes from, and how far the MRs that left it are known.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Origin {
-    Forge,
     /// It may be older than the memory, so it changes nothing there and nothing is asked.
+    #[default]
     Cache,
+    /// While the forge has MRs to be asked about, only the tracks nobody knew are learnt: a stack cut in two by an MR that left
+    /// would stay so.
+    Forge,
+    /// The forge was asked about them, whether it answered or not.
+    ForgeAsked,
 }
 
 pub(crate) struct Outcome {
@@ -32,7 +37,7 @@ pub(crate) struct Outcome {
     /// With `to_save` in it already.
     pub(crate) memory: Option<Memory>,
     pub(crate) to_save: Option<Sighting>,
-    /// The MRs to ask the forge about; `None` when there is none.
+    /// The MRs to ask the forge about, then to read again as `Origin::ForgeAsked`; `None` when there is none.
     pub(crate) unlisted: Option<Unlisted>,
 }
 
@@ -44,16 +49,19 @@ impl Inputs<'_> {
             return Outcome { tracks, memory: None, to_save: None, unlisted: None };
         };
         let memory = match origin {
-            Origin::Forge => memory.after_queue(sections, shown),
+            Origin::Forge | Origin::ForgeAsked => memory.after_queue(sections, shown),
             Origin::Cache => memory.over_cached_queue(sections),
         };
         let tracks = from_queue(sections, hosts, me, plans, &memory);
         if origin == Origin::Cache {
             return Outcome { tracks: memory.without_past(tracks, plans, today), memory: Some(memory), to_save: None, unlisted: None };
         }
-        let to_save = memory.new_sighting(&tracks, sections, plans, today);
+        let unlisted = Some(memory.unlisted(sections)).filter(|unlisted| origin == Origin::Forge && !unlisted.is_empty());
+        let to_save = match unlisted {
+            None => memory.new_sighting(&tracks, sections, plans, today),
+            Some(_) => memory.sighting_of_new(&tracks, sections, plans, today),
+        };
         let memory = to_save.iter().fold(memory, Memory::with_sighting);
-        let unlisted = Some(memory.unlisted(sections)).filter(|unlisted| !unlisted.is_empty());
         Outcome { tracks: memory.without_past(tracks, plans, today), memory: Some(memory), to_save, unlisted }
     }
 }
@@ -94,6 +102,27 @@ mod tests {
     fn a_queue_from_the_cache_saves_and_asks_nothing() {
         let outcome = once_the_top_left(Origin::Cache, Some(Memory::default()));
         assert_eq!((outcome.to_save, outcome.unlisted), (None, None));
+    }
+
+    #[test]
+    fn what_a_queue_says_is_saved_only_once_the_forge_was_asked_about_the_mrs_that_left() {
+        let before = once_the_top_left(Origin::Forge, Some(Memory::default()));
+        assert_eq!(before.to_save, None);
+        let alone = Sections { mine: stack().mine[..1].to_vec(), ..Sections::default() };
+        let a_day_later = |origin| outcome(&alone, origin, before.memory.clone(), &before.tracks, 1);
+        assert_eq!((a_day_later(Origin::Forge).to_save, a_day_later(Origin::ForgeAsked).unlisted), (None, None));
+        assert!(a_day_later(Origin::ForgeAsked).to_save.is_some());
+    }
+
+    #[test]
+    fn a_stack_first_seen_while_the_forge_is_asked_about_others_is_saved_at_once() {
+        let before = once_the_top_left(Origin::Forge, Some(Memory::default()));
+        let new = vec![mr(8, "omar", "x", "main"), mr(9, "omar", "y", "x")];
+        let queue = Sections { open: new, mine: stack().mine[..2].to_vec(), ..Sections::default() };
+        let waiting = outcome(&queue, Origin::Forge, before.memory, &before.tracks, 1);
+        let left = waiting.memory.unwrap().unlisted(&Sections::default()).to_ask;
+        assert_eq!((waiting.to_save.is_some(), left.len()), (true, 5));
+        assert_eq!(waiting.unlisted.unwrap().to_ask, [MrKey::new("acme/widgets", 3)]);
     }
 
     #[test]
