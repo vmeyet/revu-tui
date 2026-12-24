@@ -102,9 +102,9 @@ impl<'a> Authors<'a> {
 #[cfg(test)]
 mod tests {
     use super::super::fixture::{self, mr, today};
-    use super::super::{Choice, Edit, Memory, Plan, Role, Sighting, Stage, Track, can_start, waits_on_me};
+    use super::super::{Choice, Edit, Memory, Plan, Role, Sighting, Sources, Stage, Track, can_start, from_queue, waits_on_me};
     use super::*;
-    use crate::forge::{FoundMr, MrState, Sections, Where};
+    use crate::forge::{FoundMr, Hosts, Kind, MrState, Sections, Where};
 
     const PATH: &str = "docs/plans/export-plan.md";
 
@@ -141,6 +141,17 @@ mod tests {
     fn accepted() -> Memory {
         let before = track(vec![part_of_the_plan()], &Memory::default());
         chosen(Memory::default(), &before, Some(Choice::Added(StepId("C".into()))))
+    }
+
+    #[test]
+    fn nobody_looks_for_guesses_when_they_are_off() {
+        let (sections, plans) = (Sections { open: vec![part_of_the_plan()], ..Sections::default() }, plans());
+        let (hosts, me) = (Hosts::one("gitlab.com", Kind::GitLab), "nina".into());
+        let last_read = HashMap::new();
+        let (plans, sessions) = (Some(&plans), [].as_slice());
+        let on = Sources { sections: &sections, hosts: &hosts, me: &me, plans, sessions, last_read: &last_read, looks_for_guesses: true };
+        let found = |sources| from_queue(sources, &Memory::default())[0].guesses.len();
+        assert_eq!((found(on), found(Sources { looks_for_guesses: false, ..on })), (1, 0));
     }
 
     #[test]

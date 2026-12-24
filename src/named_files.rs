@@ -115,4 +115,11 @@ mod tests {
                     https://gitlab.com/acme/widgets/-/blob/main/../../plans/c.md ../plans/d.md /etc/plans/e.md";
         assert_eq!(named(text, MR), [] as [&str; 0]);
     }
+
+    proptest::proptest! {
+        #[test]
+        fn a_text_that_names_a_file_is_never_passed_over(text in "(https://gitlab\\.com/acme/widgets/-/blob/main/|[a-c./:#?% ]|\\.(md|MD|mdx|markdown)){0,8}") {
+            proptest::prop_assert!(markdown_files_in(&text, MR).next().is_none() || may_name_markdown(&text));
+        }
+    }
 }

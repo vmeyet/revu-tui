@@ -1,6 +1,6 @@
 //! From a queue to the tracks: what to show, what to save and what to ask the forge, for the TUI and `revu tracks` alike.
 use super::score::{ScoredTracks, Scoring};
-use super::{Memory, Overviews, Plans, ScoreOf, Sighting, ToScore, Track, Unlisted, from_queue};
+use super::{Memory, Overviews, Plans, ScoreOf, Sighting, Sources, ToScore, Track, Unlisted, from_queue};
 use crate::agent::Watched;
 use crate::forge::{Hosts, Identities, MrKey, Sections};
 use chrono::{DateTime, NaiveDate, Utc};
@@ -71,10 +71,7 @@ impl Inputs<'_> {
     fn with_guesses(self) -> Outcome {
         let Self { sections, me, plans, guesses, scores, .. } = self;
         let outcome = self.with_guesses_in_prose();
-        if !guesses {
-            return outcome.with_tracks(Track::without_guesses);
-        }
-        let (Some(memory), Some(plans), Some(scores)) = (&outcome.memory, plans, scores) else {
+        let (Some(memory), Some(plans), Some(scores)) = (&outcome.memory, plans, scores.filter(|_| guesses)) else {
             return outcome.with_tracks(Track::with_few_guesses);
         };
         let ScoredTracks { tracks, to_score } = Scoring { sections, me, plans, memory }.apply(outcome.tracks, scores);
@@ -83,8 +80,9 @@ impl Inputs<'_> {
     }
 
     fn with_guesses_in_prose(self) -> Outcome {
-        let Self { sections, origin, hosts, me, plans, memory, shown, sessions, last_read, today, .. } = self;
-        let tracks_over = |memory: &Memory| from_queue(sections, hosts, me, plans, memory, sessions, last_read);
+        let Self { sections, origin, hosts, me, plans, memory, shown, sessions, last_read, today, guesses, .. } = self;
+        let sources = Sources { sections, hosts, me, plans, sessions, last_read, looks_for_guesses: guesses };
+        let tracks_over = |memory: &Memory| from_queue(sources, memory);
         let Some(memory) = memory else {
             let tracks = tracks_over(&Memory::default());
             return Outcome { tracks, memory: None, to_save: None, unlisted: None, to_score: vec![] };

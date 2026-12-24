@@ -59,7 +59,10 @@ impl<'p> PlanLinks<'p> {
         let on_plan_lines = lines.iter().filter_map(|line| self.after_plan_mark(line, mr_url));
         let on_plan_lines: Vec<LinkedPlan> = on_plan_lines.take(MOST_LINKS).collect();
         let first = || self.alone_in(&first_sentence(&lines), mr_url).filter(|linked| !linked.claims.is_empty());
-        let named = || lines.iter().flat_map(|line| markdown_files_in(line, mr_url)).find_map(|file| self.plan_at(&file));
+        let named = || {
+            let mut files = lines.iter().filter(|line| may_name_markdown(line)).flat_map(|line| markdown_files_in(line, mr_url));
+            files.find_map(|file| self.plan_at(&file))
+        };
         let plan = on_plan_lines.first().map(|linked| linked.plan);
         let without_step = || Some(LinkedPlan { plan: plan.or_else(named)?, claims: vec![] });
         of_one_plan(on_plan_lines).or_else(first).or_else(without_step)
@@ -70,7 +73,7 @@ impl<'p> PlanLinks<'p> {
         let line = Some(line).filter(|line| !line.starts_with("    ") && !line.starts_with('\t'))?;
         let (word, link) = line.trim_start_matches(['*', '_', '-', '+', ' ']).split_once(':')?;
         let is_plan = word.trim_end_matches(MARKS).eq_ignore_ascii_case("plan");
-        let LinkStart { plan, after, .. } = self.start_of(link, mr_url).filter(|_| is_plan)?;
+        let LinkStart { plan, after, .. } = self.start_of(is_plan.then_some(link)?, mr_url)?;
         Some(LinkedPlan { plan, claims: claims_in(&self.plans[plan], after) })
     }
 

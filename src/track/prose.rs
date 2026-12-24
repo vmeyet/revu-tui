@@ -81,8 +81,7 @@ pub(super) struct StepSaid {
 /// several are a list of the steps of the plan.
 pub(super) fn step_said(plan: &Plan, description: &str) -> Option<StepSaid> {
     let read = &description[..description.floor_char_boundary(MOST_BYTES)];
-    let lower = read.to_ascii_lowercase();
-    if !lower.contains("step") && !lower.contains(".md#") {
+    if !may_name_a_step(read) {
         return None;
     }
     let blocks = blocks(read);
@@ -177,7 +176,7 @@ fn step_done_in(plan: &Plan, text: &str) -> Option<StepSaid> {
     }
     let text = text.replace(['*', '`'], "");
     let sentences = text.split(['\n', ';']).flat_map(|part| part.split(". ")).take(MOST_CLAUSES);
-    sentences.into_iter().find_map(|sentence| {
+    sentences.into_iter().filter(|sentence| may_name_a_step(sentence)).find_map(|sentence| {
         let clauses = sentence.split(',').flat_map(|part| part.split(" but ")).flat_map(|part| part.split(" and "));
         let clauses: Vec<&str> = clauses.take(MOST_CLAUSES).collect();
         let is_beside_other_work = clauses.iter().any(|clause| is_other_work(clause) && Mention::read(clause).is_none());
@@ -198,6 +197,21 @@ fn step_titled(plan: &Plan, text: &str) -> Option<StepSaid> {
     mention.step_of(plan).filter(|_| !is_number)
 }
 
+/// Whether `Mention::read` may find a step in `text`, or in a part of it, told much faster: most sentences name none.
+fn may_name_a_step(text: &str) -> bool {
+    text.as_bytes().windows("step".len()).any(|part| part.eq_ignore_ascii_case(b"step") || part.eq_ignore_ascii_case(b".md#"))
+}
+
+/// In lower case, with no mark around it.
+fn plain(word: &str) -> String {
+    word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()
+}
+
+/// `plain` is `word` with no mark around it.
+fn names_a_step(word: &str, plain: &str) -> bool {
+    plain == "step" || word.contains(".md#")
+}
+
 /// The first step some words name, by `step B` or by `export.md#B`.
 struct Mention<'a> {
     words: Vec<&'a str>,
@@ -212,9 +226,12 @@ struct Mention<'a> {
 
 impl<'a> Mention<'a> {
     fn read(text: &'a str) -> Option<Self> {
+        if !may_name_a_step(text) {
+            return None;
+        }
         let words: Vec<&str> = text.split_whitespace().collect();
-        let plain: Vec<String> = words.iter().map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()).collect();
-        let at = (0..words.len()).find(|&at| plain[at] == "step" || words[at].contains(".md#"))?;
+        let plain: Vec<String> = words.iter().map(|word| plain(word)).collect();
+        let at = (0..words.len()).find(|&at| names_a_step(words[at], &plain[at]))?;
         let (id_word, rest) = match words[at].split_once(".md#") {
             Some((_, id)) => (id, at + 1),
             None => (*words.get(at + 1)?, at + 2),
@@ -400,5 +417,12 @@ mod tests {
         assert_eq!(said(&format!("{}\n\nDoes step C", "é".repeat(MOST_BYTES))), None);
         let long = said(&format!("Step C: {}", "x".repeat(500))).unwrap();
         assert!(long.chars().count() <= MOST_SAID + "C: ".len(), "{long}");
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn the_words_that_name_a_step_are_never_passed_over(text in "([sS][tT][eE][pP]|\\.md#|\\.MD#|[A-C ,.:*ſ-]){0,8}") {
+            proptest::prop_assert!(may_name_a_step(&text) || !text.split_whitespace().any(|word| names_a_step(word, &plain(word))));
+        }
     }
 }

@@ -76,8 +76,14 @@ enum Work {
     Own(Role),
 }
 
-/// One outline per plan that has an MR, or that I changed lately with work left.
-pub(super) fn outlines<'a>(plans: &Plans, rows: &[&'a QueueMr], history: &History<'_>, hosts: &Hosts) -> Planned<'a> {
+/// One outline per plan that has an MR, or that I changed lately with work left. Without `looks_for_guesses`, none has a guess.
+pub(super) fn outlines<'a>(
+    plans: &Plans,
+    rows: &[&'a QueueMr],
+    history: &History<'_>,
+    hosts: &Hosts,
+    looks_for_guesses: bool,
+) -> Planned<'a> {
     let index = Index::new(plans, hosts, history);
     let below: Vec<Option<usize>> =
         history.parents(rows).into_iter().map(|below| below.filter(|&below| !stack::is_long_lived(rows[below]))).collect();
@@ -89,7 +95,8 @@ pub(super) fn outlines<'a>(plans: &Plans, rows: &[&'a QueueMr], history: &Histor
         }
     }
     let authors = Authors::of_mrs(rows.iter().zip(&places).filter_map(|(mr, place)| Some((*mr, place.as_ref()?.plan))));
-    let guesses = guess::guesses(plans, &index.unplaced(rows, &places, &below, history), &authors, history);
+    let unplaced = if looks_for_guesses { index.unplaced(rows, &places, &below, history) } else { vec![] };
+    let guesses = guess::guesses(plans, &unplaced, &authors, history);
     let merged_into = merged_into(rows, &places, history);
     let placed = PlacedMrs { rows, history, below: &below, places: &places, hosts, plans: &plans.plans, merged_into };
     let tracked = plans.plans.iter().zip(&members).zip(guesses).filter(|((plan, members), _)| {
