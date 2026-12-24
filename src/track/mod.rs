@@ -5,6 +5,7 @@ mod dates;
 pub(crate) mod fixture;
 mod graph;
 mod id;
+mod inputs;
 mod links;
 mod order;
 mod plan;
@@ -17,9 +18,10 @@ mod words;
 
 pub(crate) use graph::{Graph, GraphRow};
 pub(crate) use id::TrackId;
+pub(crate) use inputs::{Inputs, Origin, Outcome};
 pub(crate) use plan::{Plan, PlanNotes, StepNotes};
 pub(crate) use planned::Plans;
-pub(crate) use record::{Memory, Records, Sighting, with_answers};
+pub(crate) use record::{Memory, Records, Sighting, Unlisted, with_answers};
 pub(crate) use turn::{Move, Turn, Who};
 pub(crate) use words::{Edit, TrackField, TrackText};
 
@@ -263,7 +265,7 @@ pub(crate) struct Startable<'a> {
 /// The tracks of the queue and of `plans`, with the MRs that left the queue as `memory` holds them: the ones that wait on me in the order of
 /// `waits_on_me`, then the last changed first, and the finished ones at the end. `Memory::without_past`
 /// says which ones to show.
-pub(crate) fn from_queue(sections: &Sections, hosts: &Hosts, me: &Identities, plans: Option<&Plans>, memory: &Memory) -> Vec<Track> {
+fn from_queue(sections: &Sections, hosts: &Hosts, me: &Identities, plans: Option<&Plans>, memory: &Memory) -> Vec<Track> {
     let Pool { rows, history } = Pool::new(sections, memory);
     let to_review = sections.ready.iter().chain(&sections.to_review).map(QueueMr::key).collect();
     let reader = Reader { me, to_review, knows_open: sections.has_every_open_mr(), branches: Branches::new(&rows, &history) };
@@ -607,7 +609,7 @@ mod tests {
     }
 
     fn tracks(sections: &Sections) -> Vec<Track> {
-        from_queue(sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), None, &Memory::default())
+        fixture::tracks(sections, None, &Memory::default())
     }
 
     /// Each step as `!3 needs !1, frees !4`.

@@ -25,7 +25,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `sanitize.rs` | Forge text made safe to show: every string of a forge's JSON answer and error body, cleaned with mrk's `sanitize` as the transport decodes it; code shown for review keeps its hidden characters as markers (`code`, `markers`, `unmarked`), and a suggestion revu sends gets them back (`outgoing`) |
 | `forge/queue.rs`, `rules.rs`, `checks.rs`, `budget.rs`, `image.rs` | The queue and its sections, the "needs me" rules, CI runs, the rate limit, pictures in notes |
 | `forge/identity.rs` | `Me`, my username on one host, compared without case, and `Identities`, one per host of the queue |
-| `track/` | Tracks, pure and derived from the queue and the plans: `mod.rs` holds the model (`Track`, `Step`) and `Outline`, what a source says a track is made of; `id.rs` names a track by its base MR or its plan file; `plan/` reads a plan file (`lines.rs` cuts it, `step.rs` reads one step); `links.rs` reads which steps of a plan a description links, and `planned.rs` joins plans with the open MRs; `stack.rs` finds one author's stacked MRs, for the queue's stack rows and as the other source of tracks; `order.rs` puts steps after the ones they need; `graph.rs` lays them out in lanes, section by section; `turn.rs` says who moves an MR next and why; `record/` holds the `Memory` of which MRs each track has, so a merged one stays in it, and says which record each track is (`matching.rs`), `words.rs` the name and description the reader gives one, and `dates.rs` the days that say how long it is remembered; `title.rs` names an MR and a stack |
+| `track/` | Tracks, pure and derived from the queue and the plans: `mod.rs` holds the model (`Track`, `Step`) and `Outline`, what a source says a track is made of; `id.rs` names a track by its base MR or its plan file; `plan/` reads a plan file (`lines.rs` cuts it, `step.rs` reads one step); `links.rs` reads which steps of a plan a description links, and `planned.rs` joins plans with the open MRs; `stack.rs` finds one author's stacked MRs, for the queue's stack rows and as the other source of tracks; `inputs.rs` goes from a queue to what to show, save and ask; `order.rs` puts steps after the ones they need; `graph.rs` lays them out in lanes, section by section; `turn.rs` says who moves an MR next and why; `record/` holds the `Memory` of which MRs each track has, so a merged one stays in it, and says which record each track is (`matching.rs`), `words.rs` the name and description the reader gives one, and `dates.rs` the days that say how long it is remembered; `title.rs` names an MR and a stack |
 | `plans.rs` | The plan files of the checkout, read with `git` from the default branch of `origin` and kept in the cache by the id of their folder |
 | `named_files.rs` | The Markdown files an MR's description names, by path or by link: the specs of a quick review and the plan of an MR |
 | `review/` | `Review`: the value the TUI edits; `file.rs` (hunks and syntax colours), `rows.rs` (the pane in reading order), folds, drafts, where threads hang; `level.rs`, how serious a comment is, read from and written as the words it starts with; `markdown.rs`, the drafts as one message for an agent session |
@@ -105,18 +105,18 @@ Loading the queue:
    A fresh name that differs from a held one goes out as `Action::RememberMe`, and `Config::correct_username` saves it under `[hosts."<host>"]`.
    The main host's name is never saved when its token came from the environment (`App::token`): it may be another account's.
 
-Building the tracks, `revu tracks` and the page:
+Building the tracks: `revu tracks` and the page both fill `track::Inputs`, and `Inputs::outcome` gives the tracks to show, what to save and which MRs to ask the forge about:
 
 1. `commands::list::read_queue` reads the queue as `revu list` does.
    `track_store::read` gives the `Memory` of the tracks, and `Asker::ask` asks where the MRs of a track that left the queue stand: one call per project, and none while nothing left.
-   Only the forge's answer says an MR merged or closed: an MR it did not answer for, and every MR of a queue with `Sections::lacks_open`, stays as the queue last listed it (`Memory::last_listed`), in `revu tracks` as on the page.
+   Only the forge's answer says an MR merged or closed: an MR it did not answer for, and every MR of a queue with `Sections::lacks_open`, stays as the queue last listed it (`Unlisted::last_listed`), in `revu tracks` as on the page.
    `revu tracks` reads the cached queue before the fresh one takes its place, to know that row.
 2. `plans::read` asks git for the id of the `[tracks] plans` folder on `origin`'s default branch, as last fetched.
    Only `origin/HEAD` names that branch, as anyone who may push can make a `master`; without it the plans fail with the command that sets it.
    A file a partial clone has not fetched fails the reading, so it never passes for a plan that is no more: the page keeps the plans it had.
    While that id and my git name are the ones in the cache, nothing else is read; else every Markdown file of the folder is, from git's objects and never from the disk, and cleaned with `sanitize::text`.
    `Plan::parse` never fails: a line it cannot use becomes a `Problem`, and a step with needs it cannot read is blocked.
-3. `track::from_queue` first gives the plans their MRs (`planned.rs`), of the checkout's project only.
+3. `from_queue` first gives the plans their MRs (`planned.rs`), of the checkout's project only.
    Plans join a queue scoped to that project and no other (`Plans::is_told_by`): a queue of every project lacks the MRs that do not concern me.
    Anyone writes a description, so what is read of it is bounded: `MOST_LINKS` links, and no path past `MOST_PATH_BYTES`.
    The step is the one the description links in one of a few fixed forms (`PlanLinks`: a line `Plan: plan.md#C`, or a first sentence that is only `plan.md#C` or `Step C of plan.md`), else the one that writes the MR's number, else the one the branch ends with.
@@ -138,7 +138,8 @@ Building the tracks, `revu tracks` and the page:
    In a plan that writes no needs the order is unknown: only the first step nobody started may start, and only the prerequisites free others.
 6. `track::waits_on_me` lists the steps I move next: merge, review, fix, answer or get a review, mark ready, try merging; then the step that frees the most, then the one untouched for longest.
    `track::can_start` lists the steps nobody started whose needs are all merged; `Track::brief` is such a step as text for whoever builds it.
-7. `Memory::new_sighting` is what the tracks of a fresh queue add to the memory, `None` when nothing.
+7. `Outcome::to_save` is what the tracks of a fresh queue add to the memory, `None` when nothing.
+   `revu tracks` saves it only once the forge answered about the MRs that left, so a stack is not remembered as cut in two.
    `Records::with_sighting` takes it over what the cache holds: an MR is in one track, so it moves to the one that has it now, a stack that joins a plan included.
    `Records::matches` says which record each track is, for the screen (`Memory::recognized`) and for the cache alike: a stack goes by the record that has its MRs, whatever its base is now, and a plan by its path.
    A stack keeps its id while the MR it names is in it, or shows nowhere and is in no other record; else it goes by its base, so no two tracks share an id.
@@ -149,7 +150,7 @@ Building the tracks, `revu tracks` and the page:
 
 Showing them, `-` or `:tracks`:
 
-1. `App::rebuild_tracks` calls `track::from_queue` when a queue, their memory or the plans land, or the scope changes, never per frame; sizes land in place through `Tracks::take_sizes`, and `revu local` has no track.
+1. `App::rebuild_tracks` calls `Inputs::outcome` when a queue, their memory or the plans land, or the scope changes, never per frame; sizes land in place through `Tracks::take_sizes`, and `revu local` has no track.
    `Action::LoadQueue` reads the plans beside the queue, off the loop, and they land as `Incoming::Plans`.
    From the cache it also sends `Incoming::TrackMemory`, once per scope; from then on a fresh queue sends `Action::AskUnlisted` and `Action::RememberTracks`, only when an MR left or a track changed.
    A queue from the cache does neither, as it may be older than the memory.
@@ -376,7 +377,7 @@ The internals:
 - **A change to a published note**: `Forge` takes the `Note`, whose `NoteKind` tells the backend where the forge holds it; `tui/app/notes.rs` decides whether it is mine to change, a delete asks through `Confirm` and an edit is written as `Input::EditNote`, and the screen changes only once the forge answered.
 - **A forge field**: the field in `forge/model/`, filled by both backends in `forge/gitlab/` and `forge/github/`.
 - **A command**: a variant in `cli.rs`, a module in `commands/` with `run`, an arm in `main.rs`; run `UPDATE_DOCS=1 cargo test docs`.
-- **A source of tracks**: a function in `track/` that returns `Outline`s from values already read, each step after the ones it needs; `track::from_queue` turns every outline into a `Track`.
+- **A source of tracks**: a function in `track/` that returns `Outline`s from values already read, each step after the ones it needs; `from_queue` turns every outline into a `Track`.
 - **A move that waits on me**: a `Move` variant with its words and rank in `track/turn.rs`, and the rule that gives it.
 - **A look for a step**: a `StepMark` in `tui/app/track_rows.rs`, given by `StepMark::from_step`, its `Glyph` and its dot in `tui/marks.rs`; run `UPDATE_DOCS=1 cargo test docs`.
 - **A queue mark**: its `Glyph` in `tui/marks.rs`, under the `Slot` the row keeps for it, set in `Marks::for_row`; run `UPDATE_DOCS=1 cargo test docs`.

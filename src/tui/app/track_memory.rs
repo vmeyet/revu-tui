@@ -2,35 +2,25 @@
 //! its track.
 use super::{Action, App};
 use crate::forge::{FoundMr, MrKey, MrState};
-use crate::track::{Memory, Track};
+use crate::track::{Inputs, Memory, Origin, Outcome, Unlisted};
 
 impl App {
     /// A queue came from the forge: what it says of the tracks is remembered, and the MRs that left it are asked about.
     pub(super) fn fresh_queue_landed(&mut self) {
         self.tracks.is_fresh = true;
-        self.match_memory_to_queue();
-        self.rebuild_tracks();
-        self.ask_unlisted();
-    }
-
-    /// A queue came from the cache: nothing is asked nor saved, as it may be older than the memory.
-    pub(super) fn cached_queue_landed(&mut self) {
-        if let Some(sections) = self.sections.clone().filter(|_| !self.tracks.is_fresh) {
-            self.change_memory(|memory| memory.over_cached_queue(&sections));
+        if let Some(unlisted) = self.read_tracks() {
+            self.composed.push(Action::AskUnlisted { scope: self.scope(), unlisted });
         }
-        self.rebuild_tracks();
     }
 
     /// What the cache remembers, once read, whichever of it and the queue comes first.
     pub(super) fn take_track_memory(&mut self, memory: Box<Memory>) {
         self.tracks.memory = Some(memory);
-        if self.tracks.is_fresh { self.fresh_queue_landed() } else { self.cached_queue_landed() }
+        if self.tracks.is_fresh { self.fresh_queue_landed() } else { self.rebuild_tracks() }
     }
 
-    /// An answer may land after the MR came back to the queue, which then knows better.
     pub(super) fn take_unlisted(&mut self, found: Vec<FoundMr>) {
         self.change_memory(|memory| memory.with_found(found));
-        self.match_memory_to_queue();
         self.rebuild_tracks();
     }
 
@@ -39,35 +29,41 @@ impl App {
         self.tracks.memory.as_ref()?.state_of(key)
     }
 
-    /// Saves what `tracks`, the ones too old to show too, change in the memory, which takes it in at once: a cached queue changes nothing, as
-    /// it may be older than the memory.
-    pub(super) fn remember_tracks(&mut self, tracks: &[Track]) {
-        let Some(sections) = self.sections.as_ref().filter(|_| self.tracks.is_fresh && !self.is_local()) else { return };
-        let (plans, today) = (self.plans_told(), self.today.date_naive());
-        let Some(sighting) = self.tracks.memory.as_ref().and_then(|memory| memory.new_sighting(tracks, sections, plans, today)) else {
-            return;
-        };
-        self.change_memory(|memory| memory.with_sighting(&sighting));
-        self.composed.push(Action::RememberTracks { scope: self.scope(), sighting: Box::new(sighting) });
-    }
-
-    fn match_memory_to_queue(&mut self) {
-        if let (Some(memory), Some(sections)) = (&mut self.tracks.memory, &self.sections) {
-            **memory = std::mem::take(&mut **memory).after_queue(sections, &self.tracks.all);
-        }
-    }
-
     pub(super) fn change_memory(&mut self, change: impl FnOnce(Memory) -> Memory) {
         self.tracks.memory = self.tracks.memory.take().map(|memory| Box::new(change(*memory)));
     }
 
-    fn ask_unlisted(&mut self) {
-        let sections = self.sections.as_ref().filter(|_| !self.is_local());
-        let Some((memory, sections)) = self.tracks.memory.as_ref().zip(sections) else { return };
-        let (unlisted, last_listed) = (memory.unlisted_to_ask(sections), memory.last_listed());
-        if !(unlisted.is_empty() && last_listed.is_empty()) {
-            self.composed.push(Action::AskUnlisted { scope: self.scope(), unlisted, last_listed });
+    /// After anything the tracks are made of changed: the queue, the plans, the scope, or who I am. The forge is asked about
+    /// the MRs that left only once per fresh queue, in `fresh_queue_landed`.
+    pub(super) fn rebuild_tracks(&mut self) {
+        self.read_tracks();
+    }
+
+    /// Builds the tracks again and saves what the memory learnt; gives the MRs to ask the forge about.
+    fn read_tracks(&mut self) -> Option<Unlisted> {
+        let memory = self.tracks.memory.take().map(|memory| *memory);
+        let Some(sections) = self.sections.as_ref().filter(|_| !self.is_local()) else {
+            self.tracks.memory = memory.map(Box::new);
+            self.show_tracks(vec![]);
+            return None;
+        };
+        let inputs = Inputs {
+            sections,
+            origin: if self.tracks.is_fresh { Origin::Forge } else { Origin::Cache },
+            hosts: &self.hosts,
+            me: &self.me,
+            plans: self.plans_told(),
+            memory,
+            shown: &self.tracks.all,
+            today: self.today.date_naive(),
+        };
+        let Outcome { tracks, memory, to_save, unlisted } = inputs.outcome();
+        self.tracks.memory = memory.map(Box::new);
+        if let Some(sighting) = to_save {
+            self.composed.push(Action::RememberTracks { scope: self.scope(), sighting: Box::new(sighting) });
         }
+        self.show_tracks(tracks);
+        unlisted
     }
 }
 
@@ -93,7 +89,7 @@ mod tests {
     /// What the memory asks for among `actions`: the MRs that left, and how many saves.
     fn asked(actions: &[Action]) -> (Vec<u64>, usize) {
         let left = actions.iter().filter_map(|action| match action {
-            Action::AskUnlisted { unlisted, .. } => Some(unlisted.iter().map(|key| key.number)),
+            Action::AskUnlisted { unlisted, .. } => Some(unlisted.to_ask.iter().map(|key| key.number)),
             _ => None,
         });
         (left.flatten().collect(), actions.iter().filter(|action| matches!(action, Action::RememberTracks { .. })).count())
@@ -150,7 +146,7 @@ mod tests {
         app.apply_all([memory_lands(), queue_lands(three_tracks())]);
         let actions = app.apply_all([queue_lands(Sections { lacks_open: true, ..base_left().1 })]);
         let kept = actions.iter().find_map(|action| match action {
-            Action::AskUnlisted { unlisted, last_listed, .. } => Some((unlisted.len(), last_listed.len())),
+            Action::AskUnlisted { unlisted, .. } => Some((unlisted.to_ask.len(), unlisted.last_listed.len())),
             _ => None,
         });
         assert_eq!(kept, Some((0, 1)));
@@ -174,7 +170,7 @@ mod tests {
         for start in [memory_first, queue_first] {
             let mut app = scoped_app();
             app.apply_all(start.into_iter().chain([queue_lands(left.clone())]));
-            assert_eq!(app.tracks.memory.unwrap().last_listed(), [FoundMr { mr: base.clone(), state: MrState::Open }]);
+            assert_eq!(app.tracks.memory.unwrap().unlisted(&left).last_listed, [FoundMr { mr: base.clone(), state: MrState::Open }]);
         }
     }
 

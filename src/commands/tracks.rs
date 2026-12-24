@@ -1,11 +1,14 @@
 use super::list::{self, ListedQueue};
 use crate::cli::ListArgs;
-use crate::ctx::Ctx;
-use crate::forge::{ProjectPath, Sections};
+use crate::ctx::{Ctx, Home};
+use crate::forge::{FoundMr, ProjectPath, Sections};
 use crate::log::OrWarn as _;
 use crate::open::Checkout;
 use crate::render::{self, Cell, Style, Theme, cell, right};
-use crate::track::{self, Memory, Plans, Role, Stage, Startable, Step, StepId, Track, TrackId, Turn, Waiting, Who};
+use crate::track::{
+    self, Inputs, Memory, Origin, Outcome, Plans, Role, Sighting, Stage, Startable, Step, StepId, Track, TrackId, Turn, Unlisted, Waiting,
+    Who,
+};
 use crate::track_store::{self, Asker};
 use anyhow::Result;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -73,21 +76,36 @@ pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
 async fn read_tracks(ctx: &Ctx, args: &ListArgs, plans: Option<&Plans>, today: NaiveDate) -> Result<Vec<Track>> {
     let others = list::other_hosts(ctx);
     let memory = track_store::read(&ctx.cache, &others, ctx.project.as_ref());
-    let built = |listed: &ListedQueue, memory: &Memory| track::from_queue(&listed.sections, &listed.hosts(ctx), &listed.me, plans, memory);
+    let outcome = |listed: &ListedQueue, origin: Origin, memory: Option<Memory>, shown: &[Track]| {
+        let (sections, hosts, me) = (&listed.sections, &listed.hosts(ctx), &listed.me);
+        Inputs { sections, origin, hosts, me, plans, memory, shown, today }.outcome()
+    };
     let cached = list::read_queue(ctx, others.clone(), &ListArgs { cached: true }).await;
-    let memory = cached.iter().fold(memory, |memory, cached| memory.over_cached_queue(&cached.sections));
     if args.cached {
         let cached = cached?;
         warn_of_a_cut_queue(&cached.sections, plans);
-        return Ok(memory.without_past(built(&cached, &memory), plans, today));
+        return Ok(outcome(&cached, Origin::Cache, Some(memory), &[]).tracks);
     }
-    let shown = cached.map(|cached| built(&cached, &memory)).unwrap_or_default();
+    let (memory, shown) = match cached {
+        Ok(cached) => {
+            let before = outcome(&cached, Origin::Cache, Some(memory), &[]);
+            (before.memory, before.tracks)
+        }
+        Err(_) => (Some(memory), vec![]),
+    };
     let listed = list::read_queue(ctx, others, args).await?;
     warn_of_a_cut_queue(&listed.sections, plans);
-    let memory = ask_unlisted(ctx, &listed, memory.after_queue(&listed.sections, &shown)).await;
-    let tracks = built(&listed, &memory);
-    remember(ctx, &memory, &tracks, &listed.sections, plans, today);
-    Ok(memory.without_past(tracks, plans, today))
+    let unanswered = outcome(&listed, Origin::Forge, memory.clone(), &shown);
+    let Outcome { tracks, to_save, .. } = match unanswered.unlisted {
+        // Nothing learnt without the answers is kept: a stack cut in two by an MR nobody knows of would stay so.
+        Some(unlisted) => {
+            let found = ask_unlisted(ctx, &listed.others, unlisted).await;
+            outcome(&listed, Origin::Forge, memory.map(|memory| memory.with_found(found)), &shown)
+        }
+        None => unanswered,
+    };
+    remember(ctx, to_save);
+    Ok(tracks)
 }
 
 fn warn_of_a_cut_queue(sections: &Sections, plans: Option<&Plans>) {
@@ -96,21 +114,20 @@ fn warn_of_a_cut_queue(sections: &Sections, plans: Option<&Plans>) {
     }
 }
 
-/// `memory` with where the MRs that left the queue `listed` stand now.
-async fn ask_unlisted(ctx: &Ctx, listed: &ListedQueue, memory: Memory) -> Memory {
-    let unlisted = memory.unlisted_to_ask(&listed.sections);
-    let asked = unlisted.len();
-    let asker = Asker { forge: &ctx.forge, cache: &ctx.cache, others: &listed.others };
-    let found = asker.ask(ctx.project.as_ref(), unlisted, memory.last_listed()).await;
+/// Where the MRs that left the queue stand now.
+async fn ask_unlisted(ctx: &Ctx, others: &[Home], unlisted: Unlisted) -> Vec<FoundMr> {
+    let asked = unlisted.to_ask.len();
+    let found = Asker { forge: &ctx.forge, cache: &ctx.cache, others }.ask(ctx.project.as_ref(), unlisted).await;
     if found.len() < asked {
         eprintln!("! the forge did not say whether {} MRs of your tracks merged", asked - found.len());
     }
-    memory.with_found(found)
+    found
 }
 
-fn remember(ctx: &Ctx, memory: &Memory, tracks: &[Track], sections: &Sections, plans: Option<&Plans>, today: NaiveDate) {
-    let Some(sighting) = memory.new_sighting(tracks, sections, plans, today) else { return };
-    track_store::save(&ctx.cache, ctx.project.as_ref(), &sighting).or_warn("remembering the tracks");
+fn remember(ctx: &Ctx, sighting: Option<Sighting>) {
+    if let Some(sighting) = sighting {
+        track_store::save(&ctx.cache, ctx.project.as_ref(), &sighting).or_warn("remembering the tracks");
+    }
 }
 
 /// The plans of the checkout revu runs in. When git cannot read them, the stacks
@@ -234,8 +251,8 @@ mod tests {
     use super::*;
     use crate::auth::HostOrigin;
     use crate::commands::show::tests::{ctx, gitlab_on};
-    use crate::forge::{FoundMr, Hosts, Kind, MergeVerdict, MrState, QueueMr, Sections};
-    use crate::track::fixture::mr;
+    use crate::forge::{FoundMr, MergeVerdict, MrState, QueueMr, Sections};
+    use crate::track::fixture::{self, mr};
     use chrono::TimeZone;
     use wiremock::matchers::{any, body_string_contains};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -252,7 +269,7 @@ mod tests {
             open: vec![titled("fix: count the rows", QueueMr { conflicts: true, ..mr(71, "omar", "export-1", "main") })],
             ..Sections::default()
         };
-        track::from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), None, &Memory::default())
+        fixture::tracks(&sections, None, &Memory::default())
     }
 
     fn now() -> DateTime<Utc> {
@@ -273,7 +290,7 @@ mod tests {
     fn a_step_that_frees_many_counts_them() {
         let above = |number: u64| mr(number, "nina", &format!("pdf-{number}"), &format!("pdf-{}", number - 1));
         let sections = Sections { mine: (1..=5).map(above).collect(), ..Sections::default() };
-        let tracks = track::from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), None, &Memory::default());
+        let tracks = fixture::tracks(&sections, None, &Memory::default());
         let freed: Vec<String> = tracks[0].steps.iter().map(|step| tracks[0].frees_words(step)).collect();
         assert_eq!(freed, ["frees 4 steps", "frees !3 !4 !5", "frees !4 !5", "frees !5", ""]);
     }
@@ -291,7 +308,7 @@ mod tests {
         };
         let plan = track::Plan::parse(path, include_str!("../track/fixtures/bulk-export-plan.md")).unwrap();
         let plans = Plans { project: "acme/widgets".into(), plans: vec![plan] };
-        track::from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), Some(&plans), &Memory::default())
+        fixture::tracks(&sections, Some(&plans), &Memory::default())
     }
 
     #[test]
@@ -322,19 +339,23 @@ mod tests {
             vec![FoundMr { mr: mr(61, "nina", "pdf-1", "main"), state: MrState::Merged }],
         );
         let sections = Sections { mine: vec![mr(62, "nina", "pdf-2", "main")], ..Sections::default() };
-        let tracks = track::from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), None, &memory);
+        let tracks = fixture::tracks(&sections, None, &memory);
         let steps = serde_json::to_value(page(&tracks)).unwrap()["tracks"][0]["steps"].clone();
         assert_eq!((&steps[0]["stage"], &steps[0]["mrs"][0]["state"]), (&"merged".into(), &"merged".into()));
         assert_eq!(steps[1]["mrs"][0]["state"], "opened");
         assert!(text(&tracks, None, Theme::plain(), now()).contains("1 of 2 merged"));
     }
 
-    /// GitLab answers `queue` as acme/widgets' open MRs, and not where an MR it does not list stands.
-    async fn gitlab_listing(queue: &[(u64, &str, &str)]) -> MockServer {
+    /// An MR of nina: its number, its branch and its target.
+    type Row = (u64, &'static str, &'static str);
+
+    /// GitLab answers `queue` as acme/widgets' open MRs and that `merged` are merged; with none, it refuses to say where the
+    /// others stand.
+    async fn gitlab_listing(queue: &[Row], merged: &[Row]) -> MockServer {
         let server = MockServer::start().await;
         let mut answer: serde_json::Value = serde_json::from_str(include_str!("../forge/gitlab/fixtures/queue_scoped.json")).unwrap();
         let row = answer["data"]["currentUser"]["authored"]["nodes"][0].clone();
-        let node = |(number, source, target): &(u64, &str, &str)| {
+        let node = |(number, source, target): &Row| {
             let mut node = row.clone();
             (node["iid"], node["sourceBranch"], node["targetBranch"]) = (number.to_string().into(), (*source).into(), (*target).into());
             node
@@ -344,18 +365,52 @@ mod tests {
         }
         answer["data"]["currentUser"]["authored"]["nodes"] = queue.iter().map(node).collect();
         answer["data"]["project"]["mergeRequests"]["nodes"] = serde_json::json!([]);
-        Mock::given(body_string_contains("query Numbered")).respond_with(ResponseTemplate::new(403)).with_priority(1).mount(&server).await;
+        let merged_node = |row: &Row| {
+            let mut node = node(row);
+            node["state"] = "merged".into();
+            node
+        };
+        let numbered: Vec<serde_json::Value> = merged.iter().map(merged_node).collect();
+        let numbered = match merged {
+            [] => ResponseTemplate::new(403),
+            _ => ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": {"project": {"mergeRequests": {"nodes": numbered}}}})),
+        };
+        Mock::given(body_string_contains("query Numbered")).respond_with(numbered).with_priority(1).mount(&server).await;
         Mock::given(any()).respond_with(ResponseTemplate::new(200).set_body_json(answer)).mount(&server).await;
         server
+    }
+
+    /// `revu` in acme/widgets, with the cache in `dir`.
+    fn widgets_in(dir: &std::path::Path, server: &MockServer) -> Ctx {
+        let project = Some("acme/widgets".into());
+        Ctx { cache: crate::cache::Cache::in_dir(dir), project, ..ctx(gitlab_on(server), HostOrigin::Named) }
+    }
+
+    #[tokio::test]
+    async fn a_stack_whose_middle_merged_since_another_command_read_the_queue_keeps_its_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let args = ListArgs { cached: false };
+        let ids = async |ctx: &Ctx| -> Vec<String> {
+            let tracks = read_tracks(ctx, &args, None, now().date_naive()).await.unwrap();
+            tracks.iter().map(|track| format!("{} {}", track.id, track.progress())).collect()
+        };
+        let stack = [(1, "a", "main"), (2, "b", "a"), (3, "c", "b"), (4, "d", "c")];
+        assert_eq!(ids(&widgets_in(dir.path(), &gitlab_listing(&stack, &[]).await)).await, ["acme/widgets!1 4 steps"]);
+        let server = gitlab_listing(&[stack[0], stack[2], stack[3]], &stack[1..2]).await;
+        let ctx = widgets_in(dir.path(), &server);
+        list::read_queue(&ctx, vec![], &args).await.unwrap();
+        for run in ["first", "second"] {
+            let ids = ids(&ctx).await;
+            assert_eq!(ids.len(), 1, "the {run} run");
+            assert!(ids[0].starts_with("acme/widgets!1 "), "the {run} run: {ids:?}");
+        }
     }
 
     #[tokio::test]
     async fn a_track_stays_whole_while_the_forge_does_not_say_where_an_mr_that_left_stands() {
         let dir = tempfile::tempdir().unwrap();
-        let steps = async |queue: &[(u64, &str, &str)], cached: bool| -> Vec<Vec<String>> {
-            let server = gitlab_listing(queue).await;
-            let project = Some("acme/widgets".into());
-            let ctx = Ctx { cache: crate::cache::Cache::in_dir(dir.path()), project, ..ctx(gitlab_on(&server), HostOrigin::Named) };
+        let steps = async |queue: &[Row], cached: bool| -> Vec<Vec<String>> {
+            let ctx = widgets_in(dir.path(), &gitlab_listing(queue, &[]).await);
             let tracks = read_tracks(&ctx, &ListArgs { cached }, None, now().date_naive()).await.unwrap();
             tracks.iter().map(|track| track.steps.iter().map(|step| step.id.to_string()).collect()).collect()
         };

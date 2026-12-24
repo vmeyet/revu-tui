@@ -284,24 +284,10 @@ impl App {
         self.tracks.plans.as_deref().filter(|plans| plans.is_told_by(self.scope().as_ref()))
     }
 
-    /// After anything the tracks are made of changed: the queue, the plans, the scope, or who I am.
-    pub(super) fn rebuild_tracks(&mut self) {
-        let sections = self.sections.as_ref().filter(|_| !self.is_local());
-        let plans = self.plans_told();
-        let nothing = Memory::default();
-        let memory = self.tracks.memory.as_deref().unwrap_or(&nothing);
-        let tracks = sections.map(|sections| track::from_queue(sections, &self.hosts, &self.me, plans, memory)).unwrap_or_default();
-        self.remember_tracks(&tracks);
-        self.tracks.replace(self.tracks_to_show(tracks));
+    pub(super) fn show_tracks(&mut self, tracks: Vec<Track>) {
+        self.tracks.replace(tracks);
         if self.focus == Focus::Tracks {
             self.tracks.rest_cursor();
-        }
-    }
-
-    fn tracks_to_show(&self, tracks: Vec<Track>) -> Vec<Track> {
-        match &self.tracks.memory {
-            Some(memory) => memory.without_past(tracks, self.plans_told(), self.today.date_naive()),
-            None => tracks,
         }
     }
 
