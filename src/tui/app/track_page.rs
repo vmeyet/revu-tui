@@ -1,12 +1,21 @@
-//! One track, `enter` on it or `-` from one of its MRs: its steps as a graph, and the story of the one under the cursor.
-use crate::track::{Graph, Stage, Step, StepId, Track, TrackId};
+//! One track, `enter` on it or `-` from one of its MRs: its steps as a graph, the MRs that probably do one, and the story of the row
+//! under the cursor.
+use super::MrKey;
+use crate::track::{Graph, Guess, Stage, Step, StepId, Track, TrackId};
+
+/// What the cursor is on, by identity: a refresh may move its row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum PageRow {
+    Step(StepId),
+    /// The MR of a guess.
+    Guess(MrKey),
+}
 
 /// Where the reader is in one track; what it shows comes from the track itself.
 #[derive(Debug)]
 pub(crate) struct TrackPage {
     pub(super) id: TrackId,
-    /// The step under the cursor, by id: a refresh may move its row.
-    pub(super) step: StepId,
+    pub(super) at: PageRow,
     /// Laid out when the track changes, never per frame.
     pub(crate) graph: Graph,
     pub(crate) scroll: usize,
@@ -18,38 +27,68 @@ impl TrackPage {
     /// `track` with the cursor on `step`, else on the one to look at first.
     pub(super) fn new(track: &Track, step: Option<StepId>) -> Self {
         let step = step.unwrap_or_else(|| step_to_look_at(track));
-        Self { id: track.id.clone(), step, graph: track.graph(), scroll: 0, story_scroll: 0 }
+        Self { id: track.id.clone(), at: PageRow::Step(step), graph: track.graph(), scroll: 0, story_scroll: 0 }
     }
 
     /// The page once its track, `before`, became `track`: the cursor follows the MR of its step to
     /// another step; when both left, it takes the step now in its place.
     pub(super) fn refreshed(self, before: Option<&Track>, track: &Track) -> Self {
         let graph = track.graph();
+        if let Some(mr) = self.guessed_mr().filter(|mr| track.guesses.iter().any(|guess| guess.mr.key() == **mr)) {
+            return Self { id: track.id.clone(), at: PageRow::Guess(mr.clone()), graph, ..self };
+        }
         let was = before.and_then(|before| self.step_in(before));
-        let now = was.map_or_else(|| self.step_in(track), |was| track.step_now(was));
+        let of_guess = || track.steps.iter().find(|step| self.guessed_mr().is_some_and(|mr| step.has_mr(mr)));
+        let now = was.map_or_else(|| self.step_in(track).or_else(of_guess), |was| track.step_now(was));
         let in_its_place = || {
             let row = self.selected(before?).min(graph.rows.len().checked_sub(1)?);
             Some(&track.steps[graph.rows[row].step])
         };
         let step = now.or_else(in_its_place).map_or_else(|| step_to_look_at(track), |step| step.id.clone());
-        Self { id: track.id.clone(), step, graph, ..self }
+        Self { id: track.id.clone(), at: PageRow::Step(step), graph, ..self }
     }
 
     /// The row under the cursor.
     pub(crate) fn selected(&self, track: &Track) -> usize {
-        self.graph.rows.iter().position(|row| track.steps[row.step].id == self.step).unwrap_or_default()
+        let row = match &self.at {
+            PageRow::Step(id) => self.graph.rows.iter().position(|row| track.steps[row.step].id == *id),
+            PageRow::Guess(mr) => {
+                let place = track.guesses.iter().position(|guess| guess.mr.key() == *mr);
+                place.map(|place| self.graph.rows.len() + place)
+            }
+        };
+        row.unwrap_or_default()
     }
 
+    pub(super) fn rows(&self, track: &Track) -> usize {
+        self.graph.rows.len() + track.guesses.len()
+    }
+
+    /// The step under the cursor; `None` on a guess.
     pub(super) fn step_in<'a>(&self, track: &'a Track) -> Option<&'a Step> {
-        track.steps.iter().find(|step| step.id == self.step)
+        let PageRow::Step(id) = &self.at else { return None };
+        track.steps.iter().find(|step| step.id == *id)
+    }
+
+    pub(super) fn step_id(&self) -> Option<&StepId> {
+        if let PageRow::Step(id) = &self.at { Some(id) } else { None }
+    }
+
+    fn guessed_mr(&self) -> Option<&MrKey> {
+        if let PageRow::Guess(mr) = &self.at { Some(mr) } else { None }
+    }
+
+    pub(super) fn guess_in<'a>(&self, track: &'a Track) -> Option<&'a Guess> {
+        let mr = self.guessed_mr()?;
+        track.guesses.iter().find(|guess| guess.mr.key() == *mr)
     }
 
     /// Another step's story reads from its top.
     pub(super) fn select(&mut self, row: usize, track: &Track) {
-        if row != self.selected(track)
-            && let Some(row) = self.graph.rows.get(row)
-        {
-            self.step = track.steps[row.step].id.clone();
+        let guess = || Some(PageRow::Guess(track.guesses.get(row.checked_sub(self.graph.rows.len())?)?.mr.key()));
+        let picked = self.graph.rows.get(row).map(|row| PageRow::Step(track.steps[row.step].id.clone())).or_else(guess);
+        if let Some(picked) = picked.filter(|picked| *picked != self.at) {
+            self.at = picked;
             self.story_scroll = 0;
         }
     }
@@ -64,6 +103,7 @@ fn step_to_look_at(track: &Track) -> StepId {
 
 #[cfg(test)]
 mod tests {
+    use crate::forge::{Size, SizeAt};
     use crate::tui::app::test_support::*;
     use crate::tui::app::track_fixtures::*;
     use ratatui::style::Modifier;
@@ -457,5 +497,47 @@ mod tests {
         app.apply(queue_answer(Some("acme/widgets"), merged, false));
         press(&mut app, "-");
         assert!(app.tracks_hide_the_diff() && app.tracks.page().is_some());
+    }
+
+    fn guess_here(app: &App) -> Option<u64> {
+        app.tracks.guess_here().map(|guess| guess.mr.number)
+    }
+
+    #[test]
+    fn an_mr_that_may_do_a_step_shows_after_the_graph_at_every_width() {
+        insta::assert_snapshot!("guess_60", render(&mut on_a_guess(), 60, 40));
+        insta::assert_snapshot!("guess_110", render(&mut on_a_guess(), 110, 36));
+        let mut on_its_step = on_a_guess();
+        press(&mut on_its_step, "gjjj");
+        insta::assert_snapshot!("guess_of_the_step_110", render(&mut on_its_step, 110, 36));
+    }
+
+    #[test]
+    fn right_opens_the_diff_of_the_guess_and_the_track_beside_it_keeps_the_cursor() {
+        let mut app = on_a_guess();
+        assert_eq!(app.handle_key(code(KeyCode::Right)), vec![Action::Open(guessed().key())]);
+        app.apply(opened(guessed().key()));
+        app.handle_key(code(KeyCode::Char('h')));
+        assert_eq!((app.focus, guess_here(&app)), (Focus::Tracks, Some(450)));
+        insta::assert_snapshot!("guess_beside_170", render(&mut app, 170, 40));
+    }
+
+    #[test]
+    fn guesses_turned_off_show_nothing() {
+        let mut app = on_a_guess();
+        app.track_guesses = false;
+        app.rebuild_tracks();
+        assert_eq!((app.tracks.page().unwrap().0.guesses.len(), guess_here(&app)), (0, None));
+    }
+
+    #[test]
+    fn a_size_that_lands_reaches_the_mr_of_a_guess() {
+        let mut app = on_a_guess();
+        let unsized_mr = QueueMr { size: None, head: Some("c0ffee".into()), ..guessed() };
+        let at = unsized_mr.awaiting_size().unwrap();
+        app.apply(queue_answer(Some("acme/widgets"), Sections { open: vec![unsized_mr], ..Sections::default() }, false));
+        let size = Size { files: 1, additions: 2, deletions: 1 };
+        app.apply(Incoming::Sizes(vec![SizeAt { mr: at, size }]));
+        assert_eq!(app.tracks.next_mr().unwrap().size, Some(size));
     }
 }

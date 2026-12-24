@@ -2,7 +2,7 @@ use super::list::{self, ListedQueue};
 use crate::agent::{Agent, Subject, Watched};
 use crate::cli::ListArgs;
 use crate::ctx::{Ctx, Home};
-use crate::forge::{FoundMr, ProjectPath, Sections};
+use crate::forge::{FoundMr, Kind, ProjectPath, Sections};
 use crate::log::OrWarn as _;
 use crate::open::Checkout;
 use crate::render::{self, Cell, Style, Theme, cell, right};
@@ -21,6 +21,8 @@ const NAME_W: usize = 48;
 const ABOUT_W: usize = 100;
 /// Room for what a plan says blocks a step.
 const BLOCKER_W: usize = 80;
+/// Room for why an MR may do a step.
+const GUESS_W: usize = 80;
 
 /// What `--json` prints.
 #[derive(Serialize)]
@@ -97,7 +99,7 @@ pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
     if ctx.json {
         return crate::ctx::emit(&page(&tracks, &agents));
     }
-    print!("{}", text(&tracks, &agents, ctx.project.as_ref(), Theme::detect(), now));
+    print!("{}", text(&tracks, &agents, ctx.project.as_ref(), ctx.forge.kind(), Theme::detect(), now));
     Ok(())
 }
 
@@ -114,7 +116,7 @@ async fn read_tracks(
     let memory = track_store::read(&ctx.cache, &others, ctx.project.as_ref());
     let outcome = |listed: &ListedQueue, origin: Origin, memory: Option<Memory>, shown: &[Track], sessions: &[Arc<Watched>]| {
         let (sections, hosts, me) = (&listed.sections, &listed.hosts(ctx), &listed.me);
-        Inputs { sections, origin, hosts, me, plans, memory, shown, sessions, today }.outcome()
+        Inputs { sections, origin, hosts, me, plans, memory, shown, sessions, today, guesses: ctx.config.tracks.guesses }.outcome()
     };
     let cached = list::read_queue(ctx, others.clone(), &ListArgs { cached: true }).await;
     if args.cached {
@@ -200,7 +202,7 @@ fn about(track: &Track, day: impl FnOnce(DateTime<Utc>) -> String) -> About {
     track.about(|mr| mr.author.clone(), day)
 }
 
-fn text(tracks: &[Track], agents: &AgentCounts, project: Option<&ProjectPath>, theme: Theme, now: DateTime<Utc>) -> String {
+fn text(tracks: &[Track], agents: &AgentCounts, project: Option<&ProjectPath>, kind: Kind, theme: Theme, now: DateTime<Utc>) -> String {
     let scope = list::scope_line(project, theme);
     let agents = agents_line(agents, theme);
     if tracks.is_empty() {
@@ -211,7 +213,7 @@ fn text(tracks: &[Track], agents: &AgentCounts, project: Option<&ProjectPath>, t
     }
     let waiting = track::waits_on_me(tracks).iter().map(|waiting| waiting_row(waiting, now)).collect();
     let startable = track::can_start(tracks).iter().map(startable_row).collect();
-    let to_check = tracks.iter().flat_map(rows_to_check).collect();
+    let to_check = tracks.iter().flat_map(|track| rows_to_check(track, kind)).collect();
     let blocks: String = tracks.iter().map(|track| track_block(track, project, theme, now)).collect();
     let titled = |title: &str, rows: Vec<Vec<Cell>>| {
         if rows.is_empty() { String::new() } else { theme.block(title, &rows.len().to_string(), &rows) }
@@ -236,14 +238,22 @@ fn startable_row(startable: &TrackStep<'_>) -> Vec<Cell> {
     ]
 }
 
-fn rows_to_check(track: &Track) -> impl Iterator<Item = Vec<Cell>> {
-    track.to_check().map(|ToCheck { at, what }| {
+fn rows_to_check(track: &Track, kind: Kind) -> impl Iterator<Item = Vec<Cell>> {
+    let row = |at: String, what: String| {
+        vec![cell(format!("  {at}"), Style::Accent), cell(what, Style::Warn), cell(render::truncate(&track.name, NAME_W), Style::Dim)]
+    };
+    let guesses = track.guesses.iter().map(move |guess| {
+        let what = format!("may do {}: {}", guess.step, guess.why());
+        row(format!("{}?", kind.reference(guess.mr.number)), render::truncate(&what, GUESS_W))
+    });
+    let found = track.to_check().map(move |ToCheck { at, what }| {
         let at = match at {
             Spot::Step(id) => id.to_string(),
             Spot::Line { path, line } => format!("{path}:{line}"),
         };
-        vec![cell(format!("  {at}"), Style::Accent), cell(what, Style::Warn), cell(render::truncate(&track.name, NAME_W), Style::Dim)]
-    })
+        row(at, what.to_owned())
+    });
+    guesses.chain(found)
 }
 
 fn waiting_row(waiting: &Waiting<'_>, now: DateTime<Utc>) -> Vec<Cell> {
@@ -319,6 +329,7 @@ mod tests {
     use crate::agent::{self, ProjectBranch, SessionState};
     use crate::auth::HostOrigin;
     use crate::commands::show::tests::{ctx, gitlab_on};
+    use crate::forge::Kind::GitLab;
     use crate::forge::{FoundMr, MergeVerdict, MrState, QueueMr, Sections};
     use crate::track::fixture::{self, mr, plan_track};
     use chrono::TimeZone;
@@ -346,13 +357,13 @@ mod tests {
 
     #[test]
     fn what_waits_on_me_prints_before_the_tracks() {
-        insta::assert_snapshot!(text(&tracks(), &AgentCounts::default(), Some(&"acme/widgets".into()), Theme::plain(), now()));
+        insta::assert_snapshot!(text(&tracks(), &AgentCounts::default(), Some(&"acme/widgets".into()), GitLab, Theme::plain(), now()));
     }
 
     #[test]
     fn a_list_of_every_project_names_the_one_of_each_track() {
         assert!(
-            text(&tracks(), &AgentCounts::default(), None, Theme::plain(), now())
+            text(&tracks(), &AgentCounts::default(), None, GitLab, Theme::plain(), now())
                 .contains("\nstore the page · 2 steps · 2 on you · acme/widgets\n")
         );
     }
@@ -401,7 +412,7 @@ mod tests {
     #[test]
     fn the_agents_print_as_a_count_and_a_mark_after_their_step() {
         let (tracks, agents) = with_agents();
-        insta::assert_snapshot!(text(&tracks, &agents, Some(&"acme/widgets".into()), Theme::plain(), now()));
+        insta::assert_snapshot!(text(&tracks, &agents, Some(&"acme/widgets".into()), GitLab, Theme::plain(), now()));
     }
 
     #[test]
@@ -452,7 +463,40 @@ mod tests {
 
     #[test]
     fn a_plan_prints_its_steps_left_what_can_start_and_what_to_check() {
-        insta::assert_snapshot!(text(&planned(), &AgentCounts::default(), Some(&"acme/widgets".into()), Theme::plain(), now()));
+        insta::assert_snapshot!(text(&planned(), &AgentCounts::default(), Some(&"acme/widgets".into()), GitLab, Theme::plain(), now()));
+    }
+
+    /// The bulk export plan and an MR that says, in prose, that it does its step C.
+    fn guessed() -> Vec<Track> {
+        let path = "docs/plans/bulk-export-plan.md";
+        let bar = QueueMr {
+            title: "feat: show how far it is".into(),
+            description: format!("Part of {path}. Follows step A, does step C."),
+            ..mr(83, "lea", "how-far", "main")
+        };
+        let plan = track::Plan::parse(path, include_str!("../track/fixtures/bulk-export-plan.md")).unwrap();
+        let plans = Plans { project: "acme/widgets".into(), plans: vec![plan] };
+        fixture::tracks(&Sections { open: vec![bar], ..Sections::default() }, Some(&plans), &Memory::default())
+    }
+
+    #[test]
+    fn an_mr_that_may_do_a_step_prints_under_to_check_with_why() {
+        let page = text(&guessed(), &AgentCounts::default(), Some(&"acme/widgets".into()), GitLab, Theme::plain(), now());
+        let row = page.lines().find(|line| line.contains("!83?")).unwrap();
+        assert_eq!(
+            row.split_whitespace().collect::<Vec<_>>().join(" "),
+            "!83? may do C: its description says \"does step C.\" Bulk export"
+        );
+    }
+
+    #[test]
+    fn json_lists_a_guess_apart_from_the_mrs_of_the_steps() {
+        let tracks = guessed();
+        let track = &serde_json::to_value(page(&tracks, &AgentCounts::default())).unwrap()["tracks"][0];
+        let guess = &track["guesses"][0];
+        assert_eq!((&guess["number"], &guess["step"], &guess["said"]), (&83.into(), &"C".into(), &"does step C.".into()));
+        let c = track["steps"].as_array().unwrap().iter().find(|step| step["id"] == "C").unwrap();
+        assert_eq!(c["mrs"], serde_json::json!([]));
     }
 
     #[test]
@@ -484,7 +528,7 @@ mod tests {
         let steps = serde_json::to_value(page(&tracks, &AgentCounts::default())).unwrap()["tracks"][0]["steps"].clone();
         assert_eq!((&steps[0]["stage"], &steps[0]["mrs"][0]["state"]), (&"merged".into(), &"merged".into()));
         assert_eq!(steps[1]["mrs"][0]["state"], "opened");
-        assert!(text(&tracks, &AgentCounts::default(), None, Theme::plain(), now()).contains("1 of 2 merged"));
+        assert!(text(&tracks, &AgentCounts::default(), None, GitLab, Theme::plain(), now()).contains("1 of 2 merged"));
     }
 
     /// An MR of nina: its number, its branch and its target.
@@ -568,7 +612,7 @@ mod tests {
     #[test]
     fn a_queue_with_no_stack_says_what_makes_a_track() {
         assert_eq!(
-            text(&[], &AgentCounts::default(), None, Theme::plain(), now()),
+            text(&[], &AgentCounts::default(), None, GitLab, Theme::plain(), now()),
             "no track: a plan with steps, or two MRs stacked on each other, make one\n"
         );
     }

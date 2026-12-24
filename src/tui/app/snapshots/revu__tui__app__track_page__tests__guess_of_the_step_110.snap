@@ -1,0 +1,40 @@
+---
+source: src/tui/app/track_page.rs
+expression: "render(&mut on_its_step, 110, 36)"
+---
+╭ Tracks › Bulk export ──────────────────────────────────────╮╭ C Progress bar ──────────────────────────────╮
+│   Anyone can export a report of any size, with no timeout. ││ saved once a second. See                     │
+│                                                            ││ [!77](https://gitlab.com/acme/widgets/-/merg │
+│   ▪ ███ ▒▒▒ ░░░ ░░░ ░░░ ░░░ +2               1 of 6 merged ││ e_requests/77).                              │
+│   p  A   B   C   D   E   F                                 ││                                              │
+│                                                            ││ NEXT                                         │
+│   ── BEFORE · 1 ────────────────────────────────────────── ││ can start · nobody started it                │
+│   ○     p1   Bigger disk for the workers       can start   ││                                              │
+│   │          no MR yet · frees 6 steps                     ││ NEEDS                                        │
+│   │                                                        ││ ● A Export job                        merged │
+│   │     ── STEPS · 6 ───────────────────────────────────── ││                                              │
+│   ├─●   A    Export job                           merged   ││ FREES                                        │
+│   │ │        the plan ticks it                             ││ ○ D Download link                  waits B C │
+│   │ ├─◐ B    stream the rows                       merge M ││ × F Mail when it is ready            blocked │
+│   │ │ │      !420 · nina · +180 −31 · 1d                   ││ ○ +1 Drop the old export             waits D │
+│ ▎ │ ○ │ C    Progress bar                      can start   ││                                              │
+│ ▎ │ │ │      no MR yet · frees D F +1                      ││ MAY DO IT                                    │
+│   │ ○─╯ D    Download link                     waits B C   ││ !450? feat: show how far an export is        │
+│   │ │        no MR yet · frees F +1                        ││ lea · +180 −31 · 2d                          │
+│   × │   E    Bigger cluster                      blocked   ││ its description says "does step C."          │
+│     │        the quota request                             ││                                              │
+│   ×─┤   F    Mail when it is ready               blocked   ││ NO MR YET                                    │
+│     │        Q7, which is no step of the plan              ││ y copies this step as a brief. Its MR shows  │
+│     │                                                      ││ here once its description ends with:         │
+│     │   ── BESIDE · 1 ──────────────────────────────────── ││ Plan: docs/plans/bulk-export-plan.md#C       │
+│   ◐ │   !450 show how far an export is               lea   ││                                              │
+│     │        lea · +180 −31 · 2d                           ││                                              │
+│     │                                                      ││                                              │
+│     │   ── AFTER · 2 ───────────────────────────────────── ││                                              │
+│     ○   +1   Drop the old export                 waits D   ││                                              │
+│              no MR yet                                     ││                                              │
+│   ●     X    Tell support                         merged   ││                                              │
+│              the plan ticks it                             ││                                              │
+│                                                            ││                                              │
+╰────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────╯
+ gitlab.com · nina · C: nobody started it, y copies its brief                                          ? help

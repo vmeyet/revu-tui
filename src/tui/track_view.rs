@@ -1,6 +1,6 @@
 //! One track: its steps as a graph with who moves each next, and beside it, or under it on a narrow screen, the story of
-//! the step under the cursor.
-use super::app::{App, Focus, List, ListRow, StepMark};
+//! the step under the cursor. The MRs that may do a step come after the graph.
+use super::app::{App, Focus, List, ListRow, StepMark, TrackPage};
 use super::marks::{self, Marks};
 use super::queue_view::{BAR_W, author_of, bar, settle, slot, stale_mark, tail_w, title_style};
 use super::theme::Theme;
@@ -8,7 +8,7 @@ use super::thread_view::wrap;
 use super::tracks_view::{Drawn, Spans, WIDE, about, age, blocks, column, indented, rule, size_words, spread};
 use super::ui::draw_empty;
 use crate::forge::QueueMr;
-use crate::track::{GraphRow, Member, Spot, Stage, Step, StepId, ToCheck, Track, Who, join_ids};
+use crate::track::{GraphRow, Guess, Member, Spot, Stage, Step, StepId, ToCheck, Track, Who, join_ids};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -35,6 +35,8 @@ const COUNT_W: usize = 16;
 const MOST_GOAL_LINES: usize = 2;
 /// A waiting step names this many of its needs, then only counts them.
 const MOST_NEEDS: usize = 3;
+/// The blank line and the heading above what to check.
+const TO_CHECK_HEAD: usize = 2;
 /// More lines to check than this are counted.
 const MOST_TO_CHECK: usize = 6;
 /// The story lists this many of the steps a step needs or frees, then counts them.
@@ -58,10 +60,9 @@ pub(super) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     let head = if has_head { head(app, track, usize::from(inner.width)) } else { vec![] };
     let [head_area, rows_area] = Layout::vertical([Constraint::Length(head.len() as u16), Constraint::Min(0)]).areas(inner);
     f.render_widget(Paragraph::new(head), head_area);
-    let steps = Steps { app, track, rows: &page.graph.rows, rail_w: page.graph.width, selected: page.selected(track), size };
+    let steps = Steps::new(app, track, page, size);
     let (scroll, list_rows) = steps.draw(f, rows_area, page.scroll);
-    let step = page.graph.rows.get(steps.selected).map(|row| &track.steps[row.step]).filter(|_| !story_area.is_empty());
-    let story_scroll = step.map_or(0, |step| draw_story(f, app, track, step, story_area, page.story_scroll));
+    let story_scroll = if story_area.is_empty() { 0 } else { steps.draw_story(f, story_area, page.story_scroll) };
     if let Some(page) = app.tracks.page_mut() {
         (page.scroll, page.story_scroll) = (scroll, story_scroll);
     }
@@ -74,7 +75,7 @@ pub(super) fn draw_beside(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     let has_keys = app.focus == Focus::Tracks;
     let Some((track, page)) = app.tracks.page() else { return draw_gone(f, app.theme, has_keys, area) };
     let inner = framed(f, app.theme, &format!("{} · {}", track.progress(), track.name), has_keys, area);
-    let steps = Steps { app, track, rows: &page.graph.rows, rail_w: page.graph.width, selected: page.selected(track), size: Size::Beside };
+    let steps = Steps::new(app, track, page, Size::Beside);
     let (scroll, list_rows) = steps.draw(f, inner, page.scroll);
     if let Some(page) = app.tracks.page_mut() {
         page.scroll = scroll;
@@ -87,10 +88,17 @@ fn draw_gone(f: &mut Frame<'_>, theme: Theme, has_keys: bool, area: Rect) {
     draw_empty(f, theme, inner, &["this track left the queue", "- for all tracks"]);
 }
 
-/// The story of `step` from the row `scroll`, or from the last page when that is past it; gives the row it is at.
-fn draw_story(f: &mut Frame<'_>, app: &App, track: &Track, step: &Step, area: Rect, scroll: usize) -> usize {
-    let inner = framed(f, app.theme, &format!("{} {}", step.id, step.name), false, area);
-    let lines = story(app, track, step, usize::from(inner.width));
+/// The story of a row from its line `scroll`, or from the last page when that is past it; gives the line it is at.
+fn draw_story_box(
+    f: &mut Frame<'_>,
+    theme: Theme,
+    title: &str,
+    story: impl Fn(usize) -> Vec<Line<'static>>,
+    area: Rect,
+    scroll: usize,
+) -> usize {
+    let inner = framed(f, theme, title, false, area);
+    let lines = story(usize::from(inner.width));
     let scroll = scroll.min(lines.len().saturating_sub(usize::from(inner.height)));
     let shown: Vec<Line<'_>> = lines.into_iter().skip(scroll).take(usize::from(inner.height)).collect();
     f.render_widget(Paragraph::new(shown), inner);
@@ -137,28 +145,55 @@ struct Steps<'a> {
     app: &'a App,
     track: &'a Track,
     rows: &'a [GraphRow],
+    /// After the rows of the graph.
+    guesses: &'a [Guess],
     /// The columns of the widest rail.
     rail_w: usize,
     selected: usize,
     size: Size,
 }
 
-impl Steps<'_> {
+impl<'a> Steps<'a> {
+    fn new(app: &'a App, track: &'a Track, page: &'a TrackPage, size: Size) -> Self {
+        let selected = page.selected(track);
+        Self { app, track, rows: &page.graph.rows, guesses: &track.guesses, rail_w: page.graph.width, selected, size }
+    }
+
+    /// Of the row under the cursor; gives the line it is at.
+    fn draw_story(&self, f: &mut Frame<'_>, area: Rect, scroll: usize) -> usize {
+        let Self { app, track, .. } = *self;
+        if let Some(row) = self.rows.get(self.selected) {
+            let step = self.step(row);
+            let title = format!("{} {}", step.id, step.name);
+            return draw_story_box(f, app.theme, &title, |width| story(app, track, step, width), area, scroll);
+        }
+        let Some(guess) = self.selected.checked_sub(self.rows.len()).and_then(|at| self.guesses.get(at)) else {
+            return 0;
+        };
+        let title = format!("{} {}", app.hosts.reference(&guess.mr.key()), may_do(guess));
+        draw_story_box(f, app.theme, &title, |width| guess_story(app, track, guess, width), area, scroll)
+    }
+
     /// Draws the rows around the cursor, and gives the scroll they are at and where each one is.
     fn draw(&self, f: &mut Frame<'_>, area: Rect, scroll: usize) -> (usize, Vec<ListRow>) {
         let (width, height) = (usize::from(area.width), usize::from(area.height));
         let to_check = self.to_check(width);
-        let last = self.rows.len().saturating_sub(1);
+        let last = (self.rows.len() + self.guesses.len()).saturating_sub(1);
         let tail_h = |at: usize| if at == last { to_check.len() } else { 0 };
-        let heights: Vec<usize> = self.rows.iter().enumerate().map(|(at, row)| 2 + self.lead_h(row) + tail_h(at)).collect();
+        let leads = self.rows.iter().map(|row| self.lead_h(row));
+        let leads = leads.chain(self.guesses.iter().enumerate().map(|(at, _)| if at == 0 { TO_CHECK_HEAD } else { 0 }));
+        let heights: Vec<usize> = leads.enumerate().map(|(at, lead)| 2 + lead + tail_h(at)).collect();
         let scroll = settle(scroll, self.selected, &heights, height);
         let id_w = self.rows.iter().map(|row| self.step(row).id.to_string().width()).max().unwrap_or_default() + 1;
         let (mut lines, mut list_rows): (Vec<Line<'static>>, Vec<ListRow>) = (vec![], vec![]);
-        for (index, row) in self.rows.iter().enumerate().skip(scroll) {
+        for index in scroll..=last {
             if lines.len() >= height {
                 break;
             }
-            let Drawn { lead, lines: drawn } = self.row(index, row, id_w, width);
+            let Drawn { lead, lines: drawn } = match self.rows.get(index) {
+                Some(row) => self.row(index, row, id_w, width),
+                None => self.guess_row(index - self.rows.len(), width),
+            };
             let top = lines.len() + lead.len();
             if top < height {
                 let shown = drawn.len().min(height - top) as u16;
@@ -219,6 +254,31 @@ impl Steps<'_> {
         }
     }
 
+    /// `? !42 feat: export … may do C`, over why.
+    fn guess_row(&self, at: usize, width: usize) -> Drawn {
+        let theme = self.app.theme;
+        let guess = &self.guesses[at];
+        let is_selected = self.rows.len() + at == self.selected;
+        let mark_of = |mark: &str| vec![bar(theme, is_selected), Span::styled(mark.to_owned(), Style::default().fg(theme.warn))];
+        let number = Span::styled(format!("{} ", self.app.hosts.reference(&guess.mr.key())), Style::default().fg(theme.link));
+        let title = Span::styled(guess.mr.title.clone(), title_style(is_selected));
+        let answer = Span::styled(truncate(&may_do(guess), MOVE_W), Style::default().fg(theme.warn));
+        let why = Span::styled(guess.why(), Style::default().fg(theme.faded));
+        Drawn {
+            lead: if at == 0 { self.to_check_head(width) } else { vec![] },
+            lines: vec![
+                spread([mark_of("? "), vec![number, title]].concat(), vec![answer], width),
+                spread([mark_of("  "), vec![why]].concat(), vec![], width),
+            ],
+        }
+    }
+
+    /// `── TO CHECK · 3 ─────`.
+    fn to_check_head(&self, width: usize) -> Vec<Line<'static>> {
+        let label = format!("TO CHECK · {}", self.track.to_check().count() + self.guesses.len());
+        vec![Line::default(), indented(rule(self.app.theme, &label, width.saturating_sub(BAR_W)))]
+    }
+
     /// `│ ── STEPS · 6 ─────`: the lanes that go on through it, then the section.
     fn heading(&self, row: &GraphRow, above: &str, rail_w: usize, width: usize) -> Vec<Line<'static>> {
         let Some(role) = row.opens else { return vec![] };
@@ -261,11 +321,8 @@ impl Steps<'_> {
         };
         let shown = found.iter().take(MOST_TO_CHECK).map(|text| line(text));
         let more = found.len().checked_sub(MOST_TO_CHECK + 1).map(|more| line(&format!("{} more: `revu tracks` lists them", more + 1)));
-        [Line::default(), indented(rule(theme, &format!("TO CHECK · {}", found.len()), width.saturating_sub(BAR_W)))]
-            .into_iter()
-            .chain(shown)
-            .chain(more)
-            .collect()
+        let head = if self.guesses.is_empty() { self.to_check_head(width) } else { vec![] };
+        head.into_iter().chain(shown).chain(more).collect()
     }
 }
 
@@ -341,8 +398,23 @@ fn story(app: &App, track: &Track, step: &Step, width: usize) -> Vec<Line<'stati
         ("NEEDS", neighbours(theme, track, &step.needs, width)),
         ("FREES", neighbours(theme, track, track.freed_by(step), width)),
         (if step.mrs.len() == 1 { "MR" } else { "MRS" }, step.mrs.iter().flat_map(|member| mr_card(app, member, width)).collect()),
+        ("MAY DO IT", track.guesses.iter().filter(|guess| guess.step == step.id).flat_map(|guess| guess_card(app, guess, width)).collect()),
         ("NO MR YET", how_to_link(track, step).map(|(how, line)| [muted(how), muted(&line)].concat()).unwrap_or_default()),
     ];
+    titled(theme, parts)
+}
+
+/// The MR and why it shows, then the step it may do.
+fn guess_story(app: &App, track: &Track, guess: &Guess, width: usize) -> Vec<Line<'static>> {
+    let step = track.steps.iter().find(|step| step.id == guess.step);
+    let named = step.map(|step| wrapped(&format!("{} {}", step.id, step.name), Style::default(), width)).unwrap_or_default();
+    let notes = step.and_then(|step| step.notes.as_ref());
+    let said = notes.map(|notes| wrapped(&truncate(&notes.text, MOST_TEXT_W), Style::default().fg(app.theme.muted), width));
+    titled(app.theme, [("MR", guess_card(app, guess, width)), ("THE STEP", [named, said.unwrap_or_default()].concat())])
+}
+
+/// Each part under its label, the empty ones left out.
+fn titled(theme: Theme, parts: impl IntoIterator<Item = (&'static str, Vec<Line<'static>>)>) -> Vec<Line<'static>> {
     let shown = parts.into_iter().filter(|(_, lines)| !lines.is_empty());
     let titled = shown.flat_map(|(label, lines)| {
         let label = (!label.is_empty()).then(|| Line::from(Span::styled(label, Style::default().fg(theme.faded))));
@@ -378,6 +450,20 @@ fn mr_card(app: &App, member: &Member, width: usize) -> [Line<'static>; 3] {
         spread(vec![Span::styled(mr_facts(app, &member.mr), faded)], vec![], width),
         spread(vec![Span::styled(format!("here: {}", member.matched_by.words()), faded)], vec![], width),
     ]
+}
+
+fn may_do(guess: &Guess) -> String {
+    format!("may do {}", guess.step)
+}
+
+fn guess_card(app: &App, guess: &Guess, width: usize) -> Vec<Line<'static>> {
+    let faded = Style::default().fg(app.theme.faded);
+    let number = Span::styled(format!("{}? ", app.hosts.reference(&guess.mr.key())), Style::default().fg(app.theme.link));
+    let head = [
+        spread(vec![number, Span::raw(guess.mr.title.clone())], vec![], width),
+        spread(vec![Span::styled(mr_facts(app, &guess.mr), faded)], vec![], width),
+    ];
+    head.into_iter().chain(wrapped(&guess.why(), faded, width)).collect()
 }
 
 /// How the first MR of a step gets here, and the line to write in it; `None` once it has one, or needs none.

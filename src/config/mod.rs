@@ -325,7 +325,7 @@ mod tests {
                 checkouts: BTreeMap::from([("acme/widgets".into(), "~/code/widgets".into())]),
                 ..Agent::default()
             },
-            tracks: Tracks { plans: "docs/tracks".into() },
+            tracks: Tracks { plans: "docs/tracks".into(), guesses: false },
         };
         let text = toml::to_string_pretty(&config).unwrap();
         assert!(text.contains("forge = \"github\""), "{text}");

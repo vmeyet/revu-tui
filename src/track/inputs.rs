@@ -20,6 +20,8 @@ pub(crate) struct Inputs<'a> {
     /// The sessions of the agents, tied to the steps by facts alone.
     pub(crate) sessions: &'a [Arc<Watched>],
     pub(crate) today: NaiveDate,
+    /// `[tracks] guesses`.
+    pub(crate) guesses: bool,
 }
 
 /// Where a queue comes from, and how far the MRs that left it are known.
@@ -47,7 +49,17 @@ pub(crate) struct Outcome {
 
 impl Inputs<'_> {
     pub(crate) fn outcome(self) -> Outcome {
-        let Self { sections, origin, hosts, me, plans, memory, shown, sessions, today } = self;
+        let wants_guesses = self.guesses;
+        let outcome = self.with_every_guess();
+        if wants_guesses {
+            outcome
+        } else {
+            Outcome { tracks: outcome.tracks.into_iter().map(Track::without_guesses).collect(), ..outcome }
+        }
+    }
+
+    fn with_every_guess(self) -> Outcome {
+        let Self { sections, origin, hosts, me, plans, memory, shown, sessions, today, .. } = self;
         let Some(memory) = memory else {
             let tracks = from_queue(sections, hosts, me, plans, &Memory::default(), sessions);
             return Outcome { tracks, memory: None, to_save: None, unlisted: None };
@@ -80,7 +92,7 @@ mod tests {
     fn outcome(sections: &Sections, origin: Origin, memory: Option<Memory>, shown: &[Track], days: i64) -> Outcome {
         let (hosts, me) = (Hosts::one("gitlab.com", Kind::GitLab), "nina".into());
         let today = today() + chrono::Duration::days(days);
-        Inputs { sections, origin, hosts: &hosts, me: &me, plans: None, memory, shown, sessions: &[], today }.outcome()
+        Inputs { sections, origin, hosts: &hosts, me: &me, plans: None, memory, shown, sessions: &[], today, guesses: true }.outcome()
     }
 
     fn stack() -> Sections {

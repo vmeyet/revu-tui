@@ -137,6 +137,20 @@ fn on_large_track() -> App {
 #[ignore = "a timing, run on demand in release"]
 fn timing_of_tracks() {
     let rebuild = median_ms(on_large_track, App::rebuild_tracks);
+    let long = "Adds a bar, and says how far each step of the export is.\n\n".repeat(400);
+    let in_prose = |mr: QueueMr| QueueMr {
+        description: format!("Part of {}.\n\n{long}", mr.description.trim_start_matches("Plan: ").split('#').next().unwrap()),
+        ..mr
+    };
+    let guessing = median_ms(
+        || {
+            let mut app = on_large_track();
+            let sections = app.sections.take().unwrap();
+            app.sections = Some(Sections { mine: sections.mine.into_iter().map(in_prose).collect(), ..sections });
+            app
+        },
+        App::rebuild_tracks,
+    );
     let sections = on_large_track().sections.unwrap();
     let left = Sections { mine: sections.mine[250..].to_vec(), ..Sections::default() };
     let lands = median_ms(on_large_track, |app| {
@@ -167,6 +181,7 @@ fn timing_of_tracks() {
         draw,
     );
     println!("50 plans of 100 steps and 500 MRs built again: {rebuild:.1} ms");
+    println!("the same, each MR with 20 kB of prose and no link: {guessing:.1} ms");
     println!("a queue without 250 of them: {lands:.1} ms, and once they are said merged: {answered:.1} ms");
     println!("the graph of 100 steps laid out: {graph:.3} ms");
     println!("a frame of one track: {frame:.2} ms, a step down and its frame: {steps:.2} ms");

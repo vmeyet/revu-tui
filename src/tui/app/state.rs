@@ -32,6 +32,8 @@ pub(crate) struct Settings {
     pub(crate) ground: Option<u32>,
     /// Jev is switched on and holds a key: the queue and the files get its marks.
     pub(crate) triage: bool,
+    /// `[tracks] guesses`.
+    pub(crate) track_guesses: bool,
     /// `[notify] enabled`: a desktop notification when an MR lands in To review.
     pub(crate) notify: bool,
     /// The hosts the queue draws from: which forge each MR is on, and its row's tag.
@@ -264,6 +266,8 @@ pub(crate) struct App {
     pub(crate) ground: Option<u32>,
     /// Jev ranks the queue and the files: on with `[ai.typesafe]` and a key, off after `:ai off` or a failure until `:ai on`.
     pub(crate) triage: bool,
+    /// Tracks show the MRs that probably do a step.
+    pub(super) track_guesses: bool,
     /// What the config switched on at start, so `:ai on` can bring it back after `:ai off`.
     pub(crate) triage_configured: bool,
     /// The local id of the last draft written.
@@ -405,6 +409,7 @@ impl App {
             ground: settings.ground,
             triage_configured: settings.triage,
             triage: settings.triage,
+            track_guesses: settings.track_guesses,
             next_draft: LocalDraftId::default(),
             next_save: 0,
             verdicts: HashMap::new(),

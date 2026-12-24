@@ -7,7 +7,7 @@ use super::zen::Walk;
 use super::{Action, App, Focus, List, MrKey, TrackPage};
 use crate::act::{Act, Pane};
 use crate::forge::{QueueMr, SizeAt};
-use crate::track::{self, GraphRow, Memory, Origin, Plans, Step, StepId, Track, TrackField, TrackId, TrackStep};
+use crate::track::{self, GraphRow, Guess, Memory, Origin, Plans, Step, StepId, Track, TrackField, TrackId, TrackStep};
 use crossterm::event::KeyEvent;
 use std::collections::HashSet;
 use vtui::toward::Toward;
@@ -96,7 +96,7 @@ impl Tracks {
     fn last_row(&self) -> usize {
         let rows = match self.showing {
             Showing::All => self.rows().len(),
-            Showing::Track | Showing::Beside => self.page().map_or(0, |(_, page)| page.graph.rows.len()),
+            Showing::Track | Showing::Beside => self.page().map_or(0, |(track, page)| page.rows(track)),
         };
         rows.saturating_sub(1)
     }
@@ -159,7 +159,8 @@ impl Tracks {
     /// The cursor of the opened track on a step of the MR `key`, the one it is on first; `false` when no step has it.
     pub(super) fn select_mr(&mut self, key: &MrKey) -> bool {
         let Some((track, page)) = self.opened_track() else { return false };
-        if page.step_in(track).is_some_and(|step| step.has_mr(key)) {
+        let is_guessed = page.guess_in(track).is_some_and(|guess| guess.mr.key() == *key);
+        if is_guessed || page.step_in(track).is_some_and(|step| step.has_mr(key)) {
             return true;
         }
         let Some(row) = page.graph.rows.iter().position(|row| track.steps[row.step].has_mr(key)) else { return false };
@@ -179,7 +180,8 @@ impl Tracks {
             walked.filter(|key| seen.insert(key.clone())).collect::<Vec<_>>()
         };
         let rows = &page.graph.rows;
-        Some(Walk { list: "track", start: mrs_of(&rows[..page.selected(track)]).len(), order: mrs_of(rows) })
+        let above = page.selected(track).min(rows.len());
+        Some(Walk { list: "track", start: mrs_of(&rows[..above]).len(), order: mrs_of(rows) })
     }
 
     /// The cursor of all tracks on the opened one, unless it is on one of its rows already.
@@ -223,7 +225,7 @@ impl Tracks {
     fn refresh_page(&mut self, before: &[Track]) {
         let Some(page) = self.opened.take() else { return };
         let was = before.iter().find(|track| track.id == page.id);
-        self.opened = Some(match self.track_now(before, &page.id, Some(&page.step)) {
+        self.opened = Some(match self.track_now(before, &page.id, page.step_id()) {
             Some(track) => Box::new(page.refreshed(was, track)),
             None => page,
         });
@@ -231,7 +233,11 @@ impl Tracks {
 
     /// The sizes counted since the queue landed; no row moves, as nothing else of a track reads them.
     pub(super) fn take_sizes(&mut self, sizes: &[SizeAt]) {
-        for mr in self.all.iter_mut().flat_map(|track| &mut track.steps).flat_map(|step| &mut step.mrs).map(|member| &mut member.mr) {
+        let mrs = self.all.iter_mut().flat_map(|track| {
+            let members = track.steps.iter_mut().flat_map(|step| &mut step.mrs).map(|member| &mut member.mr);
+            members.chain(track.guesses.iter_mut().map(|guess| &mut guess.mr))
+        });
+        for mr in mrs {
             mr.size = mr.size.or_else(|| mr.awaiting_size().and_then(|head| SizeAt::find(sizes, &head)));
         }
     }
@@ -250,13 +256,19 @@ impl Tracks {
         self.showing == Showing::All && matches!(self.rows().get(self.selected()), Some(TrackRow::Track(_)))
     }
 
-    /// The MR of that step the keys act on, the one `enter` opens.
+    /// The MR the keys act on: of the step under the cursor, the one `enter` opens, or of the guess under it.
     pub(super) fn next_mr(&self) -> Option<&QueueMr> {
-        self.step_here()?.step.next_mr()
+        self.guess_here().map(|guess| &guess.mr).or_else(|| self.step_here()?.step.next_mr())
+    }
+
+    /// The guess under the cursor of the page of one track.
+    pub(super) fn guess_here(&self) -> Option<&Guess> {
+        let (track, page) = self.page()?;
+        page.guess_in(track)
     }
 
     /// The step the cursor's row acts on.
-    fn step_here(&self) -> Option<TrackStep<'_>> {
+    pub(super) fn step_here(&self) -> Option<TrackStep<'_>> {
         match self.showing {
             Showing::All => {
                 let rows = self.rows();
@@ -295,6 +307,9 @@ impl App {
 
     /// `!42: it can merge`, for the status row of the tracks.
     pub(crate) fn turn_reason(&self) -> Option<String> {
+        if let Some(Guess { mr, step, .. }) = self.tracks.guess_here() {
+            return Some(format!("{} may do {step}, not counted", self.hosts.reference(&mr.key())));
+        }
         let here = self.tracks.step_here()?;
         let name = here.step.next_mr().map_or_else(|| here.step.id.to_string(), |mr| self.hosts.reference(&mr.key()));
         let brief = if here.has_brief() { ", y copies its brief" } else { "" };
@@ -314,9 +329,11 @@ impl App {
 
     /// Right: as `enter`, but beside the diff it only moves the keys back when the step has no other MR to open.
     pub(super) fn enter_from_tracks(&mut self) -> Vec<Action> {
+        let next = self.tracks.next_mr().map(QueueMr::key);
         let step = self.tracks.step_here().map(|here| here.step);
-        let is_read = |step: &Step| step.next_mr().is_none() || self.shown_key().is_some_and(|key| step.has_mr(key));
-        if self.tracks.is_beside_the_diff() && step.is_none_or(is_read) {
+        let is_shown = |key: &MrKey| next.as_ref() == Some(key) || step.is_some_and(|step| step.has_mr(key));
+        let has_nothing_to_open = next.is_none() || self.shown_key().is_some_and(is_shown);
+        if self.tracks.is_beside_the_diff() && has_nothing_to_open {
             self.focus = Focus::Review;
             return vec![];
         }

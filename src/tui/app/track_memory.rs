@@ -62,6 +62,7 @@ impl App {
             shown: &self.tracks.all,
             sessions: &[],
             today: self.today.date_naive(),
+            guesses: self.track_guesses,
         };
         let Outcome { tracks, memory, to_save, unlisted } = inputs.outcome();
         self.tracks.memory = memory.map(Box::new);

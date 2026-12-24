@@ -66,7 +66,7 @@ A need listed in a later section draws no lane.
 `●` is merged, `◐` has an open MR, `○` has none, and `×` is blocked, each in the colour of its block.
 At the right edge is who moves the step next, or your move.
 `BEFORE` is the work the track starts from, `BESIDE` the MRs no step asks for, and `AFTER` the follow-ups.
-`TO CHECK` is what revu could not use in the plan, and where the plan and the forge disagree.
+`TO CHECK` is what revu could not use in the plan, where the plan and the forge disagree, and the MRs that [may do a step](#mrs-that-may-do-a-step).
 
 The other pane tells the story of the step under the cursor, from the plan: its text, when it is done, and what was decided.
 Then come who moves it and why, the steps it needs and frees, and why each MR is there.
@@ -207,6 +207,34 @@ An MR that names the plan and no step is marked `beside`, and so is one stacked 
 An MR below one of the track is marked `before`.
 Neither counts in `2 of 6 merged`.
 
+## MRs that may do a step
+
+Some descriptions say in prose which step they do: `Follows step A, does step B`.
+That is not a link, so revu only tells you: the MR shows under `TO CHECK` with a `?`, the step, and the words it read.
+
+```
+  ── TO CHECK · 1 ──────────────────────
+  ? !450 show how far an export is      may do C
+    its description says "does step C."
+```
+
+It counts for nothing: its step does not change, and neither does `2 of 6 merged`.
+`enter` on its row opens its diff, `o` opens it in the browser and `y` copies its link.
+To make it count, link it to the step, as above.
+
+An MR shows there when all of this is true:
+
+- It is open, in the project of the plan, and in no step.
+- Its description names the plan; else it is in no stack, and its author has an MR in this plan and in no other.
+- Its description says it plainly: `does step B`, `This MR implements step B`, or a single paragraph that starts with `Step B:`.
+- The step is not merged, and the description names no part of it: `does step B1` does not count.
+
+revu reads only the start of the description, about 2,000 characters.
+
+An MR whose author works on the plan but that does not name it shows only for a step with a letter.
+A track shows ten such MRs at most.
+Set `guesses = false` under `[tracks]` in the [config](../reference/config.md) to see none.
+
 ## What waits on you
 
 `WAITS ON YOU` comes first, the most pressing move on top.
@@ -271,6 +299,8 @@ The `about` of a track is its line of text, and `by` says who wrote it.
 That is `reader` for you, `plan` for the goal of the plan, or `facts` for what revu knows of its MRs.
 `agents` counts those that ask and work, and names those `in_no_track`.
 Each step lists its own `agents`, with `state`, `since`, `question` and the fact they are `tied_by`.
+The `guesses` of a track are the MRs that may do a step, and none of them is in `steps`.
+Each has the `step`, and what its description `said`.
 Each step that can start comes with its `brief`: the goal, the step, its decisions and the line that links the MR back.
 
 ```sh

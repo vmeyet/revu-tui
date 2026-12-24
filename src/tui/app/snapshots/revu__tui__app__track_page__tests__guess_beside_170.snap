@@ -1,0 +1,44 @@
+---
+source: src/tui/app/track_page.rs
+expression: "render(&mut app, 170, 40)"
+---
+╭ 1 of 6 merged · Bulk export ─────────────╮╭ acme/widgets!42 · feat: charge cards at checkout ──────────────────────────────────────────────────────────────────────────╮
+│   ── BEFORE · 1 ──────────────────────── ││  omar · feat/checkout → main · 2h · +5 −3 · 2 files · ✓ success                                                            │
+│   ○     p1   Bigger disk for the work…   ││   1 of 2 approvals · lea ✓ · 3 threads, 1 unresolved                                                                       │
+│   │          can start  no MR yet · fre… ││  ◆ 1 on the MR  enter opens                                                                                                │
+│   │     ── STEPS · 6 ─────────────────── ││                                                                                                                            │
+│   ├─●   A    Export job                  ││ ▎▾ src/pay/charge.rs                                                                                +4 −2  ✓1 · 1 outdated │
+│   │ │        merged  the plan ticks it   ││     ▾ @@ -12,4 +12,5 @@ pub async fn charge                                                                                │
+│   │ ├─◐ B    stream the rows           M ││      12   12  pub async fn charge(card: &Card, amount: Money) -> Result<Receipt> {                                         │
+│   │ │ │      merge  !420 · nina · +180 … ││  ✓   13      -    let client = Client::new();                                                                              │
+│   │ ○ │ C    Progress bar                ││           13 +    let client = Client::with_key(idempotency_key(card));                                                    │
+│   │ │ │      can start  no MR yet · fre… ││           14 +    let attempt = Attempt::first();                                                                          │
+│   │ ○─╯ D    Download link               ││      14   15      let response = client.charge(amount).await?;                                                             │
+│   │ │        waits B C  no MR yet · fre… ││      15   16      audit::record(&response);                                                                                │
+│   × │   E    Bigger cluster              ││     ▾ @@ -40,3 +41,4 @@ fn idempotency_key                                                                                 │
+│     │        blocked  the quota request  ││      40   41  fn idempotency_key(card: &Card) -> Key {                                                                     │
+│   ×─┤   F    Mail when it is ready       ││      41   42 ~    Key::from((card.number(), card.expiry()))                                                                │
+│     │        blocked  Q7, which is no s… ││           43 +    // hunk two, line 43 is new                                                                              │
+│     │   ── BESIDE · 1 ────────────────── ││      42   44  }                                                                                                            │
+│   ◐ │   !450 show how far an export is   ││                                                                                                                            │
+│     │        lea  lea · +180 −31 · 2d    ││  ▸ Cargo.lock                                                                                                +1 −1  folded │
+│     │   ── AFTER · 2 ─────────────────── ││                                                                                                                            │
+│     ○   +1   Drop the old export         ││                                                                                                                            │
+│              waits D  no MR yet          ││                                                                                                                            │
+│   ●     X    Tell support                ││                                                                                                                            │
+│              merged  the plan ticks it   ││                                                                                                                            │
+│                                          ││                                                                                                                            │
+│   ── TO CHECK · 2 ────────────────────── ││                                                                                                                            │
+│ ▎ ? !450 feat: show how far an… may do C ││                                                                                                                            │
+│ ▎   its description says "does step C."  ││                                                                                                                            │
+│   ≠ line 35: F needs Q7, which is no st… ││                                                                                                                            │
+│                                          ││                                                                                                                            │
+│                                          ││                                                                                                                            │
+│                                          ││                                                                                                                            │
+│                                          ││                                                                                                                            │
+│                                          ││                                                                                                                            │
+│                                          ││                                                                                                                            │
+│                                          ││                                                                                                                            │
+│                                          ││                                                                                                                            │
+╰──────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ gitlab.com · nina · !450 may do C, not counted · 1 unresolved                                                                                                     ? help
