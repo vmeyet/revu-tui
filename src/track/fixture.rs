@@ -79,7 +79,7 @@ pub(crate) fn session(name: &str, state: SessionState) -> Watched {
         state: Some(state),
     };
     let since = Some(mr(1, "nina", "a", "main").updated_at + Duration::hours(1));
-    Watched { session, state, since, question: None, remembered_for: vec![], branch: None, mr_pages: vec![] }
+    Watched { session, state, since, question: None, remembered_for: vec![], read_at: None, branch: None, mr_pages: vec![] }
 }
 
 /// What a fresh queue of `sections` changes in an empty memory.

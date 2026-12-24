@@ -673,6 +673,8 @@ pub(crate) enum Incoming {
     },
     /// The plan files of the checkout, read again beside each queue.
     Plans(Box<crate::track::Plans>),
+    /// revu runs in no checkout, or git could not read its plan files: the tracks keep those they had.
+    NoPlans,
     /// How far each started MR went, for the queue.
     Progress(HashMap<MrKey, crate::review::Progress>),
     Discussions {

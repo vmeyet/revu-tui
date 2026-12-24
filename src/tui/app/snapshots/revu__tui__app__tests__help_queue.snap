@@ -9,35 +9,35 @@ expression: "render(&mut app, 160, 45)"
 │ ▎ omar · !42 · +412 −38               2h ││                                                                                                                  │
 │                                          ││                                                                                                                  │
 │   ── MINE · 1 ────────────────────────── ││                                                                                                                  │
-│   ▾ acme/widgets ·╭ keys ────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮                   │
-│   fix flaky cache │                                                                                                                      │                   │
-│   nina · !41 · +3 │  MOVE                                                          SEARCH & APP                                          │                   │
-│                   │        j k  move                                               ^k ,  MRs · > commands                                │                   │
-│   ── WATCHING · 1 │        g G  first, last                                           :  commands: :go !42, :set theme=nord              │                   │
-│   ▾ acme/infra · 1│      ^d ^u  half a page; space too                              o y  open in the browser, copy the link              │                   │
-│   infra: new runne│      ^f ^b  a full page; PgDn PgUp too                            a  the agent session of the MR or branch           │                   │
-│   omar · !35      │        h l  pane to the left, to the right                        K  the agent reviews the MR first, as your drafts  │                   │
-│                   │      enter  open, or toggle the fold or the thread                r  refresh                                         │                   │
-│   ── ▸ DONE · 1 ──│      esc x  close the pane, back to the queue                     ?  this help                                       │                   │
-│                   │          -  up: the track of the MR, then all tracks           q ^c  quit: twice; q closes a pane first              │                   │
-│                   │  tab S-tab  next, previous file                                                                                      │                   │
-│                   │      ]c [c  next, previous hunk                                MARKS                                                 │                   │
-│                   │      ]n [n  next, previous open conversation                      M  your MR can merge now: press M                  │                   │
-│                   │        n N  the same, while no search is on                       ✓  your MR is approved, or you approved theirs     │                   │
-│                   │      ]m [m  next, previous MR of the queue or track               ✗  pipeline failed or conflicts                    │                   │
-│                   │                                                                   ⠋  pipeline running                                │                   │
-│                   │  QUEUE                                                            ●  new activity since you opened it                │                   │
-│                   │          /  filter: words @author !42 ~label                      D  draft                                           │                   │
-│                   │      ' 1-9  a saved view, by letter or rank                                                                          │                   │
-│                   │          *  this repo, or every project                                                                              │                   │
-│                   │          s  hide quiet MRs, or show them                                                                             │                   │
-│                   │          b  pin on top of the queue, or unpin                                                                        │                   │
-│                   │      zo zc  open, fold the section, project or stack                                                                 │                   │
-│                   │          x  mark the mentions of the MR done                                                                         │                   │
-│                   │          e  change the title of your MR                                                                              │                   │
-│                   │        e E  on a track: your name, your description of it                                                            │                   │
-│                   │                                                                                                                      │                   │
-│                   ╰───────────────────────────────────────────────────────────────────────────────────────────── ? every key · esc close ╯                   │
+│   ▾ acme/widgets · 1                     ││                                                                                                                  │
+│   fix flaky cache te╭ keys ───────────────────────────────────────────────────────────────────────────────────────────────────────────╮                      │
+│   nina · !41 · +3 −1│                                                                                                                 │                      │
+│                     │  MOVE                                                     SEARCH & APP                                          │                      │
+│   ── WATCHING · 1 ──│        j k  move                                          ^k ,  MRs · > commands                                │                      │
+│   ▾ acme/infra · 1  │        g G  first, last                                      :  commands: :go !42, :set theme=nord              │                      │
+│   infra: new runner │      ^d ^u  half a page; space too                         o y  open in the browser, copy the link              │                      │
+│   omar · !35        │      ^f ^b  a full page; PgDn PgUp too                       a  the agent session of the MR or branch           │                      │
+│                     │        h l  pane to the left, to the right                   K  the agent reviews the MR first, as your drafts  │                      │
+│   ── ▸ DONE · 1 ────│      enter  open, or toggle the fold or the thread           r  refresh                                         │                      │
+│                     │      esc x  close the pane, back to the queue                ?  this help                                       │                      │
+│                     │          -  up: the track of the MR, then all tracks      q ^c  quit: twice; q closes a pane first              │                      │
+│                     │  tab S-tab  next, previous file                                                                                 │                      │
+│                     │      ]c [c  next, previous hunk                           MARKS                                                 │                      │
+│                     │      ]n [n  next, previous open conversation                 M  your MR can merge now: press M                  │                      │
+│                     │        n N  the same, while no search is on                  ✓  your MR is approved, or you approved theirs     │                      │
+│                     │      ]m [m  next, previous MR of the queue or track          ✗  pipeline failed or conflicts                    │                      │
+│                     │                                                              ⠋  pipeline running                                │                      │
+│                     │  QUEUE                                                       ●  new activity since you opened it                │                      │
+│                     │          /  filter: words @author !42 ~label                 D  draft                                           │                      │
+│                     │      ' 1-9  a saved view, by letter or rank                                                                     │                      │
+│                     │          *  this repo, or every project                                                                         │                      │
+│                     │          s  hide quiet MRs, or show them                                                                        │                      │
+│                     │          b  pin on top of the queue, or unpin                                                                   │                      │
+│                     │      zo zc  open, fold the section, project or stack                                                            │                      │
+│                     │          x  mark the mentions of the MR done                                                                    │                      │
+│                     │          e  change the title of your MR                                                                         │                      │
+│                     │                                                                                                                 │                      │
+│                     ╰──────────────────────────────────────────────────────────────────────────────────────── ? every key · esc close ╯                      │
 │                                          ││                                                                                                                  │
 │                                          ││                                                                                                                  │
 │                                          ││                                                                                                                  │

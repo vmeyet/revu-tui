@@ -330,11 +330,15 @@ impl App {
         self.focus == Focus::Tracks && !self.tracks.is_beside_the_diff()
     }
 
-    /// The plans as last read: the tracks are built again only when they changed.
-    pub(super) fn take_plans(&mut self, plans: Plans) {
-        if self.tracks.plans.as_deref() != Some(&plans) {
-            self.tracks.plans = Some(Box::new(plans));
-            self.rebuild_tracks();
+    /// The plans as last read, `None` when none were: the tracks are built again only when they changed.
+    pub(super) fn take_plans(&mut self, plans: Option<Plans>) {
+        self.tracks.overviews.plans_were_tried = true;
+        match plans.filter(|plans| self.tracks.plans.as_deref() != Some(plans)) {
+            Some(plans) => {
+                self.tracks.plans = Some(Box::new(plans));
+                self.rebuild_tracks();
+            }
+            None => self.ask_for_missing_overview(),
         }
     }
 

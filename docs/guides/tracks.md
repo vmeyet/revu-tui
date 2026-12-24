@@ -42,7 +42,7 @@ A click picks a row, a second click opens it, and the wheel moves the cursor.
 ### Your own name and description
 
 Press `e` on a track, on either page, to give it your own name, and `E` for a description in one line.
-The commands `:name` and `:describe` do the same.
+The commands `:name` and `:describe` do the same, and in a diff opened from a track they are for that track.
 Empty the text to go back to what the plan says, or to the title of the first MR.
 revu keeps them on this machine, for the list you are on: the plan file never changes, and `--all` has its own.
 A stack that later joins a plan brings its name and description along.
@@ -68,6 +68,8 @@ A need listed in a later section draws no lane.
 At the right edge is who moves the step next, or your move.
 `BEFORE` is the work the track starts from, `BESIDE` the MRs no step asks for, and `AFTER` the follow-ups.
 `TO CHECK` is what revu could not use in the plan, where the plan and the forge disagree, and the MRs that [may do a step](#mrs-that-may-do-a-step).
+It shows seven lines at most, fewer on a short screen, and says under the last step how many are left out.
+`revu tracks` lists them all.
 
 The other pane tells the story of the step under the cursor, from the plan: its text, when it is done, and what was decided.
 Then come who moves it and why, the steps it needs and frees, and why each MR is there.
@@ -233,6 +235,7 @@ Until you accept it, it counts for nothing: its step does not change, and neithe
 | `x` | Refuse it: revu never asks again about this MR in this track; one that names the plan stays marked `beside` |
 | `→` or `l`, `o`, `y` | Open its diff, open it in the browser, copy its link |
 
+A second click on the row opens the diff, and on a phone the tap bar has a label for each answer.
 The row stays with your answer until you leave the page: the same key again undoes it, and the other key changes it.
 Later, `x` on a step takes out the MR you put there, and `x` again undoes it.
 An MR a link, a branch or a stack put in a step stays: revu says why.
@@ -290,7 +293,7 @@ Set `guesses = false` under `[tracks]` in the [config](../reference/config.md) t
 | `fix conflicts`, `rebase` | Your MR conflicts with its target or is behind it, and nothing below it is open |
 | `answer changes`, `answer threads` | A reviewer requested changes on your MR, or it has open threads |
 | `get a review` | Your MR needs an approval, and revu sees no reviewer left to give one |
-| `read agent` | The agent on the step finished, and you did not open its MR in revu since; with no MR, until one opens |
+| `read agent` | The agent on the step finished, and you did not open its MR in revu since; with no MR, you did not open its session from the track since |
 | `mark ready` | Your MR is a draft |
 | `try merging` | Nothing is left to fix on your MR, but the forge did not say whether it can merge |
 

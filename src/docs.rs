@@ -464,7 +464,8 @@ fn keys_page() -> Result<String> {
         "| Default | AZERTY |".to_owned(),
         "|---|---|".to_owned(),
     ]);
-    let changed = GROUPS.iter().flat_map(|g| g.lines()).filter_map(|line| {
+    let mut listed = std::collections::HashSet::new();
+    let changed = GROUPS.iter().flat_map(|g| g.lines()).filter(|line| listed.insert(line.keys)).filter_map(|line| {
         let label = azerty.label(line.keys);
         (label != line.keys).then(|| format!("| {} | {} |", code_words(line.keys), code_words(&label)))
     });

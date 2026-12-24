@@ -260,4 +260,33 @@ mod tests {
         }
         assert_eq!(app.tracks.opened_track().unwrap().1.answers, []);
     }
+
+    #[test]
+    fn a_second_click_opens_the_mr_of_a_guess_and_answers_nothing() {
+        let mut app = on_a_guess();
+        let row = app.tracks.selected();
+        press(&mut app, "k");
+        app.take_actions();
+        assert_eq!(click_row(&mut app, List::Tracks, row), []);
+        assert!(matches!(click_row(&mut app, List::Tracks, row).as_slice(), [Action::Open(key)] if key.number == 450));
+        assert_eq!(app.tracks.page().unwrap().0.guesses.len(), 1);
+    }
+
+    #[test]
+    fn a_click_on_any_cell_of_a_short_page_lands_on_the_row_drawn_there() {
+        for (width, height) in [(60, 12), (50, 30), (110, 14)] {
+            let mut app = on_a_guess();
+            let mut clicked = 0;
+            render(&mut app, width, height);
+            for (column, row) in (0..height).flat_map(|row| [(3, row), (width - 1, row)]) {
+                let drawn = app.drawn.list_rows.iter().find(|drawn| drawn.area.contains((column, row).into())).map(|drawn| drawn.index);
+                let Some(index) = drawn.filter(|index| *index != app.tracks.selected()) else { continue };
+                click(&mut app, (column, row));
+                assert_eq!(app.tracks.selected(), index, "{column},{row} at {width}x{height}");
+                render(&mut app, width, height);
+                clicked += 1;
+            }
+            assert!(clicked > 0, "no other row at {width}x{height}");
+        }
+    }
 }

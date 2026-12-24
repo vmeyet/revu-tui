@@ -45,7 +45,7 @@ pub(super) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     app.areas.tracks = area;
     let rows = app.tracks.rows();
     let sections = Sections::of_rows(&rows);
-    let title = truncate(&title(app, &sections), usize::from(area.width.saturating_sub(4)));
+    let title = title(app, &sections, usize::from(area.width.saturating_sub(4)));
     let block = pane::framed(&theme, &title, true);
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -114,14 +114,36 @@ impl Sections {
     }
 }
 
-fn title(app: &App, sections: &Sections) -> String {
-    let scope = scope_name(app);
-    let on_me = if sections.waiting > 0 { format!(" · {} on you", sections.waiting) } else { String::new() };
-    let can_start = if sections.startable > 0 { format!(" · {} can start", sections.startable) } else { String::new() };
-    let stale = stale_mark(app);
-    let [asking, working, in_no_track] =
-        app.agent_counts().words().map(|words| words.map_or_else(String::new, |words| format!(" · {words}")));
-    format!("Tracks · {scope}{asking}{working}{on_me}{can_start}{in_no_track}{stale}")
+/// How long a fact stays in the title as its room shrinks, the first to go first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Weight {
+    InNoTrack,
+    Working,
+    CanStart,
+    Scope,
+    WaitsOnMe,
+}
+
+/// `Tracks · acme/widgets · 1 agent asks you · 3 on you · 2 can start`; what waits on the reader is the last to go when `width` has
+/// no room for all of it.
+fn title(app: &App, sections: &Sections, width: usize) -> String {
+    let some = |count: usize, words: &str| (count > 0).then(|| format!("{count} {words}"));
+    let [asking, working, in_no_track] = app.agent_counts().words();
+    let (on_me, can_start) = (some(sections.waiting, "on you"), some(sections.startable, "can start"));
+    let facts = [
+        (Weight::Scope, Some(scope_name(app))),
+        (Weight::WaitsOnMe, asking),
+        (Weight::Working, working),
+        (Weight::WaitsOnMe, on_me),
+        (Weight::CanStart, can_start),
+        (Weight::InNoTrack, in_no_track),
+    ];
+    let from = |least: Weight| {
+        let kept = facts.iter().filter(|(weight, _)| *weight >= least).filter_map(|(_, fact)| fact.as_ref());
+        format!("Tracks{}{}", kept.map(|fact| format!(" · {fact}")).collect::<String>(), stale_mark(app))
+    };
+    let shorter = [Weight::InNoTrack, Weight::Working, Weight::CanStart, Weight::Scope].map(from);
+    shorter.into_iter().find(|title| title.width() <= width).unwrap_or_else(|| truncate(&from(Weight::WaitsOnMe), width))
 }
 
 fn nothing_shown(app: &App) -> &'static str {

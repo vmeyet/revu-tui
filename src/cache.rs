@@ -516,6 +516,11 @@ pub(crate) mod keys {
         format!("{}/session.{}.json", dir(key), sha1_smol::Sha1::from(branch.as_bytes()).digest())
     }
 
+    /// When the reader last opened the session `resume_id` of a branch with no MR; the id is the agent's, so it is hashed.
+    pub(crate) fn read_session(key: &MrKey, resume_id: &str) -> String {
+        format!("{}/read_session.{}.json", dir(key), sha1_smol::Sha1::from(resume_id.as_bytes()).digest())
+    }
+
     /// What Jev said about an MR as a queue row.
     pub(crate) fn verdict(key: &MrKey) -> String {
         format!("{}/ai/verdict.json", dir(key))

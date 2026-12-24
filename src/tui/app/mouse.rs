@@ -2,7 +2,7 @@
 //! Over an overlay the wheel scrolls it as its arrow keys would, but never edits what is typed, and only its links answer a click.
 //! A drag with the left button selects the text of the pane it starts in and copies it on release.
 //! A click on a link opens it: the terminal hands revu the clicks, so it no longer opens links itself.
-//! A click on a list row picks it, and a click on the picked row does what `enter` does on it.
+//! A click on a list row picks it, and a click on the picked row does what `enter` does on it, or opens the diff of an MR that may do a step.
 //! A click on a label of the tap bar presses its keys.
 use super::receiver::Receiver;
 use super::{Action, App, Focus, Pane, Tree};
@@ -141,7 +141,8 @@ impl App {
         self.tap_at(at).unwrap_or_else(|| self.click_row(at))
     }
 
-    /// The row takes the cursor and its pane the keys; on the row the cursor is already on, `enter`.
+    /// The row takes the cursor and its pane the keys; on the row the cursor is already on, `enter`, or right on
+    /// an MR that may do a step: `enter` would answer for it, and a click only opens.
     /// While text is being typed the keys belong to it, so rows do not answer.
     fn click_row(&mut self, at: Position) -> Vec<Action> {
         if self.input.is_some() || self.filtering {
@@ -150,6 +151,9 @@ impl App {
         let Some(row) = self.drawn.list_rows.iter().find(|row| row.area.contains(at)).copied() else { return vec![] };
         self.focus = row.list.pane();
         if self.picked(row.list) == Some(row.index) {
+            if row.list == List::Tracks && self.tracks.guess_here().is_some() {
+                return self.enter_from_tracks();
+            }
             return self.pane_key(self.focus, KeyEvent::from(KeyCode::Enter));
         }
         self.pick(row.list, row.index);

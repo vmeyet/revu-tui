@@ -161,6 +161,7 @@ fn step_to_look_at(track: &Track) -> StepId {
 #[cfg(test)]
 mod tests {
     use crate::forge::{FoundMr, MrState, Size, SizeAt};
+    use crate::track::{Plan, Plans};
     use crate::tui::app::test_support::*;
     use crate::tui::app::track_fixtures::*;
     use ratatui::style::Modifier;
@@ -169,9 +170,7 @@ mod tests {
     fn on_step(id: &str) -> App {
         let mut app = on_plan();
         app.handle_key(code(KeyCode::Enter));
-        let (track, page) = app.tracks.page().unwrap();
-        let row = page.graph.rows.iter().position(|row| track.steps[row.step].id.to_string() == id).unwrap();
-        app.tracks.select(row);
+        select_step(&mut app, id);
         app
     }
 
@@ -606,5 +605,54 @@ mod tests {
         let size = Size { files: 1, additions: 2, deletions: 1 };
         app.apply(Incoming::Sizes(vec![SizeAt { mr: at, size }]));
         assert_eq!(app.tracks.mr_to_act_on().unwrap().size, Some(size));
+    }
+
+    #[test]
+    fn what_a_short_screen_has_no_room_to_check_is_counted() {
+        let needs: String = (1..=9).map(|at| format!("- [ ] **S{at}. Step {at}.** Needs Q{at}.\n")).collect();
+        let plan = Plan::parse(PLAN, &format!("# Plan\n\n## Steps\n\n{needs}")).unwrap();
+        let mine = QueueMr { description: format!("Plan: {PLAN}#S1"), ..stacked(420, "nina", "feat: rows", ("rows", 1), 1) };
+        for (height, hidden) in [(12, 5), (24, 3)] {
+            let mut app = on_tracks(Sections { mine: vec![mine.clone()], ..Sections::default() });
+            app.apply(Incoming::Plans(Box::new(Plans { project: "acme/widgets".into(), plans: vec![plan.clone()] })));
+            press(&mut app, "g");
+            app.handle_key(code(KeyCode::Enter));
+            press(&mut app, "G");
+            let screen = render(&mut app, 60, height);
+            assert!(screen.contains("Step 9") && screen.contains(&format!("{hidden} more: `revu tracks` lists them")), "{screen}");
+            press(&mut app, "k");
+            let above = render(&mut app, 60, height);
+            let (counts, shown): (Vec<_>, Vec<_>) =
+                above.lines().filter(|line| line.contains("≠ ")).partition(|line| line.contains("lists them"));
+            let counted: usize = counts.iter().filter_map(|line| line.split_once("≠ ")?.1.split(' ').next()?.parse::<usize>().ok()).sum();
+            assert_eq!(shown.len() + counted, 9, "with the cursor above the last step\n{above}");
+        }
+    }
+
+    #[test]
+    fn the_azerty_keys_walk_the_mrs_beside_a_diff_and_do_nothing_on_the_page() {
+        let mut app = on_tracks(three_tracks());
+        app.keymap =
+            crate::keymap::Keymap::new(&crate::config::Keys { layout: crate::config::Layout::Azerty, ..Default::default() }).unwrap();
+        press(&mut app, "g");
+        app.handle_key(code(KeyCode::Enter));
+        let before = app.tracks.selected();
+        assert_eq!((press(&mut app, ")m"), app.tracks.selected()), (vec![], before));
+        app.handle_key(code(KeyCode::Enter));
+        app.apply(opened(MrKey::new("acme/widgets", 411)));
+        press(&mut app, "h");
+        assert!(matches!(press(&mut app, ")m").as_slice(), [Action::Open(key)] if key.number == 412));
+    }
+
+    #[test]
+    fn the_help_of_a_track_page_lists_its_keys_and_none_of_the_diff() {
+        let mut app = on_a_guess();
+        press(&mut app, "?");
+        let help = render(&mut app, 170, 60);
+        assert!(
+            help.contains("on one track: this MR is not in it")
+                && !help.contains("close the pane")
+                && !help.contains("next, previous hunk")
+        );
     }
 }

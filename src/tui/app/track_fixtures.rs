@@ -71,6 +71,13 @@ pub(super) fn line_with(app: &mut App, text: &str) -> String {
     line.split_whitespace().filter(|word| *word != "│").collect::<Vec<_>>().join(" ")
 }
 
+/// The cursor on the step `id` of the page that shows.
+pub(super) fn select_step(app: &mut App, id: &str) {
+    let (track, page) = app.tracks.page().unwrap();
+    let row = page.graph.rows.iter().position(|row| track.steps[row.step].id.to_string() == id).unwrap();
+    app.tracks.select(row);
+}
+
 /// The diff of `key`, as the forge answers it.
 pub(super) fn opened(key: MrKey) -> Incoming {
     let web_url = format!("https://gitlab.com/acme/widgets/-/merge_requests/{}", key.number);

@@ -36,7 +36,9 @@ pub(crate) use place::check_split;
 pub(crate) use subject::{Branch, Mr, Subject, one_line, shortened};
 pub(crate) use terminal::Terminal;
 pub(crate) use timed::Stop;
-pub(crate) use watch::{Listing, ProjectBranch, Watched};
+#[cfg(test)]
+pub(crate) use watch::ReadSession;
+pub(crate) use watch::{Listing, ProjectBranch, Watched, mark_session_read};
 
 /// A listing, or a terminal asked for a pane, answers well within this; past it the program is stuck.
 const QUICK_TIMEOUT: Duration = Duration::from_secs(15);

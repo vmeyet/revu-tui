@@ -14,6 +14,8 @@ pub(super) struct OverviewAsks {
     is_running: bool,
     /// The forge has yet to say where the MRs that left the queue stand.
     pub(super) awaits_unlisted: bool,
+    /// The plan files were read, or could not be: a stack may be one of them.
+    pub(super) plans_were_tried: bool,
     /// `:ai off`, until `:ai on`.
     is_off: bool,
     /// How each track stood when it was last asked about, and the day: an ask that failed waits for either to change.
@@ -69,7 +71,7 @@ impl App {
     /// The ask of the track that shows, once it is due and can be made; it counts as running from here.
     pub(super) fn start_due_overview(&mut self) -> Option<Action> {
         let is_free = self.track_overviews && !self.tracks.overviews.is_off && !self.tracks.overviews.is_running;
-        if !self.tracks.overviews.is_due || !is_free || !self.knows_where_mrs_stand() {
+        if !self.tracks.overviews.is_due || !is_free || !self.can_tell_how_tracks_stand() {
             return None;
         }
         self.tracks.overviews.is_due = false;
@@ -85,9 +87,12 @@ impl App {
         Some(Action::WriteOverview(Box::new(track)))
     }
 
-    /// From the forge, the MRs that left the queue too, with what the cache remembers.
-    fn knows_where_mrs_stand(&self) -> bool {
-        self.tracks.memory.is_some() && self.tracks.origin != Origin::Cache && !self.tracks.overviews.awaits_unlisted
+    /// From the forge, the MRs that left the queue too, with the plans and what the cache remembers.
+    fn can_tell_how_tracks_stand(&self) -> bool {
+        self.tracks.memory.is_some()
+            && self.tracks.origin != Origin::Cache
+            && self.tracks.overviews.plans_were_tried
+            && !self.tracks.overviews.awaits_unlisted
     }
 }
 
@@ -103,7 +108,7 @@ mod tests {
     fn on_a_stack() -> (App, Vec<Action>) {
         let mut app = scoped_app();
         app.track_overviews = true;
-        app.apply(memory_lands());
+        app.apply_all([memory_lands(), Incoming::NoPlans]);
         app.apply(queue_lands(three_tracks()));
         app.show_all_tracks();
         press(&mut app, "g");
@@ -173,7 +178,7 @@ mod tests {
     fn a_track_opened_from_the_cache_waits_for_the_forge() {
         let mut app = scoped_app();
         app.track_overviews = true;
-        app.apply_all([memory_lands(), queue_answer(Some("acme/widgets"), three_tracks(), true)]);
+        app.apply_all([memory_lands(), Incoming::NoPlans, queue_answer(Some("acme/widgets"), three_tracks(), true)]);
         app.show_all_tracks();
         assert_eq!(asked(&press_keys(&mut app, &[code(KeyCode::Enter)])).len(), 0);
         assert_eq!(asked(&app.apply_all([queue_lands(three_tracks())])).len(), 1);
@@ -271,5 +276,18 @@ mod tests {
         app.apply(answer(asked(&actions)[0], Some("Exports.")));
         press(&mut app, "E");
         assert_eq!(app.palette.as_ref().unwrap().input(), "describe ");
+    }
+
+    #[test]
+    fn a_stack_that_may_be_a_plan_waits_for_the_plans_and_no_longer_once_there_are_none() {
+        for (answer, asked_for) in [(plan_lands(), "Bulk export"), (Incoming::NoPlans, "rows")] {
+            let mut app = scoped_app();
+            app.track_overviews = true;
+            app.apply_all([memory_lands(), queue_lands(stack_of_the_plan())]);
+            app.show_all_tracks();
+            assert_eq!(asked(&press_keys(&mut app, &[code(KeyCode::Enter)])).len(), 0);
+            let actions = app.apply_all([answer]);
+            assert_eq!(asked(&actions).iter().map(|track| track.name.as_str()).collect::<Vec<_>>(), [asked_for]);
+        }
     }
 }

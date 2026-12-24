@@ -41,4 +41,4 @@ expression: "render(&mut app, 60, 40)"
 │                                                          │
 ╰──────────────────────────────────────────────────────────╯
  ✓ !450 refused: x again undoes it                   ? help
-   open       refresh       copy       back       more
+   open       add       refuse       back       more
