@@ -6,6 +6,8 @@ use std::process::Command;
 pub(crate) struct Repo(tempfile::TempDir);
 
 impl Repo {
+    pub(crate) const COMMITTED_AT: &str = "2026-09-01T00:00:00Z";
+
     pub(crate) fn new() -> Self {
         let repo = Self(tempfile::tempdir().unwrap());
         repo.git(&["init", "-q", "-b", "main"]);
@@ -24,6 +26,8 @@ impl Repo {
         Command::new("git")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_DATE", Self::COMMITTED_AT)
+            .env("GIT_COMMITTER_DATE", Self::COMMITTED_AT)
             .arg("-C")
             .arg(self.0.path())
             .args(identity)

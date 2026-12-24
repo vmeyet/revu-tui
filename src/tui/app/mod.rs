@@ -111,7 +111,7 @@ pub(crate) use switch::{OtherRows, Space, Switch};
 pub(crate) use taps::{Tap, TapSpot};
 pub(crate) use track_page::TrackPage;
 pub(crate) use track_rows::{StepMark, TrackRow};
-use tracks::Level;
+use tracks::Showing;
 pub(crate) use tracks::Tracks;
 pub(crate) use tree::Tree;
 pub(crate) use triage::Mark;

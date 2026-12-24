@@ -3,11 +3,41 @@
 use super::{OutlineStep, StepId};
 use std::collections::HashMap;
 
-/// `steps` each after the ones it needs, without the needs that go in a circle or name no step.
-pub(super) fn steps_after_needs(steps: Vec<OutlineStep>) -> Vec<OutlineStep> {
-    let places: HashMap<&StepId, usize> = steps.iter().enumerate().map(|(at, step)| (&step.id, at)).collect();
-    let mut needs: Vec<Vec<usize>> =
-        steps.iter().map(|step| step.needs.iter().filter_map(|need| places.get(need).copied()).collect()).collect();
+/// Where each step is in a list of steps.
+pub(super) struct StepIndexes<'a>(HashMap<&'a StepId, usize>);
+
+impl<'a> StepIndexes<'a> {
+    pub(super) fn from_ids(ids: impl Iterator<Item = &'a StepId>) -> Self {
+        Self(ids.enumerate().map(|(at, id)| (id, at)).collect())
+    }
+
+    /// Those of `needs`, without the ones that name no step.
+    pub(super) fn find(&self, needs: &[StepId]) -> impl Iterator<Item = usize> {
+        needs.iter().filter_map(|need| self.find_one(need))
+    }
+
+    fn find_one(&self, id: &StepId) -> Option<usize> {
+        self.0.get(id).copied()
+    }
+}
+
+/// A need between two steps, by their ids; `Need` is one by their places in a list.
+pub(super) struct StepNeed {
+    pub(super) step: StepId,
+    pub(super) needed: StepId,
+}
+
+/// `steps` each after the ones it needs, without the needs that go in a circle or name no step. The needs `stacked` MRs
+/// add give way: one that would close a circle is left out, so what the steps say of themselves stays.
+pub(super) fn steps_after_needs(steps: Vec<OutlineStep>, stacked: &[StepNeed]) -> Vec<OutlineStep> {
+    let indexes = StepIndexes::from_ids(steps.iter().map(|step| &step.id));
+    let mut needs: Vec<Vec<usize>> = steps.iter().map(|step| indexes.find(&step.needs).collect()).collect();
+    for need in stacked {
+        let (Some(step), Some(needed)) = (indexes.find_one(&need.step), indexes.find_one(&need.needed)) else { continue };
+        if !needs[step].contains(&needed) && !waits_on(&needs, needed, step) {
+            needs[step].push(needed);
+        }
+    }
     let Order { order, .. } = without_circles(&mut needs);
     let ids: Vec<StepId> = steps.iter().map(|step| step.id.clone()).collect();
     let ordered =
@@ -65,6 +95,20 @@ fn visit(step: usize, needs: &[Vec<usize>], visits: &mut [Visit], found: &mut Or
     }
     visits[step] = Visit::Done;
     found.order.push(step);
+}
+
+/// Whether the step at `at` is `other` or needs it, straight or through another: `other` may not need it too.
+fn waits_on(needs: &[Vec<usize>], at: usize, other: usize) -> bool {
+    let (mut seen, mut left) = (vec![false; needs.len()], vec![at]);
+    while let Some(at) = left.pop() {
+        if at == other {
+            return true;
+        }
+        if !std::mem::replace(&mut seen[at], true) {
+            left.extend(&needs[at]);
+        }
+    }
+    false
 }
 
 #[cfg(test)]

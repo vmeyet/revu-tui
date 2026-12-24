@@ -6,7 +6,7 @@ use crate::log::OrWarn as _;
 use crate::open::Checkout;
 use crate::render::{self, Cell, Style, Theme, cell, right};
 use crate::track::{
-    self, About, Inputs, Memory, Origin, Outcome, Plans, Role, Sighting, Spot, Stage, Startable, Step, StepId, ToCheck, Track, TrackId,
+    self, About, Inputs, Memory, Origin, Outcome, Plans, Role, Sighting, Spot, Stage, Step, StepId, ToCheck, Track, TrackId, TrackStep,
     Turn, Unlisted, Waiting, Who,
 };
 use crate::track_store::{self, Asker};
@@ -61,9 +61,9 @@ struct StartableJson<'a> {
     brief: Option<String>,
 }
 
-impl<'a> From<Startable<'a>> for StartableJson<'a> {
-    fn from(startable: Startable<'a>) -> Self {
-        let Startable { track, step } = startable;
+impl<'a> From<TrackStep<'a>> for StartableJson<'a> {
+    fn from(startable: TrackStep<'a>) -> Self {
+        let TrackStep { track, step } = startable;
         Self { track: &track.id, step: &step.id, frees: track.freed_by(step), brief: track.brief(step) }
     }
 }
@@ -173,8 +173,8 @@ fn text(tracks: &[Track], project: Option<&ProjectPath>, theme: Theme, now: Date
     format!("{scope}{}{}{blocks}{}", titled("WAITS ON YOU", waiting), titled("CAN START", startable), titled("TO CHECK", to_check))
 }
 
-fn startable_row(startable: &Startable<'_>) -> Vec<Cell> {
-    let Startable { track, step } = startable;
+fn startable_row(startable: &TrackStep<'_>) -> Vec<Cell> {
+    let TrackStep { track, step } = startable;
     vec![
         cell(format!("  {}", step.id), Style::Accent),
         cell(render::truncate(&step.name, NAME_W), Style::Plain),
@@ -194,9 +194,9 @@ fn rows_to_check(track: &Track) -> impl Iterator<Item = Vec<Cell>> {
 }
 
 fn waiting_row(waiting: &Waiting<'_>, now: DateTime<Utc>) -> Vec<Cell> {
-    let Waiting { track, step, act, turn } = waiting;
+    let Waiting { track, step, next_move, turn } = waiting;
     vec![
-        cell(format!("  {}", act.words()), Style::Warn),
+        cell(format!("  {}", next_move.words()), Style::Warn),
         cell(step.id.to_string(), Style::Accent),
         cell(render::truncate(&step.name, NAME_W), Style::Plain),
         cell(render::truncate(&track.name, NAME_W), Style::Dim),

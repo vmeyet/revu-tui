@@ -38,6 +38,10 @@ pub(crate) fn mr(number: u64, author: &str, source: &str, target: &str) -> Queue
     }
 }
 
+pub(crate) fn mergeable(mr: QueueMr) -> QueueMr {
+    QueueMr { merge_verdict: MergeVerdict::Mergeable, ..mr }
+}
+
 /// What nina sees of `sections` on gitlab.com, the tracks too old to show too.
 pub(crate) fn tracks(sections: &Sections, plans: Option<&Plans>, memory: &Memory) -> Vec<Track> {
     from_queue(sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), plans, memory)

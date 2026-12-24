@@ -22,7 +22,7 @@ const MOST_BYTES_IN_ALL: usize = 16 * 1024 * 1024;
 /// A plan I changed since is work of mine that goes on.
 const RECENT_DAYS: i64 = 30;
 /// Bump it when a file left out before is read now: such a file is not in the cache.
-const READER: u32 = 2;
+const READER_VERSION: u32 = 2;
 /// git answers from its own files; past this it is stuck.
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
@@ -81,7 +81,7 @@ impl<'a> Folder<'a> {
     /// From the cache under `key` while the folder did not change.
     async fn files(&self, cache: &Cache, key: &str, now: DateTime<Utc>) -> Result<Vec<PlanFile>> {
         let me = Author::here(self.root).await;
-        let version = format!("{READER} {} {} {} <{}>", self.path, self.tree, me.name, me.email);
+        let version = format!("{READER_VERSION} {} {} {} <{}>", self.path, self.tree, me.name, me.email);
         let (cached, name) = (cache.clone(), key.to_owned());
         let kept = blocking::run(move || Ok(cached.read::<PlanFiles>(&name))).await?;
         if let Some(kept) = kept.filter(|kept| kept.version == version) {
@@ -186,7 +186,8 @@ struct Author {
 impl Author {
     /// Who commits in `root`; nobody when git was never told.
     async fn here(root: &Path) -> Self {
-        let said = git(root, &["var", "GIT_AUTHOR_IDENT"], "").await.unwrap_or_default();
+        let said = git(root, &["var", "GIT_AUTHOR_IDENT"], "").await;
+        let said = said.inspect_err(|error| tracing::warn!("git does not say who commits: {error:#}")).unwrap_or_default();
         Self::written(&String::from_utf8_lossy(&said)).unwrap_or_default()
     }
 
@@ -247,6 +248,11 @@ mod tests {
 
     const PLAN: &str = "# Export\n\n## Steps\n\n- [ ] Ship it\n";
 
+    /// A day after `Repo` commits.
+    fn now() -> DateTime<Utc> {
+        Repo::COMMITTED_AT.parse::<DateTime<Utc>>().unwrap() + Duration::days(1)
+    }
+
     /// A clone's worth of refs: `origin/main` is where `repo` stands.
     fn pushed(repo: &Repo) {
         repo.git(&["add", "-A"]);
@@ -269,13 +275,13 @@ mod tests {
 
     async fn read_in(repo: &Repo, cache: &Cache) -> Plans {
         let checkout = Checkout { root: repo.path(), project: "acme/widgets".into() };
-        read(&checkout, "docs/plans", cache, Utc::now()).await.unwrap()
+        read(&checkout, "docs/plans", cache, now()).await.unwrap()
     }
 
     async fn files_in(repo: &Repo) -> Vec<PlanFile> {
         let root = repo.path();
         let folder = Folder::find(&root, "docs/plans").await.unwrap().unwrap();
-        let mine = folder.changed_by(&Author::here(&root).await, Utc::now()).await.unwrap();
+        let mine = folder.changed_by(&Author::here(&root).await, now()).await.unwrap();
         folder.read_files(mine).await.unwrap()
     }
 
@@ -358,7 +364,7 @@ mod tests {
         repo.git(&["update-ref", "refs/remotes/origin/master", "HEAD"]);
         repo.git(&["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"]);
         let (checkout, dir) = (Checkout { root: repo.path(), project: "acme/widgets".into() }, tempfile::tempdir().unwrap());
-        let failed = read(&checkout, "docs/plans", &Cache::in_dir(dir.path()), Utc::now()).await.unwrap_err();
+        let failed = read(&checkout, "docs/plans", &Cache::in_dir(dir.path()), now()).await.unwrap_err();
         assert!(failed.to_string().contains("git remote set-head origin --auto"), "{failed:#}");
     }
 
@@ -380,7 +386,7 @@ mod tests {
         for filter in ["--filter=blob:none", "--filter=tree:0"] {
             let (clone, dir) = (partial_clone(&upstream, filter), tempfile::tempdir().unwrap());
             let (checkout, cache) = (Checkout { root: clone.path(), project: "acme/widgets".into() }, Cache::in_dir(dir.path()));
-            let failed = format!("{:#}", read(&checkout, "docs/plans", &cache, Utc::now()).await.unwrap_err());
+            let failed = format!("{:#}", read(&checkout, "docs/plans", &cache, now()).await.unwrap_err());
             assert!(failed.contains("git archive -o /dev/null 'origin/HEAD:docs/plans'"), "{filter}: {failed}");
             clone.git(&["archive", "-o", "/dev/null", "origin/HEAD:docs/plans"]);
             assert_eq!(read_in(&clone, &cache).await.plans.len(), 1, "{filter}");

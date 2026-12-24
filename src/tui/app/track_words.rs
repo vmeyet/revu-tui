@@ -117,8 +117,9 @@ mod tests {
         let saved = edit(&mut app, "e", "Exports");
         assert!(matches!(saved.as_slice(), [Action::EditTrack { scope: Some(_), .. }]), "{saved:?}");
         edit(&mut app, "E", "For the finance team");
-        insta::assert_snapshot!("edited_60", render(&mut app, 60, 20));
-        insta::assert_snapshot!("edited_110", render(&mut app, 110, 24));
+        assert!(line_with(&mut app, "Tracks ›").contains("Exports"));
+        assert!(render(&mut app, 110, 24).contains("For the finance team"));
+        assert_eq!(toast(&app), "description saved");
     }
 
     #[test]

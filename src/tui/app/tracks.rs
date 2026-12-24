@@ -1,13 +1,13 @@
 //! The tracks of the queue: all of them, and the one the reader opened, on its page or beside a diff.
 use super::keys::moved_row;
 use super::mouse::NOTCH_ROWS;
-use super::track_rows::{Placed, RowId, TrackRow};
+use super::track_rows::{RowId, TrackRow};
 use super::trail::Zoom;
 use super::zen::Walk;
 use super::{Action, App, Focus, List, MrKey, TrackPage};
 use crate::act::{Act, Pane};
 use crate::forge::{QueueMr, SizeAt};
-use crate::track::{self, GraphRow, Memory, Plans, Startable, Step, StepId, Track, TrackField, TrackId};
+use crate::track::{self, GraphRow, Memory, Plans, Step, StepId, Track, TrackField, TrackId, TrackStep};
 use crossterm::event::KeyEvent;
 use std::collections::HashSet;
 use vtui::toward::Toward;
@@ -25,14 +25,14 @@ pub(crate) struct Tracks {
     /// Kept by identity, so the rows may move under it; `None` until the page shows a row.
     cursor: Option<RowId>,
     pub(crate) scroll: usize,
-    pub(super) level: Level,
+    pub(super) showing: Showing,
     /// The track last opened, kept while all tracks show so going back in finds its step; boxed as `plans` is.
     opened: Option<Box<TrackPage>>,
 }
 
 /// How the tracks show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Level {
+pub(super) enum Showing {
     #[default]
     All,
     Track,
@@ -64,11 +64,11 @@ impl Tracks {
     }
 
     pub(crate) fn shows_one(&self) -> bool {
-        self.level != Level::All
+        self.showing != Showing::All
     }
 
     pub(crate) fn is_beside_the_diff(&self) -> bool {
-        self.level == Level::Beside
+        self.showing == Showing::Beside
     }
 
     pub(super) fn scroll_story(&mut self, toward: Toward) {
@@ -85,16 +85,16 @@ impl Tracks {
 
     /// The row under the cursor of the page that shows.
     pub(crate) fn selected(&self) -> usize {
-        match self.level {
-            Level::All => self.selected_in(&self.rows()),
-            Level::Track | Level::Beside => self.page().map(|(track, page)| page.selected(track)).unwrap_or_default(),
+        match self.showing {
+            Showing::All => self.selected_in(&self.rows()),
+            Showing::Track | Showing::Beside => self.page().map(|(track, page)| page.selected(track)).unwrap_or_default(),
         }
     }
 
     fn last_row(&self) -> usize {
-        let rows = match self.level {
-            Level::All => self.rows().len(),
-            Level::Track | Level::Beside => self.page().map_or(0, |(_, page)| page.graph.rows.len()),
+        let rows = match self.showing {
+            Showing::All => self.rows().len(),
+            Showing::Track | Showing::Beside => self.page().map_or(0, |(_, page)| page.graph.rows.len()),
         };
         rows.saturating_sub(1)
     }
@@ -104,9 +104,9 @@ impl Tracks {
     }
 
     pub(super) fn select(&mut self, index: usize) {
-        match self.level {
-            Level::All => self.cursor = self.rows().get(index).map(|row| row.id()),
-            Level::Track | Level::Beside => self.select_step(index),
+        match self.showing {
+            Showing::All => self.cursor = self.rows().get(index).map(|row| row.id()),
+            Showing::Track | Showing::Beside => self.select_step(index),
         }
     }
 
@@ -129,9 +129,9 @@ impl Tracks {
     /// to open.
     fn open_under_cursor(&mut self) -> bool {
         let rows = self.rows();
-        let (track, step) = match rows.get(self.selected_in(&rows)).filter(|_| self.level == Level::All) {
+        let (track, step) = match rows.get(self.selected_in(&rows)).filter(|_| self.showing == Showing::All) {
             Some(TrackRow::Track(track)) => (*track, None),
-            Some(TrackRow::Startable(Startable { track, step })) => (*track, Some(step.id.clone())),
+            Some(TrackRow::Startable(TrackStep { track, step })) => (*track, Some(step.id.clone())),
             Some(TrackRow::Waiting(_)) | None => return false,
         };
         let left_there = self.opened.as_ref().is_some_and(|page| page.id == track.id);
@@ -236,16 +236,16 @@ impl Tracks {
 
     /// The track of the cursor's row, or the one that shows.
     pub(super) fn track_here(&self) -> Option<&Track> {
-        let id = match self.level {
-            Level::All => self.rows().get(self.selected()).map(|row| row.id().track().clone())?,
-            Level::Track | Level::Beside => self.opened.as_ref()?.id.clone(),
+        let id = match self.showing {
+            Showing::All => self.rows().get(self.selected()).map(|row| row.id().track().clone())?,
+            Showing::Track | Showing::Beside => self.opened.as_ref()?.id.clone(),
         };
         self.all.iter().find(|track| track.id == id)
     }
 
     /// The cursor is on the card of a whole track, which names none of its MRs.
     pub(super) fn is_on_a_card(&self) -> bool {
-        self.level == Level::All && matches!(self.rows().get(self.selected()), Some(TrackRow::Track(_)))
+        self.showing == Showing::All && matches!(self.rows().get(self.selected()), Some(TrackRow::Track(_)))
     }
 
     /// The MR of that step the keys act on, the one `enter` opens.
@@ -254,13 +254,13 @@ impl Tracks {
     }
 
     /// The step the cursor's row acts on.
-    fn step_here(&self) -> Option<Placed<'_>> {
-        match self.level {
-            Level::All => {
+    fn step_here(&self) -> Option<TrackStep<'_>> {
+        match self.showing {
+            Showing::All => {
                 let rows = self.rows();
                 rows.get(self.selected_in(&rows))?.step()
             }
-            Level::Track | Level::Beside => self.page().and_then(|(track, page)| Some(Placed { track, step: page.step_in(track)? })),
+            Showing::Track | Showing::Beside => self.page().and_then(|(track, page)| Some(TrackStep { track, step: page.step_in(track)? })),
         }
     }
 }
@@ -334,7 +334,7 @@ impl App {
     }
 
     fn say_no_mr(&mut self) -> Vec<Action> {
-        match self.tracks.step_here().map(Placed::why_no_mr) {
+        match self.tracks.step_here().map(TrackStep::why_no_mr) {
             Some(why) => self.toast(why),
             None => self.did_nothing(),
         }

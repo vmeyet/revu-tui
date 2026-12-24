@@ -1,5 +1,5 @@
 //! The rows of the tracks' pages: what each one is, the step it acts on, and how the cursor finds it again.
-use crate::track::{Stage, Startable, Step, StepId, Track, TrackId, Waiting, Who};
+use crate::track::{Stage, Step, StepId, Track, TrackId, TrackStep, Waiting, Who};
 
 /// Where the cursor is, whatever row shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,7 +15,7 @@ pub(crate) enum TrackRow<'a> {
     /// A step that waits on me, under WAITS ON YOU.
     Waiting(Waiting<'a>),
     /// A step nobody started, under CAN START.
-    Startable(Startable<'a>),
+    Startable(TrackStep<'a>),
 }
 
 /// How far a step went and who holds it back, which its block says by its colour.
@@ -76,7 +76,7 @@ impl<'a> TrackRow<'a> {
         match self {
             Self::Track(track) => RowId::Track(track.id.clone()),
             Self::Waiting(Waiting { track, step, .. }) => RowId::Waiting(track.id.clone(), step.id.clone()),
-            Self::Startable(Startable { track, step }) => RowId::Startable(track.id.clone(), step.id.clone()),
+            Self::Startable(TrackStep { track, step }) => RowId::Startable(track.id.clone(), step.id.clone()),
         }
     }
 
@@ -90,25 +90,18 @@ impl<'a> TrackRow<'a> {
     }
 
     /// The step the row acts on: its own, else the one of the track that waits on me first, else its first open one.
-    pub(super) fn step(self) -> Option<Placed<'a>> {
+    pub(super) fn step(self) -> Option<TrackStep<'a>> {
         match self {
-            Self::Waiting(Waiting { track, step, .. }) | Self::Startable(Startable { track, step }) => Some(Placed { track, step }),
+            Self::Waiting(Waiting { track, step, .. }) | Self::Startable(TrackStep { track, step }) => Some(TrackStep { track, step }),
             Self::Track(track) => {
                 let step = track.first_on_me().or_else(|| track.steps.iter().find(|step| step.turn.is_some()))?;
-                Some(Placed { track, step })
+                Some(TrackStep { track, step })
             }
         }
     }
 }
 
-/// A step and the track it is in.
-#[derive(Clone, Copy)]
-pub(super) struct Placed<'a> {
-    pub(super) track: &'a Track,
-    pub(super) step: &'a Step,
-}
-
-impl Placed<'_> {
+impl TrackStep<'_> {
     /// What to tell whoever builds the step, while it has no MR and none merged.
     pub(super) fn brief(self) -> Option<String> {
         self.has_brief().then(|| self.track.brief(self.step)).flatten()

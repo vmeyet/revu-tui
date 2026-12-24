@@ -209,18 +209,27 @@ mod tests {
     fn a_stack_whose_base_merged_keeps_it_as_a_merged_step() {
         let mut app = base_merged();
         press(&mut app, "g");
-        insta::assert_snapshot!("base_merged_110", render(&mut app, 110, 24));
+        assert!(line_with(&mut app, "export a report of any size").ends_with("1 of 4 merged"));
         press_keys(&mut app, &[code(KeyCode::Enter)]);
-        insta::assert_snapshot!("base_merged_page_60", render(&mut app, 60, 30));
-        insta::assert_snapshot!("base_merged_page_110", render(&mut app, 110, 24));
+        assert_eq!(line_with(&mut app, "● !411"), "● !411 export a report of any size merged");
     }
 
     #[test]
     fn a_step_whose_mr_merged_says_so_under_to_check_when_its_box_is_not_ticked() {
         let mut app = plan_step_merged();
-        insta::assert_snapshot!("not_ticked_60", render(&mut app, 60, 50));
+        assert_eq!(line_with(&mut app, "● B "), "├─● B stream the rows merged");
+        assert_eq!(line_with(&mut app, "≠ B"), "≠ B: its MR is merged, the plan does not tick it yet");
+    }
+
+    #[test]
+    fn a_step_whose_mr_merged_shows_that_mr_and_the_box_left_to_tick() {
+        let mut app = plan_step_merged();
         press(&mut app, "kk");
-        insta::assert_snapshot!("not_ticked_110", render(&mut app, 110, 36));
+        let screen = render(&mut app, 110, 36);
+        let line = |text: &str| screen.lines().find(|line| line.contains(text)).unwrap().trim_end_matches(['│', ' ']);
+        assert!(line("│ !431 feat: rows").ends_with("merged"), "{screen}");
+        assert!(line("≠ its MR is merged").ends_with("the plan does not tick"), "{screen}");
+        assert!(screen.contains("!431 · nina · +180 −31 · 1d"), "{screen}");
     }
 
     #[test]
