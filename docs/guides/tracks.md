@@ -121,7 +121,7 @@ A merged MR stays in its track and its step is merged; a closed one leaves it.
 An MR that merged into the branch of another one, still open, stays in review with that one.
 An MR that merged before revu saw it in a track is not there.
 revu does not read a merged MR again: write the `Plan:` line of its description before it merges.
-An MR that merges `main`, `master`, `develop`, `dev`, `staging` or `production` elsewhere is in no stack.
+An MR that merges `main`, `master`, `develop`, `dev`, `next`, `staging`, `production` or a `release/` branch elsewhere is in no stack.
 
 A **stack** is two or more open MRs by one author, where each targets the branch of the one below.
 Each MR is a step, and the base comes first.

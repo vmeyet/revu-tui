@@ -425,14 +425,24 @@ mod tests {
                 "[!42](https://gitlab.com/acme/widgets/-/merge_requests/42)",
             ),
             ("Needs A and !42.", "A and !42"),
+            ("Needs A, `!42`", "A, `!42`"),
+            ("Needs MR !42 merged.", "MR !42 merged"),
+            (
+                "Needs [the reader](https://gitlab.com/acme/widgets/-/merge_requests/42).",
+                "[the reader](https://gitlab.com/acme/widgets/-/merge_requests/42)",
+            ),
             ("Needs:\n  - !42", "!42"),
         ] {
             let step = read(text);
             assert_eq!((step.notes.blocked_by.as_deref(), step.mrs.len()), (Some(blocker), 0), "{text}");
         }
-        for text in ["Needs A. !42", "Needs A; !42", "Needs A — !42", "Needs A - !42"] {
+        for text in ["Needs A. !42", "Needs A; !42", "Needs A — !42", "Needs A - !42", "Needs A\n  !42"] {
             let step = read(text);
             assert_eq!((step.notes.blocked_by, step.needs.len(), step.mrs.len()), (None, 1, 1), "{text}");
+        }
+        for text in ["Needs review: !42", "Needs a rebase, !42 is open.", "Needs A, done in !42.", "Needs nothing, !42"] {
+            let step = read(text);
+            assert_eq!((step.notes.blocked_by, step.mrs.len()), (None, 1), "{text}");
         }
         assert_eq!(read("\n  - [ ] B1 the reader. Needs !42.\n  - [ ] B2 the rows. !43").slice_mrs.len(), 1, "a slice too");
     }

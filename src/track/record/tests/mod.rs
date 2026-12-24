@@ -784,13 +784,14 @@ fn an_mr_on_a_branch_that_lives_on_can_merge_there() {
     let on_release = [QueueMr { target_branch: "release/2".into(), ..mr(5, "nina", "a", "") }, mr(6, "nina", "b", "a")];
     let on_release = on_release.map(fixture::mergeable);
     assert_eq!(moves(&Memory::default(), &open(on_release), None), ["merge !5: it can merge"]);
-    let develop = [
-        mr(7, "nina", "develop", "main"),
-        fixture::mergeable(QueueMr { description: format!("Plan: {PATH}#A"), ..mr(8, "nina", "x", "develop") }),
-    ];
-    let plans = plan_at_with(PATH, "!7");
-    let memory = landed(Memory::default(), &open(develop.clone()), Some(&plans)).with_found(vec![found(&develop[0], MrState::Merged)]);
-    assert_eq!(moves(&memory, &open([develop[1].clone()]), Some(&plans)), ["merge A: it can merge"]);
+    for branch in ["develop", "next", "release/2"] {
+        let into_it = QueueMr { description: format!("Plan: {PATH}#A"), ..mr(8, "nina", "x", branch) };
+        let (whole, into_it) = (mr(7, "nina", branch, "main"), fixture::mergeable(into_it));
+        let plans = plan_at_with(PATH, "!7");
+        let memory = landed(Memory::default(), &open([whole.clone(), into_it.clone()]), Some(&plans));
+        let memory = memory.with_found(vec![found(&whole, MrState::Merged)]);
+        assert_eq!(moves(&memory, &open([into_it]), Some(&plans)), ["merge A: it can merge"], "{branch}");
+    }
 }
 
 /// Two steps, of which `mr` does the second.

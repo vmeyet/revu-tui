@@ -241,10 +241,16 @@ fn blocker_in(sentence: &str) -> Option<&str> {
     text_after(sentence, BLOCKED).or_else(|| text_after(sentence, NEEDS).filter(|need| lists_an_mr(need)))
 }
 
-/// `A and !99 merged` does; in `A; !42` or `A — !42` the MR is a remark, and may be the one that does the step.
+/// `!99 merged` and `A and !99` do. In `A — !42`, `A, done in !42` or `review: !42` the MR is a remark, and may be the one that does
+/// the step.
 fn lists_an_mr(need: &str) -> bool {
-    let listed = need.split([';', '–', '—']).next().and_then(|need| need.split(" - ").next());
-    listed.is_some_and(|listed| !mrs_in(listed).is_empty())
+    let Some(start) = ["!", "#", "[", "http"].iter().filter_map(|mark| need.find(mark)).min() else { return false };
+    let (before, from_mr) = need.split_at(start);
+    let is_joining = |word: &str| ["and", "&", "mr", "pr", "the"].iter().any(|joining| word.eq_ignore_ascii_case(joining));
+    let before: Vec<&str> = before.trim_end_matches(['*', '_', '`', ' ']).split_whitespace().collect();
+    let goes_on = before.last().is_none_or(|word| word.ends_with(',') || is_joining(word));
+    let is_list = before.iter().all(|word| is_joining(word) || LeadingIds::read(word).is_whole);
+    goes_on && is_list && !mrs_in(from_mr).is_empty()
 }
 
 /// `Needs:`, with its steps listed under it.
