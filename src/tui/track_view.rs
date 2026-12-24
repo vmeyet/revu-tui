@@ -5,7 +5,7 @@ use super::marks::{self, Marks};
 use super::queue_view::{BAR_W, author_of, bar, settle, slot, stale_mark, tail_w, title_style};
 use super::theme::Theme;
 use super::thread_view::wrap;
-use super::tracks_view::{Drawn, Spans, WIDE, about, age, blocks, column, indented, marked_id, rule, size_words, spread};
+use super::tracks_view::{Drawn, Spans, WIDE, about, age, blocks, by_ai, column, indented, marked_id, rule, size_words, spread};
 use super::ui::draw_empty;
 use crate::forge::QueueMr;
 use crate::track::{Choice, GraphRow, Guess, Member, Spot, Stage, Step, StepAgent, StepId, ToCheck, Track, Who, join_ids};
@@ -125,7 +125,11 @@ fn framed(f: &mut Frame<'_>, theme: Theme, title: &str, has_keys: bool, area: Re
 /// What the track is for, then its blocks and how far it went.
 fn head(app: &App, track: &Track, width: usize) -> Vec<Line<'static>> {
     let muted = Style::default().fg(app.theme.muted);
-    let goal = wrapped(&about(app, track), muted, width.saturating_sub(BAR_W)).into_iter().take(MOST_GOAL_LINES);
+    let room = width.saturating_sub(BAR_W);
+    let about = about(app, track);
+    let overview = track.overview.as_ref().map(|text| by_ai(app.theme, text.as_str())).filter(|overview| *overview != about);
+    let goal = [Some(about).filter(|spans| !spans.is_empty()), overview].into_iter().flatten();
+    let goal = goal.flat_map(|spans| wrap(Line::from(spans), room).into_iter().take(MOST_GOAL_LINES));
     let [squares, ids] = blocks(app, track, width.saturating_sub(BAR_W + COUNT_W));
     let count = vec![Span::styled(track.progress(), muted)];
     let goal = goal.map(|line| indented(line.spans)).chain([Line::default()]);
@@ -399,6 +403,7 @@ fn story(app: &App, track: &Track, step: &Step, width: usize) -> Vec<Line<'stati
     ]);
     let drift = step.drift.map(|drift| Line::from(Span::styled(format!("≠ {}", drift.words()), Style::default().fg(theme.danger))));
     let parts = [
+        ("", step.overview.as_ref().map(|text| wrap(Line::from(by_ai(theme, text.as_str())), width)).unwrap_or_default()),
         (if step.agents.len() == 1 { "AGENT" } else { "AGENTS" }, agents(app, step, width)),
         ("", notes.map(|notes| plain(&notes.text)).unwrap_or_default()),
         ("DONE WHEN", notes.and_then(|notes| notes.done_when.as_deref()).map(plain).unwrap_or_default()),

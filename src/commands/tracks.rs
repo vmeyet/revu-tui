@@ -9,8 +9,8 @@ use crate::open::Checkout;
 use crate::render::{self, Cell, Style, Theme, cell, right};
 use crate::sizes::Counter;
 use crate::track::{
-    self, About, AgentCounts, AgentFacts, Inputs, Memory, Origin, Outcome, Plans, Role, ScoreOf, Sighting, Spot, Stage, Step, StepId,
-    ToCheck, Track, TrackId, TrackStep, Turn, Unlisted, Waiting, Who,
+    self, AI_MARK, About, AgentCounts, AgentFacts, Inputs, Memory, Origin, Outcome, Overviews, Plans, Role, ScoreOf, Sighting, Spot, Stage,
+    Step, StepId, ToCheck, Track, TrackId, TrackStep, Turn, Unlisted, Waiting, Who, Writer,
 };
 use crate::track_store::{self, Asker};
 use anyhow::Result;
@@ -118,12 +118,16 @@ async fn read_tracks(
     // What revu asked Jev before, never a new question: a command prints at once.
     let is_jev_on = crate::ai::is_jev_on(&ctx.config.ai);
     let score_of = |mr: &MrKey| ctx.cache.read(&keys::scored(mr));
+    let overviews = &match ctx.config.tracks.ai_model() {
+        Some(_) => track_store::overviews(&ctx.cache, &others),
+        None => Overviews::default(),
+    };
     let outcome = |listed: &ListedQueue, origin: Origin, memory: Option<Memory>, shown: &[Track], agents: &Listing| {
         let (sections, hosts, me) = (&listed.sections, &listed.hosts(ctx), &listed.me);
         let (sessions, last_read) = (&agents.sessions, &agents.last_read);
         let guesses = ctx.config.tracks.guesses;
         let scores: Option<&ScoreOf<'_>> = if is_jev_on { Some(&score_of) } else { None };
-        Inputs { sections, origin, hosts, me, plans, memory, shown, sessions, last_read, today, guesses, scores }.outcome()
+        Inputs { sections, origin, hosts, me, plans, memory, shown, sessions, last_read, overviews, today, guesses, scores }.outcome()
     };
     let cached = list::read_queue(ctx, others.clone(), &ListArgs { cached: true }).await;
     if args.cached {
@@ -289,7 +293,9 @@ fn track_block(track: &Track, scope: Option<&ProjectPath>, kind: Kind, theme: Th
 
 /// Nothing for a track with no words and no MR.
 fn about_line(track: &Track, theme: Theme, now: DateTime<Utc>) -> String {
-    match about(track, |day| render::age(day, now)).text.as_str() {
+    let About { text, by } = about(track, |day| render::age(day, now));
+    let text = if by == Writer::Ai { format!("{AI_MARK} {text}") } else { text };
+    match text.as_str() {
         "" => String::new(),
         text => format!("  {}\n", theme.paint(&render::truncate(text, ABOUT_W), Style::Dim)),
     }
@@ -559,6 +565,30 @@ mod tests {
         let a = track["steps"].as_array().unwrap().iter().find(|step| step["id"] == "A").unwrap();
         assert_eq!((&a["drift"], &a["notes"]["is_ticked"]), (&"ticked_with_open_mr".into(), &true.into()));
         assert_eq!((&a["mrs"][0]["number"], &a["mrs"][0]["matched_by"]), (&81.into(), &"description".into()));
+    }
+
+    #[tokio::test]
+    async fn the_overview_revu_kept_shows_with_its_mark_and_none_is_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = gitlab_listing(&[(1, "a", "main"), (2, "b", "a")], &[]).await;
+        let ctx = widgets_in(dir.path(), &server);
+        let script = || Script::default().says("claude agents", "[]");
+        let read = async |ctx: &Ctx| {
+            let (agent, script) = agent::tests::claude(script(), dir.path(), false);
+            let tracks = read_tracks(ctx, &ListArgs { cached: false }, None, Some(agent), now().date_naive()).await.unwrap().0;
+            assert!(script.lines().iter().all(|line| !line.contains("claude -p")), "{:?}", script.lines());
+            tracks.into_iter().next().unwrap()
+        };
+        let before = read(&ctx).await;
+        track_store::save_overview(&ctx.cache, &[], &before.id, &fixture::overview_of(&before, "Exports a report.")).unwrap();
+        let track = read(&ctx).await;
+        assert_eq!(about_line(&track, Theme::plain(), now()), "  ✦ Exports a report.\n");
+        let json = serde_json::to_value(page(std::slice::from_ref(&track), &AgentCounts::default())).unwrap()["tracks"][0].clone();
+        assert_eq!(json["about"], serde_json::json!({"text": "Exports a report.", "by": "ai"}));
+        assert_eq!((&json["overview"], &json["steps"][0]["overview"]), (&"Exports a report.".into(), &"about !1".into()));
+        let mut off = ctx;
+        off.config.tracks.ai = "off".into();
+        assert_eq!(read(&off).await.overview, None);
     }
 
     #[test]

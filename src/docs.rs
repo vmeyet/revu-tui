@@ -282,6 +282,14 @@ const SETTINGS: &[Setting] = &[
         example: "false",
     },
     Setting {
+        table: "tracks",
+        key: "ai",
+        kind: "text",
+        default: "`haiku`",
+        meaning: "The Claude model that writes the `✦` lines of a track you open, with `[agent] enabled` and Claude Code; `off` for none.",
+        example: "\"off\"",
+    },
+    Setting {
         table: "usage",
         key: "enabled",
         kind: "true or false",

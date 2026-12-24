@@ -6,6 +6,7 @@ mod files;
 mod finished;
 mod local_drafts;
 mod other_space;
+mod overviews;
 mod plans;
 mod prune;
 mod queue;
@@ -13,6 +14,7 @@ mod reviews;
 mod saves;
 
 pub(super) use other_space::OtherSpace;
+pub(super) use overviews::OverviewWriter;
 pub(super) use plans::PlanReader;
 pub(super) use saves::MrState;
 
@@ -89,6 +91,8 @@ pub(super) struct Setup {
     pub(super) checkout: Option<crate::open::Checkout>,
     /// Where the checkout keeps its plans.
     pub(super) plans: String,
+    /// `[tracks] ai`, unless it is off.
+    pub(super) overview_model: Option<String>,
     pub(super) jev: Option<TypeSafe>,
     pub(super) agent: Option<crate::agent::Agent>,
     pub(super) host_origin: HostOrigin,
@@ -107,6 +111,7 @@ pub(super) struct Backend {
     pub(super) ai: Ai,
     pub(super) files: Files,
     pub(super) plans: PlanReader,
+    pub(super) overviews: OverviewWriter,
     /// The agent whose sessions `a` opens, when `[agent]` is on.
     pub(super) agent: Option<crate::agent::Agent>,
     /// How the host revu started with was chosen.
@@ -145,6 +150,12 @@ impl Backend {
             ai: Ai { homes: Arc::clone(&homes), jev: setup.jev },
             plans: PlanReader::new(Arc::clone(&homes), setup.checkout.clone(), setup.plans),
             files: Files::new(Arc::clone(&homes), setup.open, setup.checkout),
+            overviews: OverviewWriter {
+                homes: Arc::clone(&homes),
+                shared: Cache::shared(),
+                agent: setup.agent.clone(),
+                model: setup.overview_model,
+            },
             agent: setup.agent,
             host_origin: setup.host_origin,
             notifier: setup.notifier,
@@ -279,6 +290,7 @@ pub(super) mod tests {
             open: crate::config::Open::default(),
             checkout: None,
             plans: "docs/plans".into(),
+            overview_model: None,
             jev: None,
             agent: None,
             host_origin,

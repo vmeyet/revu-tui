@@ -4,8 +4,8 @@ use crate::cache::{Cache, keys};
 use crate::ctx::{Home, home_of};
 use crate::forge::{Forge, FoundMr, Host, MrKey, MrState, ProjectPath, QueueMr, Where};
 use crate::log::OrWarn as _;
-use crate::track::{Memory, Records, Sighting, Unlisted, with_answers};
-use anyhow::Result;
+use crate::track::{Basis, Memory, Overview, OverviewKey, Overviews, Records, Sighting, Track, TrackId, Unlisted, with_answers};
+use anyhow::{Context as _, Result};
 use chrono::NaiveDate;
 use std::collections::{BTreeMap, HashSet};
 
@@ -26,14 +26,60 @@ fn cache_by_host<'a>(main: &'a Cache, others: &'a [Home]) -> impl Iterator<Item 
     std::iter::once((Where::Main, main)).chain(others.iter().map(|home| (Where::Other(home.host.clone()), &home.cache)))
 }
 
+fn cache_of<'a>(main: &'a Cache, others: &'a [Home], host: &Where) -> Option<&'a Cache> {
+    cache_by_host(main, others).find(|(of, _)| of == host).map(|(_, cache)| cache)
+}
+
 /// `sighting` over what the cache holds now, so another revu's changes stay. Blocking.
 pub(crate) fn save(cache: &Cache, scope: Option<&ProjectPath>, sighting: &Sighting) -> Result<()> {
     cache.update(&keys::tracks(scope), |records: Records| records.with_sighting(sighting)).map(|_| ())
 }
 
+/// What an AI wrote of the tracks, by their id on the host of the cache.
+pub(crate) type KeptOverviews = BTreeMap<String, Vec<Overview>>;
+
+/// Every overview the caches hold. Blocking.
+pub(crate) fn overviews(cache: &Cache, others: &[Home]) -> Overviews {
+    let of_host = |(host, cache): (Where, &Cache)| {
+        let kept: KeptOverviews = cache.read(&keys::overviews()).unwrap_or_default();
+        kept.into_iter().map(|(id, overviews)| (OverviewKey { host: host.clone(), id }, overviews)).collect::<Vec<_>>()
+    };
+    cache_by_host(cache, others).flat_map(of_host).collect()
+}
+
+/// The one of `track` as it stands. Blocking.
+pub(crate) fn overview(cache: &Cache, others: &[Home], track: &Track) -> Option<Overview> {
+    let (OverviewKey { host, id }, basis) = (OverviewKey::of(&track.id), Basis::of(track));
+    let kept = cache_of(cache, others, &host)?.read::<KeptOverviews>(&keys::overviews())?.remove(&id)?;
+    kept.into_iter().find(|overview| overview.is_current(&basis))
+}
+
+/// In the cache of the host of `track`. Blocking.
+pub(crate) fn save_overview(cache: &Cache, others: &[Home], track: &TrackId, overview: &Overview) -> Result<()> {
+    let OverviewKey { host, id } = OverviewKey::of(track);
+    let cache = cache_of(cache, others, &host).context("revu is not logged in to the host of the track")?;
+    let with_it = |mut kept: KeptOverviews| {
+        let of_track = overview.clone().beside(kept.remove(&id).unwrap_or_default());
+        kept.into_iter().chain([(id, of_track)]).collect::<KeptOverviews>()
+    };
+    cache.update(&keys::overviews(), with_it).map(|_| ())
+}
+
+fn forget_old_overviews(cache: &Cache, today: NaiveDate) -> Result<()> {
+    if !cache.has(&keys::overviews()) {
+        return Ok(());
+    }
+    let recent = |kept: KeptOverviews| {
+        let of_track = |overviews: Vec<Overview>| overviews.into_iter().filter(|overview| overview.is_recent(today)).collect::<Vec<_>>();
+        kept.into_iter().map(|(id, overviews)| (id, of_track(overviews))).filter(|(_, left)| !left.is_empty()).collect::<KeptOverviews>()
+    };
+    cache.update(&keys::overviews(), recent).map(|_| ())
+}
+
 /// Drops the old tracks of every scope of `caches`, each with its host, then the rows no track left has. The rows of one
 /// host may belong to a track another host's cache holds, so all are read before any row goes. Blocking.
 pub(crate) fn forget_old(caches: &[(Host, Cache)], today: NaiveDate) -> Result<()> {
+    caches.iter().try_for_each(|(_, cache)| forget_old_overviews(cache, today))?;
     let left: Vec<HashSet<MrOnHost>> = caches.iter().map(|(host, cache)| forget_old_tracks(host, cache, today)).collect::<Result<_>>()?;
     let left: HashSet<MrOnHost> = left.into_iter().flatten().collect();
     caches.iter().try_for_each(|(host, cache)| forget_rows_not_in(&left, host, cache))
@@ -274,6 +320,41 @@ mod tests {
         let (_, other) = asked_of_another_host(dir.path(), &[], vec![listed.clone()]).await;
         let kept: Vec<FoundMr> = other.cache.read(&keys::unlisted_mrs(None)).unwrap();
         assert_eq!(kept, [as_kept(listed)]);
+    }
+
+    #[tokio::test]
+    async fn an_overview_goes_with_the_cache_of_its_host_and_after_a_month() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cache, other) = asked_of_another_host(dir.path(), &[(5, "merged")], vec![]).await;
+        let others = std::slice::from_ref(&other);
+        let here = fixture::stack_track(vec![mr(5, "nina", "low", "main"), mr(6, "nina", "high", "low")]);
+        let mut there = here.clone();
+        there.id = TrackId::Stack(there_5());
+        let written = fixture::overview_of(&here, "Exports.");
+        for track in [&here, &there] {
+            save_overview(&cache, others, &track.id, &written).unwrap();
+        }
+        assert_eq!(overview(&other.cache, &[], &here), Some(written), "revu started on that host reads it as its own");
+        cache.clear().unwrap();
+        assert_eq!(overview(&cache, others, &here), None);
+        let kept_after = |days| {
+            forget_old(&[("github.com".into(), other.cache.clone())], today() + chrono::TimeDelta::days(days)).unwrap();
+            overview(&cache, others, &there).is_some()
+        };
+        assert_eq!((kept_after(29), kept_after(30)), (true, false));
+    }
+
+    #[test]
+    fn a_track_that_stands_otherwise_in_two_scopes_keeps_an_overview_for_each() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Cache::in_dir(dir.path());
+        let part = |count| {
+            fixture::stack_track(vec![mr(5, "nina", "a", "main"), mr(6, "nina", "b", "a"), mr(7, "nina", "c", "b")][..count].to_vec())
+        };
+        for track in [part(2), part(3)] {
+            save_overview(&cache, &[], &track.id, &fixture::overview_of(&track, "Exports.")).unwrap();
+        }
+        assert!([part(2), part(3)].iter().all(|track| overview(&cache, &[], track).is_some()));
     }
 
     #[test]

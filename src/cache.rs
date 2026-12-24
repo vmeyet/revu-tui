@@ -189,6 +189,22 @@ impl Cache {
 
     /// `<key>.lock`, held until the file it gives back is dropped.
     fn lock(&self, key: &str) -> Result<std::fs::File> {
+        let file = self.lock_file(key)?;
+        file.lock().with_context(|| format!("locking {key}"))?;
+        Ok(file)
+    }
+
+    /// `lock` when nobody holds it.
+    pub(crate) fn try_lock(&self, key: &str) -> Result<Option<std::fs::File>> {
+        let file = self.lock_file(key)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(error)) => Err(error).with_context(|| format!("locking {key}")),
+        }
+    }
+
+    fn lock_file(&self, key: &str) -> Result<std::fs::File> {
         let lock = self.dir.join(format!("{key}.lock"));
         create_private_dirs(&self.dir, lock.parent().context("cache key has no parent")?)?;
         let file = std::fs::OpenOptions::new()
@@ -198,7 +214,6 @@ impl Cache {
             .open(&lock)
             .with_context(|| format!("opening {}", lock.display()))?;
         std::fs::set_permissions(&lock, private(FILE_MODE))?;
-        file.lock().with_context(|| format!("locking {}", lock.display()))?;
         Ok(file)
     }
 
@@ -370,6 +385,21 @@ pub(crate) mod keys {
     /// The MRs of those tracks the queue no longer lists, as the forge last described them.
     pub(crate) fn unlisted_mrs(project: Option<&ProjectPath>) -> String {
         scoped(&forge_text("unlisted_mrs"), project)
+    }
+
+    /// What an AI wrote of the tracks of this host.
+    pub(crate) fn overviews() -> String {
+        format!("{}.json", forge_text("overviews"))
+    }
+
+    /// How many overviews were asked for today, in the shared cache.
+    pub(crate) fn overview_runs() -> String {
+        "overview_runs.json".to_owned()
+    }
+
+    /// Held by the one revu of this machine that asks for an overview, in the shared cache.
+    pub(crate) fn overview_turn() -> String {
+        "overview_turn".to_owned()
     }
 
     /// How the queue of one scope is sorted and grouped, next to its list.

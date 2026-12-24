@@ -1,0 +1,34 @@
+---
+source: src/tui/app/track_overview.rs
+expression: "render(&mut app, 60, 30)"
+---
+╭ Tracks › export a report of any size · 4 steps ──────────╮
+│   ── STEPS · 4 ───────────────────────────────────────── │
+│ ▎ ◐ !411 export a report of any size             merge M │
+│ ▎ │      nina · +180 −31 · 2d                            │
+│   ◐ !412 show the progress of the export    waits !411 M │
+│   │      nina · +180 −31 · 2d                            │
+│   ◐ !413 send the export by mail            mark ready D │
+│   │      nina · +180 −31 · 2d                            │
+│   ◐ !414 export to CSV                    fix pipeline ✗ │
+│          nina · +180 −31 · 2d                            │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+╰──────────────────────────────────────────────────────────╯
+╭ !411 export a report of any size ────────────────────────╮
+│ ✦ about !411                                             │
+│                                                          │
+│ NEXT                                                     │
+│ merge · it can merge                                     │
+│                                                          │
+│ FREES                                                    │
+│ ◐ !412 show the progress of the export        waits !411 │
+│ ◐ !413 send the export by mail                mark ready │
+│ ◐ !414 export to CSV                        fix pipeline │
+╰──────────────────────────────────────────────────────────╯
+ gitlab.com · nina · !411: it can merge              ? help
+   open       refresh       copy       back       more

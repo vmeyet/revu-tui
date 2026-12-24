@@ -345,11 +345,43 @@ An agent speaks for its own MR only, and one on several steps asks you once.
 One that finished waits on one step at a time: read that MR, and it waits on the next.
 revu shows a question only when Claude Code wrote it down, which it does not always do.
 
+## The lines an AI writes
+
+With `[agent] enabled` and Claude Code, opening a track asks a small Claude model for a line on it and one on each step.
+Each says what it is and where it stands, and starts with `✦`.
+On a plan of more than 100 steps, the others get no line, the merged ones first.
+
+```
+  ✦ Lets a reader export a report of any size; two of six steps are merged.
+```
+
+Your own description comes first, then the goal of the plan, then this line, then what revu knows of the MRs.
+The page of a track shows it under your description or the goal, when it has one.
+A line on a step opens its story, beside the graph.
+
+| The track | What revu does |
+|---|---|
+| Did not change | Shows the lines it has, and asks nothing |
+| Has new commits | Keeps the lines, and asks again when you next open it |
+| Has a new goal or step text in its plan, or an MR that opened, merged, left draft or changed step | Hides the lines, and asks again while the track shows |
+
+revu asks for one track at a time, and at most 20 times a day on this machine.
+When there is no answer, the page stays as it was.
+revu then asks again once the track changes, the next day, or after `:ai on` or a restart.
+
+Claude reads the name, the goal and the steps of the plan, and the titles, descriptions and states of the MRs.
+It gets no tool, no code, and nothing your agents or you wrote about the track.
+The lines never go into a brief you copy with `y`, and `E` never starts from them.
+
+`:ai off` stops the next ones until `:ai on`, and [what is sent](ai.md#the-lines-on-tracks) has the limits.
+Set `ai` under `[tracks]` in the [config](../reference/config.md) to another model, or to `"off"` for none.
+
 ## Use it in a script
 
 `revu tracks --json` prints `waits_on_you` and `can_start`, in the same order, and `tracks` with every step.
 The `about` of a track is its line of text, and `by` says who wrote it.
-That is `reader` for you, `plan` for the goal of the plan, or `facts` for what revu knows of its MRs.
+That is `reader` for you, `plan` for the goal of the plan, `ai` for the `✦` line, or `facts` for its MRs.
+A track and its steps have an `overview` when an AI wrote a line on them: `revu tracks` never asks for one.
 `agents` counts those that ask and work, and names those `in_no_track`.
 Each step lists its own `agents`, with `state`, `since`, `question`, their `mrs`, and the fact they are `tied_by`.
 `mr` is null in `waits_on_you` when only the name of its branch puts an agent on the step.

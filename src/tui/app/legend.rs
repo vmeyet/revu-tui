@@ -12,15 +12,22 @@ impl App {
                 let slots = [Slot::Session, Slot::Approval, Slot::Badge]
                     .into_iter()
                     .filter(|slot| *slot != Slot::Session || !self.sessions.is_empty());
-                let marks = slots.flat_map(Slot::glyphs);
-                return marks.chain(STEP_MARKS.map(marks::dot)).collect();
+                let marks = slots.flat_map(Slot::glyphs).chain(STEP_MARKS.map(marks::dot));
+                return marks.chain(self.shows_overviews().then_some(marks::AI)).collect();
             }
-            Focus::Tracks => {
-                |app, slot| matches!(slot, Slot::Step | Slot::Approval | Slot::Badge) || slot == Slot::Session && !app.sessions.is_empty()
-            }
+            Focus::Tracks => |app, slot| match slot {
+                Slot::Step | Slot::Approval | Slot::Badge => true,
+                Slot::Session => !app.sessions.is_empty(),
+                Slot::Ai => app.shows_overviews(),
+                Slot::Jev | Slot::Mention | Slot::Uncommitted => false,
+            },
             Focus::Review | Focus::Side => return vec![],
         };
         SLOTS.into_iter().filter(|slot| shown(self, *slot)).flat_map(Slot::glyphs).collect()
+    }
+
+    fn shows_overviews(&self) -> bool {
+        self.tracks.all.iter().any(|track| track.overview.is_some())
     }
 
     /// Whether the queue's rows keep `slot` now, the rows and the legend alike: worktree rows hold only a session and uncommitted work.
@@ -32,7 +39,7 @@ impl App {
             Slot::Mention => forge && self.shows_mentions(),
             Slot::Approval | Slot::Badge => forge,
             Slot::Uncommitted => !forge,
-            Slot::Step => false,
+            Slot::Step | Slot::Ai => false,
         }
     }
 }

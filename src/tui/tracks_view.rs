@@ -172,7 +172,7 @@ fn card(app: &App, track: &Track, selected: bool, width: usize) -> Vec<Line<'sta
     let blocks_w = (width / 3).clamp(40, 60);
     let [squares, ids] = blocks(app, track, blocks_w).map(Line::from);
     let beside = |blocks: Line<'static>, tail: Spans| spread(blocks.spans, tail, blocks_w + TAIL_W).spans;
-    let facts = vec![bar, Span::styled(about(app, track), Style::default().fg(theme.muted))];
+    let facts = [vec![bar], about(app, track)].concat();
     vec![spread(name, beside(squares, count), width), spread(facts, beside(ids, to_do), width)]
 }
 
@@ -187,10 +187,20 @@ fn to_do(theme: Theme, track: &Track) -> Spans {
 }
 
 /// What the track is about; with only the facts of its MRs, on a list of every project, `acme/widgets · nina · 2h`.
-pub(super) fn about(app: &App, track: &Track) -> String {
+pub(super) fn about(app: &App, track: &Track) -> Spans {
     let About { text, by } = track.about(|mr| author_of(app, mr), |day| age(app, day));
+    if by == Writer::Ai {
+        return by_ai(app.theme, &text);
+    }
     let project = (by == Writer::Facts && app.scope().is_none()).then(|| track.project.to_string());
-    project.into_iter().chain(Some(text).filter(|text| !text.is_empty())).collect::<Vec<_>>().join(" · ")
+    let text = project.into_iter().chain(Some(text.replace('\t', "  ")).filter(|text| !text.is_empty())).collect::<Vec<_>>().join(" · ");
+    if text.is_empty() { vec![] } else { vec![Span::styled(text, Style::default().fg(app.theme.muted))] }
+}
+
+/// `✦ Lets a reader export a report; two MRs can merge.`
+pub(super) fn by_ai(theme: Theme, text: &str) -> Spans {
+    let mark = Span::styled(format!("{} ", marks::AI.symbol), marks::AI.style(&theme));
+    vec![mark, Span::styled(text.to_owned(), Style::default().fg(theme.muted))]
 }
 
 /// One block per main step in the colour of who moves it, and its id under it, in `room` columns; the steps that do

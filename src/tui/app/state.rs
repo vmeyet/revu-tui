@@ -34,6 +34,8 @@ pub(crate) struct Settings {
     pub(crate) triage: bool,
     /// `[tracks] guesses`.
     pub(crate) track_guesses: bool,
+    /// `[tracks] ai` names a model, and there is an agent to run it.
+    pub(crate) track_overviews: bool,
     /// `[notify] enabled`: a desktop notification when an MR lands in To review.
     pub(crate) notify: bool,
     /// The hosts the queue draws from: which forge each MR is on, and its row's tag.
@@ -118,7 +120,8 @@ pub(crate) struct App {
     pub(crate) opened: HashMap<MrKey, DateTime<Utc>>,
     pub(crate) queue_selected: usize,
     pub(crate) queue_scroll: usize,
-    pub(crate) tracks: super::Tracks,
+    /// Boxed, as the tests hold several `App`s on the stack.
+    pub(crate) tracks: Box<super::Tracks>,
     pub(super) trail: super::trail::Trail,
     pub(crate) filter: Filter,
     /// The saved view the filter came from, named in the queue title until the filter changes.
@@ -272,7 +275,9 @@ pub(crate) struct App {
     pub(crate) triage: bool,
     /// Tracks show the MRs that probably do a step.
     pub(super) track_guesses: bool,
-    /// What the config switched on at start, so `:ai on` can bring it back after `:ai off`.
+    /// The config lets an AI write a line on a track; `:ai off` leaves it as it is.
+    pub(super) track_overviews: bool,
+    /// Whether the config switched Jev on at start, so `:ai on` can bring it back after `:ai off`.
     pub(crate) triage_configured: bool,
     /// The local id of the last draft written.
     pub(crate) next_draft: LocalDraftId,
@@ -330,7 +335,7 @@ impl App {
             opened: HashMap::new(),
             queue_selected: 0,
             queue_scroll: 0,
-            tracks: super::Tracks::default(),
+            tracks: Box::default(),
             trail: super::trail::Trail::default(),
             filter: Filter::default(),
             view: None,
@@ -418,6 +423,7 @@ impl App {
             triage_configured: settings.triage,
             triage: settings.triage,
             track_guesses: settings.track_guesses,
+            track_overviews: settings.track_overviews,
             next_draft: LocalDraftId::default(),
             next_save: 0,
             verdicts: HashMap::new(),

@@ -1,6 +1,7 @@
 //! The tracks of the queue: all of them, and the one the reader opened, on its page or beside a diff.
 use super::keys::moved_row;
 use super::mouse::NOTCH_ROWS;
+use super::track_overview::OverviewAsks;
 use super::track_page::GuessRow;
 use super::track_rows::{RowId, TrackRow};
 use super::track_scores::StepScores;
@@ -29,6 +30,7 @@ pub(crate) struct Tracks {
     pub(super) last_ask: u64,
     /// Boxed as `plans` is.
     pub(super) scores: Box<StepScores>,
+    pub(super) overviews: OverviewAsks,
     /// Kept by identity, so the rows may move under it; `None` until the page shows a row.
     cursor: Option<RowId>,
     pub(crate) scroll: usize,
@@ -50,7 +52,7 @@ pub(super) enum Showing {
 impl Tracks {
     /// Before another queue takes the place of this one: it has a memory of its own.
     pub(super) fn forget(&mut self) {
-        (self.memory, self.origin) = (None, Origin::Cache);
+        (self.memory, self.origin, self.overviews.awaits_unlisted) = (None, Origin::Cache, false);
     }
 
     /// The tracks, then the steps that wait on me, the most pressing first, then the ones that can start.
@@ -483,7 +485,7 @@ mod tests {
         let stack = app.tracks.all[0].clone();
         let goal = plan_track("# Plan: x\n\n## Goal\nAnyone can export.\n\n## Steps\n- [ ] **A. Job.**\n");
         let bare = plan_track("# Plan: x\n\n## Steps\n- [ ] **A. Job.**\n");
-        let said = |app: &App| [&stack, &goal, &bare].map(|track| about(app, track));
+        let said = |app: &App| [&stack, &goal, &bare].map(|track| ratatui::text::Line::from(about(app, track)).to_string());
         assert_eq!(said(&app), ["nina · 2d", "Anyone can export.", ""]);
         app.everywhere = true;
         assert_eq!(said(&app), ["acme/widgets · nina · 2d", "Anyone can export.", "acme/widgets"]);

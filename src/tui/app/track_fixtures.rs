@@ -47,6 +47,16 @@ pub(super) fn on_tracks(sections: Sections) -> App {
     app
 }
 
+/// The memory of acme/widgets, empty.
+pub(super) fn memory_lands() -> Incoming {
+    Incoming::TrackMemory { scope: Some("acme/widgets".into()), memory: Box::default() }
+}
+
+/// What the forge says is open in acme/widgets.
+pub(super) fn queue_lands(sections: Sections) -> Incoming {
+    queue_answer(Some("acme/widgets"), sections, false)
+}
+
 pub(super) fn many_tracks(count: u64) -> Sections {
     let pair = |at: u64| [1, 2].map(|step| stacked(at * 10 + step, "lea", &format!("feat: part {at}"), (&format!("many{at}"), step), 3));
     Sections { open: (1..=count).flat_map(pair).collect(), ..Sections::default() }
@@ -96,7 +106,7 @@ pub(super) fn on_a_guess() -> App {
         QueueMr { description: format!("Plan: {PLAN}#B"), ..mergeable(stacked(420, "nina", "feat: stream the rows", ("rows", 1), 1)) };
     let mut app = on_tracks(Sections { mine: vec![rows], open: vec![guessed()], ..Sections::default() });
     app.apply(plan_lands());
-    app.apply(Incoming::TrackMemory { scope: app.scope(), memory: Box::default() });
+    app.apply(memory_lands());
     press(&mut app, "g");
     app.handle_key(code(KeyCode::Enter));
     press(&mut app, "G");

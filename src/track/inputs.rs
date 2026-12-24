@@ -1,6 +1,6 @@
 //! From a queue to the tracks: what to show, what to save and what to ask the forge, for the TUI and `revu tracks` alike.
 use super::score::{ScoredTracks, Scoring};
-use super::{Memory, Plans, ScoreOf, Sighting, ToScore, Track, Unlisted, from_queue};
+use super::{Memory, Overviews, Plans, ScoreOf, Sighting, ToScore, Track, Unlisted, from_queue};
 use crate::agent::Watched;
 use crate::forge::{Hosts, Identities, MrKey, Sections};
 use chrono::{DateTime, NaiveDate, Utc};
@@ -23,6 +23,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) sessions: &'a [Arc<Watched>],
     /// When I last read what the agents did in each MR.
     pub(crate) last_read: &'a HashMap<MrKey, DateTime<Utc>>,
+    pub(crate) overviews: &'a Overviews,
     pub(crate) today: NaiveDate,
     /// `[tracks] guesses`.
     pub(crate) guesses: bool,
@@ -56,13 +57,18 @@ pub(crate) struct Outcome {
 }
 
 impl Outcome {
-    fn with_tracks(self, change: fn(Track) -> Track) -> Self {
+    fn with_tracks(self, change: impl FnMut(Track) -> Track) -> Self {
         Self { tracks: self.tracks.into_iter().map(change).collect(), ..self }
     }
 }
 
 impl Inputs<'_> {
     pub(crate) fn outcome(self) -> Outcome {
+        let overviews = self.overviews;
+        self.with_guesses().with_tracks(|track| overviews.on(track))
+    }
+
+    fn with_guesses(self) -> Outcome {
         let Self { sections, me, plans, guesses, scores, .. } = self;
         let outcome = self.with_guesses_in_prose();
         if !guesses {
@@ -134,6 +140,7 @@ mod tests {
             shown,
             sessions: &[],
             last_read: &HashMap::new(),
+            overviews: &Overviews::default(),
             today,
             guesses: true,
             scores: None,
@@ -230,6 +237,7 @@ mod tests {
                 shown: &[],
                 sessions: &[],
                 last_read: &HashMap::new(),
+                overviews: &Overviews::default(),
                 today: today(),
                 guesses: true,
                 scores: None,
@@ -266,6 +274,7 @@ mod tests {
                 shown: &[],
                 sessions: &[],
                 last_read: &HashMap::new(),
+                overviews: &Overviews::default(),
                 today: today(),
                 guesses: true,
                 scores: Some(&|_| None),

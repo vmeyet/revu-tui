@@ -69,6 +69,7 @@ mod track_choices;
 #[cfg(test)]
 mod track_fixtures;
 mod track_memory;
+mod track_overview;
 mod track_page;
 mod track_rows;
 mod track_scores;
@@ -129,7 +130,7 @@ use crate::forge::{
 };
 use crate::review::{Draft, Review};
 pub(crate) use crate::review::{Entry, EntryKind};
-use crate::track::{Edit, Memory, Sighting, Unlisted};
+use crate::track::{Edit, Memory, Overview, Overviews, Sighting, Track, TrackId, Unlisted};
 use chrono::{DateTime, Utc};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -189,6 +190,8 @@ pub(crate) enum Action {
         edit: Box<Edit>,
         order: u64,
     },
+    /// Have the AI write a line on this track and on each of its steps, as they stand.
+    WriteOverview(Box<Track>),
     /// Paint from the cache at once, then fetch the MR, its diffs and its discussions.
     Open(MrKey),
     /// Load these MRs into the cache ahead of time, quietly: nothing answers.
@@ -622,6 +625,13 @@ pub(crate) enum Incoming {
     TrackMemory {
         scope: Option<ProjectPath>,
         memory: Box<Memory>,
+    },
+    /// What an AI wrote before of the tracks of every scope.
+    Overviews(Overviews),
+    /// What an AI wrote of `track`; `None` when it could not.
+    Overview {
+        track: TrackId,
+        overview: Option<Box<Overview>>,
     },
     /// Where the MRs that left the queue of `scope` stand, those the forge answered for; `ask` is the number of the ask.
     Unlisted {

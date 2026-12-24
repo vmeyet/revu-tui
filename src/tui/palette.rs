@@ -90,7 +90,7 @@ pub(crate) enum Command {
     View(String),
     /// `:ai off`: no more AI calls this session.
     AiOff,
-    /// `:ai on`: Jev answers again, when the config switched it on.
+    /// `:ai on`: back to what the config switched on.
     AiOn,
     /// `:share [target]`: post the MR through a `[share]` command, after a preview.
     Share(Option<String>),

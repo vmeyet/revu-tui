@@ -130,14 +130,15 @@ impl App {
     /// What every key, click and paste leaves through: the terminal is in front, rows may have moved under the cursor,
     /// by a key, a sort or a filter, and the cursor's worktree shows beside them. With the keys elsewhere, the rows are
     /// left alone: another way of opening may have moved the diff away from the cursor. Whichever way a diff came back in
-    /// front, what its agent did is read.
+    /// front, what its agent did is read. A track just opened asks for its overview.
     pub(super) fn after_input(&mut self, actions: Vec<Action>) -> Vec<Action> {
         self.terminal_focused = true;
         self.follow_finished_search();
         self.forget_trail_on_the_queue();
         let sent = self.sending(actions);
         let read = self.read_agent_on_screen().into_iter().collect();
-        [sent, read, self.follow_the_row()].concat()
+        let overview = self.start_due_overview().into_iter().collect();
+        [sent, read, overview, self.follow_the_row()].concat()
     }
 
     /// The cursor's worktree, while the keys are on the rows.
