@@ -54,6 +54,7 @@ With Claude Code, the queue and `revu local`'s worktrees show what the session o
 
 Only a row whose session revu remembers wears a mark: open it once with `a`, or pick it with `:session pick`.
 revu asks Claude Code once for every row when the queue loads, then every 15 seconds; no request goes to the forge.
+[`revu tracks`](tracks.md#the-agents-on-the-steps) shows the sessions on the steps they work on, and what they ask.
 
 ## A quick review before yours
 

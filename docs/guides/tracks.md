@@ -247,11 +247,30 @@ Each track lists its steps with who moves next and why.
 | `blocked` | What the plan says after `Blocked by` |
 | `nobody` | Nobody revu can name, for example an MR that needs an approval with no reviewer left: the reason says more |
 
+## The agents on the steps
+
+With `[agent] enabled` and Claude Code, `revu tracks` reads what your [agent sessions](agent.md) are doing, and puts each one on its steps.
+It counts them at the top: `2 agents ask you · 4 working · 1 agent in no track`.
+After the name of a step, `?` is an agent that asks, `»` one at work, `○` one that finished, and `◌` one that stopped.
+
+Only a fact puts a session on a step, the first of these that fits:
+
+1. revu remembers the session for an MR of the step: you opened it with `a`.
+2. It runs in a worktree on the branch of your MR of the step, or on one that names the plan and the step: `feat/export-c`.
+3. Claude Code lists an MR of the step among those of the session.
+
+A session in the main folder of a checkout goes by no branch, as any session may start there.
+Nor does one on another host than your default one, or on the branch of someone else's MR: a fork may use the same name.
+On a step with several sessions, the one that asks comes first, then one that works, then one that finished.
+`--json` has the question of a session that asks, only when Claude Code wrote it down, which it does not always do.
+
 ## Use it in a script
 
 `revu tracks --json` prints `waits_on_you` and `can_start`, in the same order, and `tracks` with every step.
 The `about` of a track is its line of text, and `by` says who wrote it.
 That is `reader` for you, `plan` for the goal of the plan, or `facts` for what revu knows of its MRs.
+`agents` counts those that ask and work, and names those `in_no_track`.
+Each step lists its own `agents`, with `state`, `since`, `question` and the fact they are `tied_by`.
 Each step that can start comes with its `brief`: the goal, the step, its decisions and the line that links the MR back.
 
 ```sh

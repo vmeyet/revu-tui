@@ -1,7 +1,9 @@
 //! From a queue to the tracks: what to show, what to save and what to ask the forge, for the TUI and `revu tracks` alike.
 use super::{Memory, Plans, Sighting, Track, Unlisted, from_queue};
+use crate::agent::Watched;
 use crate::forge::{Hosts, Identities, Sections};
 use chrono::NaiveDate;
+use std::sync::Arc;
 
 /// All the tracks are made of.
 pub(crate) struct Inputs<'a> {
@@ -15,6 +17,8 @@ pub(crate) struct Inputs<'a> {
     pub(crate) memory: Option<Memory>,
     /// The tracks of the queue before this one, which have the rows of the MRs that left since.
     pub(crate) shown: &'a [Track],
+    /// The sessions of the agents, tied to the steps by facts alone.
+    pub(crate) sessions: &'a [Arc<Watched>],
     pub(crate) today: NaiveDate,
 }
 
@@ -43,16 +47,16 @@ pub(crate) struct Outcome {
 
 impl Inputs<'_> {
     pub(crate) fn outcome(self) -> Outcome {
-        let Self { sections, origin, hosts, me, plans, memory, shown, today } = self;
+        let Self { sections, origin, hosts, me, plans, memory, shown, sessions, today } = self;
         let Some(memory) = memory else {
-            let tracks = from_queue(sections, hosts, me, plans, &Memory::default());
+            let tracks = from_queue(sections, hosts, me, plans, &Memory::default(), sessions);
             return Outcome { tracks, memory: None, to_save: None, unlisted: None };
         };
         let memory = match origin {
             Origin::Forge | Origin::ForgeAsked => memory.after_queue(sections, shown),
             Origin::Cache => memory.over_cached_queue(sections),
         };
-        let tracks = from_queue(sections, hosts, me, plans, &memory);
+        let tracks = from_queue(sections, hosts, me, plans, &memory, sessions);
         if origin == Origin::Cache {
             return Outcome { tracks: memory.without_past(tracks, plans, today), memory: Some(memory), to_save: None, unlisted: None };
         }
@@ -76,7 +80,7 @@ mod tests {
     fn outcome(sections: &Sections, origin: Origin, memory: Option<Memory>, shown: &[Track], days: i64) -> Outcome {
         let (hosts, me) = (Hosts::one("gitlab.com", Kind::GitLab), "nina".into());
         let today = today() + chrono::Duration::days(days);
-        Inputs { sections, origin, hosts: &hosts, me: &me, plans: None, memory, shown, today }.outcome()
+        Inputs { sections, origin, hosts: &hosts, me: &me, plans: None, memory, shown, sessions: &[], today }.outcome()
     }
 
     fn stack() -> Sections {

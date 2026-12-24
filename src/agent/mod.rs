@@ -13,6 +13,7 @@ mod spec;
 mod subject;
 mod terminal;
 mod timed;
+mod watch;
 mod worktree;
 
 use crate::cache::Cache;
@@ -27,12 +28,14 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub(crate) use claude::mr_page;
 pub(crate) use custom::check;
 #[cfg(test)]
 pub(crate) use finding::tests::FULL_COMMENT;
 pub(crate) use place::check_split;
-pub(crate) use subject::{Branch, Mr, Subject};
+pub(crate) use subject::{Branch, Mr, Subject, one_line, shortened};
 pub(crate) use terminal::Terminal;
+pub(crate) use watch::{ProjectBranch, Watched};
 
 /// A listing, or a terminal asked for a pane, answers well within this; past it the program is stuck.
 const QUICK_TIMEOUT: Duration = Duration::from_secs(15);
@@ -207,7 +210,8 @@ pub(crate) struct Session {
 }
 
 /// What a session is doing, most pressing first, so the smallest of several is the one to show.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum SessionState {
     /// It asks the reader something: a question, or a permission.
     Waiting,
@@ -219,7 +223,7 @@ pub(crate) enum SessionState {
 }
 
 impl SessionState {
-    /// Its one-column mark, on every screen.
+    /// Its one-column mark, on every screen and in `revu tracks`.
     pub(crate) const fn symbol(self) -> &'static str {
         match self {
             Self::Waiting => "?",
