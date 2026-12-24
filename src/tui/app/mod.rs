@@ -520,7 +520,10 @@ pub(crate) enum Failure {
         to: Post,
     },
     /// Jev could not answer; the views go on without its marks.
-    Triage,
+    Triage {
+        /// The row of the queue it was asked about; `None` for the open MR.
+        row: Option<MrKey>,
+    },
     /// The quick review of `key` stopped; the drafts it wrote before stay.
     QuickReview {
         key: MrKey,

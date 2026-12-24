@@ -53,7 +53,8 @@ pub(super) fn guesses(plans: &Plans, unplaced: &[Unplaced<'_>], authors: &Author
         let by_author = || authors.only_plan_of(mr).filter(|_| !mr.description.contains(".md"));
         let Some(place) = named_plan.or_else(by_author) else { continue };
         let plan = &plans.plans[place];
-        let is_refused = refusals.has(&plans.id_of(plan), &mr.key());
+        let (track, key) = (plans.id_of(plan), mr.key());
+        let is_refused = if named_plan.is_some() { refusals.of_named_plan(&track, &key) } else { refusals.of_likely_plan(&track, &key) };
         let Some(said) = step_said(plan, &mr.description).filter(|_| !is_refused) else { continue };
         let step = &plan.steps[said.place];
         if !step.notes.is_ticked && (named_plan.is_some() || !step.id.is_number()) {
@@ -217,6 +218,17 @@ mod tests {
         assert_eq!(track(vec![part_of_the_plan()], &refused).guesses, []);
         let back = chosen(refused, &before, None);
         assert_eq!(track(vec![part_of_the_plan()], &back).guesses, before.guesses);
+    }
+
+    #[test]
+    fn an_mr_that_names_another_plan_is_a_guess_there_once_the_plan_that_refused_it_is_deleted() {
+        let refused =
+            Edit::of_mr(&track(vec![part_of_the_plan()], &Memory::default()), part_of_the_plan().key(), Some(Choice::Refused), today());
+        let other = Plan::parse("docs/plans/other.md", "## Steps\n- [ ] **A. Job.**\n- [ ] **C. Bar.**\n").unwrap();
+        let other = Plans { project: "acme/widgets".into(), plans: vec![other.with_my_change(true)] };
+        let open = vec![saying("Part of docs/plans/other.md.\nIt does step C.")];
+        let tracks = fixture::tracks(&Sections { open, ..Sections::default() }, Some(&other), &Memory::default().with_edit(&refused));
+        assert_eq!(tracks.iter().map(|track| track.guesses.len()).sum::<usize>(), 1);
     }
 
     #[test]

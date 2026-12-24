@@ -280,8 +280,10 @@ pub(crate) struct App {
     pub(crate) next_save: u64,
     /// What Jev said about each queue MR.
     pub(crate) verdicts: HashMap<MrKey, crate::ai::triage::Verdict>,
-    /// MRs Jev is being asked about right now, so a new queue does not ask twice.
-    pub(crate) triage_asked: HashSet<MrKey>,
+    /// MRs Jev is being asked about right now, so a new queue does not ask twice, each with the `times_ai_on` it was asked at.
+    pub(crate) triage_asked: HashMap<MrKey, u32>,
+    /// How many times the reader typed `:ai on`: a failure from before the last one says nothing of Jev now.
+    pub(crate) times_ai_on: u32,
     /// What Jev read in each opened MR, with the head commit it read.
     pub(crate) readings: HashMap<MrKey, (crate::forge::Sha, crate::ai::triage::Reading)>,
     pub(crate) toast: Option<Toast>,
@@ -419,7 +421,8 @@ impl App {
             next_draft: LocalDraftId::default(),
             next_save: 0,
             verdicts: HashMap::new(),
-            triage_asked: HashSet::new(),
+            triage_asked: HashMap::new(),
+            times_ai_on: 0,
             readings: HashMap::new(),
             offline: None,
             poll: Poll::default(),

@@ -102,8 +102,7 @@ impl Choices {
     }
 }
 
-/// The MRs the reader refused, by track. Until revu knows where a plan whose file is gone moved to, what they refused there is
-/// refused everywhere.
+/// The MRs the reader refused, by track.
 pub(super) struct Refusals<'a> {
     by_track: HashMap<&'a TrackId, &'a Choices>,
     of_plans_gone: Vec<&'a Choices>,
@@ -116,8 +115,15 @@ impl<'a> Refusals<'a> {
         Self { by_track: choices, of_plans_gone }
     }
 
-    pub(super) fn has(&self, track: &TrackId, mr: &MrKey) -> bool {
-        self.by_track.get(track).into_iter().chain(&self.of_plans_gone).any(|choices| choices.is_refused(mr))
+    /// Whether the MR that names the plan of `track` was refused there.
+    pub(super) fn of_named_plan(&self, track: &TrackId, mr: &MrKey) -> bool {
+        self.by_track.get(track).is_some_and(|choices| choices.is_refused(mr))
+    }
+
+    /// The same for an MR that names no plan. It may have been refused in this one before its file moved, so a refusal in any plan
+    /// whose file is gone counts too.
+    pub(super) fn of_likely_plan(&self, track: &TrackId, mr: &MrKey) -> bool {
+        self.of_named_plan(track, mr) || self.of_plans_gone.iter().any(|choices| choices.is_refused(mr))
     }
 }
 
@@ -153,7 +159,7 @@ mod tests {
     }
 
     #[test]
-    fn what_was_refused_in_a_plan_whose_file_is_gone_is_refused_in_the_others_too() {
+    fn a_refusal_in_a_plan_whose_file_is_gone_counts_for_an_mr_that_names_no_plan() {
         let plans = |path: &str| Plans {
             project: "acme/widgets".into(),
             plans: vec![super::super::Plan::parse(path, "## Steps\n- [ ] Rows\n").unwrap()],
@@ -161,7 +167,8 @@ mod tests {
         let id = |path: &str| TrackId::Plan { project: "acme/widgets".into(), path: path.into() };
         let (old, new) = (id("docs/plans/a.md"), id("docs/plans/done/a.md"));
         let refused = Choices::default().with(&key(1), Some(Choice::Refused));
-        let has = |there: &str| Refusals::new(HashMap::from([(&old, &refused)]), &plans(there)).has(&new, &key(1));
-        assert_eq!((has("docs/plans/done/a.md"), has("docs/plans/a.md")), (true, false));
+        let likely = |there: &str| Refusals::new(HashMap::from([(&old, &refused)]), &plans(there)).of_likely_plan(&new, &key(1));
+        assert_eq!((likely("docs/plans/done/a.md"), likely("docs/plans/a.md")), (true, false));
+        assert!(!Refusals::new(HashMap::from([(&old, &refused)]), &plans("docs/plans/done/a.md")).of_named_plan(&new, &key(1)));
     }
 }

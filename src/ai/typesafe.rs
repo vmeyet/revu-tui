@@ -201,11 +201,13 @@ async fn read_error_message(response: reqwest::Response) -> String {
     crate::sanitize::text(&message).chars().take(MOST_ERROR_CHARS).collect()
 }
 
-/// The words of the service alone: the rest of a detail may hold what was sent, and this reaches the log.
+/// The words of the service alone, else its code: the rest of a detail may hold what was sent, and this reaches the log.
 fn said_in(detail: &Value) -> Option<String> {
-    let of_part = |part: &Value| ["message", "msg"].iter().find_map(|field| part.get(field)?.as_str().map(str::to_owned));
+    let of_part = |part: &Value| match part {
+        Value::String(said) => Some(said.clone()),
+        part => ["message", "msg", "code"].iter().find_map(|field| part.get(field)?.as_str().map(str::to_owned)),
+    };
     match detail {
-        Value::String(detail) => Some(detail.clone()),
         Value::Array(parts) => Some(parts.iter().filter_map(of_part).collect::<Vec<_>>().join("; ")).filter(|said| !said.is_empty()),
         detail => of_part(detail),
     }
@@ -337,5 +339,21 @@ mod tests {
         let detail = json!([{"loc": ["body", "state"], "msg": "field required", "input": "text of an MR"}]);
         assert_eq!(said_in(&detail).as_deref(), Some("field required"));
         assert_eq!(said_in(&json!({"input": "text of an MR"})), None);
+    }
+
+    #[test]
+    fn a_quota_told_by_a_code_or_in_a_list_is_still_one() {
+        for detail in [json!({"code": "quota_exceeded"}), json!(["quota exceeded"])] {
+            assert!(matches!(classify_failure(429, &said_in(&detail).unwrap()), Failure::Final(_)), "{detail}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_long_error_message_is_cut() {
+        let server = MockServer::start().await;
+        let answer = ResponseTemplate::new(400).set_body_json(json!({"detail": "x".repeat(5_000)}));
+        Mock::given(method("POST")).respond_with(answer).mount(&server).await;
+        let error = TypeSafe::new(&server.uri(), "test-key").unwrap().ask(&json!("x"), &QUESTIONS).await.unwrap_err();
+        assert_eq!(error.0, format!("HTTP 400: {}", "x".repeat(MOST_ERROR_CHARS)));
     }
 }
