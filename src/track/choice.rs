@@ -59,8 +59,12 @@ impl Choices {
         self.0.is_empty()
     }
 
+    pub(super) fn of_mr(&self, mr: &MrKey) -> Option<&Choice> {
+        self.0.get(mr)
+    }
+
     pub(super) fn is_refused(&self, mr: &MrKey) -> bool {
-        self.0.get(mr) == Some(&Choice::Refused)
+        self.of_mr(mr) == Some(&Choice::Refused)
     }
 
     /// Each MR the reader put in the track, with its step.

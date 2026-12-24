@@ -128,15 +128,11 @@ impl Record {
         !self.words.is_empty() || !self.choices.is_empty()
     }
 
-    /// An MR the reader put here leaves with their choice; the next queue brings it back when a fact says so too.
+    /// The MR stays one of the record whatever the choice: a merged one is in no queue to bring it back, and the facts say where it goes.
     fn with_change(self, change: &Change) -> Self {
         match change {
             Change::Text(field, text) => Self { words: self.words.with(*field, text.clone()), ..self },
-            Change::Mr(mr, choice) => {
-                let stays = matches!(choice, Some(Choice::Added(_))) || !self.choices.added().any(|(added, _)| added == mr);
-                let members = self.members.into_iter().filter(|member| stays || member.mr != *mr).collect();
-                Self { members, choices: self.choices.with(mr, choice.clone()), ..self }
-            }
+            Change::Mr(mr, choice) => Self { choices: self.choices.with(mr, choice.clone()), ..self },
         }
     }
 }
@@ -439,6 +435,11 @@ impl Memory {
             both.is_some_and(|(mr, below)| mr.target_branch != below.source_branch)
         };
         self.records.members().filter(no_longer_builds_on_it).map(|(_, member)| member.mr.clone()).collect()
+    }
+
+    /// What the reader chose of `mr` in `track`.
+    pub(crate) fn choice_of(&self, track: &TrackId, mr: &MrKey) -> Option<&Choice> {
+        self.records.0.iter().find(|record| record.id == *track)?.choices.of_mr(mr)
     }
 
     /// Whether the choices of the reader are of the same tracks in `other`: a plan whose file moved takes them along.

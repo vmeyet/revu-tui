@@ -187,6 +187,28 @@ mod tests {
         assert_eq!(track(vec![], &merged).progress(), "2 of 4 merged");
     }
 
+    /// The step C and the MRs of the track once `mr`, accepted then merged, got `choice`.
+    fn once_merged(mr: QueueMr, choice: Option<Choice>) -> (Stage, Vec<(String, u64)>) {
+        let before = track(vec![part_of_the_plan()], &accepted());
+        let sections = Sections { open: vec![part_of_the_plan()], ..Sections::default() };
+        let sighting = accepted().new_sighting(std::slice::from_ref(&before), &sections, Some(&plans()), today()).unwrap();
+        let merged = accepted().with_sighting(&sighting).with_found(vec![FoundMr { mr, state: MrState::Merged }]);
+        let now = track(vec![], &chosen(merged, &before, choice));
+        let mrs = now.steps.iter().flat_map(|step| step.mrs.iter().map(|member| (step.id.to_string(), member.mr.number)));
+        (now.steps.iter().find(|step| step.id.to_string() == "C").unwrap().stage, mrs.collect())
+    }
+
+    #[test]
+    fn a_merged_mr_a_link_puts_in_its_step_stays_there_once_the_choice_is_taken_back() {
+        let linked = QueueMr { description: format!("Plan: {PATH}#C"), ..part_of_the_plan() };
+        assert_eq!(once_merged(linked, None), (Stage::Merged, vec![("C".into(), 42)]));
+    }
+
+    #[test]
+    fn a_merged_mr_that_names_the_plan_stays_beside_once_refused() {
+        assert_eq!(once_merged(part_of_the_plan(), Some(Choice::Refused)), (Stage::CanStart, vec![("!42".into(), 42)]));
+    }
+
     #[test]
     fn a_refused_mr_is_no_guess_any_more_until_it_is_taken_back() {
         let before = track(vec![part_of_the_plan()], &Memory::default());

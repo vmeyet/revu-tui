@@ -3,7 +3,7 @@
 use super::track_page::GuessRow;
 use super::{Action, App};
 use crate::forge::QueueMr;
-use crate::track::{Choice, Edit, Guess, MatchedBy, Step};
+use crate::track::{Choice, Edit, Guess, MatchedBy, Step, Track, TrackStep};
 
 impl App {
     /// `enter` on a guess: its MR does that step.
@@ -18,16 +18,25 @@ impl App {
         if let Some(guess) = self.tracks.guess_here().map(|row| row.guess.clone()) {
             return self.answer_guess(&guess, Choice::Refused);
         }
-        let step = self.tracks.step_here().map(|here| here.step).filter(|_| self.tracks.shows_one());
-        let Some(step) = step else {
+        let Some(TrackStep { track, step }) = self.tracks.step_here().filter(|_| self.tracks.shows_one()) else {
             self.toast("open the track first: x acts on the MR of a step");
             return vec![];
         };
-        let Some(guess) = added_by_reader(step) else {
+        let Some(guess) = self.added_by_reader(track, step) else {
             self.toast(self.why_it_stays(step));
             return vec![];
         };
         self.answer_guess(&guess, Choice::Refused)
+    }
+
+    /// The MR the reader put in `step`, as the guess it was: the one the other keys act on when it is one of theirs.
+    fn added_by_reader(&self, track: &Track, step: &Step) -> Option<Guess> {
+        let next = step.next_mr().map(QueueMr::key);
+        let added = step.mrs.iter().filter(|member| member.matched_by == MatchedBy::Reader);
+        let member = added.max_by_key(|member| (Some(member.mr.key()) == next, member.is_open()))?;
+        let choice = self.tracks.memory.as_ref().and_then(|memory| memory.choice_of(&track.id, &member.mr.key()));
+        let put_in = if let Some(Choice::Added(put_in)) = choice { put_in } else { &step.id };
+        Some(Guess::of_added(&member.mr, put_in))
     }
 
     fn why_it_stays(&self, step: &Step) -> String {
@@ -68,14 +77,9 @@ impl App {
     }
 }
 
-/// The MR the reader put in `step`, as the guess it was.
-fn added_by_reader(step: &Step) -> Option<Guess> {
-    let member = step.mrs.iter().find(|member| member.matched_by == MatchedBy::Reader)?;
-    Some(Guess::of_added(&member.mr, &step.id))
-}
-
 #[cfg(test)]
 mod tests {
+    use crate::forge::{FoundMr, MrState};
     use crate::track::{Choice, StepId};
     use crate::tui::app::test_support::*;
     use crate::tui::app::track_fixtures::*;
@@ -161,6 +165,55 @@ mod tests {
         assert_eq!(row_here(&app), Some((450, Some(Choice::Refused))));
         press(&mut app, "x");
         assert_eq!(facts(&app).0, ["B", "C"], "back where the reader had put it");
+    }
+
+    fn select_step(app: &mut App, id: &str) {
+        let (track, page) = app.tracks.page().unwrap();
+        let row = page.graph.rows.iter().position(|row| track.steps[row.step].id.to_string() == id).unwrap();
+        app.tracks.select(row);
+    }
+
+    #[test]
+    fn x_twice_on_a_step_puts_back_an_mr_accepted_in_the_same_visit() {
+        let mut app = on_a_guess();
+        enter(&mut app);
+        select_step(&mut app, "C");
+        press(&mut app, "xx");
+        assert_eq!(facts(&app).0, ["B", "C"]);
+    }
+
+    #[test]
+    fn x_on_a_step_with_two_mrs_takes_out_the_one_the_other_keys_act_on() {
+        let mut app = on_a_guess();
+        let other = QueueMr { number: 460, source_branch: "other".into(), ..guessed() };
+        let queue = |open| queue_answer(Some("acme/widgets"), Sections { open, ..Sections::default() }, false);
+        app.apply(queue(vec![guessed(), other.clone()]));
+        enter(&mut app);
+        press(&mut app, "G");
+        enter(&mut app);
+        app.apply(queue(vec![other]));
+        let merged = FoundMr { mr: guessed(), state: MrState::Merged };
+        app.apply(Incoming::Unlisted { scope: app.scope(), ask: app.tracks.last_ask, found: vec![merged] });
+        select_step(&mut app, "C");
+        assert_eq!(app.tracks.next_mr().map(|mr| mr.number), Some(460));
+        press(&mut app, "x");
+        assert_eq!(row_here(&app), Some((460, Some(Choice::Refused))));
+    }
+
+    #[test]
+    fn x_twice_on_an_mr_whose_step_the_plan_dropped_keeps_the_step_it_was_put_in() {
+        let mut app = on_a_guess();
+        enter(&mut app);
+        let text = include_str!("../../track/fixtures/bulk-export-plan.md");
+        let plans = |text: &str| {
+            let plan = crate::track::Plan::parse(PLAN, text).unwrap();
+            Incoming::Plans(Box::new(crate::track::Plans { project: "acme/widgets".into(), plans: vec![plan] }))
+        };
+        app.apply(plans(&text.replace("**C. ", "**K. ")));
+        select_step(&mut app, "!450");
+        press(&mut app, "xx");
+        app.apply(plans(text));
+        assert_eq!(facts(&app).0, ["B", "C"]);
     }
 
     #[test]

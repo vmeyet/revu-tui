@@ -117,8 +117,8 @@ impl TrackPage {
         self.at = PageRow::Guess(guess.mr.key());
         let known = self.answers.iter().position(|answer| answer.guess.mr.key() == guess.mr.key()).map(|at| self.answers.remove(at));
         let is_again = known.as_ref().is_some_and(|known| known.choice == choice);
-        let was_added = || guess.is_added_by_reader().then(|| Choice::Added(guess.step.clone()));
-        let before = known.map_or_else(was_added, |known| known.before);
+        let was_added = guess.is_added_by_reader().then(|| Choice::Added(guess.step.clone()));
+        let before = was_added.or_else(|| known?.before);
         if is_again || before.as_ref() == Some(&choice) {
             return before;
         }

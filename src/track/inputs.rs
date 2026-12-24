@@ -63,15 +63,16 @@ impl Inputs<'_> {
 
     fn with_every_guess(self) -> Outcome {
         let Self { sections, origin, hosts, me, plans, memory, shown, sessions, last_opened, today, .. } = self;
+        let tracks_over = |memory: &Memory| from_queue(sections, hosts, me, plans, memory, sessions, last_opened);
         let Some(memory) = memory else {
-            let tracks = from_queue(sections, hosts, me, plans, &Memory::default(), sessions, last_opened);
+            let tracks = tracks_over(&Memory::default());
             return Outcome { tracks, memory: None, to_save: None, unlisted: None };
         };
         let memory = match origin {
             Origin::Forge | Origin::ForgeAsked => memory.after_queue(sections, shown),
             Origin::Cache => memory.over_cached_queue(sections),
         };
-        let tracks = from_queue(sections, hosts, me, plans, &memory, sessions, last_opened);
+        let tracks = tracks_over(&memory);
         if origin == Origin::Cache {
             return Outcome { tracks: memory.without_past(tracks, plans, today), memory: Some(memory), to_save: None, unlisted: None };
         }
@@ -83,8 +84,7 @@ impl Inputs<'_> {
         let (memory, tracks) = match &to_save {
             Some(sighting) => {
                 let learnt = memory.clone().with_sighting(sighting);
-                let tracks =
-                    if learnt.has_choices_of(&memory) { tracks } else { from_queue(sections, hosts, me, plans, &learnt, sessions) };
+                let tracks = if learnt.has_choices_of(&memory) { tracks } else { tracks_over(&learnt) };
                 (learnt, tracks)
             }
             None => (memory, tracks),
@@ -207,6 +207,7 @@ mod tests {
                 memory,
                 shown: &[],
                 sessions: &[],
+                last_opened: &HashMap::new(),
                 today: today(),
                 guesses: true,
             }
