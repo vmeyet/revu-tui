@@ -94,7 +94,9 @@ impl Cache {
 
     fn host_caches(&self) -> Vec<Self> {
         let Ok(folders) = std::fs::read_dir(&self.dir) else { return vec![] };
-        let names = folders.filter_map(Result::ok).filter_map(|folder| Host::parse(folder.file_name().to_str()?));
+        // `revu.log` beside them reads as a host name too.
+        let folders = folders.filter_map(Result::ok).filter(|entry| entry.path().is_dir());
+        let names = folders.filter_map(|folder| Host::parse(folder.file_name().to_str()?));
         names.map(|host| Self::in_dir(self.dir.join(host.as_str()))).collect()
     }
 
@@ -182,11 +184,19 @@ impl Cache {
     /// may link to them, and the next queue asks it again. Safe to run twice.
     pub(crate) fn forget_host(&self, host: &Host) -> Result<()> {
         let elsewhere = |pins: BTreeSet<MrKey>| pins.into_iter().filter(|mr| mr.host.other() != Some(host)).collect::<BTreeSet<_>>();
-        for pins in self.files_named(keys::PINS)?.iter().filter(|file| file.strip_suffix(".json").is_some()) {
-            self.update(pins, elsewhere)?;
-        }
-        self.forget_unreadable_of(keys::PINS)?;
+        self.update_every_scope(keys::PINS, elsewhere)?;
         self.files_named(keys::READY)?.iter().try_for_each(|file| remove_if_there(&self.dir.join(file)))
+    }
+
+    /// `update` on the file of `name` of each scope, then drops those set aside as unreadable: what they hold cannot be changed.
+    pub(crate) fn update_every_scope<T>(&self, name: &str, change: impl Fn(T) -> T) -> Result<()>
+    where
+        T: Serialize + DeserializeOwned + Default,
+    {
+        for file in self.files_named(name)?.iter().filter(|file| file.strip_suffix(".json").is_some()) {
+            self.update(file, &change)?;
+        }
+        self.forget_unreadable_of(name)
     }
 
     /// Drops the files of `name` set aside as unreadable, whatever their scope.
@@ -391,8 +401,9 @@ pub(crate) mod keys {
     /// a file written before is never read and the forge is asked again: files without it hold the forge's raw strings.
     const FORGE_TEXT: &str = "v2";
 
-    /// The name of every file of tracks up to its first dot, as `PINS` and `READY` are for theirs.
+    /// The name of every file of tracks up to its first dot, as the names below are for theirs.
     pub(crate) const TRACKS: &str = "tracks";
+    pub(crate) const QUEUE_VIEW: &str = "queue_view";
     pub(super) const PINS: &str = "pins";
     pub(super) const READY: &str = "ready";
 
@@ -448,7 +459,7 @@ pub(crate) mod keys {
 
     /// How the queue of one scope is sorted and grouped, next to its list.
     pub(crate) fn queue_view(project: Option<&ProjectPath>) -> String {
-        scoped("queue_view", project)
+        scoped(QUEUE_VIEW, project)
     }
 
     /// The MRs pinned in the queue of one scope.
@@ -742,6 +753,17 @@ mod tests {
 
     fn there(number: u64) -> MrKey {
         MrKey { host: Where::Other("github.com".into()), ..MrKey::new("acme/widgets", number) }
+    }
+
+    #[test]
+    fn the_files_beside_the_folders_of_the_hosts_are_no_host() {
+        let (dir, cache) = cache();
+        cache.write(&keys::queue(None), &1).unwrap();
+        for file in ["revu.log", "news.json"] {
+            std::fs::write(dir.path().join(file), "x").unwrap();
+        }
+        let found = Cache::in_dir(dir.path()).host_caches();
+        assert_eq!(found.iter().map(|cache| &cache.dir).collect::<Vec<_>>(), [&cache.dir]);
     }
 
     #[test]

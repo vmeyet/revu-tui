@@ -398,7 +398,7 @@ The internals:
 - The tracks of a scope are kept in two files: `keys::tracks` holds only keys, the reader's words and choices, and two days (`track/dates.rs`), so a new `FORGE_TEXT` loses none of it, and `keys::unlisted_mrs` the rows of the MRs that left the queue, asked again when missing.
   Those rows are forge text, so each one is in the cache of its own host, which `revu logout` wipes; `track_store::read` puts them together, and the prune keeps a row while the tracks of any host's cache have it.
   `keys::tracks` names the MRs of every host, so `revu logout` also takes those of its host out of the other caches (`track_store::forget_host`).
-  The same goes for the pins, and for the answers of the ready command, which are dropped whole as their text may link to any host (`Cache::forget_host`).
+  The same goes for the pins and the folds of the queue, and for the answers of the ready command, which are dropped whole as their text may link to any host (`commands::login`).
   A revu left open during a logout keeps its token and its rows until it quits, so it can write them back: `revu logout` of that host again, once it is closed, takes them out.
   The daily prune drops a finished stack 30 days after its last MR or edit, and any other track after 180.
   That is longer than it shows, as the reader may be away while its MRs are open, and a finished plan with boxes not ticked would come back as not started.

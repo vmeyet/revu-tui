@@ -160,7 +160,7 @@ fn stop_when_idle(run: &dyn Run, session: &Session, reference: &str) -> Result<b
 /// The stopped `session`, whose folder is gone: resumed once that same folder is back, since Claude Code is only
 /// known to resume a session where it was started; when the folder comes back elsewhere, a new session there.
 fn without_its_folder(agent: &Agent, subject: &Subject, session: Session, message: Option<&str>) -> Result<Ready> {
-    let folder = agent.folder_again(subject, &session.name, &session.dir)?;
+    let folder = agent.folder_again(subject, &session.dir)?;
     if folder.dir != session.dir {
         return start_in(agent, subject, folder, Case::Replaced, message);
     }
@@ -1053,10 +1053,7 @@ mod tests {
         remembering(&cache, &keys_session(), "old", gone, "ab12cd34");
         let no_checkout = Mr { fields: crate::share::Fields { project: "acme/api".into(), ..mr().fields }, ..mr() };
         let err = format!("{:#}", agent.open(&Subject::Mr(no_checkout), &cache, Choice::Find).unwrap_err());
-        assert!(
-            err.starts_with(&format!("the folder of the stopped session `old`, {gone}, is gone: no checkout of acme/api is known")),
-            "{err}"
-        );
+        assert!(err.starts_with(&format!("the folder of the stopped session, {gone}, is gone: no checkout of acme/api is known")), "{err}");
         assert_eq!(script.lines(), [LIST], "nothing resumes and nothing starts");
     }
 

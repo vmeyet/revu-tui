@@ -36,7 +36,7 @@ pub(super) fn session(
         return Ok(Step::Pick(vec![]));
     }
     let folder = match remembered {
-        Some((kept, _)) => agent.folder_again(subject, &kept.name, &kept.dir)?,
+        Some((kept, _)) => agent.folder_again(subject, &kept.dir)?,
         None => agent.folder(subject)?,
     };
     if let Some((kept, open)) = remembered.filter(|(kept, _)| kept.dir == folder.dir) {

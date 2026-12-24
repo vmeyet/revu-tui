@@ -538,9 +538,9 @@ impl Agent {
     }
 
     /// The folder for a stopped session of `subject` whose own folder `gone` is no longer there; a failure says so
-    /// first, since the reader asked for a session and not for a folder.
-    fn folder_again(&self, subject: &Subject, session: &str, gone: &Path) -> Result<worktree::Folder> {
-        self.folder(subject).with_context(|| format!("the folder of the stopped session `{session}`, {}, is gone", gone.display()))
+    /// first, since the reader asked for a session and not for a folder. It leaves the name out: the log gets it too.
+    fn folder_again(&self, subject: &Subject, gone: &Path) -> Result<worktree::Folder> {
+        self.folder(subject).with_context(|| format!("the folder of the stopped session, {}, is gone", gone.display()))
     }
 
     fn checkout(&self, project: &str) -> Result<&Path> {

@@ -1,6 +1,6 @@
 //! How the queue lays out its rows inside a section: Jev's urgency order, and the folds of sections, projects and
 //! stacks, which are remembered per scope so a repo keeps its own.
-use crate::forge::QueueMr;
+use crate::forge::{Host, QueueMr};
 use serde::{Deserialize, Serialize};
 
 /// Which stacks are unfolded and which sections and projects folded, for one scope.
@@ -24,6 +24,16 @@ impl Default for QueueView {
             closed_sections: folded_at_first(),
             closed_projects: std::collections::BTreeSet::new(),
         }
+    }
+}
+
+impl QueueView {
+    /// Without the stacks and the projects of `host`, which the reader logged out of.
+    pub(crate) fn without_host(self, host: &Host) -> Self {
+        let there = format!("{}/", host.as_str());
+        let is_elsewhere = |id: &String| !id.rsplit(' ').next().is_some_and(|place| place.starts_with(&there));
+        let elsewhere = |ids: std::collections::BTreeSet<String>| ids.into_iter().filter(is_elsewhere).collect();
+        Self { open_stacks: elsewhere(self.open_stacks), closed_projects: elsewhere(self.closed_projects), ..self }
     }
 }
 
@@ -111,6 +121,20 @@ mod tests {
             ViewChange::Stack { id: "acme/widgets!61".into(), open: false }.target(),
             ViewChange::Stack { id: "acme/widgets!61".into(), open: true }.target()
         );
+    }
+
+    #[test]
+    fn logging_out_of_a_host_leaves_the_folds_of_the_others() {
+        let here = numbered(1);
+        let there = QueueMr { host: crate::forge::Where::Other("github.com".into()), ..here.clone() };
+        let folded = |mrs: &[&QueueMr]| QueueView {
+            open_stacks: mrs.iter().map(|mr| TrackId::Stack(mr.key()).to_string()).collect(),
+            closed_projects: mrs.iter().map(|mr| project_fold("TO REVIEW", mr)).collect(),
+            ..QueueView::default()
+        };
+        let left = folded(&[&here, &there]).without_host(&"github.com".into());
+        assert_eq!(left, folded(&[&here]));
+        assert_eq!(left.clone().without_host(&"github.com".into()), left);
     }
 
     #[test]
