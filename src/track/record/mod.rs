@@ -289,6 +289,11 @@ impl Memory {
             .then_seen(Dates::of_track(track, today, |mr| self.state_of(&mr.key()).is_none()))
     }
 
+    /// Without the rows of open MRs `cached` lists, the last queue read: they left it once and came back since, so its rows are newer.
+    pub(crate) fn over_cached_queue(self, cached: &Sections) -> Self {
+        self.after_queue(cached, &[])
+    }
+
     /// What the forge answered on the MRs of `unlisted_to_ask`.
     pub(crate) fn with_found(mut self, found: Vec<FoundMr>) -> Self {
         self.unlisted = with_answers(self.unlisted, found);
@@ -319,6 +324,12 @@ impl Memory {
         let is_settled = |key: &MrKey| self.state_of(key).is_some_and(MrState::is_finished);
         let to_ask: BTreeSet<&MrKey> = self.records.mrs().into_iter().filter(|key| !listed.contains(key) && !is_settled(key)).collect();
         to_ask.into_iter().cloned().collect()
+    }
+
+    /// The MRs that left the queue as they were when it last listed them, for as long as the forge does not say where they
+    /// stand.
+    pub(crate) fn last_listed(&self) -> Vec<FoundMr> {
+        self.unlisted.values().filter(|found| found.state == MrState::Open).cloned().collect()
     }
 
     /// What `tracks`, built from the fresh queue `sections`, `plans` and this memory, change in the records `today`; `None` when

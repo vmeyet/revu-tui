@@ -109,7 +109,8 @@ Building the tracks, `revu tracks` and the page:
 
 1. `commands::list::read_queue` reads the queue as `revu list` does.
    `track_store::read` gives the `Memory` of the tracks, and `Asker::ask` asks where the MRs of a track that left the queue stand: one call per project, and none while nothing left.
-   Only the forge's answer says an MR merged or closed: an MR it did not answer for, and every MR of a queue with `Sections::lacks_open`, stays as the queue last listed it.
+   Only the forge's answer says an MR merged or closed: an MR it did not answer for, and every MR of a queue with `Sections::lacks_open`, stays as the queue last listed it (`Memory::last_listed`), in `revu tracks` as on the page.
+   `revu tracks` reads the cached queue before the fresh one takes its place, to know that row.
 2. `plans::read` asks git for the id of the `[tracks] plans` folder on `origin`'s default branch, as last fetched.
    Only `origin/HEAD` names that branch, as anyone who may push can make a `master`; without it the plans fail with the command that sets it.
    A file a partial clone has not fetched fails the reading, so it never passes for a plan that is no more: the page keeps the plans it had.
@@ -135,7 +136,7 @@ Building the tracks, `revu tracks` and the page:
    What it was built on is forgotten only when both MRs are open and the one above targets another branch.
    When the queue may lack an open MR of the project (`Sections::has_every_open_mr`), no step can start.
    In a plan that writes no needs the order is unknown: only the first step nobody started may start, and only the prerequisites free others.
-6. `track::waits_on_me` lists the steps I move next: merge, review, fix or answer, mark ready; then the step that frees the most, then the one untouched for longest.
+6. `track::waits_on_me` lists the steps I move next: merge, review, fix, answer or get a review, mark ready, try merging; then the step that frees the most, then the one untouched for longest.
    `track::can_start` lists the steps nobody started whose needs are all merged; `Track::brief` is such a step as text for whoever builds it.
 7. `Memory::new_sighting` is what the tracks of a fresh queue add to the memory, `None` when nothing.
    `Records::with_sighting` takes it over what the cache holds: an MR is in one track, so it moves to the one that has it now, a stack that joins a plan included.
@@ -353,6 +354,7 @@ The internals:
 - One commit's diff is kept with its MR, by its sha, under a name of its own: it never changes, and it goes when the MR's folder is pruned.
 - Plan files are kept with the id git gives their folder: while it does not move, git is asked for that id and nothing else.
 - The tracks of a scope are kept in two files: `keys::tracks` holds only keys, the reader's words and two days (`track/dates.rs`), so a new `FORGE_TEXT` loses none of it, and `keys::unlisted_mrs` the rows of the MRs that left the queue, asked again when missing.
+  Those rows are forge text, so each one is in the cache of its own host, which `revu logout` wipes; `track_store::read` puts them together, and the prune keeps a row while the tracks of any host's cache have it.
   The daily prune drops a finished stack 30 days after its last MR or edit, and any other track after 180.
   That is longer than it shows, as the reader may be away while its MRs are open, and a finished plan with boxes not ticked would come back as not started.
   Stage, turn and what a step frees are never stored.

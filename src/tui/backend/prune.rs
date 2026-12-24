@@ -3,7 +3,7 @@
 use super::{Homes, warn_stopped};
 use crate::blocking;
 use crate::cache::{Cache, Kept, keys};
-use crate::forge::{Forge, ProjectPath};
+use crate::forge::{Forge, Host, ProjectPath};
 use crate::log::OrWarn as _;
 use chrono::Utc;
 use std::collections::BTreeMap;
@@ -21,7 +21,8 @@ impl Homes {
     pub(in crate::tui) async fn prune_daily(&self) {
         // No forge to ask, and the stamp belongs to the hosts: a daily `revu local` must not put off their prune.
         if matches!(self.forge, Forge::Local(_)) {
-            return prune(&self.forge, &self.cache).await;
+            prune(&self.forge, &self.cache).await;
+            return self.forget_old_tracks().await;
         }
         let last = blocking::run(|| Ok(Cache::shared().read_entry::<()>(&keys::pruned()))).await.inspect_err(warn_stopped).ok().flatten();
         if last.is_some_and(|entry| entry.age(Utc::now()) < PRUNE_EVERY) {
@@ -31,12 +32,20 @@ impl Homes {
         for (forge, cache) in homes {
             prune(forge, cache).await;
         }
+        self.forget_old_tracks().await;
         let forget_unreadable = || {
             Cache::shared().forget_unreadable(std::time::SystemTime::now(), KEEP_UNTOUCHED);
             Ok(())
         };
         blocking::run(forget_unreadable).await.or_warn("dropping the unreadable cache files");
         blocking::run(|| Cache::shared().write_entry(&keys::pruned(), &())).await.or_warn("noting the prune");
+    }
+
+    async fn forget_old_tracks(&self) {
+        let (main, cache) = (Host::named(self.forge.host()), self.cache.clone());
+        let others: Vec<_> = self.others.iter().map(|home| (home.host.clone(), home.cache.clone())).collect();
+        let forget = move || crate::track_store::forget_old(&[vec![(main?, cache)], others].concat(), Utc::now().date_naive());
+        blocking::run(forget).await.or_warn("dropping old tracks");
     }
 }
 
@@ -62,7 +71,6 @@ async fn prune(forge: &Forge, cache: &Cache) {
         for mr in &gone {
             cache.forget_kept(mr).or_warn("pruning the cache");
         }
-        crate::track_store::forget_old(&cache, Utc::now().date_naive());
         Ok(())
     })
     .await

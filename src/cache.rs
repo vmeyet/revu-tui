@@ -90,11 +90,11 @@ impl Cache {
         self.dir.join(key).is_file()
     }
 
-    /// The scopes this cache holds the tracks of.
+    /// The scopes this cache holds the tracks of, or only the rows of tracks a revu started on another host keeps.
     pub(crate) fn scopes_of_tracks(&self) -> Vec<Option<ProjectPath>> {
         let Ok(files) = std::fs::read_dir(&self.dir) else { return vec![] };
         let projects = files.filter_map(Result::ok).filter_map(|file| keys::project_of_tracks(file.file_name().to_str()?));
-        let every_project = self.has(&keys::tracks(None)).then_some(None);
+        let every_project = (self.has(&keys::tracks(None)) || self.has(&keys::unlisted_mrs(None))).then_some(None);
         every_project.into_iter().chain(projects.map(Some)).collect()
     }
 

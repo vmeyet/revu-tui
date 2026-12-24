@@ -243,6 +243,11 @@ impl Tracks {
         self.all.iter().find(|track| track.id == id)
     }
 
+    /// The cursor is on the card of a whole track, which names none of its MRs.
+    pub(super) fn is_on_a_card(&self) -> bool {
+        self.level == Level::All && matches!(self.rows().get(self.selected()), Some(TrackRow::Track(_)))
+    }
+
     /// The MR of that step the keys act on, the one `enter` opens.
     pub(super) fn next_mr(&self) -> Option<&QueueMr> {
         self.step_here()?.step.next_mr()
@@ -579,7 +584,7 @@ mod tests {
     fn a_track_whose_base_merged_keeps_the_cursor_on_it_and_on_its_waiting_steps() {
         let mut merged = three_tracks();
         merged.mine.remove(0);
-        merged.mine[0].merge_verdict = MergeVerdict::Unknown;
+        merged.mine[0].merge_verdict = MergeVerdict::NotAllowed;
         for (keys, before, after) in [("g", 411, 414), ("gjjjjj", 414, 414)] {
             let mut app = on_tracks(three_tracks());
             press(&mut app, keys);
@@ -756,6 +761,19 @@ mod tests {
         press(&mut app, "-");
         app.apply(Incoming::Failed { what: Failure::Post { key: key.clone(), to: to.clone() }, message: "offline".into() });
         assert!(app.input.is_none() && app.focus == Focus::Tracks);
+    }
+
+    #[test]
+    fn a_title_on_the_card_of_a_track_renames_no_mr_and_one_on_a_step_renames_its_own() {
+        let mut app = on_plan();
+        press(&mut app, ":title Stream every row");
+        assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![]);
+        assert_eq!(toast(&app), "this card is a track: :name renames it, enter shows its MRs");
+        let waiting = app.tracks.rows().iter().position(|row| matches!(row, TrackRow::Waiting(_))).unwrap();
+        app.tracks.select(waiting);
+        press(&mut app, ":title Stream every row");
+        let renamed = app.handle_key(code(KeyCode::Enter));
+        assert!(matches!(renamed.as_slice(), [Action::SetTitle { key, .. }] if key.number == 420), "{renamed:?}");
     }
 
     #[test]

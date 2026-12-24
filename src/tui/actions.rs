@@ -43,7 +43,9 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                     let pins = read_cache(&backend.saves, move |saves| saves.pins(wanted.as_ref())).await;
                     send(Incoming::Pins { scope: scope.clone(), pins });
                     let wanted = scope.clone();
-                    let memory = read_cache(&backend.homes, move |homes| crate::track_store::read(&homes.cache, wanted.as_ref())).await;
+                    let memory =
+                        read_cache(&backend.homes, move |homes| crate::track_store::read(&homes.cache, &homes.others, wanted.as_ref()))
+                            .await;
                     send(Incoming::TrackMemory { scope: scope.clone(), memory: Box::new(memory) });
                 }
                 let wanted = scope.clone();
@@ -89,8 +91,8 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                     send(failed(Failure::Local, &e));
                 }
             }
-            Action::AskUnlisted { scope, unlisted } => {
-                let found = backend.homes.track_asker().ask(scope.as_ref(), unlisted).await;
+            Action::AskUnlisted { scope, unlisted, last_listed } => {
+                let found = backend.homes.track_asker().ask(scope.as_ref(), unlisted, last_listed).await;
                 if !found.is_empty() {
                     send(Incoming::Unlisted { scope, found });
                 }

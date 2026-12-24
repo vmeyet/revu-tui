@@ -71,7 +71,7 @@ pub(super) fn plan_lands() -> Incoming {
 /// A stack of mine that does the steps B and D of the bulk export plan; the second waits on me.
 pub(super) fn stack_of_the_plan() -> Sections {
     let does = |step: &str, mr: QueueMr| QueueMr { description: format!("Plan: {PLAN}#{step}"), ..mr };
-    let rows = does("B", stacked(431, "nina", "feat: rows", ("bulk", 1), 1));
+    let rows = does("B", QueueMr { merge_verdict: MergeVerdict::NotAllowed, ..stacked(431, "nina", "feat: rows", ("bulk", 1), 1) });
     let link = does("D", QueueMr { pipeline: Some(PipelineStatus::Failed), ..stacked(432, "nina", "feat: link", ("bulk", 2), 1) });
     Sections { mine: vec![rows, link], ..Sections::default() }
 }

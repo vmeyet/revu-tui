@@ -666,7 +666,8 @@ mod tests {
             let base_mr = QueueMr { merge_verdict: verdict, ..mr(base, "nina", &low, "main") };
             [changed(base_mr), changed(mr(base + 1, "nina", &high, &low))]
         };
-        let stacks = [stack(10, 1, MergeVerdict::Unknown), stack(20, 5, MergeVerdict::Unknown), stack(30, 0, MergeVerdict::Mergeable)];
+        let stacks =
+            [stack(10, 1, MergeVerdict::NotAllowed), stack(20, 5, MergeVerdict::NotAllowed), stack(30, 0, MergeVerdict::Mergeable)];
         let names: Vec<String> = tracks(&mine(stacks.concat())).into_iter().map(|track| track.name).collect();
         assert_eq!(names, ["mr 30", "mr 20", "mr 10"]);
     }
