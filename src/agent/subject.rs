@@ -1,6 +1,6 @@
 //! What a session belongs to: an MR on a forge, or on `revu local` the branch of a worktree.
 use crate::cache::keys;
-use crate::forge::MrKey;
+use crate::forge::{Kind, Me, MrKey, QueueMr};
 use crate::share::Fields;
 use std::path::PathBuf;
 
@@ -36,6 +36,19 @@ pub(crate) struct Branch {
 }
 
 impl Subject {
+    /// A queue row's subject: a worktree's branch, else the MR, on a forge of `kind` where I am `me`.
+    pub(crate) fn of_row(row: &QueueMr, kind: Kind, me: &Me) -> Self {
+        let key = row.key();
+        match &row.worktree {
+            Some(worktree) => {
+                Self::Branch(Branch { key, name: row.source_branch.clone(), dir: worktree.dir.clone(), target: row.target_branch.clone() })
+            }
+            None => {
+                Self::Mr(Mr { fields: Fields::from_queue(row, kind), mine: me.is(&row.author), key, target: row.target_branch.clone() })
+            }
+        }
+    }
+
     pub(crate) fn key(&self) -> &MrKey {
         match self {
             Self::Mr(mr) => &mr.key,

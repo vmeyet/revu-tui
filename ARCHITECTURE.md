@@ -305,6 +305,8 @@ Opening a merged or closed MR:
 - A program that takes the terminal (`$EDITOR`, the `^v` viewer, an agent session) runs from the loop through `vtui::screen::Screen::lend`, with the key stream paused.
 - Secrets are read only in `auth/`, `ai/` and the `login` and `ai` commands, which ask through `commands/prompt.rs`: `revu login` takes a token from `glab`, `gh` or stdin.
 - Plan files are untrusted text of the repository: `plans.rs` cleans them as it reads them, and takes no symlink and no path that leaves their folder.
+- What a session writes is untrusted: `agent::claude` reads its `state.json` only from the folder its plain id names, follows no link, stops at `MOST_STATE_BYTES`, cleans it like forge text, and takes a file it cannot read for one that says nothing.
+  revu never writes there, and no word of a session goes to a forge, a log or a brief; the cache keeps only what opens the session of an MR again (`Kept`: its name, id, folder and pane).
 - Forge text is cleaned once, where `forge::http` decodes it (`sanitize.rs`); the views, `revu show`, the clipboard and the links revu prints use the model as it is and never clean it again.
   The one exception is what mrk draws from Markdown: comrak turns an entity like `&#27;` back into its character, so `tui::prose` cleans every span it draws the same way.
   Code shown for review keeps its hidden characters as markers: the diff fields of an MR and of one commit (`Transport::get_all_with_code`, and `get_pages_with_code` where GitHub pages the files inside the commit), a file at a commit (`Forge::file`, every backend), `revu local`'s diffs (`local::split`) and the suggestion blocks of any string (`review::suggestion::rewrite`); `diff_view::line` paints each marker in the warning colour.

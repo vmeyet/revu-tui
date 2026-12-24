@@ -40,9 +40,17 @@ struct Listed {
 fn sessions(printed: &str) -> Result<Vec<Session>> {
     let items: Vec<Value> = serde_json::from_str(printed).context("`claude agents --json` printed something other than a list")?;
     let listed = items.into_iter().filter(|item| !is_other_kind(item)).filter_map(|item| {
-        serde_json::from_value::<Listed>(item).inspect_err(|error| tracing::warn!("skipping a session claude listed: {error}")).ok()
+        let listed = serde_json::from_value::<Listed>(item);
+        listed.inspect_err(|error| tracing::warn!("skipping a session claude listed: {}", without_values(error))).ok()
     });
     Ok(listed.map(session_of).collect())
+}
+
+/// What is wrong with a listed session: serde names a missing field, but quotes a value of another type, which may hold words of
+/// the session.
+fn without_values(error: &serde_json::Error) -> String {
+    let said = error.to_string();
+    if said.starts_with("missing field") { said } else { "a field is of another type".to_owned() }
 }
 
 /// A session of a kind other than background, such as an interactive one with no `id`, is not revu's.
@@ -53,8 +61,9 @@ fn is_other_kind(item: &Value) -> bool {
 
 fn session_of(item: Listed) -> Session {
     let live = item.status.is_some();
+    let clean = |text: &str| crate::sanitize::text(text).into_owned();
     Session {
-        name: item.name.unwrap_or_else(|| item.id.clone()),
+        name: item.name.as_deref().map(clean).filter(|name| !name.trim().is_empty()).unwrap_or_else(|| clean(&item.id)),
         state: item.state.as_deref().and_then(|state| state_of(state, live)),
         id: item.id,
         resume_id: item.session_id,
@@ -76,7 +85,7 @@ fn state_of(listed: &str, live: bool) -> Option<SessionState> {
 }
 
 /// The background sessions Claude Code knows, the stopped ones too.
-fn every_session(run: &dyn Run) -> Result<Vec<Session>> {
+pub(super) fn every_session(run: &dyn Run) -> Result<Vec<Session>> {
     sessions(&run.output(&Call::new(&[PROGRAM, "agents", "--json", "--all"]))?)
 }
 
@@ -237,33 +246,65 @@ fn offered<'a>(run: &dyn Run, candidates: impl Iterator<Item = &'a Session>) -> 
     offered
 }
 
-/// The ids of the background sessions whose `state.json` lists the page `url` among the links they produced.
-fn openers(jobs: &Path, url: &str) -> Vec<String> {
-    let Ok(folders) = std::fs::read_dir(jobs) else { return vec![] };
-    folders.filter_map(Result::ok).filter_map(|folder| opener(&folder.path(), url)).flatten().collect()
-}
-
-/// Both ids of the session kept in the folder `job`, when it opened `url`.
-fn opener(job: &Path, url: &str) -> Option<Vec<String>> {
-    let state: Value = serde_json::from_slice(&std::fs::read(job.join("state.json")).ok()?).ok()?;
-    let mut links = state.get("children")?.as_array()?.iter().filter_map(|child| child.get("href")?.as_str());
-    if !links.any(|link| same_page(link, url)) {
-        return None;
-    }
-    let folder = job.file_name().and_then(|name| name.to_str()).map(str::to_owned);
-    let session = state.get("sessionId").and_then(Value::as_str).map(str::to_owned);
-    Some(folder.into_iter().chain(session).collect())
-}
-
-/// Two links to one MR: the scheme, a trailing slash, GitLab's `/-/`, a query and letter case do not count.
-fn same_page(a: &str, b: &str) -> bool {
-    page(a) == page(b)
-}
-
-fn page(url: &str) -> String {
+/// A link to an MR as two links to it are compared: the scheme, a trailing slash, GitLab's `/-/`, a query and letter case
+/// do not count.
+fn mr_page(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let path = rest.split(['?', '#']).next().unwrap_or(rest);
     path.trim_end_matches('/').replace("/-/", "/").to_ascii_lowercase()
+}
+
+/// The ids of the background sessions whose `state.json` lists the page `url` among the links they produced.
+fn openers(jobs: &Path, url: &str) -> Vec<String> {
+    let Ok(folders) = std::fs::read_dir(jobs) else { return vec![] };
+    folders.filter_map(Result::ok).filter_map(|folder| opener(jobs, folder.file_name().to_str()?, url)).flatten().collect()
+}
+
+/// Both ids of the session kept in the job folder `id`, when it opened `url`.
+fn opener(jobs: &Path, id: &str, url: &str) -> Option<Vec<String>> {
+    let (job, page) = (read_job(jobs, id)?, mr_page(url));
+    let opened = job.links.iter().any(|link| mr_page(link) == page);
+    opened.then(|| std::iter::once(id.to_owned()).chain(job.session_id).collect())
+}
+
+/// The biggest `state.json` revu reads.
+const MOST_STATE_BYTES: u64 = 1024 * 1024;
+/// The most links revu reads in it: more than one session opens, and few enough to compare in no time.
+const MOST_LINKS: usize = 100;
+
+/// What revu reads in the `state.json` of a session; whatever is missing or of another shape is not known.
+#[derive(Debug, Default)]
+struct Job {
+    session_id: Option<String>,
+    links: Vec<String>,
+}
+
+/// The state of the session `id`, cleaned like any text others wrote.
+fn read_job(jobs: &Path, id: &str) -> Option<Job> {
+    let state: Value = crate::sanitize::json(&read_state(jobs, id)?, None).ok()?;
+    let children = state.get("children").and_then(Value::as_array);
+    Some(Job {
+        session_id: state.get("sessionId").and_then(Value::as_str).map(str::to_owned),
+        links: children.into_iter().flatten().filter_map(|child| Some(child.get("href")?.as_str()?.to_owned())).take(MOST_LINKS).collect(),
+    })
+}
+
+/// The bytes of `state.json` in the folder `id` of `jobs`: a plain file of a sane size, reached through no symlink and
+/// by a name that is no path.
+fn read_state(jobs: &Path, id: &str) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let is_plain = !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+    let folder = jobs.join(id);
+    if !is_plain || !std::fs::symlink_metadata(&folder).ok()?.is_dir() {
+        return None;
+    }
+    let flags = libc::O_NOFOLLOW | libc::O_NONBLOCK;
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(flags).open(folder.join("state.json")).ok()?;
+    let mut bytes = vec![];
+    file.metadata().ok().filter(std::fs::Metadata::is_file)?;
+    file.take(MOST_STATE_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MOST_STATE_BYTES).then_some(bytes)
 }
 
 /// How a session on someone else's MR starts: it plans, and the branch's own Claude settings and MCP servers stay unread,
@@ -442,6 +483,60 @@ mod tests {
     }
 
     #[test]
+    fn two_links_to_one_mr_are_the_same_page() {
+        let page = mr_page("https://gitlab.com/acme/widgets/-/merge_requests/42");
+        for link in
+            ["https://gitlab.com/Acme/Widgets/merge_requests/42/", "http://gitlab.com/acme/widgets/-/merge_requests/42?tab=x#note_1"]
+        {
+            assert_eq!(mr_page(link), page, "{link}");
+        }
+        assert_ne!(mr_page("https://gitlab.com/acme/widgets/-/merge_requests/421"), page);
+    }
+
+    #[test]
+    fn a_state_that_is_partial_hostile_or_too_big_names_no_link() {
+        let jobs = tempfile::tempdir().unwrap();
+        std::fs::create_dir(jobs.path().join("a")).unwrap();
+        let (deep, big) =
+            ("[".repeat(100_000), serde_json::json!({"name": "x".repeat(2_000_000), "children": [{"href": "x"}]}).to_string());
+        let cases = ["", "{", "[]", "null", r#"{"children": {"href": 1}}"#, r#"{"children": [7, {}, {"href": 7}]}"#, &deep, &big];
+        for (at, state) in cases.into_iter().enumerate() {
+            std::fs::write(jobs.path().join("a/state.json"), state).unwrap();
+            assert_eq!(read_job(jobs.path(), "a").unwrap_or_default().links, [] as [String; 0], "case {at}");
+        }
+    }
+
+    #[test]
+    fn no_state_is_read_outside_the_folder_of_the_sessions() {
+        let root = tempfile::tempdir().unwrap();
+        let (jobs, outside) = (root.path().join("jobs"), root.path().join("outside"));
+        job(root.path(), "outside", &["https://gitlab.com/acme/widgets/-/merge_requests/42"]);
+        job(&jobs, "inside", &[]);
+        std::os::unix::fs::symlink(&outside, jobs.join("folder")).unwrap();
+        std::fs::create_dir(jobs.join("file")).unwrap();
+        std::os::unix::fs::symlink(outside.join("state.json"), jobs.join("file/state.json")).unwrap();
+        for id in ["../outside", "folder", "file", "", ".", "/", &outside.display().to_string()] {
+            assert!(read_job(&jobs, id).is_none(), "{id:?}");
+        }
+        assert!(read_job(&jobs, "inside").is_some());
+    }
+
+    #[test]
+    fn a_listed_value_of_another_type_never_reaches_the_log() {
+        crate::log::capture::start();
+        assert_eq!(sessions(r#"[{"id": "ab", "sessionId": "ff-1", "startedAt": "the private words"}]"#).unwrap(), [] as [Session; 0]);
+        let text = crate::log::capture::text();
+        assert!(text.contains("a field is of another type") && !text.contains("private"), "{text}");
+    }
+
+    #[test]
+    fn a_session_with_no_name_left_once_cleaned_goes_by_its_id_which_is_cleaned_too() {
+        let named = |fields: &str| sessions(&format!(r#"[{{"sessionId": "ff-1", {fields}}}]"#)).unwrap().remove(0).name;
+        assert_eq!(named(r#""id": "ab", "name": "\u202e""#), "ab");
+        assert_eq!(named(r#""id": "a\u202eb""#), "ab");
+    }
+
+    #[test]
     fn the_remembered_session_wins_and_a_live_one_is_attached_as_it_is() {
         let jobs = tempfile::tempdir().unwrap();
         job(jobs.path(), "0pener00", &["https://gitlab.com/acme/widgets/-/merge_requests/42"]);
@@ -518,8 +613,6 @@ mod tests {
         let jobs = tempfile::tempdir().unwrap();
         job(jobs.path(), "0ther000", &["https://gitlab.com/acme/widgets/-/merge_requests/420"]);
         assert_eq!(openers(jobs.path(), &mr().fields.url), [] as [String; 0]);
-        assert!(same_page("https://github.com/acme/widgets/pull/42/", "https://github.com/Acme/widgets/pull/42"));
-        assert!(!same_page("https://github.com/acme/widgets/pull/42", "https://github.com/acme/widgets/pull/4"));
     }
 
     /// The ids of the sessions `choice` offers the reader, in the order of the list.

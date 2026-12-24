@@ -2,6 +2,7 @@
 //! The rows draw from it, and the `?` help and `docs/reference/marks.md` explain it, so a new mark shows in all of them.
 use super::app::{AgentMark, App, Badge, Mark, QueueRow, StepMark};
 use super::theme::Theme;
+use crate::agent::SessionState;
 use crate::forge::QueueMr;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
@@ -180,11 +181,13 @@ pub(crate) const UNCOMMITTED: Glyph = still("●", |t| t.warn, "uncommitted work
 
 pub(crate) fn session(mark: AgentMark) -> Glyph {
     match mark {
-        AgentMark::Waiting => Glyph { bold: true, animation: Animation::Pulse, ..still("?", |t| t.warn, "the agent waits on you") },
+        AgentMark::Waiting => {
+            Glyph { bold: true, animation: Animation::Pulse, ..still(SessionState::Waiting.symbol(), |t| t.warn, "the agent waits on you") }
+        }
         AgentMark::Reviewing => still("✎", |t| t.accent, "the agent's quick review runs"),
-        AgentMark::Working => still("»", |t| t.accent, "the agent is working"),
-        AgentMark::Done => still("○", |t| t.success, "the agent is done"),
-        AgentMark::Stopped => still("◌", |t| t.faded, "the agent stopped"),
+        AgentMark::Working => still(SessionState::Working.symbol(), |t| t.accent, "the agent is working"),
+        AgentMark::Done => still(SessionState::Done.symbol(), |t| t.success, "the agent is done"),
+        AgentMark::Stopped => still(SessionState::Stopped.symbol(), |t| t.faded, "the agent stopped"),
     }
 }
 

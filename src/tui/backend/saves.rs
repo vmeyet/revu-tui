@@ -118,8 +118,8 @@ impl Saves {
             .all()
             .filter_map(|mr| {
                 let key = mr.key();
-                let state: MrState = self.homes.cache_to_read(&key)?.read(&keys::state(&key))?;
-                Some((key, state.opened_at?))
+                let opened = self.homes.cache_to_read(&key)?.last_opened(&key)?;
+                Some((key, opened))
             })
             .collect()
     }

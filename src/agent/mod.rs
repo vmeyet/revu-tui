@@ -218,6 +218,18 @@ pub(crate) enum SessionState {
     Stopped,
 }
 
+impl SessionState {
+    /// Its one-column mark, on every screen.
+    pub(crate) const fn symbol(self) -> &'static str {
+        match self {
+            Self::Waiting => "?",
+            Self::Working => "»",
+            Self::Done => "○",
+            Self::Stopped => "◌",
+        }
+    }
+}
+
 /// The session revu last opened for an MR, kept in the cache so a restart finds it again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Kept {
@@ -327,18 +339,18 @@ pub(crate) fn tmux_socket(env: impl Fn(&str) -> Option<String>) -> Option<String
 }
 
 /// What revu learns from the machine at start.
-pub(crate) struct Machine {
-    pub(crate) home: PathBuf,
+struct Machine {
+    home: PathBuf,
     /// Claude Code's own folder, `~/.claude` unless `CLAUDE_CONFIG_DIR` moves it.
-    pub(crate) claude_home: PathBuf,
+    claude_home: PathBuf,
     /// revu runs inside tmux.
-    pub(crate) tmux: bool,
+    tmux: bool,
     /// The terminal revu runs in, when it is one revu can split.
-    pub(crate) terminal: Option<Terminal>,
+    terminal: Option<Terminal>,
     /// Under this many columns revu's own window is compact: a pane beside it must leave it that much.
-    pub(crate) compact_width: u16,
+    compact_width: u16,
     /// The checkout revu was started in: its project and its root, which may be a worktree.
-    pub(crate) started_in: Option<(String, PathBuf)>,
+    started_in: Option<(String, PathBuf)>,
 }
 
 /// `[agent]` switched on: everything `a` needs to find, start and show a session.
@@ -356,7 +368,26 @@ pub(crate) struct Agent {
 }
 
 impl Agent {
-    pub(crate) fn new(config: &config::Agent, machine: Machine, run: Arc<dyn Run>) -> Self {
+    /// The agent of `[agent]`, when it is switched on, with what this machine says: the home folder, Claude
+    /// Code's own folder, whether revu runs in tmux, and the `checkout` it was started in.
+    pub(crate) fn of_config(config: &config::Config, checkout: Option<&crate::open::Checkout>) -> Option<Self> {
+        if !config.agent.enabled {
+            return None;
+        }
+        let env = |name: &str| std::env::var(name).ok();
+        let home = dirs::home_dir()?;
+        let machine = Machine {
+            claude_home: std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from),
+            home,
+            tmux: tmux_socket(env).is_some(),
+            terminal: Terminal::detect(env),
+            compact_width: config.tui.widths().compact,
+            started_in: checkout.map(|checkout| (checkout.project.to_string(), checkout.root.clone())),
+        };
+        Some(Self::new(&config.agent, machine, Arc::new(Programs)))
+    }
+
+    fn new(config: &config::Agent, machine: Machine, run: Arc<dyn Run>) -> Self {
         let harness = match &config.start {
             Some(start) => Harness::Custom { start: start.clone(), open: config.open.clone() },
             None => Harness::Claude { jobs: machine.claude_home.join("jobs") },
