@@ -312,23 +312,31 @@ pub(crate) struct TrackStep<'a> {
     pub(crate) step: &'a Step,
 }
 
-/// The tracks of the queue and of `plans`, with the MRs that left the queue as `memory` holds them: the ones that wait on me in the order of
-/// `waits_on_me`, then the last changed first, and the finished ones at the end. `Memory::without_past`
-/// says which ones to show.
-fn from_queue(
-    sections: &Sections,
-    hosts: &Hosts,
-    me: &Identities,
-    plans: Option<&Plans>,
-    memory: &Memory,
-    sessions: &[Arc<Watched>],
-    last_read: &HashMap<MrKey, DateTime<Utc>>,
-) -> Vec<Track> {
+/// What the tracks are made of, beside the memory.
+#[derive(Clone, Copy)]
+struct Sources<'a> {
+    sections: &'a Sections,
+    hosts: &'a Hosts,
+    me: &'a Identities,
+    plans: Option<&'a Plans>,
+    sessions: &'a [Arc<Watched>],
+    last_read: &'a HashMap<MrKey, DateTime<Utc>>,
+    /// Look for the MRs that say a step in prose.
+    looks_for_guesses: bool,
+}
+
+/// The tracks of the queue and of the plans, with the MRs that left the queue as `memory` holds them: the ones that wait on me in the
+/// order of `waits_on_me`, then the last changed first, and the finished ones at the end. `Memory::without_past` says which ones to
+/// show.
+fn from_queue(sources: Sources<'_>, memory: &Memory) -> Vec<Track> {
+    let Sources { sections, hosts, me, plans, sessions, last_read, looks_for_guesses } = sources;
     let Pool { rows, history } = Pool::new(sections, memory);
     let to_review = sections.ready.iter().chain(&sections.to_review).map(QueueMr::key).collect();
     let (knows_open, branches) = (sections.has_every_open_mr(), Branches::new(&rows, &history));
     let reader = Reader { me, to_review, knows_open, branches, last_read };
-    let planned = plans.map(|plans| planned::outlines(plans, &rows, &history, hosts)).unwrap_or(Planned { outlines: vec![], others: rows });
+    let planned = plans
+        .map(|plans| planned::outlines(plans, &rows, &history, hosts, looks_for_guesses))
+        .unwrap_or(Planned { outlines: vec![], others: rows });
     let stacks = stack::outlines(&planned.others, &history, hosts);
     let outlines: Vec<Outline> = planned.outlines.into_iter().chain(stacks).collect();
     let mut agents_on = agents::agents_on(&outlines, plans, me, sessions, last_read);
@@ -407,10 +415,6 @@ impl Track {
     fn with_few_guesses(self) -> Self {
         let (joined, others): (Vec<Guess>, Vec<Guess>) = self.guesses.into_iter().partition(|guess| guess.joined);
         Self { guesses: joined.into_iter().chain(others).take(guess::MOST_GUESSES).collect(), ..self }
-    }
-
-    fn without_guesses(self) -> Self {
-        Self { guesses: vec![], ..self }
     }
 
     /// Its MRs, the merged ones too.
@@ -800,8 +804,7 @@ mod tests {
     #[test]
     fn a_step_on_github_goes_by_its_number_sign() {
         let sections = mine(vec![mr(1, "nina", "a", "main"), mr(2, "nina", "b", "a")]);
-        let found =
-            from_queue(&sections, &Hosts::one("github.com", Kind::GitHub), &"nina".into(), None, &Memory::default(), &[], &HashMap::new());
+        let found = fixture::tracks_of(&sections, &Hosts::one("github.com", Kind::GitHub), &"nina".into());
         assert_eq!(graph(&found[0]), ["#1 needs , frees #2", "#2 needs #1, frees "]);
     }
 
@@ -810,7 +813,7 @@ mod tests {
         let there = |mr: QueueMr| QueueMr { host: Where::Other("github.com".into()), author: "nina-gh".into(), ..mr };
         let sections = mine(vec![there(mergeable(mr(1, "", "a", "main"))), there(mr(2, "", "b", "a"))]);
         let me = Identities::from("nina").with_host("github.com".into(), Me::from("nina-gh"));
-        let found = from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &me, None, &Memory::default(), &[], &HashMap::new());
+        let found = fixture::tracks_of(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &me);
         assert_eq!(moves(&found), [(Move::Merge, "!1".to_owned())]);
     }
 

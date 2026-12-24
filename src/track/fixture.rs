@@ -1,7 +1,7 @@
 //! Invented queue rows the track tests share.
 use crate::agent::{Session, SessionState, Watched};
-use crate::forge::{Hosts, Kind, MergeVerdict, MrKey, QueueMr, Sections, Where};
-use crate::track::{Memory, Overview, Plan, Plans, Sighting, Track, from_queue};
+use crate::forge::{Hosts, Identities, Kind, MergeVerdict, MrKey, QueueMr, Sections, Where};
+use crate::track::{Memory, Overview, Plan, Plans, Sighting, Sources, Track, from_queue};
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -57,7 +57,14 @@ pub(crate) fn tracks_with(
     sessions: &[Arc<Watched>],
     last_read: &HashMap<MrKey, DateTime<Utc>>,
 ) -> Vec<Track> {
-    from_queue(sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), plans, memory, sessions, last_read)
+    let (hosts, me) = (Hosts::one("gitlab.com", Kind::GitLab), "nina".into());
+    from_queue(Sources { sections, hosts: &hosts, me: &me, plans, sessions, last_read, looks_for_guesses: true }, memory)
+}
+
+/// What `me` sees of `sections`, with no plan.
+pub(crate) fn tracks_of(sections: &Sections, hosts: &Hosts, me: &Identities) -> Vec<Track> {
+    let sources = Sources { sections, hosts, me, plans: None, sessions: &[], last_read: &HashMap::new(), looks_for_guesses: true };
+    from_queue(sources, &Memory::default())
 }
 
 /// The session `name`, tied to nothing, that moved an hour after the MRs of `mr`.
