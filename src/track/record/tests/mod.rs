@@ -1,4 +1,6 @@
 //! What the memory of tracks keeps, hides and forgets.
+mod matching;
+
 use super::*;
 use crate::forge::{Hosts, Kind};
 use crate::track::fixture::{mr, today};
@@ -128,13 +130,13 @@ fn a_stack_shows_as_before_until_the_forge_says_where_its_mr_went() {
 }
 
 #[test]
-fn a_stack_cut_in_two_while_its_base_was_unknown_is_one_again_once_it_is() {
+fn a_stack_whose_base_is_unknown_for_a_while_keeps_its_id() {
     let [base, top] = stack();
     let more = mr(3, "nina", "pdf-3", "pdf-2");
     let before = landed(Memory::default(), &open([base.clone(), top.clone(), more.clone()]), None);
     let left = open([QueueMr { target_branch: "main".into(), ..top }, more]);
     let cut = landed(before, &left, None);
-    assert_eq!(kept(&cut), [("acme/widgets!1".to_owned(), vec![1]), ("acme/widgets!2".to_owned(), vec![2, 3])]);
+    assert_eq!(kept(&cut), [("acme/widgets!1".to_owned(), vec![1, 2, 3])]);
     let whole = seen(cut.with_found(vec![found(&base, MrState::Merged)]), &left, None);
     assert_eq!(kept(&whole), [("acme/widgets!1".to_owned(), vec![1, 2, 3])]);
 }
@@ -265,14 +267,14 @@ fn a_name_of_the_plans_own_stays_over_the_one_of_a_stack_that_joins_it() {
 }
 
 #[test]
-fn a_stack_whose_base_closed_keeps_its_name() {
+fn a_stack_whose_base_closed_keeps_its_id_and_its_name() {
     let [base, top] = stack();
     let more = mr(3, "nina", "pdf-3", "pdf-2");
     let sections = open([base.clone(), top.clone(), more.clone()]);
     let named = renamed(landed(Memory::default(), &sections, None), &sections, None, "Mine");
     let left = open([QueueMr { target_branch: "main".into(), ..top }, more]);
     let memory = seen(named.with_found(vec![found(&base, MrState::Closed)]), &left, None);
-    assert_eq!((names(&memory, &left, None), kept(&memory)), (vec!["Mine".to_owned()], vec![("acme/widgets!2".to_owned(), vec![2, 3])]));
+    assert_eq!((names(&memory, &left, None), kept(&memory)), (vec!["Mine".to_owned()], vec![("acme/widgets!1".to_owned(), vec![2, 3])]));
 }
 
 #[test]

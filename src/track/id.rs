@@ -4,7 +4,8 @@ use serde::{Serialize, Serializer};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum TrackId {
-    /// By its base MR.
+    /// By its base MR when it was first seen: it keeps the id once that one merged or closed, and goes by its new base once that
+    /// one is in another track or in none.
     Stack(MrKey),
     /// By where its file is.
     Plan { project: ProjectPath, path: String },

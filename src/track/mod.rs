@@ -270,7 +270,7 @@ pub(crate) fn from_queue(sections: &Sections, hosts: &Hosts, me: &Identities, pl
     let planned = plans.map(|plans| planned::outlines(plans, &rows, &history, hosts)).unwrap_or(Planned { outlines: vec![], others: rows });
     let stacks = stack::outlines(&planned.others, &history, hosts);
     let tracks = planned.outlines.into_iter().chain(stacks).map(|outline| Track::new(outline, &reader)).collect();
-    let mut tracks = memory.reworded(tracks, plans);
+    let mut tracks = memory.recognized(tracks, sections, plans);
     tracks.sort_by_cached_key(|track| {
         let first = track.waits_on_me().map(|waiting| waiting.place()).min();
         (track.is_finished(), first.is_none(), first, Reverse(track.steps.iter().flat_map(Step::every_mr).map(|mr| mr.updated_at).max()))
