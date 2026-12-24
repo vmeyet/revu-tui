@@ -142,6 +142,19 @@ mod tests {
     }
 
     #[test]
+    fn the_same_text_saves_nothing_when_the_plan_of_the_stack_lands_meanwhile() {
+        for key in ["e", "E"] {
+            let mut app = on_tracks(stack_of_the_plan());
+            app.apply(memory_lands());
+            press(&mut app, key);
+            app.apply(plan_lands());
+            assert_ne!(app.edited_track.as_ref().unwrap().name, app.tracks.all[0].name, "the plan gave it another name");
+            assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![]);
+            assert!(toast(&app).ends_with("unchanged"), "{}", toast(&app));
+        }
+    }
+
+    #[test]
     fn a_track_under_the_cursor_of_all_tracks_takes_a_name_too() {
         let mut app = on_tracks(three_tracks());
         app.apply(memory_lands());

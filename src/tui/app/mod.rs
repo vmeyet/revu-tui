@@ -80,6 +80,8 @@ mod tree;
 mod triage;
 mod usage;
 mod view;
+#[cfg(test)]
+mod walks;
 mod whats_new;
 mod write;
 mod writes;
@@ -545,7 +547,9 @@ pub(crate) enum Failure {
         key: MrKey,
     },
     /// The CI run could not be read; the pipeline pane says why.
-    Checks,
+    Checks {
+        key: MrKey,
+    },
     /// The commits of `key` up to `head` could not be read; the commit pane says why.
     Commits {
         key: MrKey,

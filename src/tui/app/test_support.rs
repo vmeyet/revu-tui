@@ -181,6 +181,11 @@ pub(super) fn command(app: &mut App, typed: &str) -> Vec<Action> {
     app.handle_key(code(KeyCode::Enter))
 }
 
+/// `:review` run as a command, any other `keys` pressed.
+pub(super) fn press_or_run(app: &mut App, keys: &str) -> Vec<Action> {
+    if keys.starts_with(':') { command(app, keys) } else { press(app, keys) }
+}
+
 /// The text of the toast on screen.
 pub(super) fn toast(app: &App) -> &str {
     &app.live_toast().unwrap().text

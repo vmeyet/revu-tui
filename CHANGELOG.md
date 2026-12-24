@@ -70,6 +70,14 @@ Each entry says what changed, then where, then how to use it.
   In the diff, with `K`, `Y`, `a`, `A`, `M`, `:title`, `:copy` or a comment: it says `!42 is still loading` instead.
 - **`:approve` and `:publish` no longer act on a diff that is not on screen.**
   On the queue of a screen that shows one page at a time: they ask you to open the MR first.
+- **`:approve`, `:publish`, `:threads`, `:commits` and `:view` no longer act on the open MR from the row of another one.**
+  In the queue beside a diff: they say which MR is open, and that `l` opens the one under the cursor.
+- **`o`, `y` and `r` in the pipeline pane no longer act on the run of the MR you left.**
+  In the pane `p` opens, while the next MR loads: they say `!42 is still loading`.
+- **The error of a run that did not load no longer shows under another MR.**
+  In the pane `p` opens, when you went on to the next MR before the answer.
+- **`K` and `a` no longer start work on an MR that merged or closed.**
+  In the queue and in the diff: `K` says why, and `a` opens the session the MR has, if it has one.
 - **A comment the forge refused no longer comes back on another MR.**
   In the diff, when the next MR was already loading: its text waits for the box to open again on its line.
 - **`enter` on the cover of an MR opens that MR, even when the queue moved under it.**

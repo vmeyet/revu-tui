@@ -45,7 +45,7 @@ impl App {
             return;
         }
         let Some((host, fields)) = self.share_fields() else {
-            self.toast("select an MR first");
+            self.say_no_mr_here();
             return;
         };
         let targets = self.share_targets.clone();

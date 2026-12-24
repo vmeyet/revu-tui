@@ -1,6 +1,6 @@
 //! The palette: MRs, the open MR's files, or commands, typed instead of walked to.
 use super::mr_here::MrHere;
-use super::{Action, App};
+use super::{Action, App, Focus};
 use crate::agent::Choice;
 use crate::forge::{MrKey, ProjectPath, QueueMr, Where};
 use crate::mrref::{self, MrLink};
@@ -239,6 +239,7 @@ impl App {
     fn run_command(&mut self, command: Command) -> Vec<Action> {
         match command {
             Command::Go(reference) => self.open_reference(&reference),
+            Command::Copy if self.focus == Focus::Tracks => self.copy_from_tracks(),
             Command::Copy => self.copy_link_here(),
             Command::Approve => self.toggle_approval(),
             Command::Send => self.send_drafts(),

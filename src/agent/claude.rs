@@ -102,9 +102,10 @@ pub(super) fn session(agent: &Agent, jobs: &Path, subject: &Subject, kept: Optio
         Choice::New => return start(agent, subject).map(Step::from),
         Choice::Session(session) => (*session, Case::Picked),
         Choice::List => return Ok(Step::Pick(full_list(agent, subject)?)),
-        Choice::Find => match find(agent, jobs, &every_session(run)?, kept, subject)? {
+        Choice::Find | Choice::FindExisting => match find(agent, jobs, &every_session(run)?, kept, subject)? {
             Found::Session(session, case) => (session, case),
             Found::Pick(sessions) => return Ok(Step::Pick(sessions)),
+            Found::New if choice == Choice::FindExisting => return Ok(Step::Pick(vec![])),
             Found::New => return start(agent, subject).map(Step::from),
         },
     };
@@ -739,6 +740,15 @@ mod tests {
         assert_eq!(offered_ids(&agent, &Subject::Mr(mr()), &cache, Choice::Find), ["11ve0000", "new00000", "01d00000"]);
         assert_eq!(script.lines(), [LIST], "nothing starts, nothing shows, until the reader picks");
         assert!(cache.read::<Kept>(&keys_session()).is_none());
+    }
+
+    #[test]
+    fn a_finished_mr_with_no_session_is_offered_none_and_starts_none() {
+        let elsewhere = list(&[item("e1sewher", "another repo", "/code/api", true, 9)]);
+        let (agent, script) = claude(Script::default().says(LIST, &elsewhere), Path::new("/revu-no-such-folder/jobs"), true);
+        let (_dir, cache) = cache();
+        assert_eq!(offered_ids(&agent, &Subject::Mr(mr()), &cache, Choice::FindExisting), [] as [String; 0]);
+        assert_eq!(script.lines(), [LIST]);
     }
 
     #[test]

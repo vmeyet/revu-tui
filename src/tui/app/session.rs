@@ -48,6 +48,10 @@ pub(crate) struct SessionPick {
 impl App {
     pub(super) fn open_session(&mut self, choice: Choice) -> Vec<Action> {
         let Some(subject) = self.agent_subject_or_say_why() else { return vec![] };
+        let choice = match choice {
+            Choice::Find if self.finished_reason_of(subject.key()).is_some() => Choice::FindExisting,
+            choice => choice,
+        };
         self.toast(format!("looking for the session of {}…", subject.reference()));
         vec![Action::Session { subject: Box::new(subject), choice }]
     }
@@ -60,7 +64,7 @@ impl App {
         }
         let subject = self.session_subject();
         if subject.is_none() {
-            self.toast("select an MR first");
+            self.say_no_mr_here();
         }
         subject
     }
@@ -126,25 +130,28 @@ impl App {
     }
 
     pub(super) fn offer_sessions(&mut self, subject: Subject, sessions: Vec<Session>) {
+        if let Some(reason) = self.finished_reason_of(subject.key()).filter(|_| sessions.is_empty()) {
+            return self.warn(format!("no session of {} to open: {reason}", subject.reference()));
+        }
         self.session_pick = Some(Box::new(SessionPick { subject, sessions }));
         self.open_palette(Mode::Sessions);
     }
 
-    /// A new session first, so `enter` alone starts one, then the sessions that match what is typed.
+    /// The sessions that match what is typed, after a new one so `enter` alone starts it; a merged or closed MR gets no new one.
     pub(super) fn session_candidates(&self, typed: &str) -> Vec<Candidate> {
         let Some(pick) = &self.session_pick else { return vec![] };
-        let new = Candidate {
+        let new = self.finished_reason_of(pick.subject.key()).is_none().then(|| Candidate {
             label: format!("new session for {}", pick.subject.reference()),
             detail: String::new(),
             target: Target::Session(None),
-        };
+        });
         let sessions = pick.sessions.iter().enumerate().map(|(index, session)| {
             let candidate =
                 Candidate { label: session.name.clone(), detail: self.session_detail(session), target: Target::Session(Some(index)) };
             (session.name.clone(), candidate)
         });
         let matching = fuzzy::rank(typed, sessions).into_iter().map(|(_, candidate)| candidate);
-        std::iter::once(new).chain(matching).take(MAX_SHOWN).collect()
+        new.into_iter().chain(matching).take(MAX_SHOWN).collect()
     }
 
     fn session_detail(&self, session: &Session) -> String {
@@ -400,6 +407,37 @@ mod tests {
         let actions = app.handle_key(code(KeyCode::Enter));
         let (mr, choice) = asked_mr(&actions);
         assert_eq!((&mr.key, choice), (&mr_key(), &Choice::List));
+    }
+
+    fn merged() -> App {
+        with_agent(with_mr(|mr| Mr { state: crate::forge::MrState::Merged, ..mr }))
+    }
+
+    #[test]
+    fn a_merged_mr_gets_no_quick_review() {
+        for keys in ["K", ":review"] {
+            let mut app = merged();
+            assert_eq!((press_or_run(&mut app, keys), toast(&app)), (vec![], "cannot review: this MR is merged"), "{keys}");
+            assert!(app.quick_reviews.is_empty(), "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_merged_mr_opens_the_session_it_has_and_starts_none() {
+        for keys in ["a", ":session"] {
+            assert_eq!(*asked(&press_or_run(&mut merged(), keys)).1, Choice::FindExisting, "{keys}");
+        }
+    }
+
+    #[test]
+    fn the_sessions_listed_for_a_merged_mr_hold_no_new_one() {
+        let mut app = merged();
+        let subject = asked(&command(&mut app, ":session pick")).0.clone();
+        app.apply(Incoming::SessionPick { subject: Box::new(subject.clone()), sessions: vec![session("11ve0000", "revu: nxt", true)] });
+        assert_eq!(palette_labels(&app), ["revu: nxt"]);
+        app.handle_key(code(KeyCode::Esc));
+        app.apply(Incoming::SessionPick { subject: Box::new(subject), sessions: vec![] });
+        assert_eq!((app.palette.is_none(), toast(&app)), (true, "no session of !42 to open: this MR is merged"));
     }
 
     #[test]

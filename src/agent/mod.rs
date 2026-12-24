@@ -288,6 +288,8 @@ pub(crate) struct Kept {
 pub(crate) enum Choice {
     /// The one that belongs to the MR or the branch, wherever it is found.
     Find,
+    /// As `Find`, but none is started: with none found, the list to pick from is empty.
+    FindExisting,
     /// None yet: the reader asked for the list, even when revu would find the session.
     List,
     /// The one the reader picked in the list.
@@ -356,7 +358,8 @@ pub(crate) struct Handoff {
 /// What `a` led to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
-    /// The reader picks among these, or starts a new one: several could be the one, or the reader asked for the list.
+    /// The reader picks among these, or starts a new one: several could be the one, the reader asked for the list, or none may be
+    /// started.
     Pick(Vec<Session>),
     /// The session is on show beside revu or in a tmux window; the text says which.
     Shown(String),
@@ -460,7 +463,7 @@ impl Agent {
         let origin = self.place.origin(self.run.as_ref());
         let step = match &self.harness {
             Harness::Claude { jobs } => claude::session(self, jobs, subject, before.as_ref(), choice)?,
-            Harness::Custom { start, open } => custom::session(self, start, open.as_deref(), subject, before.as_ref())?,
+            Harness::Custom { start, open } => custom::session(self, start, open.as_deref(), subject, before.as_ref(), &choice)?,
         };
         match step {
             Step::Pick(sessions) => Ok(Outcome::Pick(sessions)),

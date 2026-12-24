@@ -231,7 +231,8 @@ mod tests {
         assert_eq!(walk(&mut app, &[UP]), [Zoom::Track]);
         assert_eq!(step_here(&app), "!1523");
         assert_eq!(walk(&mut app, &[UP, UP]), [Zoom::AllTracks; 2]);
-        assert_eq!(app.tracks.next_mr().unwrap().number, 1521, "on the track left, whose first open step acts");
+        render(&mut app, 110, 40);
+        assert_eq!(app.tracks.mr_to_act_on().unwrap().number, 1521, "on the track left, whose first open step acts");
     }
 
     #[test]

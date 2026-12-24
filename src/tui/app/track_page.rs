@@ -48,7 +48,8 @@ impl TrackPage {
     }
 
     /// The page once its track, `before`, became `track`: the cursor follows the MR of its step to
-    /// another step; when both left, it takes the step now in its place.
+    /// another step; when both left, it takes the step now in its place. From a guess that left, it goes to the step that one was
+    /// about.
     pub(super) fn refreshed(self, before: Option<&Track>, track: &Track) -> Self {
         let graph = track.graph();
         if let Some(mr) = self.guessed_mr().filter(|mr| self.guesses(track).iter().any(|row| row.guess.mr.key() == **mr)) {
@@ -57,11 +58,15 @@ impl TrackPage {
         let was = before.and_then(|before| self.step_in(before));
         let of_guess = || track.steps.iter().find(|step| self.guessed_mr().is_some_and(|mr| step.has_mr(mr)));
         let now = was.map_or_else(|| self.step_in(track).or_else(of_guess), |was| track.step_now(was));
+        let step_of_the_guess = || {
+            let guess = self.guess_in(before?)?.guess;
+            track.steps.iter().find(|step| step.id == guess.step)
+        };
         let in_its_place = || {
             let row = self.selected(before?).min(graph.rows.len().checked_sub(1)?);
             Some(&track.steps[graph.rows[row].step])
         };
-        let step = now.or_else(in_its_place).map_or_else(|| step_to_look_at(track), |step| step.id.clone());
+        let step = now.or_else(step_of_the_guess).or_else(in_its_place).map_or_else(|| step_to_look_at(track), |step| step.id.clone());
         Self { id: track.id.clone(), at: PageRow::Step(step), graph, ..self }
     }
 
@@ -155,7 +160,7 @@ fn step_to_look_at(track: &Track) -> StepId {
 
 #[cfg(test)]
 mod tests {
-    use crate::forge::{Size, SizeAt};
+    use crate::forge::{FoundMr, MrState, Size, SizeAt};
     use crate::tui::app::test_support::*;
     use crate::tui::app::track_fixtures::*;
     use ratatui::style::Modifier;
@@ -575,6 +580,16 @@ mod tests {
     }
 
     #[test]
+    fn a_guess_whose_mr_left_gives_the_cursor_to_the_step_it_was_about() {
+        let mut app = on_a_guess();
+        let left = Sections { open: vec![], ..app.sections.clone().unwrap() };
+        app.apply(queue_answer(Some("acme/widgets"), left, false));
+        let closed = FoundMr { mr: guessed(), state: MrState::Closed };
+        app.apply(Incoming::Unlisted { scope: app.scope(), ask: app.tracks.last_ask, found: vec![closed] });
+        assert_eq!((guess_here(&app), step_here(&app)), (None, "C".to_owned()));
+    }
+
+    #[test]
     fn guesses_turned_off_show_nothing() {
         let mut app = on_a_guess();
         app.track_guesses = false;
@@ -590,6 +605,6 @@ mod tests {
         app.apply(queue_answer(Some("acme/widgets"), Sections { open: vec![unsized_mr], ..Sections::default() }, false));
         let size = Size { files: 1, additions: 2, deletions: 1 };
         app.apply(Incoming::Sizes(vec![SizeAt { mr: at, size }]));
-        assert_eq!(app.tracks.next_mr().unwrap().size, Some(size));
+        assert_eq!(app.tracks.mr_to_act_on().unwrap().size, Some(size));
     }
 }

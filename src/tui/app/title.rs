@@ -46,7 +46,7 @@ impl App {
     /// The MR under the cursor when it is mine to retitle; else says why not.
     fn title_target(&mut self) -> Option<TitleTarget> {
         let Some((target, refusal)) = self.title_target_under_cursor() else {
-            self.toast("select an MR first");
+            self.say_no_mr_here();
             return None;
         };
         if let Some(reason) = refusal {

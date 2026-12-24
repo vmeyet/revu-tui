@@ -439,7 +439,7 @@ impl App {
             }
             Failure::Post { key, to } => self.post_failed(&key, &to, &message),
             Failure::Approve { .. } => self.warn(message),
-            Failure::Checks => self.checks_failed(message),
+            Failure::Checks { key } => self.checks_failed(&key, message),
             Failure::Commits { key, head } => self.commits_failed(&key, &head, message),
             Failure::CommitDiff { key, sha } => self.commit_diff_failed(&key, &sha, &message),
             Failure::Prose { key, base, head, sides } => {

@@ -39,11 +39,13 @@ pub(super) fn three_tracks() -> Sections {
     }
 }
 
+/// All tracks of `sections`, drawn once as the reader sees them before any key.
 pub(super) fn on_tracks(sections: Sections) -> App {
     let mut app = scoped_app();
     app.apply(queue_answer(Some("acme/widgets"), sections, false));
     app.show_all_tracks();
     assert_eq!(app.focus, Focus::Tracks);
+    render(&mut app, 110, 60);
     app
 }
 
@@ -71,7 +73,9 @@ pub(super) fn line_with(app: &mut App, text: &str) -> String {
 
 /// The diff of `key`, as the forge answers it.
 pub(super) fn opened(key: MrKey) -> Incoming {
-    Incoming::Review { key, review: Box::new(review()), cached: None }
+    let web_url = format!("https://gitlab.com/acme/widgets/-/merge_requests/{}", key.number);
+    let mr = Mr { number: key.number, web_url, ..mr() };
+    Incoming::Review { key, review: Box::new(Review { mr: mr.into(), ..review() }), cached: None }
 }
 
 pub(super) const PLAN: &str = "docs/plans/bulk-export-plan.md";
