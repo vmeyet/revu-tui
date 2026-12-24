@@ -137,6 +137,19 @@ impl Record {
     }
 }
 
+/// The days of the track of `found`, `seen` now.
+fn dates_now(found: &Match<'_>, seen: Dates) -> Dates {
+    let known = found.own.map(|own| own.dates).unwrap_or_default();
+    found.joined.iter().fold(known, |known, joined| known.touched_with(joined.dates)).then_seen(seen)
+}
+
+/// The days of `record` with the MRs it has now. Those of a plan show as several stacks until it is read, and one may be finished when
+/// the plan is not.
+fn dates_whole(record: &Record, shown: &Shown) -> Dates {
+    let has_work_left = shown.is_unread_plan(&record.id) && shown.has_work_left_of(record);
+    if has_work_left { record.dates.unfinished() } else { record.dates }
+}
+
 /// `members`, sorted by key, without the first ones past `MOST_MEMBERS`: in one project, the oldest.
 fn capped(members: Vec<RecordedMr>) -> Vec<RecordedMr> {
     let left_out = members.len().saturating_sub(MOST_MEMBERS);
@@ -165,9 +178,9 @@ impl Records {
             records.entry(id.clone()).or_insert_with(|| Record::new(id, vec![])).members.push(member);
         }
         let whole = |record: Record| Record {
+            dates: dates_whole(&record, &sighting.shown).dated(sighting.seen_on),
             members: capped(record.members),
             choices: record.choices.without_added(&sighting.closed),
-            dates: record.dates.dated(sighting.seen_on),
             ..record
         };
         let records = records.into_values().map(whole).filter(Record::is_kept).collect::<Vec<_>>();
@@ -180,11 +193,7 @@ impl Records {
         let emptied = |record: &Record| Record { id: ids[&record.id].clone(), members: vec![], ..record.clone() };
         let left = self.0.iter().filter(|record| !matched.contains(&record.id)).map(emptied);
         let seen = matches.iter().zip(&shown.tracks).map(|(found, track)| {
-            let known = found.own.map(|own| own.dates).unwrap_or_default();
-            let known = found.joined.iter().fold(known, |known, joined| known.touched_with(joined.dates));
-            // The MRs of a plan show as a stack until it is read, and may be finished when it is not.
-            let is_plan_unread = shown.plans.is_none() && !found.id.is_stack();
-            let dates = if is_plan_unread { known.touched_with(track.dates) } else { known.then_seen(track.dates) };
+            let dates = dates_now(found, track.dates);
             let came_after = found.own.map_or_else(|| self.named_plans_gone(shown), |own| own.came_after.clone());
             Record { words: found.words(), choices: found.choices(), dates, came_after, ..Record::new(found.id.clone(), vec![]) }
         });
@@ -199,7 +208,6 @@ impl Records {
         sighting: &Sighting,
     ) -> BTreeMap<MrKey, (TrackId, RecordedMr)> {
         let Sighting { shown, closed, .. } = sighting;
-        let is_plan_unread = |id: &TrackId| shown.plans.is_none() && !id.is_stack();
         let before: HashMap<&MrKey, (&TrackId, &RecordedMr)> = self.members().map(|(id, member)| (&member.mr, (id, member))).collect();
         let stays = before.iter().filter(|(mr, _)| !closed.contains(mr));
         let mut members: BTreeMap<MrKey, (TrackId, RecordedMr)> =
@@ -207,7 +215,7 @@ impl Records {
         for (found, track) in matches.iter().zip(&shown.tracks) {
             for RecordedMr { mr, builds_on } in &track.members {
                 let was = before.get(mr).copied();
-                let id = was.map(|(id, _)| id).filter(|id| is_plan_unread(id)).unwrap_or(&found.id);
+                let id = was.map(|(id, _)| id).filter(|id| shown.is_unread_plan(id)).unwrap_or(&found.id);
                 let builds_on = builds_on.clone().or_else(|| was?.1.builds_on.clone());
                 members.insert(mr.clone(), (id.clone(), RecordedMr { mr: mr.clone(), builds_on }));
             }
@@ -525,11 +533,16 @@ impl<'a> Branches<'a> {
         std::iter::successors(below(mr), |mr| below(mr)).take(MOST_MERGED_DOWN).any(|mr| !self.history.is_merged(mr))
     }
 
+    /// Whether the open `mr` targets the branch of an MR that merged, and that no open one took over.
+    pub(super) fn has_merged_target(&self, mr: &QueueMr) -> bool {
+        self.below(mr).is_some_and(|low| self.history.is_merged(low))
+    }
+
     /// The MR of the branch `mr` targets. A merged one stays on the one it was on once that merged too, as another MR may have
     /// its branch by now.
     fn below(&self, mr: &QueueMr) -> Option<&'a QueueMr> {
         let was_on = self.history.built_on.get(&mr.key()).filter(|_| self.history.is_merged(mr)).and_then(|low| self.by_key.get(*low));
-        let still = was_on.filter(|low| self.history.is_merged(low) || low.source_branch == mr.target_branch);
+        let still = was_on.filter(|low| !is_long_lived(low) && (self.history.is_merged(low) || low.source_branch == mr.target_branch));
         still.or_else(|| self.by_source.get(&(&mr.host, &mr.project, mr.target_branch.as_str()))).copied()
     }
 }

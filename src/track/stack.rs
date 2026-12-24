@@ -22,14 +22,14 @@ pub(crate) struct Stack<'a> {
 
 /// Branches that outlive an MR: MRs that share one as their target do not build on the MR that merges it, so that MR is
 /// in no stack.
-const LONG_LIVED: [&str; 6] = ["main", "master", "develop", "dev", "staging", "production"];
+const LONG_LIVED: [&str; 7] = ["main", "master", "develop", "dev", "next", "staging", "production"];
 
 pub(super) fn is_long_lived(mr: &QueueMr) -> bool {
     is_long_lived_branch(&mr.source_branch)
 }
 
 pub(crate) fn is_long_lived_branch(name: &str) -> bool {
-    LONG_LIVED.contains(&name)
+    LONG_LIVED.contains(&name) || name.starts_with("release/")
 }
 
 /// Every stack of `rows` as a track to be: a step per MR, which needs the MR it targets.

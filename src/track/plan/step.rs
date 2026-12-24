@@ -101,7 +101,8 @@ impl UnresolvedStep {
             let is_slice = !bullet.is_empty() && text.starts_with('[') && text[1..].chars().nth(1) == Some(']');
             slice_indent = if is_slice { Some(block.indent) } else { slice_indent.filter(|&slice| block.indent > slice) };
             if is_slice {
-                details.slice_mrs.extend(mrs_in(text));
+                let own = sentences(text).into_iter().filter(|sentence| blocker_in(sentence).is_none());
+                details.slice_mrs.extend(own.flat_map(mrs_in));
             }
             if block.is_code || is_slice {
                 kept.push(block.text.clone());
@@ -140,7 +141,7 @@ impl StepDetails {
             self.done_when = Some(what.to_owned());
             return true;
         }
-        let blocker = text_after(sentence, BLOCKED);
+        let blocker = blocker_in(sentence);
         let Some(what) = blocker.or_else(|| text_after(sentence, NEEDS)) else { return false };
         let leading = LeadingIds::read(what);
         let mut seen = HashSet::new();
@@ -233,6 +234,47 @@ fn text_after<'a>(sentence: &'a str, keys: &[&str]) -> Option<&'a str> {
     })?;
     let is_word = !rest.starts_with(|c: char| c.is_alphanumeric());
     is_word.then(|| rest.trim_start_matches([':', '*', '_', ' ']).trim_end_matches(['.', '!', ';', ' ']))
+}
+
+/// What holds the step though no step of the plan does: `Blocked by …`, or a need that lists an MR.
+fn blocker_in(sentence: &str) -> Option<&str> {
+    text_after(sentence, BLOCKED).or_else(|| text_after(sentence, NEEDS).filter(|need| lists_an_mr(need)))
+}
+
+/// How many marks that may start an MR are looked at: anyone may write a plan, as long as they like.
+const MOST_MARKS: usize = 50;
+
+/// The words of a list of needs that name none.
+const LISTING: [&str; 18] = [
+    "", "and", "both", "either", "merge", "mr", "mrs", "of", "or", "pr", "prs", "pull", "request", "requests", "step", "steps", "the",
+    "then",
+];
+
+/// `!99 merged` and `A and !99` do. In `A — !42`, `A, done in !42` or `review: !42` the MR is a remark, and may be the one that does
+/// the step.
+fn lists_an_mr(need: &str) -> bool {
+    let Some(before) = first_mr(need).map(|at| without_brackets(&need[..at])) else { return false };
+    let before = before.trim_end_matches([' ', '*', '_', '`', '<', ']']);
+    let is_listing = |word: &str| LISTING.iter().any(|listing| word.eq_ignore_ascii_case(listing));
+    let words: Vec<&str> = before.split([' ', ',', ';', '/', '&', '+', '*', '_', '`', '[', ']']).collect();
+    !before.ends_with(';') && words.iter().all(|word| is_listing(word) || is_id(word)) && words.last().is_none_or(|word| is_listing(word))
+}
+
+/// Where the first MR of `text` starts, its link when it is one.
+fn first_mr(text: &str) -> Option<usize> {
+    let mut from = 0;
+    for _ in 0..MOST_MARKS {
+        let at = from + text[from..].find(['!', '#', '[', 'h'])?;
+        let rest = &text[at..];
+        let label = rest.strip_prefix('[').and_then(|label| label.find(['[', ']'])).map(|end| end + 1);
+        let link = label.filter(|&label| rest[label..].starts_with("](")).and_then(|label| Some(label + rest[label..].find(')')? + 1));
+        let end = link.or_else(|| rest.find(char::is_whitespace)).unwrap_or(rest.len());
+        if !mrs_in(&rest[..end]).is_empty() {
+            return Some(at);
+        }
+        from = at + link.unwrap_or(1);
+    }
+    None
 }
 
 /// `Needs:`, with its steps listed under it.

@@ -123,7 +123,7 @@ A merged MR stays in its track and its step is merged; a closed one leaves it.
 An MR that merged into the branch of another one, still open, stays in review with that one.
 An MR that merged before revu saw it in a track is not there.
 revu does not read a merged MR again: write the `Plan:` line of its description before it merges.
-An MR that merges `main`, `master`, `develop`, `dev`, `staging` or `production` elsewhere is in no stack.
+An MR that merges `main`, `master`, `develop`, `dev`, `next`, `staging`, `production` or a `release/` branch elsewhere is in no stack.
 
 A **stack** is two or more open MRs by one author, where each targets the branch of the one below.
 Each MR is a step, and the base comes first.
@@ -181,7 +181,7 @@ Only `## Steps` is required, and a box with no letter goes by its place in the l
 |---|---|
 | `- [x]` | The step is merged, unless an MR of it is still open; so is one not ticked whose MR merged |
 | `Needs A, B` or `Depends on A` | The steps to merge first |
-| `Blocked by ...` | Steps to merge first, or something no step holds |
+| `Blocked by ...`, `Needs !99` | Steps to merge first, or something no step holds, such as another MR |
 | `Done when: ...`, `(D1)` | What ends the step, and the decision it follows |
 | `## Prerequisites` | Boxes to do before the steps, marked `before` |
 | `## Follow-ups` | Boxes to do after them, marked `after` |
@@ -290,6 +290,7 @@ Set `guesses = false` under `[tracks]` in the [config](../reference/config.md) t
 | `merge` | The forge would merge your MR, nothing below it is open, and no fix, answer, first review or running pipeline is left |
 | `review` | The MR is in READY or TO REVIEW, and you did not answer since you were asked |
 | `fix pipeline` | The pipeline of your MR failed, or must pass first |
+| `change target` | Your MR still targets the branch of one that merged, so merging it would reach no branch in use |
 | `fix conflicts`, `rebase` | Your MR conflicts with its target or is behind it, and nothing below it is open |
 | `answer changes`, `answer threads` | A reviewer requested changes on your MR, or it has open threads |
 | `get a review` | Your MR needs an approval, and revu sees no reviewer left to give one |

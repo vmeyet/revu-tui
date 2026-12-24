@@ -60,6 +60,8 @@ pub(crate) enum Move {
     Merge,
     Review,
     FixPipeline,
+    /// The MR of the branch it targets merged, so merging it would reach no branch that lives on.
+    ChangeTarget,
     FixConflicts,
     Rebase,
     AnswerChanges,
@@ -79,6 +81,7 @@ impl Move {
             Move::Merge => "merge",
             Move::Review => "review",
             Move::FixPipeline => "fix pipeline",
+            Move::ChangeTarget => "change target",
             Move::FixConflicts => "fix conflicts",
             Move::Rebase => "rebase",
             Move::AnswerChanges => "answer changes",
@@ -96,7 +99,13 @@ impl Move {
             Move::AnswerAgent => 0,
             Move::Merge => 1,
             Move::Review => 2,
-            Move::FixPipeline | Move::FixConflicts | Move::Rebase | Move::AnswerChanges | Move::AnswerThreads | Move::GetReview => 3,
+            Move::FixPipeline
+            | Move::ChangeTarget
+            | Move::FixConflicts
+            | Move::Rebase
+            | Move::AnswerChanges
+            | Move::AnswerThreads
+            | Move::GetReview => 3,
             Move::ReadAgent => 4,
             Move::MarkReady => 5,
             Move::TryMerging => 6,
@@ -108,6 +117,7 @@ impl Move {
         match self {
             Move::AnswerAgent | Move::ReadAgent | Move::Merge | Move::Review => false,
             Move::FixPipeline
+            | Move::ChangeTarget
             | Move::FixConflicts
             | Move::Rebase
             | Move::AnswerChanges
@@ -128,7 +138,7 @@ impl Turn {
     /// Who moves `mr` next; `below` is the open step it builds on.
     pub(super) fn next(mr: &QueueMr, reader: &Reader<'_>, below: Option<&StepId>) -> Self {
         let me = reader.me.on_row(mr);
-        let (who, why) = if me.is(&mr.author) { next_on_my_mr(mr, me, below) } else { next_on_their_mr(mr, me, reader) };
+        let (who, why) = if me.is(&mr.author) { next_on_my_mr(mr, me, reader, below) } else { next_on_their_mr(mr, me, reader) };
         Self { who, why, mr: Some(mr.key()), since: Some(mr.updated_at) }
     }
 
@@ -158,11 +168,13 @@ fn my_move(next_move: Move, why: impl Into<String>) -> WhoAndWhy {
     (Who::Me { next_move }, why.into())
 }
 
-/// The first rule that applies. While a step below is open, merging, rebasing and fixing conflicts wait for it.
-fn next_on_my_mr(mr: &QueueMr, me: &Me, below: Option<&StepId>) -> WhoAndWhy {
-    let once_below_merged = |next_move: Move, why: &str| match below {
-        Some(id) => (Who::Step { id: id.clone() }, format!("{why}, after {id}")),
-        None => my_move(next_move, why),
+/// The first rule that applies. While a step below is open, merging, rebasing and fixing conflicts wait for it; once the MR of the
+/// target merged, they give way to another target.
+fn next_on_my_mr(mr: &QueueMr, me: &Me, reader: &Reader<'_>, below: Option<&StepId>) -> WhoAndWhy {
+    let once_below_merged = |next_move: Move, why: &str| match (below, merged_target(mr, reader)) {
+        (Some(id), _) => (Who::Step { id: id.clone() }, format!("{why}, after {id}")),
+        (None, Some(merged)) => my_move(Move::ChangeTarget, merged),
+        (None, None) => my_move(next_move, why),
     };
     let verdict = mr.merge_verdict;
     let running = verdict == MergeVerdict::PipelineRunning || mr.pipeline.is_some_and(PipelineStatus::is_running);
@@ -198,7 +210,7 @@ fn next_on_their_mr(mr: &QueueMr, me: &Me, reader: &Reader<'_>) -> WhoAndWhy {
         () if waits_for_my_review(mr, me, reader) => my_move(Move::Review, format!("{} waits for your review", mr.author)),
         () if mr.draft => author("it is a draft"),
         () if mr.pipeline == Some(PipelineStatus::Failed) => author("its pipeline failed"),
-        () if mr.conflicts => author("it has conflicts"),
+        () if mr.conflicts => author(&merged_target(mr, reader).unwrap_or_else(|| "it has conflicts".to_owned())),
         () if changes_requested(mr) => author("a reviewer requested changes"),
         () if mr.unresolved > 0 => author(&threads(mr.unresolved)),
         () if set_aside.is_some() => author(&set_aside.unwrap_or_default()),
@@ -206,8 +218,13 @@ fn next_on_their_mr(mr: &QueueMr, me: &Me, reader: &Reader<'_>) -> WhoAndWhy {
         () if lacks_approval(mr, me) => waits_on_reviewers(mr, me)
             .unwrap_or_else(|| (Who::Nobody, "it needs an approval and revu sees no reviewer left to give one".to_owned())),
         () if mr.approved_by.is_empty() && mr.reviewers.is_empty() => author("nobody was asked to review it"),
-        () => author("its review is done"),
+        () => author(&merged_target(mr, reader).unwrap_or_else(|| "its review is done".to_owned())),
     }
+}
+
+/// Why `mr` needs another target, when the MR of the branch it targets merged.
+fn merged_target(mr: &QueueMr, reader: &Reader<'_>) -> Option<String> {
+    reader.branches.has_merged_target(mr).then(|| format!("its target merged already: {}", mr.target_branch))
 }
 
 /// In READY or TO REVIEW, until I answer; asked again, it waits again whatever I answered before.

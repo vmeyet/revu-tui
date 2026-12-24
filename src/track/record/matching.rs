@@ -59,9 +59,20 @@ impl Shown {
         self.plans.as_ref().is_some_and(|plans| plans.contains(id))
     }
 
+    pub(super) fn is_unread_plan(&self, id: &TrackId) -> bool {
+        self.plans.is_none() && !id.is_stack()
+    }
+
     /// A record a stack may go by: another stack's, or that of a plan nobody read yet. One of a plan that is no more only joins.
     fn may_be_a_stack(&self, record: &Record) -> bool {
         record.id.is_stack() || self.plans.is_none()
+    }
+
+    /// Whether an MR of `record` is in a track that is not finished, or in the queue and in none.
+    pub(super) fn has_work_left_of(&self, record: &Record) -> bool {
+        let mut unfinished = self.tracks.iter().filter(|track| track.dates.finished_on().is_none()).flat_map(|track| &track.members);
+        let own: HashSet<&MrKey> = record.members.iter().map(|member| &member.mr).collect();
+        unfinished.any(|member| own.contains(&member.mr)) || own.iter().any(|mr| self.alone.contains(*mr))
     }
 
     fn places(&self) -> HashMap<&MrKey, usize> {

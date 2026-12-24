@@ -416,6 +416,49 @@ mod tests {
     }
 
     #[test]
+    fn an_mr_a_step_needs_blocks_it_and_one_after_its_needs_does_it() {
+        const LINK: &str = "https://gitlab.com/acme/widgets/-/merge_requests/42";
+        let read = |text: &str| plan(&format!("- [ ] **A. One.**\n- [ ] **B. Two.** {text}")).steps.remove(1);
+        let blockers = [
+            "!42 merged first",
+            "A and !42",
+            "A, `!42`",
+            "A + !42",
+            "both A and !42",
+            "step A and !42",
+            "A, then !42",
+            "A/B and !42",
+            "A; B and !42",
+        ];
+        let in_words = ["MR !42 merged", "PRs #42 and #43", "merge request !42", "the merge of !42", "either !42 or !43"];
+        let by_link = [format!("[!42]({LINK})"), format!("[the reader]({LINK})"), format!("<{LINK}>"), format!("step [A](#a) and {LINK}")];
+        for blocker in blockers.into_iter().chain(in_words).chain(by_link.iter().map(String::as_str)) {
+            for text in [format!("Needs {blocker}."), format!("Depends on {blocker}"), format!("Needs:\n  - {blocker}")] {
+                let step = read(&text);
+                assert_eq!((step.notes.blocked_by.as_deref(), step.mrs.len()), (Some(blocker), 0), "{text}");
+            }
+        }
+        for text in
+            ["Needs A. !42", "Needs A; !42", "Needs A — !42", "Needs A - !42", "Needs A\n  !42", "Needs [A](#4) — !42", "Needs [A](#a) !42"]
+        {
+            let step = read(text);
+            assert_eq!((step.notes.blocked_by, step.needs.len(), step.mrs.len()), (None, 1, 1), "{text}");
+        }
+        for text in [
+            "Needs review: !42",
+            "Needs a rebase, !42 is open.",
+            "Needs A, done in !42.",
+            "Needs nothing, !42",
+            "Needs the http client, !42",
+            "Needs [A], done in [!42](https://gitlab.com/acme/widgets/-/merge_requests/42)",
+        ] {
+            let step = read(text);
+            assert_eq!((step.notes.blocked_by, step.mrs.len()), (None, 1), "{text}");
+        }
+        assert_eq!(read("\n  - [ ] B1 the reader. Needs !42.\n  - [ ] B2 the rows. !43").slice_mrs.len(), 1, "a slice too");
+    }
+
+    #[test]
     fn an_arrow_further_down_closes_no_comment_a_sentence_names() {
         for (name, after) in [("Drop <!-- in titles.", "\n```mermaid\nA --> B\n```\n"), ("Drop <!-- now", "- [ ] **C. csv --> xlsx.**")] {
             let steps = plan(&format!("- [ ] **A. One.** {name}\n- [ ] **B. Two.**\n{after}")).steps;

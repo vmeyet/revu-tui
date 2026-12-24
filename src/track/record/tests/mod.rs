@@ -2,6 +2,7 @@
 mod matching;
 
 use super::*;
+use crate::forge::MergeVerdict;
 use crate::track::fixture::{self, mr, today};
 use crate::track::{Choice, Drift, Plan, Plans, Stage, TrackField, TrackText};
 
@@ -387,7 +388,7 @@ fn a_step_does_not_wait_for_one_already_merged_into_its_own_branch() {
     let text = "## Steps\n- [ ] **A. Job.** Needs B.\n- [ ] **B. Rows.**\n";
     let plans = Plans { project: "acme/widgets".into(), plans: vec![Plan::parse(PATH, text).unwrap()] };
     let [a, b] = of_plan();
-    let a = QueueMr { merge_verdict: crate::forge::MergeVerdict::Mergeable, ..a };
+    let a = QueueMr { merge_verdict: MergeVerdict::Mergeable, ..a };
     let b = QueueMr { target_branch: "export-1".into(), ..b };
     let before = landed(Memory::default(), &open([a.clone(), b.clone()]), Some(&plans));
     let memory = before.with_found(vec![found(&b, MrState::Merged)]);
@@ -740,4 +741,112 @@ fn a_refused_mr_that_closed_stays_refused() {
     let memory = landed(Memory::default(), &open([of_plan()[0].clone(), named.clone()]), Some(&plan()));
     let memory = chosen(memory, &sections, &plan()).with_found(vec![found(&named, MrState::Closed)]);
     assert_eq!(choices(&seen(memory, &sections, Some(&plan())))[0].2, [8]);
+}
+
+/// The moves of nina on `sections`, each with its MR and why.
+fn moves(memory: &Memory, sections: &Sections, plans: Option<&Plans>) -> Vec<String> {
+    let tracks = tracks(memory, sections, plans);
+    let words = |waiting: &crate::track::Waiting<'_>| format!("{} {}: {}", waiting.next_move.words(), waiting.step.id, waiting.turn.why);
+    crate::track::waits_on_me(&tracks).iter().map(words).collect()
+}
+
+#[test]
+fn an_mr_left_on_the_branch_of_a_merged_one_changes_its_target_before_anything_that_rests_on_it() {
+    let [base, top] = stack();
+    let memory = landed(Memory::default(), &open(stack()), None).with_found(vec![found(&base, MrState::Merged)]);
+    let conflicts = QueueMr { conflicts: true, ..top.clone() };
+    let behind = QueueMr { merge_verdict: MergeVerdict::Behind, ..top.clone() };
+    for left in [fixture::mergeable(top.clone()), conflicts, behind, top.clone()] {
+        assert_eq!(moves(&memory, &open([left]), None), ["change target !2: its target merged already: pdf-1"]);
+    }
+    let retargeted = fixture::mergeable(QueueMr { target_branch: "main".into(), ..top });
+    assert_eq!(moves(&memory, &open([retargeted]), None), ["merge !2: it can merge"]);
+}
+
+#[test]
+fn the_author_of_an_mr_left_on_the_branch_of_a_merged_one_changes_its_target() {
+    let [base, top] = stack().map(|mr| QueueMr { author: "omar".into(), approved_by: vec!["lea".into()], ..mr });
+    let memory = landed(Memory::default(), &open([base.clone(), top.clone()]), None).with_found(vec![found(&base, MrState::Merged)]);
+    let turn = tracks(&memory, &open([top]), None)[0].steps[1].turn.clone().unwrap();
+    assert_eq!((turn.who.words(), turn.why.as_str()), ("omar".to_owned(), "its target merged already: pdf-1"));
+}
+
+#[test]
+fn an_mr_on_a_branch_that_lives_on_can_merge_there() {
+    let [base, top] = stack();
+    let top = fixture::mergeable(top);
+    let merged = landed(Memory::default(), &open([base.clone(), top.clone()]), None).with_found(vec![found(&base, MrState::Merged)]);
+    let again = QueueMr { number: 3, ..base };
+    assert_eq!(
+        moves(&merged, &open([again, top]), None)[0],
+        "try merging !3: nothing is left to fix, but the forge did not say whether it can merge"
+    );
+    let on_release = [QueueMr { target_branch: "release/2".into(), ..mr(5, "nina", "a", "") }, mr(6, "nina", "b", "a")];
+    let on_release = on_release.map(fixture::mergeable);
+    assert_eq!(moves(&Memory::default(), &open(on_release), None), ["merge !5: it can merge"]);
+    for branch in ["develop", "next", "release/2"] {
+        let into_it = QueueMr { description: format!("Plan: {PATH}#A"), ..mr(8, "nina", "x", branch) };
+        let (whole, into_it) = (mr(7, "nina", branch, "main"), fixture::mergeable(into_it));
+        let plans = plan_at_with(PATH, "!7");
+        let memory = landed(Memory::default(), &open([whole.clone(), into_it.clone()]), Some(&plans));
+        let memory = memory.with_found(vec![found(&whole, MrState::Merged)]);
+        assert_eq!(moves(&memory, &open([into_it]), Some(&plans)), ["merge A: it can merge"], "{branch}");
+    }
+}
+
+#[test]
+fn an_mr_merged_into_a_branch_that_lives_on_is_done_though_the_cache_says_it_built_on_the_mr_of_that_branch() {
+    let whole = mr(7, "nina", "release/2", "main");
+    let into_it = QueueMr { description: format!("Plan: {PATH}#A"), ..mr(8, "nina", "x", "release/2") };
+    let plans = plan_at_with(PATH, "!9");
+    let mut memory = landed(Memory::default(), &open([whole.clone(), into_it.clone()]), Some(&plans));
+    let mut members = memory.records.0.iter_mut().flat_map(|record| &mut record.members);
+    members.find(|member| member.mr == into_it.key()).unwrap().builds_on = Some(whole.key());
+    let memory = memory.with_found(vec![found(&into_it, MrState::Merged)]);
+    assert_eq!(tracks(&memory, &open([whole]), Some(&plans))[0].steps[0].stage, Stage::Merged);
+}
+
+/// Two steps, of which `mr` does the second.
+fn plan_at_with(path: &str, mr: &str) -> Plans {
+    let plan = Plan::parse(path, &format!("## Steps\n- [ ] **A. Job.**\n- [ ] **B. Rows.** {mr}\n")).unwrap();
+    Plans { project: "acme/widgets".into(), plans: vec![plan.with_my_change(true)] }
+}
+
+#[test]
+fn an_mr_a_step_needs_is_not_the_one_that_does_it() {
+    let text = "## Steps\n- [ ] **A. Job.**\n- [ ] **B. Rows.** Needs !99 merged first.\n- [ ] **C. Bar.** Depends on !98.\n";
+    let plans = Plans { project: "acme/widgets".into(), plans: vec![Plan::parse(PATH, text).unwrap().with_my_change(true)] };
+    let others = [mr(99, "omar", "unrelated-fix", "main"), mr(98, "omar", "other-fix", "main")];
+    let memory = landed(Memory::default(), &open(others.clone()), Some(&plans));
+    let merged = memory.clone().with_found(others.iter().map(|mr| found(mr, MrState::Merged)).collect());
+    for (memory, sections) in [(memory, open(others)), (merged, open([]))] {
+        assert_eq!(stages(&tracks(&memory, &sections, Some(&plans)))[1..], [step("B", Stage::Blocked), step("C", Stage::Blocked)]);
+    }
+}
+
+#[test]
+fn a_plan_that_finishes_while_the_plans_are_not_read_leaves_after_seven_days() {
+    let [a, b] = of_plan();
+    let on_a = [a, QueueMr { target_branch: "export-1".into(), description: String::new(), ..b }];
+    let merged = on_a.clone().map(|mr| found(&mr, MrState::Merged));
+    let memory = seen(landed(Memory::default(), &open(on_a), Some(&plan())).with_found(merged.into()), &open([]), None);
+    let memory = seen_after(3, memory, &open([]), None);
+    assert_eq!([6, 7].map(|days| shown_after(days, &memory, &open([]), None)), [1, 0]);
+    assert_eq!(shown_after(8, &memory, &open([]), Some(&plan())), 1, "its step B is left");
+}
+
+#[test]
+fn a_plan_with_an_open_mr_is_not_finished_when_one_of_its_stacks_is() {
+    let first = [mr(1, "nina", "a", "main"), mr(2, "nina", "b", "a")];
+    let (alone, stacked) = (vec![mr(3, "nina", "c", "main")], vec![mr(3, "nina", "c", "main"), mr(4, "nina", "d", "c")]);
+    let merged = |mrs: &[QueueMr]| mrs.iter().map(|mr| found(mr, MrState::Merged)).collect::<Vec<_>>();
+    for left in [alone, stacked] {
+        let all = [first.as_slice(), &left].concat();
+        let steps: String = all.iter().map(|mr| format!("- [ ] **S{0}. s.** !{0}\n", mr.number)).collect();
+        let plans = Plans { project: "acme/widgets".into(), plans: vec![Plan::parse(PATH, &format!("## Steps\n{steps}")).unwrap()] };
+        let before = landed(Memory::default(), &open(all), Some(&plans));
+        let half = seen(before.with_found(merged(&first)), &open(left.clone()), None);
+        let done = seen_after(5, half.with_found(merged(&left)), &open([]), None);
+        assert_eq!([11, 12].map(|days| shown_after(days, &done, &open([]), Some(&plans))), [1, 0], "with {} left", left.len());
+    }
 }
