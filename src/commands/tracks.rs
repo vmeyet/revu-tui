@@ -6,8 +6,8 @@ use crate::log::OrWarn as _;
 use crate::open::Checkout;
 use crate::render::{self, Cell, Style, Theme, cell, right};
 use crate::track::{
-    self, Inputs, Memory, Origin, Outcome, Plans, Role, Sighting, Stage, Startable, Step, StepId, Track, TrackId, Turn, Unlisted, Waiting,
-    Who,
+    self, About, Inputs, Memory, Origin, Outcome, Plans, Role, Sighting, Spot, Stage, Startable, Step, StepId, ToCheck, Track, TrackId,
+    Turn, Unlisted, Waiting, Who,
 };
 use crate::track_store::{self, Asker};
 use anyhow::Result;
@@ -15,6 +15,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
 
 const NAME_W: usize = 48;
+const ABOUT_W: usize = 100;
 /// Room for what a plan says blocks a step.
 const BLOCKER_W: usize = 80;
 
@@ -23,7 +24,14 @@ const BLOCKER_W: usize = 80;
 struct TracksJson<'a> {
     waits_on_you: Vec<WaitingJson<'a>>,
     can_start: Vec<StartableJson<'a>>,
-    tracks: &'a [Track],
+    tracks: Vec<TrackJson<'a>>,
+}
+
+#[derive(Serialize)]
+struct TrackJson<'a> {
+    #[serde(flatten)]
+    track: &'a Track,
+    about: About,
 }
 
 /// A step of `tracks` that waits on me, by its ids.
@@ -142,8 +150,12 @@ fn page(tracks: &[Track]) -> TracksJson<'_> {
     TracksJson {
         waits_on_you: track::waits_on_me(tracks).into_iter().map(WaitingJson::from).collect(),
         can_start: track::can_start(tracks).into_iter().map(StartableJson::from).collect(),
-        tracks,
+        tracks: tracks.iter().map(|track| TrackJson { track, about: about(track, |day| day.date_naive().to_string()) }).collect(),
     }
+}
+
+fn about(track: &Track, day: impl FnOnce(DateTime<Utc>) -> String) -> About {
+    track.about(|mr| mr.author.clone(), day)
 }
 
 fn text(tracks: &[Track], project: Option<&ProjectPath>, theme: Theme, now: DateTime<Utc>) -> String {
@@ -171,14 +183,14 @@ fn startable_row(startable: &Startable<'_>) -> Vec<Cell> {
     ]
 }
 
-/// Where the plan of `track` disagrees with the forge, then the lines of it revu could not use.
-fn rows_to_check(track: &Track) -> Vec<Vec<Cell>> {
-    let Some(plan) = &track.plan else { return vec![] };
-    let row = |at: String, what: &str| {
+fn rows_to_check(track: &Track) -> impl Iterator<Item = Vec<Cell>> {
+    track.to_check().map(|ToCheck { at, what }| {
+        let at = match at {
+            Spot::Step(id) => id.to_string(),
+            Spot::Line { path, line } => format!("{path}:{line}"),
+        };
         vec![cell(format!("  {at}"), Style::Accent), cell(what, Style::Warn), cell(render::truncate(&track.name, NAME_W), Style::Dim)]
-    };
-    let drifts = track.steps.iter().filter_map(|step| Some(row(step.id.to_string(), step.drift?.words())));
-    drifts.chain(plan.problems.iter().map(|problem| row(format!("{}:{}", plan.path, problem.line), &problem.what))).collect()
+    })
 }
 
 fn waiting_row(waiting: &Waiting<'_>, now: DateTime<Utc>) -> Vec<Cell> {
@@ -201,48 +213,47 @@ fn track_block(track: &Track, scope: Option<&ProjectPath>, theme: Theme, now: Da
     let facts: Vec<String> = [Some(count), on_me, project].into_iter().flatten().collect();
     let left = track.steps.iter().filter(|step| step.stage != Stage::Merged);
     let rows: Vec<Vec<Cell>> = left.map(|step| step_row(track, step, now)).collect();
-    theme.block(&render::truncate(&track.name, NAME_W), &facts.join(" · "), &rows)
+    let heading = theme.heading(&render::truncate(&track.name, NAME_W), &facts.join(" · "));
+    format!("{heading}{}{}\n", about_line(track, theme, now), theme.table(&rows))
+}
+
+/// Nothing for a track with no words and no MR.
+fn about_line(track: &Track, theme: Theme, now: DateTime<Utc>) -> String {
+    match about(track, |day| render::age(day, now)).text.as_str() {
+        "" => String::new(),
+        text => format!("  {}\n", theme.paint(&render::truncate(text, ABOUT_W), Style::Dim)),
+    }
 }
 
 fn step_row(track: &Track, step: &Step, now: DateTime<Utc>) -> Vec<Cell> {
-    let (who, why, age) = match (&step.turn, step.stage) {
-        (Some(turn), _) => (who_cell(&turn.who), turn.why.clone(), render::age(turn.since, now)),
-        (None, Stage::CanStart) => (cell("can start", Style::Accent), String::new(), String::new()),
-        (None, Stage::Blocked) => {
-            (cell("blocked", Style::Bad), render::truncate(step.blocked_by().unwrap_or_default(), BLOCKER_W), String::new())
-        }
-        (None, _) => (cell("waits", Style::Dim), String::new(), String::new()),
+    let (why, age) = match (&step.turn, step.stage) {
+        (Some(turn), _) => (turn.why.clone(), render::age(turn.since, now)),
+        (None, Stage::Blocked) => (render::truncate(step.blocked_by().unwrap_or_default(), BLOCKER_W), String::new()),
+        (None, _) => (String::new(), String::new()),
     };
     let below = track.open_needs(step);
     let needs = if below.is_empty() { String::new() } else { format!("on {}", track::join_ids(below)) };
     vec![
         cell(format!("  {}", step.id), Style::Accent),
         cell(render::truncate(&step.name, NAME_W), Style::Plain),
-        cell(role_word(step.role), Style::Dim),
-        cell(if step.stage == Stage::Draft { "draft" } else { "" }, Style::Dim),
+        cell(if step.role == Role::Main { "" } else { step.role.words() }, Style::Dim),
+        cell(if step.stage == Stage::Draft { step.stage.words() } else { "" }, Style::Dim),
         cell(needs, Style::Dim),
-        who,
+        next_cell(step),
         cell(why, Style::Dim),
         right(age, Style::Dim),
     ]
 }
 
-fn role_word(role: Role) -> &'static str {
-    match role {
-        Role::Main => "",
-        Role::Before => "before",
-        Role::Beside => "beside",
-        Role::After => "after",
-    }
-}
-
-fn who_cell(who: &Who) -> Cell {
-    match who {
-        Who::Me { act } => cell(format!("you: {}", act.words()), Style::Warn),
-        Who::People { usernames } => cell(usernames.join(", "), Style::Plain),
-        Who::Pipeline => cell("pipeline", Style::Plain),
-        Who::Step { id } => cell(id.to_string(), Style::Plain),
-        Who::Nobody => cell("nobody", Style::Dim),
+/// Who moves the step next, else how far it is.
+fn next_cell(step: &Step) -> Cell {
+    match (step.turn.as_ref().map(|turn| &turn.who), step.stage) {
+        (Some(me @ Who::Me { .. }), _) => cell(format!("you: {}", me.words()), Style::Warn),
+        (Some(who @ Who::Nobody), _) => cell(who.words(), Style::Dim),
+        (Some(who), _) => cell(who.words(), Style::Plain),
+        (None, stage @ Stage::CanStart) => cell(stage.words(), Style::Accent),
+        (None, stage @ Stage::Blocked) => cell(stage.words(), Style::Bad),
+        (None, _) => cell(Stage::Waits.words(), Style::Dim),
     }
 }
 
@@ -252,7 +263,7 @@ mod tests {
     use crate::auth::HostOrigin;
     use crate::commands::show::tests::{ctx, gitlab_on};
     use crate::forge::{FoundMr, MergeVerdict, MrState, QueueMr, Sections};
-    use crate::track::fixture::{self, mr};
+    use crate::track::fixture::{self, mr, plan_track};
     use chrono::TimeZone;
     use wiremock::matchers::{any, body_string_contains};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -284,6 +295,18 @@ mod tests {
     #[test]
     fn a_list_of_every_project_names_the_one_of_each_track() {
         assert!(text(&tracks(), None, Theme::plain(), now()).contains("\nstore the page · 2 steps · 2 on you · acme/widgets\n"));
+    }
+
+    #[test]
+    fn a_plan_with_no_goal_and_no_mr_prints_no_line_about_it() {
+        let track = plan_track("# Plan: bulk export\n\n## Steps\n- [ ] **A. Job.**\n");
+        assert_eq!(about_line(&track, Theme::plain(), now()), "");
+    }
+
+    #[test]
+    fn a_long_goal_is_cut_to_one_line() {
+        let track = plan_track(&format!("# Plan: bulk export\n\n## Goal\n{}\n\n## Steps\n- [ ] **A. Job.**\n", "x".repeat(200)));
+        assert_eq!(about_line(&track, Theme::plain(), now()), format!("  {}…\n", "x".repeat(ABOUT_W - 1)));
     }
 
     #[test]
@@ -325,6 +348,8 @@ mod tests {
         assert!(start["brief"].as_str().unwrap().ends_with("Plan: docs/plans/bulk-export-plan.md#p1"));
         let track = &page["tracks"][0];
         assert_eq!(track["plan"]["path"], "docs/plans/bulk-export-plan.md");
+        let goal = "Anyone can export a report of any size, with no timeout.";
+        assert_eq!(track["about"], serde_json::json!({"text": goal, "by": "plan"}));
         let a = track["steps"].as_array().unwrap().iter().find(|step| step["id"] == "A").unwrap();
         assert_eq!((&a["drift"], &a["notes"]["is_ticked"]), (&"ticked_with_open_mr".into(), &true.into()));
         assert_eq!((&a["mrs"][0]["number"], &a["mrs"][0]["matched_by"]), (&81.into(), &"description".into()));

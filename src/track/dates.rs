@@ -1,5 +1,5 @@
 //! When a track was last worked on and when it finished, which say how long it shows and how long revu remembers it.
-use super::{Step, Track};
+use super::Track;
 use crate::forge::QueueMr;
 use chrono::{NaiveDate, TimeDelta};
 use serde::{Deserialize, Serialize};
@@ -25,9 +25,7 @@ impl Dates {
     /// What `track` as it is `today` says: an MR the queue lists touches it every day, any other the day it last changed, as the
     /// forge may never say what became of it.
     pub(super) fn of_track(track: &Track, today: NaiveDate, is_listed: impl Fn(&QueueMr) -> bool) -> Self {
-        let mrs = || track.steps.iter().flat_map(Step::every_mr);
-        let last_change = || mrs().map(|mr| mr.updated_at.date_naive()).max();
-        let touched_on = if mrs().any(is_listed) { Some(today) } else { last_change() };
+        let touched_on = if track.every_mr().any(is_listed) { Some(today) } else { track.last_changed().map(|at| at.date_naive()) };
         Self { touched_on, finished_on: track.is_finished().then_some(today) }
     }
 

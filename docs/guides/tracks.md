@@ -250,6 +250,8 @@ Each track lists its steps with who moves next and why.
 ## Use it in a script
 
 `revu tracks --json` prints `waits_on_you` and `can_start`, in the same order, and `tracks` with every step.
+The `about` of a track is its line of text, and `by` says who wrote it.
+That is `reader` for you, `plan` for the goal of the plan, or `facts` for what revu knows of its MRs.
 Each step that can start comes with its `brief`: the goal, the step, its decisions and the line that links the MR back.
 
 ```sh

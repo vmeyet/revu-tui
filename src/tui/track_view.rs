@@ -8,7 +8,7 @@ use super::thread_view::wrap;
 use super::tracks_view::{Drawn, Spans, WIDE, about, age, blocks, column, indented, rule, size_words, spread};
 use super::ui::draw_empty;
 use crate::forge::QueueMr;
-use crate::track::{GraphRow, Member, Role, Stage, Step, StepId, Track, Who, join_ids};
+use crate::track::{GraphRow, Member, Spot, Stage, Step, StepId, ToCheck, Track, Who, join_ids};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -225,7 +225,7 @@ impl Steps<'_> {
         let theme = self.app.theme;
         let lanes = if above.is_empty() { String::new() } else { column(above, rail_w) };
         let lanes = vec![Span::raw("  "), Span::styled(lanes, Style::default().fg(theme.faded))];
-        let label = format!("{} · {}", section_name(role), self.rows.iter().filter(|row| self.step(row).role == role).count());
+        let label = format!("{} · {}", role.words().to_uppercase(), self.rows.iter().filter(|row| self.step(row).role == role).count());
         let heading = Line::from([lanes.clone(), rule(theme, &label, width.saturating_sub(tail_w(&lanes)))].concat());
         if self.size == Size::Wide { vec![Line::from(lanes), heading] } else { vec![heading] }
     }
@@ -247,10 +247,11 @@ impl Steps<'_> {
     /// Where the plan and the forge disagree, then the lines of the plan revu could not use.
     fn to_check(&self, width: usize) -> Vec<Line<'static>> {
         let theme = self.app.theme;
-        let drifts = self.track.steps.iter().filter_map(|step| Some(format!("{}: {}", step.id, step.drift?.words())));
-        let problems =
-            self.track.plan.iter().flat_map(|plan| &plan.problems).map(|problem| format!("line {}: {}", problem.line, problem.what));
-        let found: Vec<String> = drifts.chain(problems).collect();
+        let words = |ToCheck { at, what }: ToCheck<'_>| match at {
+            Spot::Step(id) => format!("{id}: {what}"),
+            Spot::Line { line, .. } => format!("line {line}: {what}"),
+        };
+        let found: Vec<String> = self.track.to_check().map(words).collect();
         if found.is_empty() {
             return vec![];
         }
@@ -265,15 +266,6 @@ impl Steps<'_> {
             .chain(shown)
             .chain(more)
             .collect()
-    }
-}
-
-fn section_name(role: Role) -> &'static str {
-    match role {
-        Role::Before => "BEFORE",
-        Role::Main => "STEPS",
-        Role::Beside => "BESIDE",
-        Role::After => "AFTER",
     }
 }
 
@@ -304,16 +296,11 @@ fn next_move(theme: Theme, track: &Track, step: &Step) -> Span<'static> {
 
 fn next_words(track: &Track, step: &Step) -> String {
     match (step.turn.as_ref().map(|turn| &turn.who), step.stage) {
-        (Some(Who::Me { act }), _) => act.words().to_owned(),
-        (Some(Who::People { usernames }), _) => usernames.join(", "),
-        (Some(Who::Pipeline), _) => "pipeline".to_owned(),
-        (Some(Who::Step { id }), _) => format!("waits {id}"),
-        (Some(Who::Nobody), _) => "nobody".to_owned(),
-        (None, Stage::Merged) => "merged".to_owned(),
-        (None, Stage::CanStart) => "can start".to_owned(),
-        (None, Stage::Blocked) => "blocked".to_owned(),
+        (Some(who @ Who::Step { .. }), _) => format!("waits {}", who.words()),
+        (Some(who), _) => who.words(),
+        (None, stage @ (Stage::Merged | Stage::CanStart | Stage::Blocked)) => stage.words().to_owned(),
         (None, _) => match track.open_needs(step).as_slice() {
-            [] => "waits".to_owned(),
+            [] => Stage::Waits.words().to_owned(),
             needs if needs.len() <= MOST_NEEDS => format!("waits {}", join_ids(needs.iter().copied())),
             needs => format!("waits {} steps", needs.len()),
         },
@@ -322,7 +309,7 @@ fn next_words(track: &Track, step: &Step) -> String {
 
 /// `nina · +180 −31 · 1d`.
 fn mr_facts(app: &App, mr: &QueueMr) -> String {
-    [Some(author_of(app, mr)), size_words(mr), Some(age(app, mr))].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+    [Some(author_of(app, mr)), size_words(mr), Some(age(app, mr.updated_at))].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
 fn wrapped(text: &str, style: Style, width: usize) -> Vec<Line<'static>> {

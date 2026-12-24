@@ -6,7 +6,8 @@ use super::queue_view::{BAR_W, author_of, bar, scope_name, settle, slot, stale_m
 use super::theme::Theme;
 use super::ui::{draw_empty, short_age};
 use crate::forge::QueueMr;
-use crate::track::{Role, Stage, Startable, Step, Track, Waiting};
+use crate::track::{About, Role, Stage, Startable, Step, Track, Waiting, Writer};
+use chrono::{DateTime, Utc};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -183,18 +184,11 @@ fn to_do(theme: Theme, track: &Track) -> Spans {
     }
 }
 
-/// Its description, else the facts of its MRs.
+/// What the track is about; with only the facts of its MRs, on a list of every project, `acme/widgets · nina · 2h`.
 pub(super) fn about(app: &App, track: &Track) -> String {
-    track.description.clone().unwrap_or_else(|| facts(app, track))
-}
-
-/// `acme/widgets · nina · 2h`: the project on a list of every project, who writes the MRs, when one last changed.
-fn facts(app: &App, track: &Track) -> String {
-    let mrs = || track.steps.iter().flat_map(Step::every_mr);
-    let project = app.scope().is_none().then(|| track.project.to_string());
-    let author = mrs().next().map(|mr| author_of(app, mr));
-    let changed = mrs().max_by_key(|mr| mr.updated_at).map(|mr| age(app, mr));
-    [project, author, changed].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+    let About { text, by } = track.about(|mr| author_of(app, mr), |day| age(app, day));
+    let project = (by == Writer::Facts && app.scope().is_none()).then(|| track.project.to_string());
+    project.into_iter().chain(Some(text).filter(|text| !text.is_empty())).collect::<Vec<_>>().join(" · ")
 }
 
 /// One block per main step in the colour of who moves it, and its id under it, in `room` columns; the steps that do
@@ -301,14 +295,14 @@ pub(super) fn size_words(mr: &QueueMr) -> Option<String> {
 
 fn meta(app: &App, mr: &QueueMr, width: usize) -> String {
     if width < VERY_WIDE {
-        return age(app, mr);
+        return age(app, mr.updated_at);
     }
     let size = size_words(mr);
-    [size, Some(author_of(app, mr)), Some(age(app, mr))].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+    [size, Some(author_of(app, mr)), Some(age(app, mr.updated_at))].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
-pub(super) fn age(app: &App, mr: &QueueMr) -> String {
-    short_age((app.today - mr.updated_at).to_std().unwrap_or_default())
+pub(super) fn age(app: &App, day: DateTime<Utc>) -> String {
+    short_age((app.today - day).to_std().unwrap_or_default())
 }
 
 /// `text` cut and filled to `width` columns, the last one a space.

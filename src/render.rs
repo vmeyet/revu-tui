@@ -66,7 +66,12 @@ impl Theme {
 
     /// A bold title and dim facts over `rows`, then an empty line.
     pub(crate) fn block(self, title: &str, facts: &str, rows: &[Vec<Cell>]) -> String {
-        format!("{} {}\n{}\n", self.paint(title, Style::Bold), self.paint(facts, Style::Dim), self.table(rows))
+        format!("{}{}\n", self.heading(title, facts), self.table(rows))
+    }
+
+    /// The first line of a block.
+    pub(crate) fn heading(self, title: &str, facts: &str) -> String {
+        format!("{} {}\n", self.paint(title, Style::Bold), self.paint(facts, Style::Dim))
     }
 
     /// Rows as aligned lines; every column is padded to its widest cell, the last one is not.
