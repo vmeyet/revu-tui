@@ -2,9 +2,8 @@
 mod matching;
 
 use super::*;
-use crate::forge::{Hosts, Kind};
-use crate::track::fixture::{mr, today};
-use crate::track::{Drift, Plan, Plans, Stage, TrackField, TrackText, from_queue};
+use crate::track::fixture::{self, mr, today};
+use crate::track::{Drift, Plan, Plans, Stage, TrackField, TrackText};
 
 const PATH: &str = "docs/plans/export-plan.md";
 
@@ -39,7 +38,7 @@ fn numbers(keys: &[MrKey]) -> Vec<u64> {
 }
 
 fn tracks(memory: &Memory, sections: &Sections, plans: Option<&Plans>) -> Vec<Track> {
-    from_queue(sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), plans, memory)
+    fixture::tracks(sections, plans, memory)
 }
 
 /// The memory once `sections` landed, over no track, and the tracks were built.
@@ -97,7 +96,7 @@ fn only_the_mrs_of_tracks_that_left_are_asked_about() {
     let lone = mr(9, "nina", "fix", "main");
     let [base, top] = stack();
     let memory = landed(Memory::default(), &open([base, top.clone(), lone]), None);
-    assert_eq!(numbers(&memory.unlisted_to_ask(&open([top]))), [1]);
+    assert_eq!(numbers(&memory.unlisted(&open([top])).to_ask), [1]);
 }
 
 #[test]
@@ -105,14 +104,14 @@ fn a_merged_mr_is_asked_about_once_and_an_open_one_past_the_end_of_the_queue_eac
     let [base, top] = stack();
     let memory = landed(Memory::default(), &open(stack()), None);
     let memory = memory.with_found(vec![found(&base, MrState::Merged), found(&top, MrState::Open)]);
-    assert_eq!(numbers(&memory.unlisted_to_ask(&open([]))), [2]);
+    assert_eq!(numbers(&memory.unlisted(&open([])).to_ask), [2]);
     assert_eq!(stages(&tracks(&memory, &open([]), None)), [("!1".into(), Stage::Merged), ("!2".into(), Stage::InReview)]);
 }
 
 #[test]
 fn no_mr_left_a_queue_whose_open_mrs_did_not_load() {
     let memory = landed(Memory::default(), &open(stack()), None);
-    assert_eq!(memory.unlisted_to_ask(&Sections { lacks_open: true, ..open([]) }), []);
+    assert_eq!(memory.unlisted(&Sections { lacks_open: true, ..open([]) }).to_ask, []);
 }
 
 #[test]
@@ -123,7 +122,7 @@ fn a_stack_shows_as_before_until_the_forge_says_where_its_mr_went() {
     let left = open([QueueMr { target_branch: "main".into(), ..top }]);
     let shown = tracks(&before, &sections, None);
     let after = landed_over(&shown, before.clone(), &left, None);
-    assert_eq!((kept(&after), numbers(&after.unlisted_to_ask(&left))), (kept(&before), vec![1]));
+    assert_eq!((kept(&after), numbers(&after.unlisted(&left).to_ask)), (kept(&before), vec![1]));
     assert_eq!(stages(&tracks(&after, &left, None)), stages(&shown));
     let answered = seen(after.with_found(vec![found(&base, MrState::Merged)]), &left, None);
     assert_eq!((kept(&answered), stages(&tracks(&answered, &left, None))[0].1), (kept(&before), Stage::Merged));
@@ -465,7 +464,7 @@ fn an_mr_that_came_back_and_left_again_shows_as_it_last_was() {
     let (back, left) = (open([renamed.clone(), top.clone()]), open([top]));
     let started = first.over_cached_queue(&back);
     let shown = tracks(&started, &back, None);
-    assert_eq!(landed_over(&shown, started, &left, None).last_listed(), [found(&renamed, MrState::Open)]);
+    assert_eq!(landed_over(&shown, started, &left, None).unlisted(&left).last_listed, [found(&renamed, MrState::Open)]);
 }
 
 #[test]
@@ -542,7 +541,7 @@ fn a_named_stack_left_for_two_months_keeps_its_name_and_its_merged_base() {
     let named = renamed(landed(Memory::default(), &whole, None), &whole, None, "Mine");
     let left = open([QueueMr { target_branch: "main".into(), ..top }, more]);
     let back = seen_after(60, Memory { records: named.records.without_old(days_later(60)), ..Memory::default() }, &left, None);
-    assert_eq!((names(&back, &left, None), numbers(&back.unlisted_to_ask(&left))), (vec!["Mine".to_owned()], vec![1]));
+    assert_eq!((names(&back, &left, None), numbers(&back.unlisted(&left).to_ask)), (vec!["Mine".to_owned()], vec![1]));
 }
 
 #[test]
@@ -668,6 +667,6 @@ fn a_track_whose_mrs_the_forge_never_answers_for_leaves_after_30_days_and_is_for
     let left = landed_over(&shown, memory, &open([]), None);
     let memory = (1..=40).fold(left, |memory, day| seen_after(day, memory, &open([]), None));
     assert_eq!([29, 30].map(|days| shown_after(days, &memory, &open([]), None)), [1, 0]);
-    assert_eq!(numbers(&memory.unlisted_to_ask(&open([]))), [1, 2], "no answer is not a merge");
+    assert_eq!(numbers(&memory.unlisted(&open([])).to_ask), [1, 2], "no answer is not a merge");
     assert_eq!([179, 180].map(|days| memory.records.clone().without_old(days_later(days)).0.len()), [1, 0]);
 }

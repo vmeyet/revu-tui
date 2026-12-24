@@ -346,10 +346,10 @@ fn reference(written: &WrittenMr, here: &ProjectPath, hosts: &Hosts) -> Option<S
 
 #[cfg(test)]
 mod tests {
-    use super::super::fixture::mr;
-    use super::super::{Drift, Memory, Stage, Track, can_start, from_queue, waits_on_me};
+    use super::super::fixture::{self, mr};
+    use super::super::{Drift, Memory, Stage, Track, can_start, waits_on_me};
     use super::*;
-    use crate::forge::{Kind, Sections, Where};
+    use crate::forge::{Sections, Where};
 
     const PATH: &str = "docs/plans/export-plan.md";
 
@@ -370,7 +370,7 @@ mod tests {
 
     fn tracks(plans: &Plans, mrs: Vec<QueueMr>) -> Vec<Track> {
         let sections = Sections { mine: mrs, ..Sections::default() };
-        from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), Some(plans), &Memory::default())
+        fixture::tracks(&sections, Some(plans), &Memory::default())
     }
 
     /// Where the MR of `description` and `branch` goes, as `C by Description`.
@@ -633,7 +633,7 @@ mod tests {
     #[test]
     fn nothing_can_start_while_the_open_mrs_are_unknown() {
         for sections in [Sections { lacks_open: true, ..Sections::default() }, Sections { cuts_open: true, ..Sections::default() }] {
-            let found = from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), Some(&fork()), &Memory::default());
+            let found = fixture::tracks(&sections, Some(&fork()), &Memory::default());
             assert_eq!((found.len(), can_start(&found)), (1, vec![]));
             assert_eq!(found[0].reason(&found[0].steps[1]), "revu did not read every open MR, so somebody may have started it");
         }

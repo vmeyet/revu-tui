@@ -87,6 +87,21 @@ pub(crate) struct Memory {
     unlisted: BTreeMap<MrKey, FoundMr>,
 }
 
+/// The MRs of tracks that left the queue.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Unlisted {
+    /// Those not known to be merged or closed.
+    pub(crate) to_ask: Vec<MrKey>,
+    /// Those the forge does not say where they stand, as the queue last listed them.
+    pub(crate) last_listed: Vec<FoundMr>,
+}
+
+impl Unlisted {
+    pub(in crate::track) fn is_empty(&self) -> bool {
+        self.to_ask.is_empty() && self.last_listed.is_empty()
+    }
+}
+
 impl Record {
     fn new(id: TrackId, members: Vec<RecordedMr>) -> Self {
         Self { id, members, words: Words::default(), dates: Dates::default(), came_after: BTreeSet::new() }
@@ -255,7 +270,7 @@ impl Memory {
         Self { records, ..self }
     }
 
-    pub(crate) fn with_sighting(self, sighting: &Sighting) -> Self {
+    pub(in crate::track) fn with_sighting(self, sighting: &Sighting) -> Self {
         let records = self.records.clone().with_sighting(sighting);
         self.with_records(records)
     }
@@ -276,7 +291,7 @@ impl Memory {
 
     /// The ones of `tracks` to show: without those that finished a while ago, nor those with no open MR that nobody touched
     /// for long, unless I changed their plan lately. `new_sighting` needs them all, so they are left out after it.
-    pub(crate) fn without_past(&self, tracks: Vec<Track>, plans: Option<&Plans>, today: NaiveDate) -> Vec<Track> {
+    pub(in crate::track) fn without_past(&self, tracks: Vec<Track>, plans: Option<&Plans>, today: NaiveDate) -> Vec<Track> {
         let changed_by_me = plans.map(Plans::changed_by_me_lately).unwrap_or_default();
         let is_past = |track: &Track| {
             let dates = self.dates_of(track, today);
@@ -295,11 +310,11 @@ impl Memory {
     }
 
     /// Without the rows of open MRs `cached` lists, the last queue read: they left it once and came back since, so its rows are newer.
-    pub(crate) fn over_cached_queue(self, cached: &Sections) -> Self {
+    pub(in crate::track) fn over_cached_queue(self, cached: &Sections) -> Self {
         self.after_queue(cached, &[])
     }
 
-    /// What the forge answered on the MRs of `unlisted_to_ask`.
+    /// What the forge answered on `unlisted`.
     pub(crate) fn with_found(mut self, found: Vec<FoundMr>) -> Self {
         self.unlisted = with_answers(self.unlisted, found);
         self
@@ -307,7 +322,7 @@ impl Memory {
 
     /// The memory once `sections` landed over `tracks`: an MR it lists is open, whatever the forge said before, unless it
     /// merged; one that left it stays as `tracks` show it until the forge says where it stands.
-    pub(crate) fn after_queue(mut self, sections: &Sections, tracks: &[Track]) -> Self {
+    pub(in crate::track) fn after_queue(mut self, sections: &Sections, tracks: &[Track]) -> Self {
         let listed = keys_of(sections);
         self.unlisted.retain(|key, found| found.state == MrState::Merged || !listed.contains(key));
         let members = self.records.mrs();
@@ -319,27 +334,27 @@ impl Memory {
         self
     }
 
-    /// The MRs of tracks to ask the forge about: not in `sections`, and not known to be merged or closed. None when the
-    /// project's open MRs did not load.
-    pub(crate) fn unlisted_to_ask(&self, sections: &Sections) -> Vec<MrKey> {
+    /// The MRs of tracks that `sections` does not list. When the project's open MRs did not load, none is asked about.
+    pub(crate) fn unlisted(&self, sections: &Sections) -> Unlisted {
+        let last_listed = self.unlisted.values().filter(|found| found.state == MrState::Open).cloned().collect();
         if sections.lacks_open {
-            return vec![];
+            return Unlisted { to_ask: vec![], last_listed };
         }
         let listed = keys_of(sections);
         let is_settled = |key: &MrKey| self.state_of(key).is_some_and(MrState::is_finished);
         let to_ask: BTreeSet<&MrKey> = self.records.mrs().into_iter().filter(|key| !listed.contains(key) && !is_settled(key)).collect();
-        to_ask.into_iter().cloned().collect()
-    }
-
-    /// The MRs that left the queue as they were when it last listed them, for as long as the forge does not say where they
-    /// stand.
-    pub(crate) fn last_listed(&self) -> Vec<FoundMr> {
-        self.unlisted.values().filter(|found| found.state == MrState::Open).cloned().collect()
+        Unlisted { to_ask: to_ask.into_iter().cloned().collect(), last_listed }
     }
 
     /// What `tracks`, built from the fresh queue `sections`, `plans` and this memory, change in the records `today`; `None` when
     /// nothing.
-    pub(crate) fn new_sighting(&self, tracks: &[Track], sections: &Sections, plans: Option<&Plans>, today: NaiveDate) -> Option<Sighting> {
+    pub(in crate::track) fn new_sighting(
+        &self,
+        tracks: &[Track],
+        sections: &Sections,
+        plans: Option<&Plans>,
+        today: NaiveDate,
+    ) -> Option<Sighting> {
         let has_mrs = |record: &Record| !record.members.is_empty();
         let seen = tracks.iter().map(|track| Record::of_track(track, self.dates_of(track, today))).filter(has_mrs).collect();
         let sighting = Sighting {

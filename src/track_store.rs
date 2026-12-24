@@ -4,7 +4,7 @@ use crate::cache::{Cache, keys};
 use crate::ctx::{Home, home_of};
 use crate::forge::{Forge, FoundMr, Host, MrKey, MrState, ProjectPath, QueueMr, Where};
 use crate::log::OrWarn as _;
-use crate::track::{Memory, Records, Sighting, with_answers};
+use crate::track::{Memory, Records, Sighting, Unlisted, with_answers};
 use anyhow::Result;
 use chrono::NaiveDate;
 use std::collections::{BTreeMap, HashSet};
@@ -74,11 +74,12 @@ pub(crate) struct Asker<'a> {
 }
 
 impl Asker<'_> {
-    /// Where the MRs `unlisted` stand, kept in the caches of `scope`: one call per project, none to a host that asks revu to
+    /// Where the MRs of `unlisted` stand, kept in the caches of `scope`: one call per project, none to a host that asks revu to
     /// slow down. An MR no host answered for is left out, to be asked again with the next queue; its row of `last_listed` is
     /// kept meanwhile, so its track stays whole.
-    pub(crate) async fn ask(self, scope: Option<&ProjectPath>, unlisted: Vec<MrKey>, last_listed: Vec<FoundMr>) -> Vec<FoundMr> {
-        let asks = by_project(unlisted).into_iter().map(|((host, project), numbers)| async move {
+    pub(crate) async fn ask(self, scope: Option<&ProjectPath>, unlisted: Unlisted) -> Vec<FoundMr> {
+        let Unlisted { to_ask, last_listed } = unlisted;
+        let asks = by_project(to_ask).into_iter().map(|((host, project), numbers)| async move {
             let answer = self.ask_project(&host, &project, &numbers).await;
             answer.inspect_err(|e| tracing::warn!("the MRs of {project} that left the queue were not read: {e:#}")).unwrap_or_default()
         });
@@ -139,10 +140,9 @@ fn to_keep(kept: Vec<FoundMr>, answers: Vec<FoundMr>) -> Vec<FoundMr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::forge::Sections;
     use crate::forge::gitlab::Client;
-    use crate::forge::{Hosts, Kind, Sections};
-    use crate::track::fixture::{mr, today};
-    use crate::track::from_queue;
+    use crate::track::fixture::{self, mr, today};
     use serde_json::{Value, json};
     use wiremock::matchers::body_partial_json;
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -157,12 +157,15 @@ mod tests {
         let (low, high) = (format!("low-{base}"), format!("high-{base}"));
         let mine = vec![mr(base, "nina", &low, "main"), mr(base + 1, "nina", &high, &low)];
         let sections = Sections { mine, ..Sections::default() };
-        let tracks = from_queue(&sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), None, &Memory::default());
-        Memory::default().new_sighting(&tracks, &sections, None, today()).unwrap()
+        fixture::seen(&sections)
     }
 
     fn keys(numbers: &[u64]) -> Vec<MrKey> {
         numbers.iter().map(|number| MrKey::new("acme/widgets", *number)).collect()
+    }
+
+    fn to_ask(to_ask: Vec<MrKey>) -> Unlisted {
+        Unlisted { to_ask, last_listed: vec![] }
     }
 
     fn numbers(mut keys: Vec<MrKey>) -> Vec<u64> {
@@ -191,7 +194,7 @@ mod tests {
         let (server, dir) = (MockServer::start().await, tempfile::tempdir().unwrap());
         answers(&server, "acme/widgets", &[(61, "merged"), (62, "closed")]).await;
         let (forge, cache) = (gitlab(&server), Cache::in_dir(dir.path()));
-        let found = Asker { forge: &forge, cache: &cache, others: &[] }.ask(None, keys(&[61, 62]), vec![]).await;
+        let found = Asker { forge: &forge, cache: &cache, others: &[] }.ask(None, to_ask(keys(&[61, 62]))).await;
         assert_eq!(found.iter().map(|found| found.state).collect::<Vec<_>>(), [MrState::Merged, MrState::Closed]);
         let kept = read(&cache, &[], None);
         assert_eq!((kept.state_of(&keys(&[61])[0]), kept.state_of(&keys(&[62])[0])), (Some(MrState::Merged), None));
@@ -204,7 +207,7 @@ mod tests {
         let (forge, cache) = (gitlab(&server), Cache::in_dir(dir.path()));
         let gone = MrKey { host: Where::Other("gone.acme.test".into()), ..MrKey::new("acme/widgets", 5) };
         let unlisted = [keys(&[61]), vec![MrKey::new("acme/gadgets", 7), gone]].concat();
-        let found = Asker { forge: &forge, cache: &cache, others: &[] }.ask(None, unlisted, vec![]).await;
+        let found = Asker { forge: &forge, cache: &cache, others: &[] }.ask(None, to_ask(unlisted)).await;
         assert_eq!(found.iter().map(|found| found.mr.number).collect::<Vec<_>>(), [61]);
     }
 
@@ -214,7 +217,9 @@ mod tests {
         answers(&there, "acme/widgets", mrs).await;
         let (forge, cache) = (gitlab(&main), Cache::in_dir(dir.join("gitlab.com")));
         let other = Home { host: "github.com".into(), forge: gitlab(&there), cache: Cache::in_dir(dir.join("github.com")) };
-        Asker { forge: &forge, cache: &cache, others: std::slice::from_ref(&other) }.ask(None, vec![there_5()], last_listed).await;
+        Asker { forge: &forge, cache: &cache, others: std::slice::from_ref(&other) }
+            .ask(None, Unlisted { to_ask: vec![there_5()], last_listed })
+            .await;
         (cache, other)
     }
 
@@ -239,7 +244,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let listed = FoundMr { mr: mr(5, "nina", "low", "main"), state: MrState::Open }.on_host(there_5().host);
         let (cache, other) = asked_of_another_host(dir.path(), &[], vec![listed.clone()]).await;
-        assert_eq!(read(&cache, &[other], None).last_listed(), [listed]);
+        assert_eq!(read(&cache, &[other], None).unlisted(&Sections::default()).last_listed, [listed]);
     }
 
     fn row(number: u64, host: Where) -> FoundMr {
@@ -285,7 +290,7 @@ mod tests {
                 });
             }
         });
-        let known = read(&Cache::in_dir(dir.path()), &[], None).unlisted_to_ask(&Sections::default());
+        let known = read(&Cache::in_dir(dir.path()), &[], None).unlisted(&Sections::default()).to_ask;
         assert_eq!(numbers(known), [10, 11, 20, 21, 30, 31, 40, 41]);
     }
 
@@ -299,7 +304,7 @@ mod tests {
             cache.write(&keys::unlisted_mrs(scope), &[merged]).unwrap();
         }
         let after = |days| today() + chrono::TimeDelta::days(days);
-        let left = |scope| numbers(read(&cache, &[], scope).unlisted_to_ask(&Sections::default()));
+        let left = |scope| numbers(read(&cache, &[], scope).unlisted(&Sections::default()).to_ask);
         let caches = [(Host::from("gitlab.com"), cache.clone())];
         forget_old(&caches, after(179)).unwrap();
         assert_eq!((left(None), left(Some(&widgets))), (vec![11], vec![11]), "!10 is known to be merged");
@@ -317,7 +322,7 @@ mod tests {
             cache.write_bytes(&keys::unlisted_mrs(None), damage).unwrap();
             assert_eq!(read(&cache, &[], None), Memory::default());
             save(&cache, None, &stack_seen(10)).unwrap();
-            assert_eq!(numbers(read(&cache, &[], None).unlisted_to_ask(&Sections::default())), [10, 11]);
+            assert_eq!(numbers(read(&cache, &[], None).unlisted(&Sections::default()).to_ask), [10, 11]);
         }
     }
 

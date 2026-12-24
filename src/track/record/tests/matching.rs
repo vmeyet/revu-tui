@@ -311,7 +311,7 @@ fn next(memory: Memory, states: &[(u8, u64)]) -> (Memory, Sections) {
     let is_merged = |mr: &QueueMr| memory.state_of(&mr.key()) == Some(MrState::Merged);
     let sections = open(listed.into_iter().map(|(_, mr)| mr).filter(|mr| !is_merged(mr)).collect::<Vec<_>>());
     let memory = memory.after_queue(&sections, &[]);
-    let asked = memory.unlisted_to_ask(&sections);
+    let asked = memory.unlisted(&sections).to_ask;
     let state = |state: u8| if state == 0 { MrState::Closed } else { MrState::Merged };
     let answers = gone.iter().filter(|(_, mr)| asked.contains(&mr.key())).map(|(of, mr)| found(mr, state(*of))).collect();
     (memory.with_found(answers), sections)

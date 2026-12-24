@@ -126,7 +126,7 @@ use crate::forge::{
 };
 use crate::review::{Draft, Review};
 pub(crate) use crate::review::{Entry, EntryKind};
-use crate::track::{Edit, Memory, Sighting};
+use crate::track::{Edit, Memory, Sighting, Unlisted};
 use chrono::{DateTime, Utc};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -168,12 +168,10 @@ pub(crate) enum Action {
         change: PinChange,
         order: u64,
     },
-    /// Ask where the MRs `unlisted` stand: tracks have them, and the queue of `scope` no longer lists them.
-    /// Those with no answer are kept as `last_listed` has them.
+    /// Ask where the MRs of tracks that left the queue of `scope` stand. Those with no answer are kept as last listed.
     AskUnlisted {
         scope: Option<ProjectPath>,
-        unlisted: Vec<MrKey>,
-        last_listed: Vec<FoundMr>,
+        unlisted: Unlisted,
     },
     /// Remember which MRs the tracks of `scope` have now.
     RememberTracks {

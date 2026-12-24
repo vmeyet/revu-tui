@@ -91,8 +91,8 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                     send(failed(Failure::Local, &e));
                 }
             }
-            Action::AskUnlisted { scope, unlisted, last_listed } => {
-                let found = backend.homes.track_asker().ask(scope.as_ref(), unlisted, last_listed).await;
+            Action::AskUnlisted { scope, unlisted } => {
+                let found = backend.homes.track_asker().ask(scope.as_ref(), unlisted).await;
                 if !found.is_empty() {
                     send(Incoming::Unlisted { scope, found });
                 }

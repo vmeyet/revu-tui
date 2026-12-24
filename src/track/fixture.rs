@@ -1,6 +1,6 @@
 //! Invented queue rows the track tests share.
 use crate::forge::{Hosts, Kind, MergeVerdict, QueueMr, Sections, Where};
-use crate::track::{Memory, Plan, Plans, Track, from_queue};
+use crate::track::{Memory, Plan, Plans, Sighting, Track, from_queue};
 use chrono::{Duration, TimeZone, Utc};
 
 /// An open MR nobody was asked to review, created `number` hours into September.
@@ -38,11 +38,22 @@ pub(crate) fn mr(number: u64, author: &str, source: &str, target: &str) -> Queue
     }
 }
 
+/// What nina sees of `sections` on gitlab.com, the tracks too old to show too.
+pub(crate) fn tracks(sections: &Sections, plans: Option<&Plans>, memory: &Memory) -> Vec<Track> {
+    from_queue(sections, &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), plans, memory)
+}
+
+/// What a fresh queue of `sections` changes in an empty memory.
+pub(crate) fn seen(sections: &Sections) -> Sighting {
+    let memory = Memory::default();
+    memory.new_sighting(&tracks(sections, None, &memory), sections, None, today()).unwrap()
+}
+
 /// The one track of a plan of mine with no MR.
 pub(crate) fn plan_track(text: &str) -> Track {
     let plan = Plan::parse("docs/plans/x.md", text).unwrap().with_my_change(true);
     let plans = Plans { project: "acme/widgets".into(), plans: vec![plan] };
-    from_queue(&Sections::default(), &Hosts::one("gitlab.com", Kind::GitLab), &"nina".into(), Some(&plans), &Memory::default()).remove(0)
+    tracks(&Sections::default(), Some(&plans), &Memory::default()).remove(0)
 }
 
 /// Every test's day, the one the MRs of `mr` were last changed on.
