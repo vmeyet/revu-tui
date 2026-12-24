@@ -15,6 +15,7 @@ const RETRYABLE_STATUSES: [u16; 6] = [429, 500, 502, 503, 504, 529];
 const QUOTA_STATUS: u16 = 402;
 const QUOTA_WORDS: [&str; 6] = ["quota", "credit", "billing", "balance", "insufficient", "exceeded"];
 const PARALLEL_REQUESTS: usize = 8;
+const MOST_ERROR_CHARS: usize = 200;
 
 /// Why TypeSafe could not answer: no key, quota, outage, bad request.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -196,13 +197,20 @@ fn classify_failure(status: u16, message: &str) -> Failure {
 async fn read_error_message(response: reqwest::Response) -> String {
     let fallback = response.status().canonical_reason().unwrap_or("error").to_owned();
     let Ok(body) = response.json::<Value>().await else { return fallback };
-    let message = match &body["detail"] {
-        Value::Object(detail) => detail.get("message").and_then(Value::as_str).map_or_else(|| body["detail"].to_string(), str::to_owned),
-        Value::String(detail) => detail.clone(),
-        Value::Null => fallback,
-        other => other.to_string(),
+    let message = said_in(&body["detail"]).unwrap_or(fallback);
+    crate::sanitize::text(&message).chars().take(MOST_ERROR_CHARS).collect()
+}
+
+/// The words of the service alone, else its code: the rest of a detail may hold what was sent, and this reaches the log.
+fn said_in(detail: &Value) -> Option<String> {
+    let of_part = |part: &Value| match part {
+        Value::String(said) => Some(said.clone()),
+        part => ["message", "msg", "code"].iter().find_map(|field| part.get(field)?.as_str().map(str::to_owned)),
     };
-    crate::sanitize::text(&message).into_owned()
+    match detail {
+        Value::Array(parts) => Some(parts.iter().filter_map(of_part).collect::<Vec<_>>().join("; ")).filter(|said| !said.is_empty()),
+        detail => of_part(detail),
+    }
 }
 
 /// Why the user switched TypeSafe off, when they did.
@@ -324,5 +332,28 @@ mod tests {
         let client = TypeSafe::new(&server.uri(), "test-key").unwrap();
         let error = client.ask(&json!("x"), &QUESTIONS).await.unwrap_err();
         assert!(error.0.contains("state") && !error.0.contains('\u{1b}'), "{error:?}");
+    }
+
+    #[test]
+    fn an_error_that_holds_what_was_sent_is_told_by_its_message_alone() {
+        let detail = json!([{"loc": ["body", "state"], "msg": "field required", "input": "text of an MR"}]);
+        assert_eq!(said_in(&detail).as_deref(), Some("field required"));
+        assert_eq!(said_in(&json!({"input": "text of an MR"})), None);
+    }
+
+    #[test]
+    fn a_quota_told_by_a_code_or_in_a_list_is_still_one() {
+        for detail in [json!({"code": "quota_exceeded"}), json!(["quota exceeded"])] {
+            assert!(matches!(classify_failure(429, &said_in(&detail).unwrap()), Failure::Final(_)), "{detail}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_long_error_message_is_cut() {
+        let server = MockServer::start().await;
+        let answer = ResponseTemplate::new(400).set_body_json(json!({"detail": "x".repeat(5_000)}));
+        Mock::given(method("POST")).respond_with(answer).mount(&server).await;
+        let error = TypeSafe::new(&server.uri(), "test-key").unwrap().ask(&json!("x"), &QUESTIONS).await.unwrap_err();
+        assert_eq!(error.0, format!("HTTP 400: {}", "x".repeat(MOST_ERROR_CHARS)));
     }
 }

@@ -260,7 +260,7 @@ impl App {
             }
             Command::AiOn => {
                 self.ai_on();
-                vec![]
+                self.take_actions()
             }
             Command::Share(target) => {
                 self.start_share(target.as_deref());

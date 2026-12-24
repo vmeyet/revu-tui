@@ -335,7 +335,7 @@ impl App {
             }
             Failure::Local | Failure::QueuePart => self.warn(message),
             Failure::Host => self.toast(message),
-            Failure::Triage => self.triage_failed(&message),
+            Failure::Triage { row } => self.triage_failed(row.as_ref(), &message),
             other => self.apply_write_failure(other, message),
         }
     }

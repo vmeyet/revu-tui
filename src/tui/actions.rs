@@ -1,6 +1,7 @@
 //! The action runner: each action the app asks for runs in its own task and answers through `Incoming`.
 use super::app::{self, Action, Failure, Incoming, Post};
 use super::backend::{Backend, MrState, PlanReader, read_cache, run_blocking};
+use crate::ai::typesafe::Unavailable;
 use crate::blocking;
 use crate::cache::Cache;
 use crate::forge::{Forge, MrKey, Sections};
@@ -326,7 +327,8 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                 send(outcome.unwrap_or_else(|e| Incoming::Failed { what: Failure::Local, message: format!("{e:#}") }));
             }
             Action::Triage(mr) => {
-                send(backend.ai.triage(&mr).await.unwrap_or_else(|e| Incoming::Failed { what: Failure::Triage, message: e.notice() }));
+                let failed = |e: Unavailable| Incoming::Failed { what: Failure::Triage { row: Some(mr.key()) }, message: e.notice() };
+                send(backend.ai.triage(&mr).await.unwrap_or_else(failed));
             }
             Action::Read { key, head, waits, files } => {
                 send(
@@ -334,7 +336,7 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                         .ai
                         .read(key, head, waits, files)
                         .await
-                        .unwrap_or_else(|e| Incoming::Failed { what: Failure::Triage, message: e.notice() }),
+                        .unwrap_or_else(|e| Incoming::Failed { what: Failure::Triage { row: None }, message: e.notice() }),
                 );
             }
             Action::Session { subject, choice } => {

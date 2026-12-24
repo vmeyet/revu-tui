@@ -466,7 +466,7 @@ impl App {
             | Failure::Poll { .. }
             | Failure::Local
             | Failure::Host
-            | Failure::Triage
+            | Failure::Triage { .. }
             | Failure::Ready => {
                 self.warn(message);
             }
