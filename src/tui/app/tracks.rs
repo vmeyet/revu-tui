@@ -22,6 +22,8 @@ pub(crate) struct Tracks {
     pub(super) memory: Option<Box<Memory>>,
     /// Of the queue they are made of.
     pub(super) origin: Origin,
+    /// How many times the forge was asked about the MRs that left; the last answer is the one that counts.
+    pub(super) last_ask: u64,
     /// Kept by identity, so the rows may move under it; `None` until the page shows a row.
     cursor: Option<RowId>,
     pub(crate) scroll: usize,

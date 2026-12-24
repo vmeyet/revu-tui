@@ -168,10 +168,12 @@ pub(crate) enum Action {
         change: PinChange,
         order: u64,
     },
-    /// Ask where the MRs of tracks that left the queue of `scope` stand. Those with no answer are kept as last listed.
+    /// Ask where the MRs of tracks that left the queue of `scope` stand. Those with no answer are kept as last listed; `ask`
+    /// counts the asks made.
     AskUnlisted {
         scope: Option<ProjectPath>,
         unlisted: Unlisted,
+        ask: u64,
     },
     /// Remember which MRs the tracks of `scope` have now.
     RememberTracks {
@@ -606,10 +608,10 @@ pub(crate) enum Incoming {
         scope: Option<ProjectPath>,
         memory: Box<Memory>,
     },
-    /// The MRs asked about once they left the queue of `scope`, and where each one the forge answered for stands.
+    /// Where the MRs that left the queue of `scope` stand, those the forge answered for; `ask` is the number of the ask.
     Unlisted {
         scope: Option<ProjectPath>,
-        asked: Vec<MrKey>,
+        ask: u64,
         found: Vec<FoundMr>,
     },
     /// The forge says these pins of `scope` are merged or closed.

@@ -354,10 +354,34 @@ impl Memory {
         plans: Option<&Plans>,
         today: NaiveDate,
     ) -> Option<Sighting> {
+        self.sighting(tracks.iter(), alone_in(sections, tracks), sections, plans, today)
+    }
+
+    /// `new_sighting` of the tracks no record has an MR of.
+    pub(in crate::track) fn sighting_of_new(
+        &self,
+        tracks: &[Track],
+        sections: &Sections,
+        plans: Option<&Plans>,
+        today: NaiveDate,
+    ) -> Option<Sighting> {
+        let known = self.records.mrs();
+        let new = tracks.iter().filter(|track| !track.every_mr().any(|mr| known.contains(&mr.key())));
+        self.sighting(new, alone_in(sections, tracks), sections, plans, today)
+    }
+
+    fn sighting<'t>(
+        &self,
+        tracks: impl Iterator<Item = &'t Track>,
+        alone: BTreeSet<MrKey>,
+        sections: &Sections,
+        plans: Option<&Plans>,
+        today: NaiveDate,
+    ) -> Option<Sighting> {
         let has_mrs = |record: &Record| !record.members.is_empty();
-        let seen = tracks.iter().map(|track| Record::of_track(track, self.dates_of(track, today))).filter(has_mrs).collect();
+        let seen = tracks.map(|track| Record::of_track(track, self.dates_of(track, today))).filter(has_mrs).collect();
         let sighting = Sighting {
-            shown: Shown { tracks: seen, plans: plans.map(Plans::ids), alone: alone_in(sections, tracks) },
+            shown: Shown { tracks: seen, plans: plans.map(Plans::ids), alone },
             closed: self.unlisted.values().filter(|found| found.state == MrState::Closed).map(|found| found.mr.key()).collect(),
             unlinked: self.unlinked_in(sections),
             seen_on: today,

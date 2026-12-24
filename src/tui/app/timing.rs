@@ -145,8 +145,7 @@ fn timing_of_tracks() {
     });
     let merged: Vec<FoundMr> = sections.mine[..250].iter().map(|mr| FoundMr { mr: mr.clone(), state: MrState::Merged }).collect();
     let answered = median_ms(on_large_track, |app| {
-        let asked = merged.iter().map(|found| found.mr.key()).collect();
-        app.apply(Incoming::Unlisted { scope: Some("acme/widgets".into()), asked, found: merged.clone() });
+        app.apply(Incoming::Unlisted { scope: Some("acme/widgets".into()), ask: app.tracks.last_ask, found: merged.clone() });
         app.take_actions();
     });
     let graph = median_ms(on_large_track, |app| {

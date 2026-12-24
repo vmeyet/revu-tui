@@ -3,14 +3,14 @@
 use super::{Action, App};
 use crate::forge::{FoundMr, MrKey, MrState};
 use crate::track::{Inputs, Memory, Origin, Outcome, Unlisted};
-use std::collections::HashSet;
 
 impl App {
     /// A queue came from the forge: what it says of the tracks is remembered, once the MRs that left it were asked about.
     pub(super) fn fresh_queue_landed(&mut self) {
         self.tracks.origin = Origin::Forge;
         if let Some(unlisted) = self.read_tracks() {
-            self.composed.push(Action::AskUnlisted { scope: self.scope(), unlisted });
+            self.tracks.last_ask += 1;
+            self.composed.push(Action::AskUnlisted { scope: self.scope(), unlisted, ask: self.tracks.last_ask });
         }
     }
 
@@ -20,13 +20,10 @@ impl App {
         if self.tracks.origin == Origin::Cache { self.rebuild_tracks() } else { self.fresh_queue_landed() }
     }
 
-    /// What the forge `found` once asked about the MRs `asked`. An answer that came after a newer queue leaves what that one
-    /// asks open.
-    pub(super) fn take_unlisted(&mut self, asked: &[MrKey], found: Vec<FoundMr>) {
+    /// What the forge `found` when asked for the `ask`th time. An older ask may have failed while a newer one is on its way.
+    pub(super) fn take_unlisted(&mut self, ask: u64, found: Vec<FoundMr>) {
         self.change_memory(|memory| memory.with_found(found));
-        let asked: HashSet<&MrKey> = asked.iter().collect();
-        let left = self.tracks.memory.as_ref().zip(self.sections.as_ref()).map(|(memory, sections)| memory.unlisted(sections).to_ask);
-        if self.tracks.origin == Origin::Forge && left.is_some_and(|left| left.iter().all(|key| asked.contains(key))) {
+        if self.tracks.origin == Origin::Forge && ask == self.tracks.last_ask {
             self.tracks.origin = Origin::ForgeAsked;
         }
         self.rebuild_tracks();
@@ -90,13 +87,13 @@ mod tests {
         queue_answer(Some("acme/widgets"), sections, false)
     }
 
+    /// The answer to the first ask.
     fn answered(mr: QueueMr, state: MrState) -> Incoming {
-        Incoming::Unlisted { scope: Some("acme/widgets".into()), asked: vec![mr.key()], found: vec![FoundMr { mr, state }] }
+        answer_to(1, vec![FoundMr { mr, state }])
     }
 
-    fn no_answer(asked: &[u64]) -> Incoming {
-        let asked = asked.iter().map(|&number| MrKey::new("acme/widgets", number)).collect();
-        Incoming::Unlisted { scope: Some("acme/widgets".into()), asked, found: vec![] }
+    fn answer_to(ask: u64, found: Vec<FoundMr>) -> Incoming {
+        Incoming::Unlisted { scope: Some("acme/widgets".into()), ask, found }
     }
 
     /// What the memory asks for among `actions`: the MRs that left, and how many saves.
@@ -154,17 +151,17 @@ mod tests {
     }
 
     #[test]
-    fn what_a_queue_says_is_saved_once_the_forge_was_asked_about_every_mr_that_left_it() {
+    fn a_failed_answer_to_an_older_ask_saves_nothing_while_the_newer_one_is_on_its_way() {
         let mut app = scoped_app();
         app.apply_all([memory_lands(), queue_lands(three_tracks())]);
-        let mut left = base_left().1;
-        let second = left.mine.remove(0);
-        left.open.extend([stacked(900, "lea", "feat: one", ("new", 1), 1), stacked(901, "lea", "feat: two", ("new", 2), 1)]);
-        assert_eq!(asked(&app.apply_all([queue_lands(base_left().1)])), (vec![411], 0));
-        assert_eq!(asked(&app.apply_all([queue_lands(left)])), (vec![411, second.number], 0));
-        app.apply_all([plan_lands()]);
-        assert_eq!(asked(&app.apply_all([no_answer(&[411])])).1, 0, "the answer to the queue before");
-        assert_eq!(asked(&app.apply_all([no_answer(&[411, second.number])])).1, 1);
+        let (base, mut left) = base_left();
+        left.mine.remove(1);
+        assert_eq!(asked(&app.apply_all([queue_lands(left.clone())])), (vec![411, 413], 0));
+        assert_eq!(asked(&app.apply_all([queue_lands(left)])), (vec![411, 413], 0));
+        assert_eq!(asked(&app.apply_all([answer_to(1, vec![])])).1, 0);
+        let merged = FoundMr { mr: QueueMr { updated_at: today(), ..base }, state: MrState::Merged };
+        let closed = FoundMr { mr: three_tracks().mine.remove(2), state: MrState::Closed };
+        assert_eq!(asked(&app.apply_all([answer_to(2, vec![merged, closed])])).1, 1);
     }
 
     #[test]
