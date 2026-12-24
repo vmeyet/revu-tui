@@ -109,18 +109,20 @@ impl App {
         }
     }
 
-    /// Why the command `typed` starts does nothing here, when nothing offered starts that way: the list then holds only
-    /// looser matches, and `:vi` must not run `:review` where `:view` is refused.
+    /// What to say when no command offered starts with `typed`: the list then holds only looser matches, which suggest and
+    /// never run by themselves, so `:vw` does not run `:review`.
     fn refusal_of_the_start(&self, typed: &str) -> Option<String> {
         let start = typed.to_lowercase();
-        let starts = |verb: &Verb| !start.is_empty() && verb.word.starts_with(&start);
-        if palette::parse(typed).is_ok() || act::verbs_where(|act| self.offers_command(act)).any(|verb| starts(&verb)) {
+        let starts = |verb: &Verb| verb.word.starts_with(&start);
+        if act::verbs_where(|act| self.offers_command(act)).any(|verb| starts(&verb)) {
             return None;
         }
+        let unknown = palette::parse(typed).err()?;
         let refusal = |act: Act| self.refusal(act).filter(|_| act.row().reach.serves(self.open_diff()));
         let mut started: Vec<(Act, Verb)> = act::commands().filter(|(_, verb)| starts(verb)).collect();
         started.sort_by_key(|(act, _)| refusal(*act).is_none());
-        started.first().map(|(act, verb)| refusal(*act).unwrap_or_else(|| does_nothing_here(verb.word)))
+        let Some((act, verb)) = started.first() else { return Some(unknown) };
+        Some(refusal(*act).unwrap_or_else(|| does_nothing_here(verb.word)))
     }
 
     fn palette_enter(&mut self, mut palette: Palette) -> Vec<Action> {
@@ -408,6 +410,33 @@ mod tests {
         press(app, ":");
         press(app, line);
         app.handle_key(code(KeyCode::Enter))
+    }
+
+    fn with_review_and_agent() -> App {
+        let mut app = with_review();
+        app.agent = true;
+        app
+    }
+
+    #[test]
+    fn a_word_no_command_starts_with_suggests_and_runs_nothing() {
+        let typos = [("vw", "view"), ("rw", "review"), ("aprove", "approve"), ("pblish", "publish"), ("snd", "send"), ("shre", "share")];
+        for (typo, meant) in typos.into_iter().chain([("sssion", "session"), ("cpy", "copy"), ("qt", "quit"), ("RW", "review")]) {
+            let mut app = with_review_and_agent();
+            assert_eq!(run_line(&mut app, typo), vec![], ":{typo}");
+            let said = toast(&app);
+            assert!(said.starts_with(&format!("unknown command :{typo}, did you mean :")) && said.contains(meant), "{said}");
+            assert!(app.publish.is_none() && !app.should_quit, ":{typo}");
+        }
+    }
+
+    #[test]
+    fn a_loose_match_the_reader_moves_to_runs() {
+        let mut app = with_review_and_agent();
+        press(&mut app, ":vw");
+        app.handle_key(code(KeyCode::Down));
+        assert_eq!(app.listed_rows(app.palette.as_ref().unwrap())[1], PaletteRow::Command("review"));
+        assert!(matches!(app.handle_key(code(KeyCode::Enter)).as_slice(), [Action::QuickReview(_)]));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 use super::{Agent, Branch, Harness, Kept, Session, SessionState, Subject, claude, worktree};
 use crate::cache::{Cache, keys};
 use crate::forge::{MrKey, ProjectPath};
+use crate::log::without_output;
 use crate::mrref::mr_page;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -115,7 +116,7 @@ impl Agent {
         let of_checkout = |(project, checkout): (&String, &std::path::PathBuf)| {
             let project = ProjectPath::parse(project).filter(|_| self.run.has_folder(checkout))?;
             let linked = worktree::linked(self.run.as_ref(), checkout)
-                .inspect_err(|error| tracing::warn!("the sessions of {project} go by no branch: {error:#}"))
+                .inspect_err(|error| tracing::warn!("the sessions of {project} go by no branch: {}", without_output(error)))
                 .ok()?;
             Some(linked.into_iter().map(move |folder| (folder, project.clone())))
         };

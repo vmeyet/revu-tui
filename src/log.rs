@@ -2,6 +2,7 @@
 //! `REVU_LOG` sets the level. A request line holds its method, host, path, status and time:
 //! never a header, so never a token, and never a query, which may carry a signed link's secret.
 use crate::cache::Cache;
+use crate::program::ProgramOutput;
 use std::io::Write;
 use std::time::Instant;
 use tracing::level_filters::LevelFilter;
@@ -78,6 +79,14 @@ fn level(variable: Option<&str>) -> LevelFilter {
     variable.and_then(|v| v.trim().parse().ok()).unwrap_or(DEFAULT_LEVEL)
 }
 
+/// `error` and its causes as `{:#}` writes them, without the words a program printed.
+pub(crate) fn without_output(error: &anyhow::Error) -> String {
+    let said = |cause: &(dyn std::error::Error + 'static)| {
+        if cause.is::<ProgramOutput>() { "what it printed is not logged".to_owned() } else { cause.to_string() }
+    };
+    error.chain().map(said).collect::<Vec<_>>().join(": ")
+}
+
 /// Work the reader's flow goes on without, such as a cache write: a failure is left in the log, not handed back.
 pub(crate) trait OrWarn {
     /// `what` names the work in the log line, before the error.
@@ -87,7 +96,7 @@ pub(crate) trait OrWarn {
 impl<T, E: Into<anyhow::Error>> OrWarn for Result<T, E> {
     fn or_warn(self, what: &str) {
         if let Err(e) = self {
-            tracing::warn!("{what} failed: {:#}", e.into());
+            tracing::warn!("{what} failed: {}", without_output(&e.into()));
         }
     }
 }
@@ -200,6 +209,16 @@ mod tests {
         assert!(text.contains("INFO") && text.contains("GET gitlab.com/api/v4/user 200 "), "{text}");
         assert!(text.contains("WARN") && text.contains("POST api.typesafe.ai/v1/systemone no answer "), "{text}");
         assert!(!text.contains("glpat") && !text.contains('?'), "{text}");
+    }
+
+    #[test]
+    fn the_log_names_the_program_that_failed_without_what_it_printed() {
+        capture::start();
+        let failed = || ProgramOutput::error("fatal: Falcon").context("`git fetch` failed").context("no session started");
+        Err::<(), _>(failed()).or_warn("opening");
+        let text = capture::text();
+        assert!(text.contains("opening failed: no session started: `git fetch` failed: ") && !text.contains("Falcon"), "{text}");
+        assert_eq!(format!("{:#}", failed()), "no session started: `git fetch` failed: fatal: Falcon");
     }
 
     #[test]

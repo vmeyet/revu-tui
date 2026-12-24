@@ -8,6 +8,7 @@ use super::subject::shortened;
 use super::{Agent, Call, Harness, Mr, claude, worktree};
 use crate::diff::Hunk;
 use crate::forge::{Issue, Kind, Position, Side};
+use crate::log::without_output;
 use crate::review::{Anchor, Destination, Draft, File, Review, position};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -69,7 +70,7 @@ impl Agent {
         let dir = worktree::fresh(run, repo, &worktree::Head { number, git_ref: &git_ref, sha: &review.mr.refs.head })?;
         let specs = spec::read_specs(run, repo, issues, &review.mr);
         let printed = run.output(&self.review_call(prompt(self.review.prompt.as_deref(), review, &specs), &schema(&specs), &dir));
-        worktree::remove(run, repo, &dir).unwrap_or_else(|error| tracing::warn!("{error:#}: {} stays", dir.display()));
+        worktree::remove(run, repo, &dir).unwrap_or_else(|error| tracing::warn!("{} stays: {}", dir.display(), without_output(&error)));
         let findings = claude::answer_in(&printed?, "the quick review")?;
         Ok(drafts(findings, &specs, review, &dir))
     }
@@ -478,7 +479,7 @@ mod tests {
     fn a_failed_run_says_why() {
         let failed = serde_json::json!({"type": "result", "is_error": true, "result": "Credit balance is too low"}).to_string();
         assert_eq!(
-            claude::answer_in::<Findings>(&failed, "the quick review").unwrap_err().to_string(),
+            format!("{:#}", claude::answer_in::<Findings>(&failed, "the quick review").unwrap_err()),
             "the quick review failed: Credit balance is too low"
         );
     }

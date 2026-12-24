@@ -5,6 +5,7 @@ use super::subject::{one_line, shortened};
 use super::worktree::{self, Folder};
 use super::{Agent, Branch, Call, Case, Choice, Kept, Mr, Ready, Run, Session, SessionState, Step, Subject};
 use crate::mrref::mr_page;
+use crate::program::ProgramOutput;
 use crate::{ai, auth};
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
@@ -350,8 +351,8 @@ fn start_in(agent: &Agent, subject: &Subject, folder: Folder, case: Case, messag
     let name = subject.session_name();
     let printed = run.output(&start_call(subject, guard_flags(run, subject, &folder.dir), &name, message).in_dir(&folder.dir).slow())?;
     let active = list_sessions(run, &[])?;
-    let session =
-        started(&active, &printed, &name).with_context(|| format!("claude started a session it does not list: {}", printed.trim()))?;
+    let unlisted = || ProgramOutput::error(printed.trim()).context("claude started a session it does not list");
+    let session = started(&active, &printed, &name).ok_or_else(unlisted)?;
     Ok(Ready { notice: folder.notice, ..ready(session, case) })
 }
 
@@ -410,10 +411,12 @@ struct Printed<T> {
 /// The answer in what a `one_shot` `printed`, every string cleaned as forge text is: the agent read such text and may
 /// repeat it. A failure calls the run `what`.
 pub(super) fn answer_in<T: DeserializeOwned>(printed: &str, what: &str) -> Result<T> {
-    let Printed { is_error, result, structured_output } = crate::sanitize::json(printed.as_bytes(), None)?;
+    // What serde says may quote the answer.
+    let Printed { is_error, result, structured_output } = crate::sanitize::json(printed.as_bytes(), None)
+        .map_err(|error| ProgramOutput::error(&error.to_string()).context(format!("{what} gave an answer revu cannot read")))?;
     match structured_output {
         Some(answer) if !is_error => Ok(answer),
-        _ => bail!("{what} failed: {}", shortened(result.trim(), 200)),
+        _ => Err(ProgramOutput::error(&shortened(result.trim(), 200)).context(format!("{what} failed"))),
     }
 }
 

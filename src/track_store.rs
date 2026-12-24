@@ -99,7 +99,7 @@ pub(crate) fn forget_host(caches: &[Cache], host: &Host) -> Result<()> {
         for tracks in cache.scopes_of_tracks().iter().map(|scope| keys::tracks(scope.as_ref())).filter(|tracks| cache.has(tracks)) {
             cache.update(&tracks, |records: Records| records.without_host(host))?;
         }
-        cache.forget_unreadable_tracks()?;
+        cache.forget_unreadable_of(keys::TRACKS)?;
     }
     Ok(())
 }

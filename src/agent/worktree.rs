@@ -2,6 +2,7 @@
 //! never a new branch.
 use super::{Call, Run};
 use crate::forge::Sha;
+use crate::log::without_output;
 use anyhow::{Context, Result, anyhow, bail};
 use std::path::{Path, PathBuf};
 
@@ -41,7 +42,7 @@ pub(super) fn on_branch(run: &dyn Run, repo: &Path, branch: &str) -> Result<Fold
         run.output(&git_call(repo, &["worktree", "add", &place, branch]).slow())?;
         return Ok(Folder { dir: dir.clone(), notice: fetched.is_ok().then(|| notice(run, repo, branch)).flatten() });
     }
-    fetched.map_err(|why| not_fetched(branch, &why))?;
+    fetched.map_err(|why| not_fetched(branch, why))?;
     run.output(&git_call(repo, &["worktree", "add", "-b", branch, &place, &format!("origin/{branch}")]).slow())?;
     Ok(Folder { dir, notice: None })
 }
@@ -122,7 +123,7 @@ pub(super) fn holds_others_mr(run: &dyn Run, dir: &Path) -> bool {
             .map(|value| value.trim() == "true"),
     });
     read.unwrap_or_else(|error| {
-        tracing::warn!("guarding the session in {}, whose branch git could not read: {error:#}", dir.display());
+        tracing::warn!("guarding the session in {}, whose branch git could not read: {}", dir.display(), without_output(&error));
         true
     })
 }
@@ -140,12 +141,11 @@ fn fetch(run: &dyn Run, repo: &Path, branch: &str) -> Result<String> {
 }
 
 /// Why no session starts: the remote has no such branch, or whatever else git said.
-fn not_fetched(branch: &str, why: &anyhow::Error) -> anyhow::Error {
-    let why = format!("{why:#}");
-    if why.contains(NO_SUCH_BRANCH) {
+fn not_fetched(branch: &str, why: anyhow::Error) -> anyhow::Error {
+    if format!("{why:#}").contains(NO_SUCH_BRANCH) {
         return anyhow!("no session started: the branch `{branch}` is not on origin: it lives on a fork, or was deleted after the merge");
     }
-    anyhow!("no session started: the branch `{branch}` could not be fetched from origin: {why}")
+    why.context(format!("no session started: the branch `{branch}` could not be fetched from origin"))
 }
 
 /// How the local `branch` stands against origin's, when it is not level with it or ahead of it.
