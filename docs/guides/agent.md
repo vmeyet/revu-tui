@@ -1,7 +1,7 @@
 # Open an agent session on an MR
 
 `a` opens the coding-agent session that belongs to the MR under the cursor, or on `revu local` to the branch.
-On an MR that merged or closed, it opens the session the MR has while its folder is there, and starts none.
+On an MR that merged or closed, it opens the session the MR has, and starts none.
 The agent is Claude Code, the real one: your login, your skills, your permissions.
 On someone else's MR you ask it about the diff; on your own you ask it for a change.
 
@@ -170,6 +170,7 @@ Claude Code still lists the session, and it can only start again in the folder i
 The folder is found as for a new session, below, with the same words in the toast about the branch.
 A stopped session whose folder is gone is not in the list to pick from.
 When that leaves none, `a` starts a new one, and `:session pick` lists only the new one.
+On an MR that merged or closed, no session starts and no folder is added: a stopped session whose folder is gone stays closed.
 
 ## A new session
 
@@ -414,6 +415,7 @@ revu cannot ask another agent which sessions it has, so there is no list and no 
 The session is the remembered one, or a new one.
 When the remembered folder is gone, revu adds the worktree back and runs `open` there.
 When it cannot come back at the same place, `start` runs in the new folder.
+On an MR that merged or closed, neither happens.
 
 | Placeholder | Becomes |
 |---|---|

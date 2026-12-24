@@ -48,18 +48,32 @@ pub(crate) struct SessionPick {
 impl App {
     pub(super) fn open_session(&mut self, choice: Choice) -> Vec<Action> {
         let Some(subject) = self.agent_subject_or_say_why() else { return vec![] };
+        let is_finished = self.note_if_finished(&subject);
         let choice = match choice {
-            Choice::Find if self.finished_reason_of(subject.key()).is_some() => Choice::FindExisting,
+            Choice::Find if is_finished => Choice::FindExisting,
             choice => choice,
         };
         self.toast(format!("looking for the session of {}…", subject.reference()));
         vec![Action::Session { subject: Box::new(subject), choice }]
     }
 
+    /// Whether the MR of `subject` merged or closed, remembered for when the answer lands and when a session is picked.
+    pub(super) fn note_if_finished(&mut self, subject: &Subject) -> bool {
+        let reason = self.finished_reason_of(subject.key());
+        self.finished_when_asked.remove(subject.key());
+        self.finished_when_asked.extend(reason.map(|reason| (subject.key().clone(), reason)));
+        self.finished_when_asked.contains_key(subject.key())
+    }
+
+    /// Why `subject` gets no new session: its MR is finished, or was when its session was asked for.
+    fn why_no_new_session(&self, subject: &Subject) -> Option<String> {
+        self.finished_reason_of(subject.key()).or_else(|| self.finished_when_asked.get(subject.key()).cloned())
+    }
+
     /// `session`, asked for on `subject`.
     pub(super) fn choice_of(&self, session: Session, subject: &Subject) -> Choice {
         let session = Box::new(session);
-        if self.finished_reason_of(subject.key()).is_some() { Choice::ExistingSession(session) } else { Choice::Session(session) }
+        if self.why_no_new_session(subject).is_some() { Choice::ExistingSession(session) } else { Choice::Session(session) }
     }
 
     /// What the agent works on, `a` and `K` alike: what is under the cursor; a toast says why there is none.
@@ -136,7 +150,7 @@ impl App {
     }
 
     pub(super) fn offer_sessions(&mut self, subject: Subject, sessions: Vec<Session>) {
-        if let Some(reason) = self.finished_reason_of(subject.key()).filter(|_| sessions.is_empty()) {
+        if let Some(reason) = self.why_no_new_session(&subject).filter(|_| sessions.is_empty()) {
             return self.warn(format!("no session of {} to open: {reason}", subject.reference()));
         }
         self.session_pick = Some(Box::new(SessionPick { subject, sessions }));
@@ -146,7 +160,7 @@ impl App {
     /// The sessions that match what is typed, after a new one so `enter` alone starts it; a merged or closed MR gets no new one.
     pub(super) fn session_candidates(&self, typed: &str) -> Vec<Candidate> {
         let Some(pick) = &self.session_pick else { return vec![] };
-        let new = self.finished_reason_of(pick.subject.key()).is_none().then(|| Candidate {
+        let new = self.why_no_new_session(&pick.subject).is_none().then(|| Candidate {
             label: format!("new session for {}", pick.subject.reference()),
             detail: String::new(),
             target: Target::Session(None),
@@ -445,6 +459,20 @@ mod tests {
         assert_eq!(*asked(&picked).1, Choice::ExistingSession(Box::new(session("11ve0000", "revu: nxt", true))));
         app.apply(Incoming::SessionPick { subject: Box::new(subject), sessions: vec![] });
         assert_eq!((app.palette.is_none(), toast(&app)), (true, "no session of !42 to open: this MR is merged"));
+    }
+
+    #[test]
+    fn a_merged_mr_gets_no_new_session_once_another_mr_shows() {
+        let mut app = merged();
+        let subject = asked(&press(&mut app, "a")).0.clone();
+        let other = MrKey::new("acme/widgets", 43);
+        app.open_key(other.clone());
+        app.apply(Incoming::Review { key: other, review: Box::new(review()), cached: None });
+        assert_eq!(app.finished_reason_of(&mr_key()), None, "nothing on screen says it any more");
+        app.apply(Incoming::SessionPick { subject: Box::new(subject.clone()), sessions: vec![] });
+        assert_eq!((app.palette.is_none(), toast(&app)), (true, "no session of !42 to open: this MR is merged"));
+        app.apply(Incoming::SessionPick { subject: Box::new(subject), sessions: vec![session("11ve0000", "revu: nxt", true)] });
+        assert_eq!(palette_labels(&app), ["revu: nxt"]);
     }
 
     #[test]

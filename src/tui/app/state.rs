@@ -254,6 +254,8 @@ pub(crate) struct App {
     pub(crate) merge_writes: HashMap<MrKey, super::merge_check::MergeWrites>,
     /// The sessions `a` found for an MR, which the search box lists.
     pub(crate) session_pick: Option<Box<super::SessionPick>>,
+    /// Why the MRs a session was last asked for were finished then: the answer may land once nothing else says it.
+    pub(super) finished_when_asked: HashMap<MrKey, String>,
     /// An agent session ready for the terminal; the loop takes it and hands the terminal over.
     pub(crate) handoff: Option<crate::agent::Handoff>,
     /// What the editor's text turned into; the loop drains it after `apply`.
@@ -406,6 +408,7 @@ impl App {
             sessions: vec![],
             agents_read: HashMap::new(),
             session_states: HashMap::new(),
+            finished_when_asked: HashMap::new(),
             quick_reviews: HashSet::new(),
             merge_check: None,
             last_merge_read: 0,

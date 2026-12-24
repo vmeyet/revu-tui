@@ -1,7 +1,7 @@
 //! The palette: MRs, the open MR's files, or commands, typed instead of walked to.
 use super::mr_here::MrHere;
 use super::{Action, App, Focus};
-use crate::act::{self, Verb};
+use crate::act::{self, Act, Verb};
 use crate::agent::Choice;
 use crate::forge::{MrKey, ProjectPath, QueueMr, Where};
 use crate::mrref::{self, MrLink};
@@ -15,6 +15,10 @@ use vtui::toward::Toward;
 
 /// Rows of the other space an empty line always shows, so a long queue never hides them.
 const OTHER_SPACE_SLOTS: usize = 3;
+
+fn does_nothing_here(line: &str) -> String {
+    format!("`{line}` does nothing here")
+}
 
 impl App {
     /// `ctrl-k` and `⌘k` open it on MRs, `:` and `⌘⇧k` on commands.
@@ -105,15 +109,18 @@ impl App {
         }
     }
 
-    /// Why the command `typed` starts is refused, when nothing offered starts that way: the list then holds only looser
-    /// matches, and `:vi` must not run `:review` where `:view` is refused.
+    /// Why the command `typed` starts does nothing here, when nothing offered starts that way: the list then holds only
+    /// looser matches, and `:vi` must not run `:review` where `:view` is refused.
     fn refusal_of_the_start(&self, typed: &str) -> Option<String> {
-        let starts = |verb: &Verb| !typed.is_empty() && verb.word.starts_with(typed);
+        let start = typed.to_lowercase();
+        let starts = |verb: &Verb| !start.is_empty() && verb.word.starts_with(&start);
         if palette::parse(typed).is_ok() || act::verbs_where(|act| self.offers_command(act)).any(|verb| starts(&verb)) {
             return None;
         }
-        let mut started = act::commands().filter(|(act, verb)| starts(verb) && act.row().reach.serves(self.open_diff()));
-        started.find_map(|(act, _)| self.refusal(act))
+        let refusal = |act: Act| self.refusal(act).filter(|_| act.row().reach.serves(self.open_diff()));
+        let mut started: Vec<(Act, Verb)> = act::commands().filter(|(_, verb)| starts(verb)).collect();
+        started.sort_by_key(|(act, _)| refusal(*act).is_none());
+        started.first().map(|(act, verb)| refusal(*act).unwrap_or_else(|| does_nothing_here(verb.word)))
     }
 
     fn palette_enter(&mut self, mut palette: Palette) -> Vec<Action> {
@@ -142,7 +149,7 @@ impl App {
                 Ok(command) if !self.offers_command(command.act()) => {
                     let served = command.act().row().reach.serves(self.open_diff());
                     let refusal = self.refusal(command.act()).filter(|_| served);
-                    self.warn(refusal.unwrap_or_else(|| format!("`{line}` does nothing here")));
+                    self.warn(refusal.unwrap_or_else(|| does_nothing_here(&line)));
                     vec![]
                 }
                 Ok(command) => {

@@ -328,7 +328,7 @@ Opening a merged or closed MR:
   On all tracks, the card of a track acts on an MR only when the last frame drew its number on that card (`Tracks::named_on_cards`).
   An MR that shows on a step on the word of Jev alone is no MR of that step: `enter`, `l`, `o` and `x` reach it, the other keys ask to accept it first.
 - What acts on the open MR (`:approve`, `:publish`, `:threads`, `:commits`, `:view`) is refused while the queue or the track beside the diff has the keys on the row of another MR, or of a stack without it: `App::why_not_the_open_mr` says which one is open.
-- No review and no new session starts on an MR that merged or closed (`App::finished_reason_of`); `Choice::FindExisting` and `Choice::ExistingSession` still open the one it has, while its folder is there.
+- No review and no new session starts on an MR that merged or closed (`App::finished_reason_of`); `Choice::FindExisting` and `Choice::ExistingSession` still open the one it has, unless it stopped and its folder is gone.
 - Side effects live at the edges: `main.rs`, `commands/`, `tui/mod.rs` (the loop and the terminal), `tui/actions.rs` and `tui/backend/` (network, cache, processes).
 - `tui/app/` is pure: it reads time from `app.now` and `app.today`, set by the loop, and never does I/O; its tests drive it with keys and `Incoming` values.
 - The one exception is `App::new`, which reads the clock once to set `now` and `today` before the loop takes over.

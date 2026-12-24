@@ -319,12 +319,13 @@ mod tests {
 
     #[test]
     fn the_start_of_a_refused_command_runs_no_other_one() {
-        for typed in [":vi", ":vie", ":app", ":pub", ":thr", ":com"] {
+        for typed in [":vi", ":vie", ":Vi", ":VIEW", ":app", ":pub", ":thr", ":com"] {
             let mut app = on_another_queue_row();
             app.take_actions();
             assert_eq!((command(&mut app, typed), toast(&app)), (vec![], "the open MR is !411, not !412: l opens !412 first"), "{typed}");
         }
         let mut app = on_another_queue_row();
+        assert_eq!((command(&mut app, ":sen"), toast(&app)), (vec![], "`send` does nothing here"));
         assert!(matches!(command(&mut app, ":rev").as_slice(), [Action::QuickReview(mr)] if mr.key == mr_of(412)));
     }
 
