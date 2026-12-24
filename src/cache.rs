@@ -89,10 +89,10 @@ impl Cache {
 
     /// The cache of every host with a folder under the root, those no longer logged in to too.
     pub(crate) fn of_every_host() -> Vec<Self> {
-        Self::shared().hosts()
+        Self::shared().host_caches()
     }
 
-    fn hosts(&self) -> Vec<Self> {
+    fn host_caches(&self) -> Vec<Self> {
         let Ok(folders) = std::fs::read_dir(&self.dir) else { return vec![] };
         let names = folders.filter_map(Result::ok).filter_map(|folder| Host::parse(folder.file_name().to_str()?));
         names.map(|host| Self::in_dir(self.dir.join(host.as_str()))).collect()
@@ -176,6 +176,11 @@ impl Cache {
         for path in unreadable_files(&self.dir).into_iter().filter(|path| old(path)) {
             remove_if_there(&path).or_warn("dropping an unreadable cache file");
         }
+    }
+
+    /// Drops what `key` held when it was set aside as unreadable.
+    pub(crate) fn forget_set_aside(&self, key: &str) -> Result<()> {
+        remove_if_there(&aside_of(&self.dir.join(key)))
     }
 
     pub(crate) fn write<T: Serialize + ?Sized>(&self, key: &str, value: &T) -> Result<()> {
@@ -793,7 +798,7 @@ mod tests {
             Cache::in_dir(cache.dir.join(host)).write(&keys::tracks(None), &host).unwrap();
         }
         cache.write("..x/tracks.json", &"x").unwrap();
-        let mut held: Vec<String> = cache.hosts().iter().filter_map(|host| host.read(&keys::tracks(None))).collect();
+        let mut held: Vec<String> = cache.host_caches().iter().filter_map(|host| host.read(&keys::tracks(None))).collect();
         held.sort();
         assert_eq!(held, ["gitlab.com", "gl.acme.test:8443"]);
     }

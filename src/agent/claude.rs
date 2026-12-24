@@ -40,8 +40,7 @@ struct Listed {
 /// A listing that is not a list is an error: read as no session, it would start a second one beside the first.
 fn sessions(printed: &str) -> Result<Vec<Session>> {
     // What serde says may quote the words of a session.
-    let items: Option<Vec<Value>> = serde_json::from_str(printed).ok();
-    let items = items.context("`claude agents --json` printed something other than a list")?;
+    let items: Vec<Value> = serde_json::from_str(printed).ok().context("`claude agents --json` printed something other than a list")?;
     let listed = items.into_iter().filter(|item| !is_other_kind(item)).filter_map(|item| {
         let listed = serde_json::from_value::<Listed>(item);
         listed.inspect_err(|error| tracing::warn!("skipping a session claude listed: {}", without_values(error))).ok()
@@ -89,11 +88,11 @@ fn state_of(listed: &str, live: bool) -> Option<SessionState> {
 
 /// The background sessions Claude Code knows, the stopped ones too.
 pub(super) fn every_session(run: &dyn Run) -> Result<Vec<Session>> {
-    listed(run, &["--all"])
+    list_sessions(run, &["--all"])
 }
 
-fn listed(run: &dyn Run, which: &[&str]) -> Result<Vec<Session>> {
-    let words = [&[PROGRAM, "agents", "--json"], which].concat();
+fn list_sessions(run: &dyn Run, flags: &[&str]) -> Result<Vec<Session>> {
+    let words = [&[PROGRAM, "agents", "--json"], flags].concat();
     sessions(&run.output(&Call { is_output_private: true, ..Call::new(&words) })?)
 }
 
@@ -352,7 +351,7 @@ fn start_in(agent: &Agent, subject: &Subject, folder: Folder, case: Case, messag
     let run = agent.run.as_ref();
     let name = subject.session_name();
     let printed = run.output(&start_call(subject, guard_flags(run, subject, &folder.dir), &name, message).in_dir(&folder.dir).slow())?;
-    let active = listed(run, &[])?;
+    let active = list_sessions(run, &[])?;
     let session =
         started(&active, &printed, &name).with_context(|| format!("claude started a session it does not list: {}", printed.trim()))?;
     Ok(Ready { notice: folder.notice, ..ready(session, case) })
@@ -545,8 +544,8 @@ mod tests {
         let said = format!("{:#}", sessions(r#""the private words""#).unwrap_err());
         assert!(!said.contains("private"), "{said}");
         let script = Script::default().says("claude agents", "[]");
-        for which in [&["--all"][..], &[]] {
-            listed(&script, which).unwrap();
+        for flags in [&["--all"][..], &[]] {
+            list_sessions(&script, flags).unwrap();
         }
         assert!(script.calls().iter().all(|call| call.is_output_private));
     }

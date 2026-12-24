@@ -88,8 +88,11 @@ pub(crate) fn forget_old(caches: &[(Host, Cache)], today: NaiveDate) -> Result<(
 /// Drops what `caches` remember of the MRs of `host`, which the reader logged out of. Safe to run twice. Blocking.
 pub(crate) fn forget_host(caches: &[Cache], host: &Host) -> Result<()> {
     for cache in caches {
-        for tracks in cache.scopes_of_tracks().iter().map(|scope| keys::tracks(scope.as_ref())).filter(|tracks| cache.has(tracks)) {
-            cache.update(&tracks, |records: Records| records.without_host(host))?;
+        for tracks in cache.scopes_of_tracks().iter().map(|scope| keys::tracks(scope.as_ref())) {
+            if cache.has(&tracks) {
+                cache.update(&tracks, |records: Records| records.without_host(host))?;
+            }
+            cache.forget_set_aside(&tracks)?;
         }
     }
     Ok(())
@@ -349,6 +352,16 @@ mod tests {
         assert_eq!((&mixed["members"], &mixed["refused"]), (&json!([{"mr": here(1)}]), &json!([here(2)])));
         forget_host(std::slice::from_ref(&cache), &"github.com".into()).unwrap();
         assert_eq!(kept(None), once, "a second time changes nothing");
+    }
+
+    #[test]
+    fn logging_out_of_a_host_leaves_no_damaged_file_that_may_name_its_mrs() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Cache::in_dir(dir.path());
+        cache.write_bytes(&keys::tracks(None), br#"[{"id": "github.com/acme/widgets!5""#).unwrap();
+        forget_host(std::slice::from_ref(&cache), &"github.com".into()).unwrap();
+        let named = |file: std::fs::DirEntry| std::fs::read_to_string(file.path()).unwrap().contains("github.com");
+        assert!(!std::fs::read_dir(dir.path()).unwrap().any(|file| named(file.unwrap())));
     }
 
     #[test]
