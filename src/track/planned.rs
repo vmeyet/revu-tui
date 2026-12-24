@@ -1,5 +1,6 @@
 //! Plans joined with the MRs of the queue: which MR does which step, and the facts that say so.
 use super::links::{Claim, LinkedPlan, PlanLinks, once_each};
+use super::order::StepNeed;
 use super::plan::{Plan, PlanStep, WrittenMr};
 use super::record::History;
 use super::{MatchedBy, Member, Outline, OutlineStep, Role, StepId, TrackId, order, stack};
@@ -50,12 +51,12 @@ struct ClaimIn {
 #[derive(Clone, Debug)]
 struct Place {
     plan: usize,
-    seat: Seat,
+    work: Work,
     matched_by: MatchedBy,
 }
 
 #[derive(Clone, Debug)]
-enum Seat {
+enum Work {
     /// It does these steps of the plan.
     Steps(Vec<Claim>),
     /// It is a step of its own, which the plan does not list.
@@ -75,14 +76,14 @@ pub(super) fn outlines<'a>(plans: &Plans, rows: &[&'a QueueMr], history: &Histor
         }
     }
     let merged_into = merged_into(rows, &places, history);
-    let board = Board { rows, history, below: &below, places: &places, hosts, plans: &plans.plans, merged_into };
+    let placed = PlacedMrs { rows, history, below: &below, places: &places, hosts, plans: &plans.plans, merged_into };
     let tracked = plans
         .plans
         .iter()
         .zip(&members)
         .filter(|(plan, members)| !members.is_empty() || (plan.changed_by_me_lately && plan.has_work_left()));
     Planned {
-        outlines: tracked.map(|(plan, members)| board.outline(&plans.project, plan, members)).collect(),
+        outlines: tracked.map(|(plan, members)| placed.outline(&plans.project, plan, members)).collect(),
         others: rows.iter().zip(&places).filter(|(_, place)| place.is_none()).map(|(mr, _)| *mr).collect(),
     }
 }
@@ -93,7 +94,7 @@ fn with_stacked(places: Vec<Option<Place>>, below: &[Option<usize>]) -> Vec<Opti
 }
 
 fn stacked(plan: usize, role: Role) -> Place {
-    Place { plan, seat: Seat::Own(role), matched_by: MatchedBy::Stack }
+    Place { plan, work: Work::Own(role), matched_by: MatchedBy::Stack }
 }
 
 fn with_ones_below(mut places: Vec<Option<Place>>, below: &[Option<usize>]) -> Vec<Option<Place>> {
@@ -126,7 +127,7 @@ fn with_ones_above(mut places: Vec<Option<Place>>, below: &[Option<usize>]) -> V
 }
 
 /// The queue's MRs once each has its place.
-struct Board<'b, 'a> {
+struct PlacedMrs<'b, 'a> {
     rows: &'b [&'a QueueMr],
     history: &'b History<'b>,
     below: &'b [Option<usize>],
@@ -142,7 +143,7 @@ type MergedInto<'b> = HashSet<(&'b str, usize, usize)>;
 fn merged_into<'b>(rows: &'b [&QueueMr], places: &[Option<Place>], history: &History<'_>) -> MergedInto<'b> {
     let merged = rows.iter().zip(places).filter(|(mr, _)| history.is_merged(mr));
     let steps = merged.filter_map(|(mr, place)| match place {
-        Some(Place { plan, seat: Seat::Steps(claims), .. }) => Some((mr.target_branch.as_str(), *plan, claims)),
+        Some(Place { plan, work: Work::Steps(claims), .. }) => Some((mr.target_branch.as_str(), *plan, claims)),
         _ => None,
     });
     let whole =
@@ -150,7 +151,7 @@ fn merged_into<'b>(rows: &'b [&QueueMr], places: &[Option<Place>], history: &His
     whole.collect()
 }
 
-impl Board<'_, '_> {
+impl PlacedMrs<'_, '_> {
     /// `plan` with the MRs at `members`: its own steps, then the ones it does not list.
     fn outline(&self, project: &ProjectPath, plan: &Plan, members: &[usize]) -> Outline {
         let listed = |step: &PlanStep| OutlineStep {
@@ -172,24 +173,23 @@ impl Board<'_, '_> {
                 builds_on: self.below[row].map(|below| self.rows[below].key()),
                 waits_for: self.waits_for(row, place),
             };
-            match &place.seat {
-                Seat::Steps(claims) => {
+            match &place.work {
+                Work::Steps(claims) => {
                     for claim in claims {
                         steps[claim.step].mrs.push(Member { is_slice: claim.is_slice, ..member.clone() });
                     }
                 }
-                Seat::Own(role) => {
+                Work::Own(role) => {
                     let id = StepId::of_mr(self.rows[row], self.hosts);
                     steps.push(OutlineStep { role: *role, ..OutlineStep::of_mr(id, member, None) });
                 }
             }
         }
-        let steps = with_needs(steps, &self.stacked_needs(plan, members));
         Outline {
             id: track_id(project, plan),
             name: plan.notes.name.clone(),
             project: project.clone(),
-            steps: order::steps_after_needs(steps),
+            steps: order::steps_after_needs(steps, &self.stacked_needs(plan, members)),
             plan: Some(plan.notes.clone()),
             has_needs: plan.has_needs,
         }
@@ -197,9 +197,9 @@ impl Board<'_, '_> {
 
     /// What must merge before the MR at `row`.
     fn waits_for(&self, row: usize, place: &Place) -> Vec<StepId> {
-        let own: Vec<&PlanStep> = match &place.seat {
-            Seat::Steps(claims) => claims.iter().map(|claim| &self.plans[place.plan].steps[claim.step]).collect(),
-            Seat::Own(_) => vec![],
+        let own: Vec<&PlanStep> = match &place.work {
+            Work::Steps(claims) => claims.iter().map(|claim| &self.plans[place.plan].steps[claim.step]).collect(),
+            Work::Own(_) => vec![],
         };
         let branch = self.rows[row].source_branch.as_str();
         let steps = &self.plans[place.plan].steps;
@@ -214,11 +214,11 @@ impl Board<'_, '_> {
     /// The open MR that the one at `row` targets, by the name the reader finds it under.
     fn targeted(&self, row: usize, place: &Place) -> Option<StepId> {
         let below = self.below[row].filter(|&below| !self.history.is_merged(self.rows[below]))?;
-        let step = match (&self.places[below], &place.seat) {
-            (Some(Place { plan, seat: Seat::Steps(steps), .. }), Seat::Steps(own)) if *plan == place.plan => {
+        let step = match (&self.places[below], &place.work) {
+            (Some(Place { plan, work: Work::Steps(steps), .. }), Work::Steps(own)) if *plan == place.plan => {
                 steps.iter().find(|claim| own.iter().all(|own| own.step != claim.step))
             }
-            (Some(Place { plan, seat: Seat::Steps(steps), .. }), Seat::Own(_)) if *plan == place.plan => steps.first(),
+            (Some(Place { plan, work: Work::Steps(steps), .. }), Work::Own(_)) if *plan == place.plan => steps.first(),
             _ => None,
         };
         let named = step.map(|claim| self.plans[place.plan].steps[claim.step].id.clone());
@@ -226,51 +226,20 @@ impl Board<'_, '_> {
     }
 
     /// Which step builds on which, as the MRs at `members` target each other.
-    fn stacked_needs(&self, plan: &Plan, members: &[usize]) -> Vec<(StepId, StepId)> {
-        let ids = |row: usize| match &self.places[row].as_ref()?.seat {
-            Seat::Steps(claims) => Some(claims.iter().map(|claim| plan.steps[claim.step].id.clone()).collect()),
-            Seat::Own(_) => Some(vec![StepId::of_mr(self.rows[row], self.hosts)]),
+    fn stacked_needs(&self, plan: &Plan, members: &[usize]) -> Vec<StepNeed> {
+        let ids = |row: usize| match &self.places[row].as_ref()?.work {
+            Work::Steps(claims) => Some(claims.iter().map(|claim| plan.steps[claim.step].id.clone()).collect()),
+            Work::Own(_) => Some(vec![StepId::of_mr(self.rows[row], self.hosts)]),
         };
         let plan_of = |row: usize| self.places[row].as_ref().map(|place| place.plan);
         let mut needs = vec![];
         for &row in members {
             let below = self.below[row].filter(|&below| plan_of(below) == plan_of(row));
             let (own, below): (Vec<StepId>, Vec<StepId>) = (ids(row).unwrap_or_default(), below.and_then(ids).unwrap_or_default());
-            needs.extend(own.iter().filter_map(|own| below.first().map(|below| (own.clone(), below.clone()))));
+            needs.extend(own.iter().filter_map(|own| below.first().map(|below| StepNeed { step: own.clone(), needed: below.clone() })));
         }
         needs
     }
-}
-
-/// `steps` with `added` needs, each a step and the one it needs, save those that would close a circle: what the plan
-/// says stays.
-fn with_needs(steps: Vec<OutlineStep>, added: &[(StepId, StepId)]) -> Vec<OutlineStep> {
-    let places: HashMap<StepId, usize> = steps.iter().enumerate().map(|(at, step)| (step.id.clone(), at)).collect();
-    let mut needs: Vec<Vec<usize>> =
-        steps.iter().map(|step| step.needs.iter().filter_map(|need| places.get(need).copied()).collect()).collect();
-    let mut steps = steps;
-    for (step, need) in added {
-        let (Some(&at), Some(&needed)) = (places.get(step), places.get(need)) else { continue };
-        if !needs[at].contains(&needed) && !waits_on(&needs, needed, at) {
-            needs[at].push(needed);
-            steps[at].needs.push(need.clone());
-        }
-    }
-    steps
-}
-
-/// Whether the step at `at` is `other` or needs it, straight or through another: `other` may not need it too.
-fn waits_on(needs: &[Vec<usize>], at: usize, other: usize) -> bool {
-    let (mut seen, mut left) = (vec![false; needs.len()], vec![at]);
-    while let Some(at) = left.pop() {
-        if at == other {
-            return true;
-        }
-        if !std::mem::replace(&mut seen[at], true) {
-            left.extend(&needs[at]);
-        }
-    }
-    false
 }
 
 /// Every way an MR names a step, looked up at once.
@@ -309,23 +278,28 @@ impl<'p> Index<'p> {
         if !mr.host.is_main() || !is_same(&mr.project, &self.plans.project) {
             return None;
         }
-        let named = match self.links.read(&mr.description, &mr.web_url) {
-            Some(LinkedPlan { plan, claims }) if !claims.is_empty() => {
-                return Some(Place { plan, seat: Seat::Steps(claims), matched_by: MatchedBy::Description });
-            }
-            named => named.map(|named| named.plan),
-        };
-        let on_steps = |found: Option<&Vec<ClaimIn>>, matched_by| {
-            let fitting: Vec<&ClaimIn> = found?.iter().filter(|found| named.is_none_or(|plan| plan == found.plan)).collect();
-            let plan = fitting.first()?.plan;
-            let is_of_one = fitting.iter().all(|found| found.plan == plan);
-            is_of_one.then(|| Place { plan, seat: Seat::Steps(once_each(fitting.iter().map(|found| found.claim))), matched_by })
-        };
+        let linked = self.links.read(&mr.description, &mr.web_url);
+        let named = linked.as_ref().map(|linked| linked.plan);
+        let written = self.by_reference.get(&self.hosts.reference(&mr.key()));
         let branch = mr.source_branch.rsplit('/').next().unwrap_or_default().to_lowercase();
-        on_steps(self.by_reference.get(&self.hosts.reference(&mr.key())), MatchedBy::Plan)
-            .or_else(|| on_steps(self.by_branch.get(&branch), MatchedBy::Branch))
-            .or_else(|| named.map(|plan| Place { plan, seat: Seat::Own(Role::Beside), matched_by: MatchedBy::Description }))
+        on_linked_steps(linked)
+            .or_else(|| on_steps(written?, named, MatchedBy::Plan))
+            .or_else(|| on_steps(self.by_branch.get(&branch)?, named, MatchedBy::Branch))
+            .or_else(|| Some(Place { plan: named?, work: Work::Own(Role::Beside), matched_by: MatchedBy::Description }))
     }
+}
+
+fn on_linked_steps(linked: Option<LinkedPlan>) -> Option<Place> {
+    let LinkedPlan { plan, claims } = linked.filter(|linked| !linked.claims.is_empty())?;
+    Some(Place { plan, work: Work::Steps(claims), matched_by: MatchedBy::Description })
+}
+
+/// On the steps of `found`, those of the plan `named` when there is one; `None` when they are of several plans.
+fn on_steps(found: &[ClaimIn], named: Option<usize>, matched_by: MatchedBy) -> Option<Place> {
+    let fitting: Vec<&ClaimIn> = found.iter().filter(|found| named.is_none_or(|plan| plan == found.plan)).collect();
+    let plan = fitting.first()?.plan;
+    let is_of_one = fitting.iter().all(|found| found.plan == plan);
+    is_of_one.then(|| Place { plan, work: Work::Steps(once_each(fitting.iter().map(|found| found.claim))), matched_by })
 }
 
 /// A forge finds a project whatever the case of its path, so a checkout may spell it another way.
@@ -585,7 +559,7 @@ mod tests {
     }
 
     fn mergeable(description: &str, mr: QueueMr) -> QueueMr {
-        QueueMr { merge_verdict: crate::forge::MergeVerdict::Mergeable, ..saying(description, mr) }
+        fixture::mergeable(saying(description, mr))
     }
 
     /// Why each MR with a step of the first track moves or not.

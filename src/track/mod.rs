@@ -31,6 +31,7 @@ pub(crate) use words::{Edit, TrackField, TrackText};
 
 use crate::forge::{Hosts, Identities, MrKey, MrState, ProjectPath, QueueMr, Sections};
 use chrono::{DateTime, Utc};
+use order::StepIndexes;
 use planned::Planned;
 use record::{Branches, Pool};
 use serde::{Serialize, Serializer};
@@ -263,13 +264,13 @@ struct Reader<'a> {
 pub(crate) struct Waiting<'a> {
     pub(crate) track: &'a Track,
     pub(crate) step: &'a Step,
-    pub(crate) act: Move,
+    pub(crate) next_move: Move,
     pub(crate) turn: &'a Turn,
 }
 
-/// A step nobody started that may start now.
+/// A step and the track it is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Startable<'a> {
+pub(crate) struct TrackStep<'a> {
     pub(crate) track: &'a Track,
     pub(crate) step: &'a Step,
 }
@@ -286,7 +287,7 @@ fn from_queue(sections: &Sections, hosts: &Hosts, me: &Identities, plans: Option
     let tracks = planned.outlines.into_iter().chain(stacks).map(|outline| Track::new(outline, &reader)).collect();
     let mut tracks = memory.recognized(tracks, sections, plans);
     tracks.sort_by_cached_key(|track| {
-        let first = track.waits_on_me().map(|waiting| waiting.place()).min();
+        let first = track.waits_on_me().map(|waiting| waiting.rank()).min();
         (track.is_finished(), first.is_none(), first, Reverse(track.last_changed()))
     });
     tracks
@@ -295,22 +296,22 @@ fn from_queue(sections: &Sections, hosts: &Hosts, me: &Identities, plans: Option
 /// Every step that waits on me, the most pressing first.
 pub(crate) fn waits_on_me(tracks: &[Track]) -> Vec<Waiting<'_>> {
     let mut waiting: Vec<Waiting<'_>> = tracks.iter().flat_map(Track::waits_on_me).collect();
-    waiting.sort_by_key(Waiting::place);
+    waiting.sort_by_key(Waiting::rank);
     waiting
 }
 
 /// Every step that may start now, the one that frees the most first.
-pub(crate) fn can_start(tracks: &[Track]) -> Vec<Startable<'_>> {
-    let steps = tracks.iter().flat_map(|track| track.steps.iter().map(move |step| Startable { track, step }));
-    let mut startable: Vec<Startable<'_>> = steps.filter(|startable| startable.step.stage == Stage::CanStart).collect();
+pub(crate) fn can_start(tracks: &[Track]) -> Vec<TrackStep<'_>> {
+    let steps = tracks.iter().flat_map(|track| track.steps.iter().map(move |step| TrackStep { track, step }));
+    let mut startable: Vec<TrackStep<'_>> = steps.filter(|startable| startable.step.stage == Stage::CanStart).collect();
     startable.sort_by_key(|startable| Reverse(startable.step.frees));
     startable
 }
 
 impl Waiting<'_> {
     /// Lowest first: the most pressing move, then the step that frees the most, then the one untouched for longest.
-    fn place(&self) -> (u8, Reverse<usize>, DateTime<Utc>) {
-        (self.act.rank(), Reverse(self.step.frees), self.turn.since)
+    fn rank(&self) -> (u8, Reverse<usize>, DateTime<Utc>) {
+        (self.next_move.rank(), Reverse(self.step.frees), self.turn.since)
     }
 }
 
@@ -459,7 +460,7 @@ impl Track {
 
     /// The step that waits on me first.
     pub(crate) fn first_on_me(&self) -> Option<&Step> {
-        self.waits_on_me().min_by_key(Waiting::place).map(|waiting| waiting.step)
+        self.waits_on_me().min_by_key(Waiting::rank).map(|waiting| waiting.step)
     }
 
     /// The step `was` is now: the one that has an MR of it, as another plan may use its id, else the one of its id.
@@ -474,11 +475,11 @@ impl Track {
         let mut seen = HashSet::new();
         self.steps.iter().filter_map(move |step| {
             let turn = step.turn.as_ref()?;
-            let Who::Me { act } = turn.who else { return None };
+            let Who::Me { next_move } = turn.who else { return None };
             if !seen.insert(&turn.mr) {
                 return None;
             }
-            Some(Waiting { track: self, step, act, turn })
+            Some(Waiting { track: self, step, next_move, turn })
         })
     }
 }
@@ -605,12 +606,12 @@ fn with_steps_freed<S: Serializer>(steps: &[Step], serializer: S) -> Result<S::O
 
 /// For each step, how many not `merged` need it, straight or through another: a set of bits per step, filled from the last one.
 fn freed_counts(steps: &[OutlineStep], merged: &HashSet<StepId>) -> Vec<usize> {
-    let places: HashMap<&StepId, usize> = steps.iter().enumerate().map(|(at, step)| (&step.id, at)).collect();
+    let indexes = StepIndexes::from_ids(steps.iter().map(|step| &step.id));
     let mut freed = vec![vec![0_u64; steps.len().div_ceil(64)]; steps.len()];
     for (at, step) in steps.iter().enumerate().rev() {
         let mut with_it = freed[at].clone();
         with_it[at / 64] |= u64::from(!merged.contains(&step.id)) << (at % 64);
-        for need in step.needs.iter().filter_map(|need| places.get(need).copied()).filter(|&need| need < at) {
+        for need in indexes.find(&step.needs).filter(|&need| need < at) {
             freed[need].iter_mut().zip(&with_it).for_each(|(bits, more)| *bits |= more);
         }
     }
@@ -619,14 +620,10 @@ fn freed_counts(steps: &[OutlineStep], merged: &HashSet<StepId>) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::fixture::mr;
+    use super::fixture::{mergeable, mr};
     use super::*;
     use crate::forge::{Kind, Me, MergeVerdict, PipelineStatus, Where};
     use chrono::Duration;
-
-    fn mergeable(mr: QueueMr) -> QueueMr {
-        QueueMr { merge_verdict: MergeVerdict::Mergeable, ..mr }
-    }
 
     fn mine(mrs: Vec<QueueMr>) -> Sections {
         Sections { mine: mrs, ..Sections::default() }
@@ -643,7 +640,7 @@ mod tests {
     }
 
     fn moves(tracks: &[Track]) -> Vec<(Move, String)> {
-        waits_on_me(tracks).into_iter().map(|waiting| (waiting.act, waiting.step.id.to_string())).collect()
+        waits_on_me(tracks).into_iter().map(|waiting| (waiting.next_move, waiting.step.id.to_string())).collect()
     }
 
     #[test]
@@ -728,7 +725,7 @@ mod tests {
             ..Sections::default()
         };
         let expected = [(Move::Merge, "!1"), (Move::Review, "!5"), (Move::FixPipeline, "!2"), (Move::MarkReady, "!3")];
-        assert_eq!(moves(&tracks(&sections)), expected.map(|(act, id)| (act, id.to_owned())));
+        assert_eq!(moves(&tracks(&sections)), expected.map(|(next, id)| (next, id.to_owned())));
     }
 
     #[test]

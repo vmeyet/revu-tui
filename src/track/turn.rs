@@ -20,7 +20,8 @@ pub(crate) struct Turn {
 #[serde(tag = "who", rename_all = "snake_case")]
 pub(crate) enum Who {
     Me {
-        act: Move,
+        #[serde(rename = "act")]
+        next_move: Move,
     },
     People {
         usernames: Vec<String>,
@@ -38,7 +39,7 @@ impl Who {
     /// `omar, lea`, or what I do when the move is mine.
     pub(crate) fn words(&self) -> String {
         match self {
-            Who::Me { act } => act.words().to_owned(),
+            Who::Me { next_move } => next_move.words().to_owned(),
             Who::People { usernames } => usernames.join(", "),
             Who::Pipeline => "pipeline".to_owned(),
             Who::Step { id } => id.to_string(),
@@ -106,21 +107,21 @@ impl Turn {
 
     /// The most pressing of my moves first.
     pub(super) fn rank(&self) -> u8 {
-        if let Who::Me { act } = self.who { act.rank() } else { 0 }
+        if let Who::Me { next_move } = self.who { next_move.rank() } else { 0 }
     }
 }
 
 type WhoAndWhy = (Who, String);
 
-fn my_move(act: Move, why: impl Into<String>) -> WhoAndWhy {
-    (Who::Me { act }, why.into())
+fn my_move(next_move: Move, why: impl Into<String>) -> WhoAndWhy {
+    (Who::Me { next_move }, why.into())
 }
 
 /// The first rule that applies. While a step below is open, merging, rebasing and fixing conflicts wait for it.
 fn next_on_my_mr(mr: &QueueMr, me: &Me, below: Option<&StepId>) -> WhoAndWhy {
-    let once_below_merged = |act: Move, why: &str| match below {
+    let once_below_merged = |next_move: Move, why: &str| match below {
         Some(id) => (Who::Step { id: id.clone() }, format!("{why}, after {id}")),
-        None => my_move(act, why),
+        None => my_move(next_move, why),
     };
     let verdict = mr.merge_verdict;
     let running = verdict == MergeVerdict::PipelineRunning || mr.pipeline.is_some_and(PipelineStatus::is_running);
@@ -247,8 +248,8 @@ mod tests {
         (turn.who, turn.why)
     }
 
-    fn act(mr: &QueueMr) -> Option<Move> {
-        if let (Who::Me { act }, _) = turn(mr, &[], None) { Some(act) } else { None }
+    fn my_next_move(mr: &QueueMr) -> Option<Move> {
+        if let (Who::Me { next_move }, _) = turn(mr, &[], None) { Some(next_move) } else { None }
     }
 
     fn people(usernames: &[&str]) -> Who {
@@ -272,21 +273,21 @@ mod tests {
             (QueueMr { merge_verdict: MergeVerdict::Draft, ..my_mr() }, Move::MarkReady),
         ];
         for (mr, expected) in cases {
-            assert_eq!(act(&mr), Some(expected), "{mr:?}");
+            assert_eq!(my_next_move(&mr), Some(expected), "{mr:?}");
         }
     }
 
     #[test]
     fn what_the_forge_says_only_i_can_clear_comes_before_an_approval_it_lacks() {
         let waiting = QueueMr { approvals_left: Some(1), reviewers: asked("omar", ReviewState::Unreviewed), ..my_mr() };
-        let refused = |merge_verdict| act(&QueueMr { merge_verdict, ..waiting.clone() });
+        let refused = |merge_verdict| my_next_move(&QueueMr { merge_verdict, ..waiting.clone() });
         assert_eq!(refused(MergeVerdict::UnresolvedThreads), Some(Move::AnswerThreads));
         assert_eq!(refused(MergeVerdict::Draft), Some(Move::MarkReady));
     }
 
     #[test]
     fn a_broken_draft_is_fixed_before_it_is_marked_ready() {
-        assert_eq!(act(&QueueMr { draft: true, pipeline: Some(PipelineStatus::Failed), ..my_mr() }), Some(Move::FixPipeline));
+        assert_eq!(my_next_move(&QueueMr { draft: true, pipeline: Some(PipelineStatus::Failed), ..my_mr() }), Some(Move::FixPipeline));
     }
 
     #[test]
@@ -309,16 +310,16 @@ mod tests {
     fn my_mr_the_forge_gave_no_verdict_on_waits_on_me_and_does_not_say_it_can_merge() {
         let silent = QueueMr { merge_verdict: MergeVerdict::Unknown, ..my_mr() };
         let why = "nothing is left to fix, but the forge did not say whether it can merge";
-        assert_eq!(turn(&silent, &[], None), (Who::Me { act: Move::TryMerging }, why.to_owned()));
+        assert_eq!(turn(&silent, &[], None), (Who::Me { next_move: Move::TryMerging }, why.to_owned()));
         let broken = QueueMr { pipeline: Some(PipelineStatus::Failed), ..silent };
-        assert_eq!(act(&broken), Some(Move::FixPipeline), "what the row knows comes first");
+        assert_eq!(my_next_move(&broken), Some(Move::FixPipeline), "what the row knows comes first");
     }
 
     #[test]
     fn someone_elses_mr_the_queue_set_aside_says_why() {
         let stale = QueueMr { reviewers: asked("nina", ReviewState::Unreviewed), reason: Some(Reason::Stale { days: 40 }), ..omars() };
         assert_eq!(turn(&stale, &[], None), (people(&["omar"]), "stale 40d".to_owned()));
-        assert_eq!(turn(&stale, &[stale.key()], None).0, Who::Me { act: Move::Review }, "in READY it still waits for me");
+        assert_eq!(turn(&stale, &[stale.key()], None).0, Who::Me { next_move: Move::Review }, "in READY it still waits for me");
     }
 
     #[test]
@@ -356,7 +357,7 @@ mod tests {
 
     #[test]
     fn an_mr_the_queue_wants_reviewed_waits_on_me_until_i_answered() {
-        let on_me = |mr: &QueueMr| matches!(turn(mr, &[mr.key()], None).0, Who::Me { act: Move::Review });
+        let on_me = |mr: &QueueMr| matches!(turn(mr, &[mr.key()], None).0, Who::Me { next_move: Move::Review });
         assert!(on_me(&omars()));
         assert!(!on_me(&QueueMr { approved_by: vec!["nina".into()], ..omars() }));
         assert!(!on_me(&QueueMr { reviewers: asked("nina", ReviewState::RequestedChanges), ..omars() }));
@@ -388,7 +389,7 @@ mod tests {
         let again =
             |mr: QueueMr, who: &str| QueueMr { approved_by: vec![who.into()], reviewers: asked(who, ReviewState::Unreviewed), ..mr };
         let theirs = again(omars(), "nina");
-        assert_eq!(turn(&theirs, &[theirs.key()], None).0, Who::Me { act: Move::Review });
+        assert_eq!(turn(&theirs, &[theirs.key()], None).0, Who::Me { next_move: Move::Review });
         let mine = QueueMr { approvals_left: Some(1), ..again(my_mr(), "omar") };
         assert_eq!(turn(&mine, &[], None).0, people(&["omar"]));
     }
@@ -398,7 +399,7 @@ mod tests {
         let unread = QueueMr { merge_verdict: MergeVerdict::Mergeable, reviewers: asked("omar", ReviewState::Unreviewed), ..my_mr() };
         assert_eq!(turn(&unread, &[], Some(&StepId("!41".into()))).0, people(&["omar"]));
         let commented = QueueMr { reviewers: asked("omar", ReviewState::Reviewed), ..unread };
-        assert_eq!(act(&commented), Some(Move::Merge));
+        assert_eq!(my_next_move(&commented), Some(Move::Merge));
     }
 
     #[test]
@@ -410,7 +411,7 @@ mod tests {
     #[test]
     fn requested_changes_wait_on_the_reviewer_once_asked_again() {
         let refused = QueueMr { merge_verdict: MergeVerdict::ChangesRequested, ..my_mr() };
-        assert_eq!(act(&refused), Some(Move::AnswerChanges));
+        assert_eq!(my_next_move(&refused), Some(Move::AnswerChanges));
         let asked_again = QueueMr { reviewers: asked("omar", ReviewState::Unreviewed), ..refused };
         assert_eq!(turn(&asked_again, &[], None).0, people(&["omar"]));
     }

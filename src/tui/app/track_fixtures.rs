@@ -1,6 +1,7 @@
 //! Invented tracks the tests of their pages and of the way between them share.
 use super::test_support::*;
 use crate::forge::{MergeVerdict, Size};
+pub(super) use crate::track::fixture::mergeable;
 use crate::track::{Plan, Plans};
 
 /// An MR of the `name` stack, its `at`th from the base, that changed `days` ago.
@@ -14,10 +15,6 @@ pub(super) fn stacked(number: u64, author: &str, title: &str, (name, at): (&str,
         web_url: format!("https://gitlab.com/acme/widgets/-/merge_requests/{number}"),
         ..mr
     }
-}
-
-pub(super) fn mergeable(mr: QueueMr) -> QueueMr {
-    QueueMr { merge_verdict: MergeVerdict::Mergeable, ..mr }
 }
 
 /// Three tracks: mine, whose base can merge; one with wide characters in a long name, whose top waits for my review;
@@ -53,6 +50,13 @@ pub(super) fn on_tracks(sections: Sections) -> App {
 pub(super) fn many_tracks(count: u64) -> Sections {
     let pair = |at: u64| [1, 2].map(|step| stacked(at * 10 + step, "lea", &format!("feat: part {at}"), (&format!("many{at}"), step), 3));
     Sections { open: (1..=count).flat_map(pair).collect(), ..Sections::default() }
+}
+
+/// The first line of a narrow screen that says `text`, without the borders and the room between its words.
+pub(super) fn line_with(app: &mut App, text: &str) -> String {
+    let screen = render(app, 60, 50);
+    let line = screen.lines().find(|line| line.contains(text)).unwrap_or_else(|| panic!("no {text:?} on:\n{screen}"));
+    line.split_whitespace().filter(|word| *word != "│").collect::<Vec<_>>().join(" ")
 }
 
 /// The diff of `key`, as the forge answers it.

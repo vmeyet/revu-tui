@@ -1,6 +1,6 @@
 //! The zoom and the way back: `-` goes up from a diff or a queue row to its track, then to all tracks; `enter` goes in;
 //! `esc` goes back one stop, the way the reader came.
-use super::{Action, App, Focus, Level, MrKey, QueueRow};
+use super::{Action, App, Focus, MrKey, QueueRow, Showing};
 
 /// How far the reader zoomed in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,10 +36,10 @@ impl App {
     pub(super) fn zoom_here(&self) -> Zoom {
         match self.focus {
             Focus::Queue => Zoom::Queue,
-            Focus::Tracks => match self.tracks.level {
-                Level::All => Zoom::AllTracks,
-                Level::Track => Zoom::Track,
-                Level::Beside => Zoom::Diff,
+            Focus::Tracks => match self.tracks.showing {
+                Showing::All => Zoom::AllTracks,
+                Showing::Track => Zoom::Track,
+                Showing::Beside => Zoom::Diff,
             },
             Focus::Review | Focus::Side => Zoom::Diff,
         }
@@ -88,7 +88,7 @@ impl App {
         if self.zoom_here() != Zoom::Diff {
             return;
         }
-        self.tracks.level = Level::All;
+        self.tracks.showing = Showing::All;
         if self.focus == Focus::Tracks {
             self.focus = Focus::Review;
         }
@@ -100,7 +100,7 @@ impl App {
     /// The opened track takes the queue's place, its cursor on the MR of the diff, while it has that MR.
     fn put_track_beside(&mut self) {
         if self.shown_key().cloned().is_some_and(|key| self.tracks.select_mr(&key)) {
-            self.tracks.level = Level::Beside;
+            self.tracks.showing = Showing::Beside;
         }
     }
 
@@ -108,7 +108,7 @@ impl App {
     pub(super) fn forget_trail_on_the_queue(&mut self) {
         if self.focus == Focus::Queue {
             self.trail = Trail::default();
-            self.tracks.level = Level::All;
+            self.tracks.showing = Showing::All;
         }
     }
 
@@ -127,9 +127,9 @@ impl App {
             Zoom::AllTracks | Zoom::Track => Focus::Tracks,
             Zoom::Diff => Focus::Review,
         };
-        self.tracks.level = match stop {
-            Zoom::Queue | Zoom::AllTracks | Zoom::Diff => Level::All,
-            Zoom::Track => Level::Track,
+        self.tracks.showing = match stop {
+            Zoom::Queue | Zoom::AllTracks | Zoom::Diff => Showing::All,
+            Zoom::Track => Showing::Track,
         };
         if self.focus == Focus::Tracks {
             self.mention_note = None;

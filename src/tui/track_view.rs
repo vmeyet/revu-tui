@@ -206,7 +206,7 @@ impl Steps<'_> {
         let open = step.next_mr().filter(|_| step.turn.is_some());
         let marks = open.map(|mr| Marks::for_row(self.app, mr)).unwrap_or_default();
         let badge = slot(self.app, marks.badge.or(marks.approval));
-        let next = next_move(theme, self.track, step);
+        let next = next_label(theme, self.track, step);
         let facts = Span::styled(self.facts(step), faded);
         let (right, facts) = match self.size {
             Size::Wide | Size::Narrow => (vec![next, Span::raw(" "), badge], vec![facts]),
@@ -287,7 +287,7 @@ fn dot(theme: Theme, step: &Step) -> Span<'static> {
 }
 
 /// What happens next on the step, in the colour of who moves it.
-fn next_move(theme: Theme, track: &Track, step: &Step) -> Span<'static> {
+fn next_label(theme: Theme, track: &Track, step: &Step) -> Span<'static> {
     let mark = StepMark::from_step(step);
     let style = marks::step(mark).style(&theme);
     let style = if mark == StepMark::Me { style.add_modifier(Modifier::BOLD) } else { style };
@@ -329,7 +329,7 @@ fn story(app: &App, track: &Track, step: &Step, width: usize) -> Vec<Line<'stati
         wrap(Line::from(vec![id, Span::raw(format!("{}. ", short(&decision.text))), why]), width)
     });
     let next = Line::from(vec![
-        next_move(theme, track, step),
+        next_label(theme, track, step),
         Span::styled(format!(" · {}", track.reason(step)), Style::default().fg(theme.muted)),
     ]);
     let drift = step.drift.map(|drift| Line::from(Span::styled(format!("≠ {}", drift.words()), Style::default().fg(theme.danger))));
@@ -356,7 +356,7 @@ fn neighbours<'a>(theme: Theme, track: &Track, ids: impl IntoIterator<Item = &'a
     let ids: HashSet<&StepId> = ids.into_iter().collect();
     let row = |step: &Step| {
         let id = Span::styled(format!(" {} ", step.id), Style::default().fg(theme.muted));
-        spread(vec![dot(theme, step), id, Span::raw(step.name.clone())], vec![next_move(theme, track, step)], width)
+        spread(vec![dot(theme, step), id, Span::raw(step.name.clone())], vec![next_label(theme, track, step)], width)
     };
     let more = ids.len().checked_sub(MOST_NEIGHBOURS + 1).map(|more| format!("+{} more", more + 1));
     let more = more.map(|more| Line::from(Span::styled(more, Style::default().fg(theme.faded))));

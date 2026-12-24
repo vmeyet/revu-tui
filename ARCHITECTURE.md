@@ -157,9 +157,9 @@ Showing them, `-` or `:tracks`:
 2. `Tracks::replace` keeps the cursor of each page on its track or step by id; when that row left, the row that took its place gets it.
    When a stack joins a plan or another stack, or before the memory is read, the id is another one: `Tracks::track_now` and `Track::step_now` then follow the MRs.
    The page of one track, `TrackPage`, lays its `Graph` out again there and nowhere else: a frame only reads it.
-3. `Focus::Tracks` shows the page of `Level::All` or `Level::Track` alone, over the queue, the diff and the right pane, so a key, a command or an answer that concerns the hidden diff leaves it alone; `Tracks::next_mr` is the MR the keys act on there.
+3. `Focus::Tracks` shows the page of `Showing::All` or `Showing::Track` alone, over the queue, the diff and the right pane, so a key, a command or an answer that concerns the hidden diff leaves it alone; `Tracks::next_mr` is the MR the keys act on there.
 4. `Trail` holds the stops behind the reader (queue, all tracks, one track, diff), each once at most, so `esc` goes back one stop and never in a circle.
-   A diff entered from the track that has its MR shows it in the queue's place, `Level::Beside`, where the diff shows, so commands act on it, and `]m` walks the track's MRs.
+   A diff entered from the track that has its MR shows it in the queue's place, `Showing::Beside`, where the diff shows, so commands act on it, and `]m` walks the track's MRs.
    `enter` adds the stop it leaves; `-` up to a stop already behind the reader is back to it.
 
 Handling a key:

@@ -6,7 +6,7 @@ use super::queue_view::{BAR_W, author_of, bar, scope_name, settle, slot, stale_m
 use super::theme::Theme;
 use super::ui::{draw_empty, short_age};
 use crate::forge::QueueMr;
-use crate::track::{About, Role, Stage, Startable, Step, Track, Waiting, Writer};
+use crate::track::{About, Role, Stage, Step, Track, TrackStep, Waiting, Writer};
 use chrono::{DateTime, Utc};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -71,7 +71,7 @@ pub(super) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
         let drawn = match row {
             TrackRow::Track(track) => Drawn { lead: vec![Line::default()], lines: card(app, track, selected, width) },
             TrackRow::Waiting(waiting) => Drawn { lead, lines: vec![waiting_line(app, waiting, &columns, selected, width)] },
-            TrackRow::Startable(startable) => Drawn { lead, lines: vec![startable_line(theme, startable, &columns, selected)] },
+            TrackRow::Startable(startable) => Drawn { lead, lines: vec![startable_line(theme, *startable, &columns, selected)] },
         };
         let top = lines.len() + drawn.lead.len();
         if top < height {
@@ -237,7 +237,7 @@ impl Columns {
     fn for_rows(rows: &[TrackRow<'_>], width: usize) -> Self {
         let listed = rows.iter().filter_map(|row| match row {
             TrackRow::Track(_) => None,
-            TrackRow::Waiting(Waiting { step, .. }) | TrackRow::Startable(Startable { step, .. }) => Some(step),
+            TrackRow::Waiting(Waiting { step, .. }) | TrackRow::Startable(TrackStep { step, .. }) => Some(step),
         });
         let number = listed.map(|step| step.id.to_string().width()).max().unwrap_or_default() + 1;
         let (track, frees, meta) = match width {
@@ -253,8 +253,8 @@ impl Columns {
 /// `review  !412 Download link   Bulk export  frees 2      +182 −31 · omar · 2d ✗`.
 fn waiting_line(app: &App, waiting: &Waiting<'_>, columns: &Columns, selected: bool, width: usize) -> Line<'static> {
     let theme = app.theme;
-    let Waiting { track, step, act, .. } = waiting;
-    let left = step_columns(theme, act.words(), StepMark::Me, (track, step), columns, selected);
+    let &Waiting { track, step, next_move, .. } = waiting;
+    let left = step_columns(theme, next_move.words(), StepMark::Me, TrackStep { track, step }, columns, selected);
     let Some(mr) = step.next_mr() else { return Line::from(left) };
     let marks = Marks::for_row(app, mr);
     let badge = slot(app, marks.badge.or(marks.approval));
@@ -263,17 +263,17 @@ fn waiting_line(app: &App, waiting: &Waiting<'_>, columns: &Columns, selected: b
 }
 
 /// `start   E  Progress bar   Bulk export  frees 2`.
-fn startable_line(theme: Theme, startable: &Startable<'_>, columns: &Columns, selected: bool) -> Line<'static> {
-    let Startable { track, step } = startable;
-    Line::from(step_columns(theme, "start", StepMark::CanStart, (track, step), columns, selected))
+fn startable_line(theme: Theme, startable: TrackStep<'_>, columns: &Columns, selected: bool) -> Line<'static> {
+    Line::from(step_columns(theme, "start", StepMark::CanStart, startable, columns, selected))
 }
 
 /// What to do in the colour of `mark`, the step, its track and what it frees.
-fn step_columns(theme: Theme, act: &str, mark: StepMark, (track, step): (&Track, &Step), columns: &Columns, selected: bool) -> Spans {
+fn step_columns(theme: Theme, action: &str, mark: StepMark, at: TrackStep<'_>, columns: &Columns, selected: bool) -> Spans {
+    let TrackStep { track, step } = at;
     let muted = Style::default().fg(theme.muted);
     let mut spans = vec![
         bar(theme, selected),
-        Span::styled(column(act, MOVE_W), marks::step(mark).style(&theme).add_modifier(Modifier::BOLD)),
+        Span::styled(column(action, MOVE_W), marks::step(mark).style(&theme).add_modifier(Modifier::BOLD)),
         Span::styled(column(&step.id.to_string(), columns.number), muted),
         Span::styled(column(&step.name, columns.title), title_style(selected)),
     ];

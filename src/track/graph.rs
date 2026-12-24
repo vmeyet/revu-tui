@@ -1,6 +1,6 @@
 //! The steps of a track drawn as `git log --graph` draws commits: lanes that fork and join, the needs on top.
-use super::{Role, Step, StepId};
-use std::collections::HashMap;
+use super::order::StepIndexes;
+use super::{Role, Step};
 
 /// The parts of a track, in the order its page shows them.
 const SECTIONS: [Role; 4] = [Role::Before, Role::Main, Role::Beside, Role::After];
@@ -55,9 +55,8 @@ struct Edges {
 
 impl Edges {
     fn new(steps: &[Step], order: &[usize]) -> Self {
-        let places: HashMap<&StepId, usize> = steps.iter().enumerate().map(|(at, step)| (&step.id, at)).collect();
-        let needs: Vec<Vec<usize>> =
-            steps.iter().map(|step| step.needs.iter().filter_map(|need| places.get(need).copied()).collect()).collect();
+        let indexes = StepIndexes::from_ids(steps.iter().map(|step| &step.id));
+        let needs: Vec<Vec<usize>> = steps.iter().map(|step| indexes.find(&step.needs).collect()).collect();
         let mut last_row = vec![0; steps.len()];
         for (row, &step) in order.iter().enumerate() {
             for &need in &needs[step] {
