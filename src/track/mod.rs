@@ -314,7 +314,7 @@ fn from_queue(
     let planned = plans.map(|plans| planned::outlines(plans, &rows, &history, hosts)).unwrap_or(Planned { outlines: vec![], others: rows });
     let stacks = stack::outlines(&planned.others, &history, hosts);
     let outlines: Vec<Outline> = planned.outlines.into_iter().chain(stacks).collect();
-    let mut agents_on = agents::agents_on(&outlines, plans, me, sessions);
+    let mut agents_on = agents::agents_on(&outlines, plans, me, sessions, last_opened);
     let track = |(track, outline)| Track::new(outline, &reader, |step| agents_on.remove(&StepAt { track, step }).unwrap_or_default());
     let tracks = outlines.into_iter().enumerate().map(track).collect();
     let mut tracks = memory.recognized(tracks, sections, plans);
@@ -509,9 +509,10 @@ impl Track {
         of_its_id.filter(has_its_mr).or_else(|| self.steps.iter().find(has_its_mr)).or(of_its_id)
     }
 
-    /// An MR that does two steps waits once, on the first; what an agent waits for is on one step only.
+    /// An MR that does two steps waits once: where its agent waits, else on the first.
     pub(crate) fn waits_on_me(&self) -> impl Iterator<Item = Waiting<'_>> {
-        let mut seen = HashSet::new();
+        let turns = self.steps.iter().filter_map(|step| step.turn.as_ref());
+        let mut seen: HashSet<&MrKey> = turns.filter_map(Turn::mr_of_an_agent_on_me).collect();
         self.steps.iter().filter_map(move |step| {
             let turn = step.turn.as_ref()?;
             let next_move = turn.my_move()?;

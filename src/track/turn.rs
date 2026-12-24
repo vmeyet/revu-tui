@@ -141,6 +141,11 @@ impl Turn {
         self.mr.as_ref().filter(|_| self.my_move().is_some_and(|my_move| !my_move.is_about_an_agent()))
     }
 
+    /// The MR whose agent waits on me.
+    pub(super) fn mr_of_an_agent_on_me(&self) -> Option<&MrKey> {
+        self.mr.as_ref().filter(|_| self.my_move().is_some_and(Move::is_about_an_agent))
+    }
+
     /// The most pressing of my moves first.
     pub(super) fn rank(&self) -> u8 {
         self.my_move().map_or(0, Move::rank)

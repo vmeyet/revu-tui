@@ -298,6 +298,7 @@ Nor does one on another host than your default one.
 The branch of someone else's MR counts only when it names the step, as a fork may use the same one.
 On a step with several sessions, the one that asks comes first, then one that works, then one that finished.
 An agent speaks for its own MR only, and one on several steps asks you once.
+One that finished waits on one step at a time: read that MR, and it waits on the next.
 revu shows a question only when Claude Code wrote it down, which it does not always do.
 
 ## Use it in a script

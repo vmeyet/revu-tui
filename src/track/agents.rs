@@ -173,6 +173,7 @@ pub(super) fn agents_on(
     plans: Option<&Plans>,
     me: &Identities,
     sessions: &[Arc<Watched>],
+    last_opened: &HashMap<MrKey, DateTime<Utc>>,
 ) -> HashMap<StepAt, Vec<StepAgent>> {
     let mut agents: HashMap<StepAt, Vec<StepAgent>> = HashMap::new();
     if sessions.is_empty() {
@@ -182,7 +183,12 @@ pub(super) fn agents_on(
     for watched in sessions {
         let ties = steps.ties_of(watched);
         let is_finished = |at: StepAt| outlines[at.track].steps[at.step].has_no_open_work();
-        let waits_at = ties.iter().min_by_key(|tie| (is_finished(tie.at), tie.reach, tie.tied_by, tie.at)).map(|tie| tie.at);
+        let is_read = |tie: &Tie| {
+            let opened = tie.mr.as_ref().and_then(|mr| last_opened.get(mr)).copied();
+            watched.state == SessionState::Done && is_read(watched, opened)
+        };
+        let likeliest = ties.iter().min_by_key(|tie| (is_finished(tie.at), is_read(tie), tie.reach, tie.tied_by, tie.at));
+        let waits_at = likeliest.map(|tie| tie.at);
         for on_step in ties.chunk_by(|one, next| one.at == next.at) {
             let Tie { at, tied_by, .. } = on_step[0];
             let mrs = on_step.iter().filter_map(|tie| tie.mr.clone()).collect();
@@ -194,6 +200,11 @@ pub(super) fn agents_on(
         on_step.sort_by_key(StepAgent::rank);
     }
     agents
+}
+
+/// Whether I opened an MR of `watched` since it last moved.
+fn is_read(watched: &Watched, opened: Option<DateTime<Utc>>) -> bool {
+    opened.is_some_and(|opened| watched.since.is_none_or(|since| opened >= since))
 }
 
 /// A fact that puts a session on a step, and the MR of the step it leads to.
@@ -323,12 +334,11 @@ pub(super) fn turn_with_agent(on_mr: Turn, agents: &[StepAgent], opened: Option<
     let my_move = on_mr.my_move();
     let is_taken_over = my_move.is_some_and(Move::can_be_done_by_an_agent);
     let comes_first = my_move.is_none_or(|my_move| my_move.rank() > Move::ReadAgent.rank());
-    let is_read = |agent: &StepAgent| opened.is_some_and(|opened| agent.since().is_none_or(|since| opened >= since));
     let on_it = agents.iter().filter(|agent| agent.has_a_say() && on_mr.mr.as_ref().is_some_and(|mr| agent.mrs.contains(mr)));
     let mut turns = on_it.filter_map(|agent| match agent.state() {
         SessionState::Waiting => Some(agent.asks(on_mr.mr.clone())),
         SessionState::Working if is_taken_over => Some(agent.works(on_mr.mr.clone())),
-        SessionState::Done if comes_first && !is_read(agent) => Some(agent.finished(on_mr.mr.clone())),
+        SessionState::Done if comes_first && !is_read(&agent.watched, opened) => Some(agent.finished(on_mr.mr.clone())),
         SessionState::Working | SessionState::Done | SessionState::Stopped => None,
     });
     turns.next().unwrap_or(on_mr)
@@ -344,8 +354,14 @@ pub(super) fn turn_with_no_open_mr(agents: &[StepAgent], mrs: &[Member], stage: 
         SessionState::Done if stage != Stage::Merged && mrs.is_empty() => Some(agent.finished(None)),
         SessionState::Working | SessionState::Done | SessionState::Stopped => None,
     });
-    let took_it = || agents.iter().find(|agent| stage == Stage::CanStart && agent.state() != SessionState::Stopped);
-    says.or_else(|| Some(took_it()?.turn(Who::Agent, "its agent waits for you on another step", None)))
+    says.or_else(|| {
+        let why = agents.iter().filter(|_| stage == Stage::CanStart).find_map(|agent| match agent.state() {
+            SessionState::Waiting => Some((agent, "its agent waits for you on another step")),
+            SessionState::Done => Some((agent, "its agent finished, and you read its other step first")),
+            SessionState::Working | SessionState::Stopped => None,
+        });
+        why.map(|(agent, why)| agent.turn(Who::Agent, why, None))
+    })
 }
 
 #[cfg(test)]
@@ -571,6 +587,27 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_agent_on_two_steps_is_read_one_step_at_a_time() {
+        let failed = QueueMr { pipeline: Some(PipelineStatus::Failed), ..rows() };
+        let done = on_branch("acme/widgets", "export-c", remembered_for(&[42], session("rows", Done)));
+        let first = tracks(vec![failed.clone()], vec![done.clone()]);
+        assert_eq!(moves(&first), ["fix pipeline B"]);
+        let on_c = first[0].steps.iter().find(|step| step.id.0 == "C").unwrap().turn.clone().unwrap();
+        assert_eq!(on_c.why, "its agent finished, and you read its other step first");
+        let opened = HashMap::from([(failed.key(), done.since.unwrap())]);
+        assert_eq!(moves(&tracks_with(vec![failed], vec![done], &opened)), ["fix pipeline B", "read agent C"]);
+    }
+
+    #[test]
+    fn an_mr_that_does_two_steps_waits_once_though_an_agent_is_on_it() {
+        let both = |mr: QueueMr| QueueMr { description: "Plan: docs/plans/export.md#B, C".into(), ..mr };
+        let on = |mr: QueueMr, state| moves(&tracks(vec![both(mr)], vec![remembered_for(&[42], session("rows", state))]));
+        assert_eq!(on(QueueMr { draft: true, ..rows() }, Done), ["read agent B"]);
+        assert_eq!(on(mergeable(rows()), Waiting), ["answer agent B"]);
+        assert_eq!(on(mergeable(rows()), Stopped), ["merge B"]);
+    }
+
+    #[test]
     fn a_session_whose_mr_merged_waits_on_the_step_its_branch_names_now() {
         let both = vec![rows(), other_rows()];
         let sections = Sections { mine: both.clone(), ..Sections::default() };
@@ -580,6 +617,17 @@ mod tests {
         let next = |state| moves(&tracks_over(vec![other_rows()], vec![moved(state)], &HashMap::new(), &merged));
         assert_eq!(next(Done), ["read agent C", "try merging B"]);
         assert_eq!(next(Waiting), ["answer agent C", "try merging B"]);
+        let on_a = on_branch("acme/widgets", "export-a", remembered_for(&[42], session("rows", Waiting)));
+        let tracks = tracks_over(vec![other_rows()], vec![on_a], &HashMap::new(), &merged);
+        assert_eq!(moves(&tracks)[0], "answer agent B", "A is done, and B has work left");
+    }
+
+    #[test]
+    fn a_session_waits_on_the_mr_revu_opened_it_for_before_one_it_lists() {
+        let page = "https://x.test/1".to_owned();
+        let stack = vec![QueueMr { web_url: page.clone(), ..mr(1, "nina", "a", "main") }, mr(2, "nina", "b", "a")];
+        let asks = Watched { mr_pages: vec![mr_page(&page)], ..remembered_for(&[2], session("lead", Waiting)) };
+        assert_eq!(moves(&tracks(stack, vec![asks]))[0], "answer agent !2");
     }
 
     #[test]
