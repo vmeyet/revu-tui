@@ -374,7 +374,7 @@ State shared between tasks, and why:
 | `forge::budget::Budget` (atomics) | Every clone of a client shares the rate limit, so the loop shows what the tasks saw |
 | GitLab `Client::me: Arc<OnceCell<String>>` | The reader's username is asked once and shared by every clone of the client |
 | GitHub `Client::downloads: Arc<Downloads>` | Read only: the picture client is shared so the forge client stays cheap to clone |
-| `agent::Stop` (`Arc<AtomicBool>`) | The task that waits for an overview stops the program when it is dropped, so quitting revu does not wait for it |
+| `agent::Stop` (`Arc<AtomicBool>`) | The task that waits for an overview or for the listing of the agents stops the program when it is dropped, so neither quitting revu nor a queue that failed waits for it |
 | `OtherSpace::Forge::found: Arc<OnceCell<_>>` | Every clone of the backend reads the forge's cached queue from where the first palette found it, once a session |
 | `Files::pictures: Arc<Semaphore>` | At most 4 pictures are fetched and decoded at once, so a thread full of screenshots does not hold gigabytes while they decode |
 | `TypeSafe::slots: Arc<Semaphore>` | At most 8 Jev requests run at once, across every task that asks |
@@ -410,7 +410,7 @@ The internals:
   With no MR to read, opening the session of the agent from its step reads it: `keys::read_session` keeps when, in one file per session.
 - A local diff keeps its `state.json`, which sections are folded and its drafts (`drafts.json`, written under its lock), under `local/`: one head can hold many diffs, so no diff, file or MR of it is cached. `revu logout` wipes `local/` with the host's folder.
 - MRs waiting on the reader load ahead, two at a time, so `enter` paints at once.
-- Once a day the cache drops MRs the forge says are merged or closed, any MR untouched for 30 days, and any file set aside as unreadable 30 days ago.
+- Once a day the cache drops MRs the forge says are merged or closed, any MR untouched for 30 days, and, 30 days after they were written, the files set aside as unreadable and the marks of the sessions read on a branch with no MR.
 
 ## Where to add things
 

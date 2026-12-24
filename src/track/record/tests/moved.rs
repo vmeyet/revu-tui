@@ -57,6 +57,34 @@ fn a_moved_plan_keeps_its_name_its_merged_steps_and_what_the_reader_chose() {
 }
 
 #[test]
+fn a_moved_plan_with_no_mr_renamed_before_its_move_is_saved_keeps_its_description() {
+    let (old, new, none) = (plans([(PATH, TEXT)]), plans([(MOVED, TEXT)]), open([]));
+    let write = |memory: Memory, plans: &Plans, field, words: &str| {
+        let track = tracks(&memory, &none, Some(plans)).remove(0);
+        landed(memory.with_edit(&Edit::of_track(&track, field, TrackText::parse(words), today())), &none, Some(plans))
+    };
+    let described = write(Memory::default(), &old, TrackField::Description, "For finance");
+    let renamed = write(described, &new, TrackField::Name, "Newer");
+    let track = tracks(&renamed, &none, Some(&new)).remove(0);
+    assert_eq!((track.id.path(), track.name.as_str()), (Some(MOVED), "Newer"));
+    assert!(format!("{:?}", track.description).contains("For finance"), "{:?}", track.description);
+    assert_eq!(kept(&renamed).len(), 1, "{:?}", kept(&renamed));
+}
+
+#[test]
+fn a_copy_of_a_plan_the_reader_names_takes_nothing_from_the_first_one() {
+    let (old, both, none) = (plans([(PATH, TEXT)]), plans([(PATH, TEXT), (MOVED, TEXT)]), open([]));
+    let track = tracks(&Memory::default(), &none, Some(&old)).remove(0);
+    let described = Memory::default().with_edit(&Edit::of_track(&track, TrackField::Description, TrackText::parse("For finance"), today()));
+    let described = landed(described, &none, Some(&old));
+    let copy = tracks(&described, &none, Some(&both)).into_iter().find(|track| track.id.path() == Some(MOVED)).unwrap();
+    let named = described.with_edit(&Edit::of_track(&copy, TrackField::Name, TrackText::parse("Copy"), today()));
+    let left = landed(landed(named, &none, Some(&both)), &none, Some(&plans([(MOVED, TEXT)])));
+    let copy = tracks(&left, &none, Some(&plans([(MOVED, TEXT)]))).remove(0);
+    assert!(!format!("{:?}", copy.description).contains("For finance"), "{:?}", copy.description);
+}
+
+#[test]
 fn a_refused_mr_stays_refused_when_it_names_the_new_path_of_the_plan() {
     let (memory, _) = worked_on();
     let (new, sections) = (plans([(MOVED, TEXT)]), open([saying(8, &format!("Part of {MOVED}.\nIt does step C."))]));

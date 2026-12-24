@@ -401,7 +401,6 @@ impl App {
             self.say_no_mr_here();
             return vec![];
         };
-        self.select_in_queue(&key);
         self.open_key(key)
     }
 
@@ -467,6 +466,7 @@ impl App {
         }
         match act {
             Act::Open => return self.open_from_tracks(),
+            Act::BackToDiff => self.back_to_diff(),
             Act::Refresh => return self.refresh_queue(),
             Act::OpenBrowser => {
                 let opened = self.tracks.mr_to_open().map(|mr| Action::OpenUrl(mr.web_url.clone()));

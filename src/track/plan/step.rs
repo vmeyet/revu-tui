@@ -108,7 +108,9 @@ impl UnresolvedStep {
                 kept.push(block.text.clone());
                 continue;
             }
-            let listed = (lists_needs && !bullet.is_empty()).then(|| format!("{} {text}", NEEDS[0]));
+            let is_listed_need = lists_needs && !bullet.is_empty();
+            let text = &if is_listed_need { with_steps_unmarked(text, ids) } else { text.to_owned() };
+            let listed = is_listed_need.then(|| format!("{} {text}", NEEDS[0]));
             if listed.as_ref().is_some_and(|need| details.take_fact(need, ids)) {
                 continue;
             }
@@ -118,7 +120,9 @@ impl UnresolvedStep {
             }
             let mut prose = vec![];
             for sentence in sentences(text) {
-                if !details.take_fact(sentence, ids) {
+                let says_needs = text_after(sentence, NEEDS).is_some();
+                let sentence = if says_needs { with_steps_unmarked(sentence, ids) } else { sentence.to_owned() };
+                if !details.take_fact(&sentence, ids) {
                     prose.push(sentence);
                 }
             }
@@ -285,6 +289,16 @@ fn first_mr(text: &str) -> Option<usize> {
         from = at + link.unwrap_or(1);
     }
     None
+}
+
+/// `1 and 2` for `#1 and #2` when every `#n` of `need` numbers a step of the plan; else each may be an MR, and `need` stays as it is.
+fn with_steps_unmarked(need: &str, ids: &HashSet<&str>) -> String {
+    let is_step = |(at, _): (usize, &str)| {
+        let number = need[at + 1..].split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or_default();
+        let is_of_a_project_or_link = need[..at].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '[' | '/' | '-' | '_' | '.'));
+        !is_of_a_project_or_link && ids.contains(number)
+    };
+    if need.match_indices('#').all(is_step) { need.replace('#', "") } else { need.to_owned() }
 }
 
 /// `Needs:`, with its steps listed under it.

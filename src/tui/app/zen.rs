@@ -70,7 +70,6 @@ impl App {
             });
             return vec![];
         };
-        self.select_in_queue(&key);
         if self.layout.zen {
             self.zen_switch = Some((self.now, self.zen_banner_text(&key, next, order.len())));
         }
@@ -111,6 +110,17 @@ impl App {
         if let Some(at) = at {
             self.queue_selected = at;
         }
+    }
+
+    /// The queue cursor on `key`'s own row, the stack folded over it open while revu runs.
+    pub(super) fn reveal_in_queue(&mut self, key: &MrKey) {
+        self.select_in_queue(key);
+        let folded = match self.queue_rows().get(self.queue_selected) {
+            Some(QueueRow::Stack { id, mrs, open: false }) if mrs.iter().any(|mr| mr.key() == *key) => id.clone(),
+            _ => return,
+        };
+        self.queue_view.open_stacks.insert(folded);
+        self.select_in_queue(key);
     }
 
     /// `‹  !42 title  ·  3/12  ›`: where zen just went, with `at` counted from 0.

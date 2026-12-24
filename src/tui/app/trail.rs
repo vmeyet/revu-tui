@@ -122,6 +122,14 @@ impl App {
         }
     }
 
+    /// `tab` in a list: the diff that shows, or is on its way, whatever the row under the cursor.
+    pub(super) fn back_to_diff(&mut self) {
+        if self.shown_key().is_none() {
+            return self.did_nothing();
+        }
+        self.go_in(Zoom::Diff);
+    }
+
     fn stand_at(&mut self, stop: Zoom) {
         self.focus = match stop {
             Zoom::Queue => Focus::Queue,

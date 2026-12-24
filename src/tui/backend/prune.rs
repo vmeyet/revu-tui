@@ -1,5 +1,5 @@
 //! Once a day, the cache drops what it keeps for finished or long untouched MRs and tracks, and the files it
-//! set aside as unreadable long ago.
+//! set aside as unreadable, or that say a session was read, long ago.
 use super::{Homes, warn_stopped};
 use crate::blocking;
 use crate::cache::{Cache, Kept, keys};
@@ -33,11 +33,11 @@ impl Homes {
             prune(forge, cache).await;
         }
         self.forget_old_tracks().await;
-        let forget_unreadable = || {
-            Cache::shared().forget_unreadable(std::time::SystemTime::now(), KEEP_UNTOUCHED);
+        let forget_old_files = || {
+            Cache::shared().forget_old_files(std::time::SystemTime::now(), KEEP_UNTOUCHED);
             Ok(())
         };
-        blocking::run(forget_unreadable).await.or_warn("dropping the unreadable cache files");
+        blocking::run(forget_old_files).await.or_warn("dropping the old cache files");
         blocking::run(|| Cache::shared().write_entry(&keys::pruned(), &())).await.or_warn("noting the prune");
     }
 

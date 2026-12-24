@@ -1,5 +1,5 @@
 use super::list::{self, ListedQueue};
-use crate::agent::{Agent, Listing, Subject, Watched};
+use crate::agent::{Agent, Listing, Stop, Subject, Watched};
 use crate::cli::ListArgs;
 use crate::ctx::{Ctx, Home};
 use crate::forge::{FoundMr, Kind, MrKey, ProjectPath, Sections};
@@ -94,18 +94,25 @@ pub async fn run(ctx: &Ctx, args: ListArgs) -> Result<()> {
     let now = Utc::now();
     let checkout = ctx.checkout();
     let (config, started_in) = (ctx.config.clone(), checkout.clone());
-    // None needs the others. All are waited for, even once the queue fails: leaving would let a program run on with nobody to stop it.
-    let (sessions, plans, queues) = tokio::join!(
-        sessions_of(move || Agent::of_config(&config, started_in.as_ref())),
-        plans_of(ctx, checkout.as_ref(), now),
-        read_queues(ctx, &args)
-    );
-    let (tracks, agents) = tracks_of(ctx, queues?, plans.as_ref(), sessions, now.date_naive()).await;
+    let sessions = sessions_of(move || Agent::of_config(&config, started_in.as_ref()));
+    let (sessions, plans, queues) =
+        Box::pin(with_the_queue(sessions, plans_of(ctx, checkout.as_ref(), now), read_queues(ctx, &args))).await?;
+    let (tracks, agents) = tracks_of(ctx, queues, plans.as_ref(), sessions, now.date_naive()).await;
     if ctx.json {
         return crate::ctx::emit(&page(&tracks, &agents));
     }
     print!("{}", text(&tracks, &agents, ctx.project.as_ref(), ctx.forge.kind(), Theme::detect(), now));
     Ok(())
+}
+
+/// All three at once, as none needs the others. Without the queue there is nothing to show, so its error waits for none of them:
+/// dropping them stops the programs they run.
+async fn with_the_queue<S, P, Q>(
+    sessions: impl Future<Output = S>,
+    plans: impl Future<Output = P>,
+    queue: impl Future<Output = Result<Q>>,
+) -> Result<(S, P, Q)> {
+    tokio::try_join!(async { Ok(sessions.await) }, async { Ok(plans.await) }, queue)
 }
 
 /// The queue to show, with what revu held before it was read.
@@ -172,8 +179,11 @@ async fn tracks_of(
 }
 
 /// What the agents do, when `[agent]` is on; when the agent does not answer, the tracks still show and stderr says why.
+/// Dropping it stops the agent.
 async fn sessions_of(agent: impl FnOnce() -> Option<Agent> + Send + 'static) -> Vec<Watched> {
-    let sessions = crate::blocking::run(|| agent().map_or_else(|| Ok(vec![]), |agent| agent.sessions())).await;
+    let stop = Stop::default();
+    let _stopped_with_this = stop.on_drop();
+    let sessions = crate::blocking::run(|| agent().map_or_else(|| Ok(vec![]), |agent| agent.sessions(stop))).await;
     sessions.inspect_err(|e| eprintln!("! the agents are not shown: {e:#}")).unwrap_or_default()
 }
 
@@ -500,6 +510,20 @@ mod tests {
         );
         assert_eq!(sessions(Script::default().fails("claude agents", "claude: not found")).await, []);
         assert_eq!(sessions_of(|| None).await, []);
+    }
+
+    #[tokio::test]
+    async fn a_queue_that_fails_is_told_without_waiting_for_the_agents_nor_the_plans() {
+        let failed = async { Result::<()>::Err(anyhow::anyhow!("the queue is out of reach")) };
+        let error = with_the_queue(std::future::pending::<()>(), std::future::pending::<()>(), failed).await.unwrap_err();
+        assert_eq!(error.to_string(), "the queue is out of reach");
+    }
+
+    #[tokio::test]
+    async fn the_listing_of_the_agents_stops_once_nobody_waits_for_it() {
+        let (agent, script) = agent::tests::claude(Script::default().says("claude agents", "[]"), std::path::Path::new("/none"), false);
+        sessions_of(|| Some(agent)).await;
+        assert!(script.calls()[0].stop.as_ref().is_some_and(Stop::is_asked), "the end of the wait, an early one too, asks for it");
     }
 
     /// The bulk export plan with two MRs: one of its steps, open though it is ticked, and one that names no step.

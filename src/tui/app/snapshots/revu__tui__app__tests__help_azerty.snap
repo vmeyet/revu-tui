@@ -27,22 +27,22 @@ expression: "render(&mut app, 160, 45)"
 │           │          *  this repo, or every project                                THREAD PANE                                                  │            │
 │           │          s  hide quiet MRs, or show them                                       r c  reply, as a draft                               │            │
 │           │          b  pin on top of the queue, or unpin                                    R  resolve, unresolve                              │            │
-│           │      zo zc  open, fold the section, project or stack                             T  every thread; enter goes to it                  │            │
-│           │          x  mark the mentions of the MR done                                     m  every thread: only mine, or all                 │            │
-│           │          e  change the title of your MR                                        e d  edit, delete my draft or my comment             │            │
-│           │                                                                                S +  apply the suggestion, react                     │            │
-│           │  TRACKS                                                                        u U  open, copy the first link                       │            │
-│           │        j k  move                                                                                                                    │            │
-│           │        g G  first, last                                                SEARCH & APP                                                 │            │
-│           │      ^d ^u  scroll the story, or half a page; space too                       ^k ,  MRs · > commands                                │            │
-│           │      enter  open the track or the MR, or add the MR to its step                  :  commands: :go !42, :set theme=nord              │            │
-│           │          l  in: the track, or the MR, also one that may do a step              o y  open in the browser, copy the link              │            │
-│           │          x  on one track: this MR is not in it; again undoes it                  a  the agent session of the MR or branch           │            │
-│           │        e E  your name, your description of the track                             K  the agent reviews the MR first, as your drafts  │            │
-│           │          y  with no MR on the step, copy its brief                               r  refresh                                         │            │
-│           │        esc  back where you came from                                             ?  this help                                       │            │
+│           │        tab  back to the open diff                                                T  every thread; enter goes to it                  │            │
+│           │      zo zc  open, fold the section, project or stack                             m  every thread: only mine, or all                 │            │
+│           │          x  mark the mentions of the MR done                                   e d  edit, delete my draft or my comment             │            │
+│           │          e  change the title of your MR                                        S +  apply the suggestion, react                     │            │
+│           │                                                                                u U  open, copy the first link                       │            │
+│           │  TRACKS                                                                                                                             │            │
+│           │        j k  move                                                       SEARCH & APP                                                 │            │
+│           │        g G  first, last                                                       ^k ,  MRs · > commands                                │            │
+│           │      ^d ^u  scroll the story, or half a page; space too                          :  commands: :go !42, :set theme=nord              │            │
+│           │      enter  open the track or the MR, or add the MR to its step                o y  open in the browser, copy the link              │            │
+│           │          l  in: the track, or the MR, also one that may do a step                a  the agent session of the MR or branch           │            │
+│           │          x  on one track: this MR is not in it; again undoes it                  K  the agent reviews the MR first, as your drafts  │            │
+│           │        e E  your name, your description of the track                             r  refresh                                         │            │
+│           │          y  with no MR on the step, copy its brief                               ?  this help                                       │            │
 │           │                                                                                                                                     │            │
-│           ╰──────────────────────────────────────────────────────────────────────────────────────────────── 1–35 of 58 · j k scroll · esc close ╯            │
+│           ╰──────────────────────────────────────────────────────────────────────────────────────────────── 1–35 of 60 · j k scroll · esc close ╯            │
 │                                          ││                                                                                                                  │
 │                                          ││                                                                                                                  │
 ╰──────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

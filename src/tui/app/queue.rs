@@ -353,8 +353,9 @@ impl App {
     }
 
     /// Shows the MR `key` in the review, fetching it unless it is the one already open: then its own diff comes back
-    /// over one commit's, since the reader asked for the MR.
+    /// over one commit's, since the reader asked for the MR. The queue's cursor goes to its row.
     pub(super) fn open_key(&mut self, key: crate::forge::MrKey) -> Vec<Action> {
+        self.reveal_in_queue(&key);
         if self.open.as_ref().is_some_and(|o| o.key == key) {
             self.stay_on_the_open_mr();
             self.back_on_the_mr();

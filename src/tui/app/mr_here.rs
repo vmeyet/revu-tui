@@ -72,7 +72,7 @@ impl App {
         let name = |key: &MrKey| self.hosts.reference(key);
         // On a step with several MRs, `l` goes back to the open one.
         let key = if pane == Focus::Tracks && self.tracks.is_on_the_step_of(open) { "enter" } else { "l" };
-        (row != *open).then(|| format!("the open MR is {}, not {1}: {key} opens {1} first", name(open), name(&row)))
+        (row != *open).then(|| format!("the open MR is {}, not {1}: tab goes back to it, {key} opens {1}", name(open), name(&row)))
     }
 
     /// The row of a whole stack names each of its MRs, and none to open.
@@ -81,7 +81,7 @@ impl App {
         let QueueRow::Stack { mrs, .. } = rows.get(self.queue_selected)? else { return None };
         let open = &self.open.as_ref()?.key;
         let is_another = !mrs.iter().any(|mr| mr.key() == *open);
-        is_another.then(|| format!("the open MR is {}, which is not in this stack", self.hosts.reference(open)))
+        is_another.then(|| format!("the open MR is {}, which is not in this stack: tab goes back to it", self.hosts.reference(open)))
     }
 
     /// `!42 is still loading`, while the diff shows another MR than the one asked for, or none.
@@ -139,6 +139,7 @@ mod tests {
         let mut app = on_the_row_of_hidden();
         render(&mut app, 60, 40);
         app.open_key(mr_of(ASKED));
+        app.select_in_queue(&mr_of(HIDDEN));
         app
     }
 
@@ -150,6 +151,7 @@ mod tests {
         app.take_actions();
         on_line(&mut app);
         app.open_key(mr_of(ASKED));
+        app.select_in_queue(&mr_of(HIDDEN));
         app
     }
 
@@ -298,7 +300,7 @@ mod tests {
                 app.take_actions();
                 assert_eq!(
                     (run_line(&mut app, line), toast(&app)),
-                    (vec![], "the open MR is !411, not !412: l opens !412 first"),
+                    (vec![], "the open MR is !411, not !412: tab goes back to it, l opens !412"),
                     ":{line}"
                 );
                 assert!(app.publish.is_none() && app.open.as_ref().is_some_and(|open| !open.side_open()), ":{line}");
@@ -317,12 +319,64 @@ mod tests {
         }
     }
 
+    /// The diff of !`number` on screen, opened by its number, and the keys back on the queue beside it.
+    fn on_the_queue_after_going_to(number: u64) -> App {
+        let mut app = scoped_app();
+        app.apply(queue_answer(Some("acme/widgets"), three_tracks(), false));
+        render(&mut app, 170, 40);
+        assert_eq!(run_line(&mut app, &format!("go !{number}")), vec![Action::Open(mr_of(number))]);
+        app.apply(opened(mr_of(number)));
+        app.take_actions();
+        app.handle_key(code(KeyCode::Esc));
+        assert_eq!(app.focus, Focus::Queue);
+        app
+    }
+
+    #[test]
+    fn going_to_an_mr_of_the_queue_puts_the_cursor_on_its_row_in_its_stack() {
+        for line in ON_THE_OPEN_MR {
+            let mut app = on_the_queue_after_going_to(ASKED);
+            assert_eq!(app.selected_mr().map(|mr| mr.number), Some(ASKED));
+            run_line(&mut app, line);
+            assert!(app.live_toast().is_none_or(|toast| !toast.text.starts_with("the open MR is")), ":{line}: {}", toast(&app));
+        }
+    }
+
+    #[test]
+    fn tab_goes_back_to_the_diff_of_an_mr_in_no_list_as_the_refusal_says() {
+        let mut app = on_the_queue_after_going_to(9999);
+        run_line(&mut app, "threads");
+        assert!(toast(&app).starts_with("the open MR is !9999, not !") && toast(&app).contains(": tab goes back to it"), "{}", toast(&app));
+        assert_eq!(app.handle_key(code(KeyCode::Tab)), vec![]);
+        assert_eq!((app.focus, app.shown_key()), (Focus::Review, Some(&mr_of(9999))));
+        run_line(&mut app, "threads");
+        assert!(app.open.as_ref().is_some_and(Open::side_open));
+    }
+
+    #[test]
+    fn tab_goes_back_to_the_open_diff_from_the_step_of_another_mr() {
+        let mut app = on_another_step();
+        app.handle_key(code(KeyCode::Tab));
+        assert_eq!((app.focus, app.shown_key()), (Focus::Review, Some(&mr_of(HIDDEN))));
+    }
+
+    #[test]
+    fn tab_does_nothing_with_no_diff_to_go_back_to() {
+        let mut app = scoped_app();
+        app.handle_key(code(KeyCode::Tab));
+        assert_eq!(app.focus, Focus::Queue);
+    }
+
     #[test]
     fn the_start_of_a_refused_command_runs_no_other_one() {
         for typed in [":vi", ":vie", ":Vi", ":VIEW", ":app", ":pub", ":thr", ":com"] {
             let mut app = on_another_queue_row();
             app.take_actions();
-            assert_eq!((command(&mut app, typed), toast(&app)), (vec![], "the open MR is !411, not !412: l opens !412 first"), "{typed}");
+            assert_eq!(
+                (command(&mut app, typed), toast(&app)),
+                (vec![], "the open MR is !411, not !412: tab goes back to it, l opens !412"),
+                "{typed}"
+            );
         }
         let mut app = on_another_queue_row();
         assert_eq!((command(&mut app, ":sen"), toast(&app)), (vec![], "`send` does nothing here"));
@@ -336,7 +390,10 @@ mod tests {
             app.handle_key(code(KeyCode::Down));
         }
         app.take_actions();
-        assert_eq!((command(&mut app, ":approve"), toast(&app)), (vec![], "the open MR is !411, which is not in this stack"));
+        assert_eq!(
+            (command(&mut app, ":approve"), toast(&app)),
+            (vec![], "the open MR is !411, which is not in this stack: tab goes back to it")
+        );
         app.queue_selected = 0;
         while !matches!(app.queue_rows().get(app.queue_selected), Some(QueueRow::Stack { .. })) {
             app.handle_key(code(KeyCode::Down));
@@ -372,7 +429,7 @@ mod tests {
     fn on_a_step_with_two_mrs_enter_opens_the_one_the_refusal_names() {
         let (mut app, next) = on_a_step_with_two_mrs();
         command(&mut app, ":approve");
-        assert!(toast(&app).ends_with(&format!("enter opens !{next} first")), "{}", toast(&app));
+        assert!(toast(&app).ends_with(&format!("enter opens !{next}")), "{}", toast(&app));
         assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![Action::Open(mr_of(next))]);
     }
 

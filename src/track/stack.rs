@@ -22,14 +22,20 @@ pub(crate) struct Stack<'a> {
 
 /// Branches that outlive an MR: MRs that share one as their target do not build on the MR that merges it, so that MR is
 /// in no stack.
-const LONG_LIVED: [&str; 7] = ["main", "master", "develop", "dev", "next", "staging", "production"];
+const LONG_LIVED: [&str; 12] =
+    ["main", "master", "develop", "dev", "next", "integration", "qa", "stage", "staging", "stable", "prod", "production"];
 
 pub(super) fn is_long_lived(mr: &QueueMr) -> bool {
     is_long_lived_branch(&mr.source_branch)
 }
 
 pub(crate) fn is_long_lived_branch(name: &str) -> bool {
-    LONG_LIVED.contains(&name) || name.starts_with("release/")
+    LONG_LIVED.contains(&name) || name.strip_prefix("release/").is_some_and(starts_with_version)
+}
+
+/// `0.22` and `v2` do, `notes-page` and `video` do not.
+fn starts_with_version(text: &str) -> bool {
+    text.strip_prefix('v').unwrap_or(text).starts_with(|c: char| c.is_ascii_digit())
 }
 
 /// Every stack of `rows` as a track to be: a step per MR, which needs the MR it targets.
@@ -136,6 +142,16 @@ fn stack<'a>(mrs: &[&'a QueueMr], parents: &[Option<usize>], roots: &[usize], ro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_release_branch_lives_on_only_with_a_version() {
+        for name in ["release/0.22", "release/v2", "release/2026-12", "stage", "main"] {
+            assert!(is_long_lived_branch(name), "{name}");
+        }
+        for name in ["release/notes-page", "release/video", "release/", "release/v", "feat/stage"] {
+            assert!(!is_long_lived_branch(name), "{name}");
+        }
+    }
     use crate::track::fixture::mr;
 
     fn shape(items: &[Item<'_>]) -> Vec<Vec<u64>> {

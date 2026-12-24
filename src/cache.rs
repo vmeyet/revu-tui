@@ -169,14 +169,16 @@ impl Cache {
         serde_json::from_slice(&raw).inspect_err(|e| set_aside(&path, e)).ok()
     }
 
-    /// Drops the files set aside as unreadable once untouched for `idle`, in every folder below; safe to run twice.
-    pub(crate) fn forget_unreadable(&self, now: SystemTime, idle: Duration) {
+    /// Drops the files set aside as unreadable and the marks of sessions read once untouched for `idle`, in every folder below;
+    /// safe to run twice. The folder of the branches with no MR stays as long as one of them is worked on, so its marks go alone.
+    pub(crate) fn forget_old_files(&self, now: SystemTime, idle: Duration) {
         let old = |path: &Path| {
             let touched = std::fs::metadata(path).and_then(|m| m.modified());
             touched.is_ok_and(|touched| now.duration_since(touched).is_ok_and(|age| age > idle))
         };
-        for path in unreadable_files(&self.dir).into_iter().filter(|path| old(path)) {
-            remove_if_there(&path).or_warn("dropping an unreadable cache file");
+        let goes_alone = |name: &str| name.ends_with(UNREADABLE) || name.starts_with(keys::READ_SESSION);
+        for path in files_below(&self.dir, &goes_alone).into_iter().filter(|path| old(path)) {
+            remove_if_there(&path).or_warn("dropping an old cache file");
         }
     }
 
@@ -341,14 +343,14 @@ fn move_aside(path: &Path, aside: &Path) -> std::io::Result<()> {
     std::fs::File::options().write(true).open(aside)?.set_modified(SystemTime::now())
 }
 
-/// Every file under `dir` set aside as unreadable, at any depth.
-fn unreadable_files(dir: &Path) -> Vec<PathBuf> {
+/// Every file under `dir` whose name `is_kept`, at any depth.
+fn files_below(dir: &Path, is_kept: &impl Fn(&str) -> bool) -> Vec<PathBuf> {
     let Ok(listed) = std::fs::read_dir(dir) else { return vec![] };
     listed
         .filter_map(Result::ok)
         .flat_map(|entry| match entry.file_type() {
-            Ok(kind) if kind.is_dir() => unreadable_files(&entry.path()),
-            Ok(_) if entry.file_name().to_string_lossy().ends_with(UNREADABLE) => vec![entry.path()],
+            Ok(kind) if kind.is_dir() => files_below(&entry.path(), is_kept),
+            Ok(_) if is_kept(&entry.file_name().to_string_lossy()) => vec![entry.path()],
             _ => vec![],
         })
         .collect()
@@ -554,9 +556,11 @@ pub(crate) mod keys {
         format!("{}/session.{}.json", dir(key), sha1_smol::Sha1::from(branch.as_bytes()).digest())
     }
 
+    pub(super) const READ_SESSION: &str = "read_session.";
+
     /// When the reader last opened the session `resume_id` of a branch with no MR; the id is the agent's, so it is hashed.
     pub(crate) fn read_session(key: &MrKey, resume_id: &str) -> String {
-        format!("{}/read_session.{}.json", dir(key), sha1_smol::Sha1::from(resume_id.as_bytes()).digest())
+        format!("{}/{READ_SESSION}{}.json", dir(key), sha1_smol::Sha1::from(resume_id.as_bytes()).digest())
     }
 
     /// What Jev said about an MR as a queue row.
@@ -594,6 +598,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cache = Cache::in_dir(dir.path().join("gitlab.com"));
         (dir, cache)
+    }
+
+    /// Every file under `dir` set aside as unreadable, at any depth.
+    fn unreadable_files(dir: &Path) -> Vec<PathBuf> {
+        files_below(dir, &|name| name.ends_with(UNREADABLE))
     }
 
     #[test]
@@ -704,11 +713,26 @@ mod tests {
         cache.read::<String>(&keys::state(&key()));
         let day = Duration::from_hours(24);
         let now = SystemTime::now();
-        cache.forget_unreadable(now, day);
+        cache.forget_old_files(now, day);
         assert_eq!(unreadable_files(&cache.dir).len(), 2, "both were set aside just now");
-        cache.forget_unreadable(now + day * 2, day);
-        cache.forget_unreadable(now + day * 2, day);
+        cache.forget_old_files(now + day * 2, day);
+        cache.forget_old_files(now + day * 2, day);
         assert_eq!(unreadable_files(&cache.dir), [] as [PathBuf; 0]);
+    }
+
+    #[test]
+    fn the_mark_of_a_session_read_long_ago_goes_though_its_folder_is_in_use() {
+        let (_dir, cache) = cache();
+        let on_no_mr = MrKey::new("acme/widgets", 0);
+        let (read, kept) = (keys::read_session(&on_no_mr, "ab-0"), keys::session(&on_no_mr));
+        cache.write(&read, &1).unwrap();
+        cache.write(&kept, &2).unwrap();
+        let (now, day) = (SystemTime::now(), Duration::from_hours(24));
+        cache.forget_old_files(now, day);
+        assert!(cache.has(&read), "it was read just now");
+        cache.forget_old_files(now + day * 2, day);
+        cache.forget_old_files(now + day * 2, day);
+        assert_eq!((cache.has(&read), cache.has(&kept)), (false, true));
     }
 
     #[cfg(unix)]

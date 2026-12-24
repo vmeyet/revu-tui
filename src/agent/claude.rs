@@ -3,7 +3,7 @@
 //! nowhere, so whatever cannot be read there means "not found" and never an error.
 use super::subject::{one_line, shortened};
 use super::worktree::{self, Folder};
-use super::{Agent, Branch, Call, Case, Choice, Kept, Mr, Ready, Run, Session, SessionState, Step, Subject};
+use super::{Agent, Branch, Call, Case, Choice, Kept, Mr, Ready, Run, Session, SessionState, Step, Stop, Subject};
 use crate::mrref::mr_page;
 use crate::program::ProgramOutput;
 use crate::{ai, auth};
@@ -90,12 +90,17 @@ fn state_of(listed: &str, live: bool) -> Option<SessionState> {
 
 /// The background sessions Claude Code knows, the stopped ones too.
 pub(super) fn every_session(run: &dyn Run) -> Result<Vec<Session>> {
-    list_sessions(run, &["--all"])
+    list_sessions(run, &["--all"], None)
 }
 
-fn list_sessions(run: &dyn Run, flags: &[&str]) -> Result<Vec<Session>> {
+/// `every_session`, given up once `stop` is asked.
+pub(super) fn every_session_until(run: &dyn Run, stop: Stop) -> Result<Vec<Session>> {
+    list_sessions(run, &["--all"], Some(stop))
+}
+
+fn list_sessions(run: &dyn Run, flags: &[&str], stop: Option<Stop>) -> Result<Vec<Session>> {
     let words = [&[PROGRAM, "agents", "--json"], flags].concat();
-    sessions(&run.output(&Call { is_output_private: true, ..Call::new(&words) })?)
+    sessions(&run.output(&Call { is_output_private: true, stop, ..Call::new(&words) })?)
 }
 
 pub(super) fn session(agent: &Agent, jobs: &Path, subject: &Subject, kept: Option<&Kept>, choice: Choice) -> Result<Step> {
@@ -350,7 +355,7 @@ fn start_in(agent: &Agent, subject: &Subject, folder: Folder, case: Case, messag
     let run = agent.run.as_ref();
     let name = subject.session_name();
     let printed = run.output(&start_call(subject, guard_flags(run, subject, &folder.dir), &name, message).in_dir(&folder.dir).slow())?;
-    let active = list_sessions(run, &[])?;
+    let active = list_sessions(run, &[], None)?;
     let unlisted = || ProgramOutput::error(printed.trim()).context("claude started a session it does not list");
     let session = started(&active, &printed, &name).ok_or_else(unlisted)?;
     Ok(Ready { notice: folder.notice, ..ready(session, case) })
@@ -546,7 +551,7 @@ mod tests {
         assert!(!said.contains("private"), "{said}");
         let script = Script::default().says("claude agents", "[]");
         for flags in [&["--all"][..], &[]] {
-            list_sessions(&script, flags).unwrap();
+            list_sessions(&script, flags, None).unwrap();
         }
         assert!(script.calls().iter().all(|call| call.is_output_private));
     }

@@ -81,7 +81,7 @@ impl Move {
             Move::Merge => "merge",
             Move::Review => "review",
             Move::FixPipeline => "fix pipeline",
-            Move::ChangeTarget => "change target",
+            Move::ChangeTarget => "check its target",
             Move::FixConflicts => "fix conflicts",
             Move::Rebase => "rebase",
             Move::AnswerChanges => "answer changes",

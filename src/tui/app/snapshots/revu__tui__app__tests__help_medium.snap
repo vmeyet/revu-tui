@@ -26,9 +26,9 @@ expression: "render(&mut app, 100, 30)"
 │             │            *  this repo, or every project                            │             │
 │             │            s  hide quiet MRs, or show them                           │             │
 │             │            b  pin on top of the queue, or unpin                      │             │
-│             │        zo zc  open, fold the section, project or stack               │             │
+│             │          tab  back to the open diff                                  │             │
 │             │                                                                      │             │
-│             ╰───────────────────────────────── 1–22 of 94 · j k scroll · esc close ╯             │
+│             ╰───────────────────────────────── 1–22 of 96 · j k scroll · esc close ╯             │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
  gitlab.com · nina · 1 unresolved                                                            ? help
