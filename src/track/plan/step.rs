@@ -241,6 +241,9 @@ fn blocker_in(sentence: &str) -> Option<&str> {
     text_after(sentence, BLOCKED).or_else(|| text_after(sentence, NEEDS).filter(|need| lists_an_mr(need)))
 }
 
+/// How many marks that may start an MR are looked at: anyone may write a plan, as long as they like.
+const MOST_MARKS: usize = 50;
+
 /// The words of a list of needs that name none.
 const LISTING: [&str; 18] = [
     "", "and", "both", "either", "merge", "mr", "mrs", "of", "or", "pr", "prs", "pull", "request", "requests", "step", "steps", "the",
@@ -251,19 +254,20 @@ const LISTING: [&str; 18] = [
 /// the step.
 fn lists_an_mr(need: &str) -> bool {
     let Some(before) = first_mr(need).map(|at| without_brackets(&need[..at])) else { return false };
-    let before = before.trim_end_matches([' ', '*', '_', '`', '<']);
+    let before = before.trim_end_matches([' ', '*', '_', '`', '<', ']']);
     let is_listing = |word: &str| LISTING.iter().any(|listing| word.eq_ignore_ascii_case(listing));
-    let words: Vec<&str> = before.split([' ', ',', '&', '+', '*', '_', '`', '[', ']']).collect();
-    words.iter().all(|word| is_listing(word) || is_id(word)) && words.last().is_none_or(|word| is_listing(word))
+    let words: Vec<&str> = before.split([' ', ',', ';', '/', '&', '+', '*', '_', '`', '[', ']']).collect();
+    !before.ends_with(';') && words.iter().all(|word| is_listing(word) || is_id(word)) && words.last().is_none_or(|word| is_listing(word))
 }
 
 /// Where the first MR of `text` starts, its link when it is one.
 fn first_mr(text: &str) -> Option<usize> {
     let mut from = 0;
-    while let Some(at) = text[from..].find(['!', '#', '[', 'h']).map(|at| from + at) {
+    for _ in 0..MOST_MARKS {
+        let at = from + text[from..].find(['!', '#', '[', 'h'])?;
         let rest = &text[at..];
-        let label = rest.starts_with('[').then(|| rest.find("](")).flatten();
-        let link = label.and_then(|label| Some(label + rest[label..].find(')')? + 1));
+        let label = rest.strip_prefix('[').and_then(|label| label.find(['[', ']'])).map(|end| end + 1);
+        let link = label.filter(|&label| rest[label..].starts_with("](")).and_then(|label| Some(label + rest[label..].find(')')? + 1));
         let end = link.or_else(|| rest.find(char::is_whitespace)).unwrap_or(rest.len());
         if !mrs_in(&rest[..end]).is_empty() {
             return Some(at);
