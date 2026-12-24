@@ -257,7 +257,17 @@ fn lists_an_mr(need: &str) -> bool {
     let before = before.trim_end_matches([' ', '*', '_', '`', '<', ']']);
     let is_listing = |word: &str| LISTING.iter().any(|listing| word.eq_ignore_ascii_case(listing));
     let words: Vec<&str> = before.split([' ', ',', ';', '/', '&', '+', '*', '_', '`', '[', ']']).collect();
-    !before.ends_with(';') && words.iter().all(|word| is_listing(word) || is_id(word)) && words.last().is_none_or(|word| is_listing(word))
+    let is_remark = before.rsplit_once(';').is_some_and(|(_, after)| after.split(' ').all(is_listing));
+    !is_remark && words.iter().all(|word| is_listing(word) || is_id(word)) && words.last().is_none_or(|word| is_listing(word))
+}
+
+/// Where the bracket that opens `text` closes: a label may have others in it.
+fn label_end(text: &str) -> Option<usize> {
+    let mut depth = 0_i32;
+    text.find(|c: char| {
+        depth += i32::from(c == '[') - i32::from(c == ']');
+        c == ']' && depth == 0
+    })
 }
 
 /// Where the first MR of `text` starts, its link when it is one.
@@ -266,7 +276,7 @@ fn first_mr(text: &str) -> Option<usize> {
     for _ in 0..MOST_MARKS {
         let at = from + text[from..].find(['!', '#', '[', 'h'])?;
         let rest = &text[at..];
-        let label = rest.strip_prefix('[').and_then(|label| label.find(['[', ']'])).map(|end| end + 1);
+        let label = rest.starts_with('[').then(|| label_end(rest)).flatten();
         let link = label.filter(|&label| rest[label..].starts_with("](")).and_then(|label| Some(label + rest[label..].find(')')? + 1));
         let end = link.or_else(|| rest.find(char::is_whitespace)).unwrap_or(rest.len());
         if !mrs_in(&rest[..end]).is_empty() {

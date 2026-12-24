@@ -45,8 +45,10 @@ struct LinkStart<'t> {
 }
 
 impl<'p> PlanLinks<'p> {
-    pub(super) fn new(plans: &'p [Plan]) -> Self {
-        Self { plans, by_path: plans.iter().enumerate().map(|(at, plan)| (plan.notes.path.as_str(), at)).collect() }
+    /// `former_paths` are where the files of some of `plans` were before they moved: a merged MR still links the plan there.
+    pub(super) fn new(plans: &'p [Plan], former_paths: impl Iterator<Item = (&'p str, usize)>) -> Self {
+        let paths = plans.iter().enumerate().map(|(at, plan)| (plan.notes.path.as_str(), at));
+        Self { plans, by_path: former_paths.chain(paths).collect() }
     }
 
     /// The plan `description` links steps of, on a line `Plan: export.md#C`, else in its first sentence when that is all it
@@ -229,7 +231,7 @@ mod tests {
     fn linked(plans: &[Plan], description: &str) -> String {
         let id = |plan: usize, claim: Claim| plans[plan].steps[claim.step].id.to_string();
         let steps = |link: LinkedPlan| link.claims.iter().map(|&claim| id(link.plan, claim)).collect::<Vec<_>>().join(" ");
-        PlanLinks::new(plans).read(description, MR).map_or("-".to_owned(), steps)
+        PlanLinks::new(plans, std::iter::empty()).read(description, MR).map_or("-".to_owned(), steps)
     }
 
     #[test]
@@ -397,7 +399,7 @@ mod tests {
 
     #[test]
     fn a_slice_claims_a_part_of_its_step_unless_the_whole_step_is_linked_too() {
-        let claims = |said: &str| PlanLinks::new(&lettered()).read(&said.replace("PATH", PATH), MR).unwrap().claims;
+        let claims = |said: &str| PlanLinks::new(&lettered(), std::iter::empty()).read(&said.replace("PATH", PATH), MR).unwrap().claims;
         assert_eq!(claims("Plan: PATH#A1"), [Claim { step: 0, is_slice: true }]);
         assert_eq!(claims("Plan: PATH#A1, A"), [Claim { step: 0, is_slice: false }]);
     }

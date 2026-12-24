@@ -74,7 +74,8 @@ impl Inputs<'_> {
         let (Some(memory), Some(plans), Some(scores)) = (&outcome.memory, plans, scores.filter(|_| guesses)) else {
             return outcome.with_tracks(Track::with_few_guesses);
         };
-        let ScoredTracks { tracks, to_score } = Scoring { sections, me, plans, memory }.apply(outcome.tracks, scores);
+        let ScoredTracks { tracks, to_score } =
+            Scoring { sections, me, plans, memory: &memory.with_plans_moved(Some(plans)) }.apply(outcome.tracks, scores);
         Outcome { tracks, to_score: if outcome.unlisted.is_none() { to_score } else { vec![] }, ..outcome }
             .with_tracks(Track::with_few_guesses)
     }
