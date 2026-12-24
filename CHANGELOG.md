@@ -21,6 +21,8 @@ Each entry says what changed, then where, then how to use it.
   On the page `i` opens in the queue.
 - **`[m` right after `]m` shows the MR you came from again.**
   In the diff: with the next MR still loading, revu went on to it.
+- **`esc` while the MR you started revu on still loads shows the queue again.**
+  On `revu 42`: the keys went to a row of a queue that was not on screen.
 
 ## 0.22.0 - 2026-12-23
 

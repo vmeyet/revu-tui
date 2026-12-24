@@ -219,6 +219,40 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_command_never_runs_the_next_match_of_the_palette() {
+        for line in ["view", "v", "a", "p"] {
+            let mut app = loading_beside_the_queue();
+            app.focus = Focus::Queue;
+            assert_eq!((run_line(&mut app, line), toast(&app)), (vec![], "!1521 is still loading"), ":{line}");
+        }
+        for line in ["a", "p"] {
+            let mut app = on_the_row_of_hidden();
+            phone(&mut app);
+            assert_eq!((run_line(&mut app, line), toast(&app)), (vec![], "open the MR first"), ":{line}");
+        }
+    }
+
+    #[test]
+    fn on_a_phone_the_commands_that_only_read_still_open_from_the_queue() {
+        for line in ["threads", "commits"] {
+            let mut app = with_review();
+            phone(&mut app);
+            app.focus = Focus::Queue;
+            run_line(&mut app, line);
+            assert_eq!(app.focus, Focus::Side, ":{line}");
+        }
+    }
+
+    #[test]
+    fn esc_while_the_first_mr_loads_shows_the_queue_the_keys_act_on() {
+        let mut app = app();
+        app.start_on(mr_of(ASKED));
+        app.apply(queue_answer(None, sections(), false));
+        app.handle_key(code(KeyCode::Esc));
+        assert_eq!((app.focus, app.layout.zen), (Focus::Queue, false));
+    }
+
+    #[test]
     fn enter_on_a_cover_opens_its_mr_when_the_queue_moved_under_it() {
         let mut app = on_the_row_of_hidden();
         press(&mut app, "i");

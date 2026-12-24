@@ -61,10 +61,10 @@ impl App {
     }
 
     fn no_mr_to_act_on(&self, pane: Focus, act: Act) -> Option<String> {
-        let on_the_open_diff = reads_the_open_diff(act);
-        if on_the_open_diff && self.hides_the_diff(pane) {
+        if writes_on_the_open_mr(act) && self.hides_the_diff(pane) {
             return Some("open the MR first".to_owned());
         }
+        let on_the_open_diff = reads_the_open_diff(act);
         let on_the_shown_mr = matches!(pane, Focus::Review | Focus::Side) && act.row().reach.needs_the_mr();
         self.still_loading().filter(|_| on_the_open_diff || on_the_shown_mr)
     }
@@ -231,7 +231,12 @@ impl App {
     }
 }
 
-/// Whether `act` works on the diff on screen, wherever the keys are.
+/// Whether the command `act` changes the open MR on its forge, wherever the keys are.
+fn writes_on_the_open_mr(act: Act) -> bool {
+    matches!(act, Act::ApproveCommand | Act::PublishCommand)
+}
+
+/// Whether `act` works on the open diff, wherever the keys are.
 fn reads_the_open_diff(act: Act) -> bool {
     matches!(
         act,

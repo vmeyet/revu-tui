@@ -293,6 +293,7 @@ impl App {
             if act::act_in(Pane::Diff, key) == Some(Act::Back) {
                 self.did(Act::Back);
                 self.focus = Focus::Queue;
+                return self.leave_zen();
             }
             return vec![];
         }
