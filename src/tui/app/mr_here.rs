@@ -22,6 +22,13 @@ impl MrHere<'_> {
             Self::Open(open) => open.key.clone(),
         }
     }
+
+    fn web_url(&self) -> &str {
+        match self {
+            Self::Row(row) => &row.web_url,
+            Self::Open(open) => &open.review.mr.web_url,
+        }
+    }
 }
 
 impl App {
@@ -83,12 +90,12 @@ impl App {
         let Some(here) = self.mr_under_keys_of(pane) else {
             return Some(self.still_loading().unwrap_or_else(|| format!("no MR to act on: `:go {typed}` opens it")));
         };
-        let (which, web_url) = match here {
-            MrHere::Row(row) => ("the MR under the cursor", &row.web_url),
-            MrHere::Open(open) => ("the open MR", &open.review.mr.web_url),
+        let which = match here {
+            MrHere::Row(_) => "the MR under the cursor",
+            MrHere::Open(_) => "the open MR",
         };
         let key = here.key();
-        (key != *named).then(|| format!("{which} is {}, not {typed}: `:go {typed}` opens it", self.name_for_go(&key, web_url)))
+        (key != *named).then(|| format!("{which} is {}, not {typed}: `:go {typed}` opens it", self.name_for_go(&key, here.web_url())))
     }
 
     /// The row of a whole stack names each of its MRs, and none to open.

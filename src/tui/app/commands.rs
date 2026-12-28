@@ -6,7 +6,7 @@ use crate::agent::Choice;
 use crate::forge::{MrKey, ProjectPath, QueueMr, Where};
 use crate::mrref::{self, MrLink};
 use crate::query::Query;
-use crate::tui::palette::{self, Candidate, Command, Mode, NamedMr, Palette, PaletteRow, Slot, Target};
+use crate::tui::palette::{self, Candidate, Command, CommandOnMr, Mode, Palette, PaletteRow, Slot, Target};
 use crate::tui::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use vtui::fuzzy;
@@ -264,10 +264,9 @@ impl App {
 
     /// The command of `line`; the MR it may name is the one it acts on, or it is refused. A worktree is no MR to name.
     fn read_command(&self, line: &str) -> Result<Command, String> {
-        let Some(NamedMr { verb, reference }) = palette::named_mr(line).filter(|_| !self.is_local()) else {
+        let Some(CommandOnMr { command, reference }) = palette::command_on_mr(line).filter(|_| !self.is_local()) else {
             return palette::parse(line);
         };
-        let command = palette::parse(verb)?;
         let named = self.resolve(reference)?;
         self.why_not_the_named_mr(command.act(), &named, reference).map_or(Ok(command), Err)
     }

@@ -147,6 +147,11 @@ impl Command {
         }
     }
 
+    /// Whether it acts on one MR and takes nothing else, so an MR typed after it can only be that one.
+    fn may_name_its_mr(&self) -> bool {
+        matches!(self, Self::Approve | Self::Publish | Self::Threads | Self::Commits | Self::QuickReview | Self::Copy)
+    }
+
     /// Whether it reads what is typed after its word; for the others, anything there is refused.
     fn takes_an_argument(&self) -> bool {
         matches!(
@@ -170,25 +175,25 @@ pub(super) fn verbs_for(input: &str, offered: impl Fn(Act) -> bool) -> Vec<Verb>
     vtui::palette::verbs_for(input, act::verbs_where(offered))
 }
 
-/// A command and the MR named after it: `:approve !42`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct NamedMr<'a> {
-    pub(super) verb: &'a str,
+/// A command that acts on one MR, and the MR as typed after it: `:approve !42`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CommandOnMr<'a> {
+    pub(super) command: Command,
     pub(super) reference: &'a str,
 }
 
-/// What follows a command that acts on one MR and takes nothing else; `None` for any other line.
-pub(super) fn named_mr(line: &str) -> Option<NamedMr<'_>> {
-    let TypedLine { verb, rest, .. } = TypedLine::read(line);
-    let acts_on_one_mr = matches!(verb, "approve" | "a" | "publish" | "p" | "threads" | "commits" | "review" | "copy");
-    (acts_on_one_mr && !rest.is_empty()).then_some(NamedMr { verb, reference: rest })
+/// `None` for a command that takes no MR after it, and for one with nothing after it.
+pub(super) fn command_on_mr(line: &str) -> Option<CommandOnMr<'_>> {
+    let TypedLine { verb, rest: reference, .. } = TypedLine::read(line);
+    let command = parse(verb).ok().filter(Command::may_name_its_mr)?;
+    (!reference.is_empty()).then_some(CommandOnMr { command, reference })
 }
 
 pub(crate) fn parse(line: &str) -> Result<Command, String> {
     let typed = TypedLine::read(line);
     let TypedLine { verb, rest, .. } = typed;
     let command = parse_typed(typed)?;
-    if !rest.is_empty() && !command.takes_an_argument() { Err(format!(":{verb} takes nothing after it")) } else { Ok(command) }
+    if rest.is_empty() || command.takes_an_argument() { Ok(command) } else { Err(format!(":{verb} takes nothing after it")) }
 }
 
 fn parse_typed(typed: TypedLine<'_>) -> Result<Command, String> {
