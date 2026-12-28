@@ -52,6 +52,16 @@ impl AddedLines {
     }
 }
 
+/// What to say of an MR with no added line known as not covered, `covered` being those a test ran.
+/// It speaks only of the lines with data: one no report names, or in a file left out, may be one no test ran.
+pub(crate) fn none_missed(covered: usize) -> String {
+    match covered {
+        0 => "no added line has coverage data".to_owned(),
+        1 => "the only added line with coverage data is covered".to_owned(),
+        _ => format!("all {covered} added lines with coverage data are covered"),
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

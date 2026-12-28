@@ -10,14 +10,14 @@ expression: "render(&mut app, 60, 22)"
 │                                                          │
 │ ▎▾ src/pa…rge.rs  +4 −2  ✓1 · 2 not covered · 1 outdated │
 │     ▾ @@ -12,4 +12,5 @@ pub async fn charge              │
-│    ▏ pub async fn charge(card: &Card, amount: Money) ->  │
+│    ▕ pub async fn charge(card: &Card, amount: Money) ->  │
 │      Result<Receipt> {                                   │
 │  ✓  -    let client = Client::new();                     │
 │   │ ✓ resolved · you · Why drop the plain client?        │
-│    ▏+    let client = Client::with_key(idempotency_key(c │
+│    ▕+    let client = Client::with_key(idempotency_key(c │
 │      ard));                                              │
-│    ▌+    let attempt = Attempt::first();                 │
-│    ▏     let response = client.charge(amount).await?;    │
+│    ▐+    let attempt = Attempt::first();                 │
+│    ▕     let response = client.charge(amount).await?;    │
 │          audit::record(&response);                       │
 │     ▾ @@ -40,3 +41,4 @@ fn idempotency_key               │
 │      fn idempotency_key(card: &Card) -> Key {            │

@@ -75,7 +75,7 @@ mod tests {
 
     #[test]
     fn the_code_before_shows_no_bar_and_the_code_after_shows_them() {
-        let bars = |side| drawn(&Review { peek: Some(side), ..review() }, Gutter::One, false).join("").matches(['▌', '▏']).count();
+        let bars = |side| drawn(&Review { peek: Some(side), ..review() }, Gutter::One, false).join("").matches(['▐', '▕']).count();
         assert_eq!((bars(Side::Old), bars(Side::New)), (0, 5));
     }
 
@@ -89,11 +89,11 @@ mod tests {
             let Some(lines) = side_by_side_lines(&review, &anchors, &row, false, Overflow::Cut(140), Theme::default()) else { continue };
             let text = spans_text(&lines[0].spans);
             let (old, new): (String, String) = (text.chars().take(70).collect(), text.chars().skip(70).collect());
-            assert!(!old.contains(['▌', '▏']), "{text}");
+            assert!(!old.contains(['▐', '▕']), "{text}");
             let Some(Place::Line { new: number, .. }) = review.place_of(&row) else { continue };
             let expected = number.and_then(|n| coverage.line("src/pay/charge.rs", n)).filter(|_| row.file() == Some(0));
-            assert_eq!(new.contains('▌'), expected == Some(LineCoverage::NotCovered), "{text}");
-            assert_eq!(new.contains('▏'), expected == Some(LineCoverage::Covered), "{text}");
+            assert_eq!(new.contains('▐'), expected == Some(LineCoverage::NotCovered), "{text}");
+            assert_eq!(new.contains('▕'), expected == Some(LineCoverage::Covered), "{text}");
         }
     }
 
@@ -106,7 +106,7 @@ mod tests {
         let row = review.rows().into_iter().find(|row| matches!(review.place_of(row), Some(Place::Line { new: Some(14), .. }))).unwrap();
         let line = row_line(&review, &anchors, &row, false, Gutter::One, Overflow::Wrap(24), Theme::default());
         let rows = wrap_row(line, 24, Gutter::One.wrap_indent());
-        let with_bar: Vec<bool> = rows.iter().map(|row| spans_text(&row.spans).contains('▌')).collect();
+        let with_bar: Vec<bool> = rows.iter().map(|row| spans_text(&row.spans).contains('▐')).collect();
         assert!(rows.len() > 1 && with_bar[0] && !with_bar[1..].contains(&true), "{with_bar:?}");
     }
 }
