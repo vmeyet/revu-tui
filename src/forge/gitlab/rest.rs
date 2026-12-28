@@ -421,7 +421,7 @@ mod tests {
             .await;
         Mock::given(method("GET"))
             .and(path("/api/v4/user"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": 9, "username": "vivien", "name": "Vivien"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": 9, "username": "nina", "name": "Nina"})))
             .expect(1)
             .mount(&server)
             .await;
@@ -429,7 +429,7 @@ mod tests {
         let mr = client.mr(&key()).await.unwrap();
         client.mr(&key()).await.unwrap();
         assert_eq!((mr.project.as_str(), mr.number), ("acme/widgets", 42));
-        assert!(!mr.mine, "omar wrote it, not vivien; /user is asked once for both reads");
+        assert!(!mr.mine, "omar wrote it, not nina; /user is asked once for both reads");
         assert_eq!((mr.changes_count.as_deref(), mr.labels.as_slice()), (Some("9"), &["payments".to_owned()][..]));
         assert_eq!(mr.pipeline.as_ref().map(|p| p.status), Some(forge::PipelineStatus::Success));
         assert_eq!(mr.refs, Refs { base: "aaaa".into(), start: "aaaa".into(), head: "bbbb".into() });
