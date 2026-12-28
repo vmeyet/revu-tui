@@ -17,7 +17,7 @@ The page has four parts, and one with nothing in it does not show:
 3. `CAN START`: the steps of your tracks to hand out.
 4. `OTHERS`: the tracks of other people, a line each.
 
-A track is [yours](#which-tracks-are-yours) when you wrote its plan or an MR of it.
+A track is [yours](#which-tracks-are-yours) when you wrote its plan or an MR that does a step of it.
 Your track shows a block per step, with its letter or its MR under it.
 
 | Block | The step |
@@ -181,9 +181,13 @@ An MR you put there yourself does not count for this.
 A track is yours when one of these is true:
 
 - You wrote the first version of its plan, wherever its file was then.
-- You wrote an MR of it, open or merged.
+- You wrote an MR that does a step of it, open or merged.
 
-Else it is under `OTHERS`, also when you committed to its plan, renamed it, or accepted or refused an MR in it.
+An MR of yours that only mentions the plan of somebody else does not make that plan yours.
+The MR shows under `BESIDE` on the page of the track.
+Every MR of a stack is a step, so a stack is yours when you wrote its MRs.
+
+Any other is under `OTHERS`, also when you committed to its plan, renamed it, or accepted or refused an MR in it.
 
 git says who wrote the plans, by the name or the email you commit with here.
 revu reads the history of every Markdown file of the default branch for that, once each time the plans folder changes.

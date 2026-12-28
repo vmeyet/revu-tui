@@ -58,7 +58,7 @@ impl Track {
 #[cfg(test)]
 mod tests {
     use super::super::fixture::{mr, today, tracks};
-    use super::super::{Memory, MyPart, Plan, Plans, can_start, waits_on_me};
+    use super::super::{Memory, MyPart, Plan, Plans, Role, can_start, waits_on_me};
     use super::*;
     use crate::forge::{FoundMr, MrState, Sections};
 
@@ -101,6 +101,14 @@ mod tests {
         let memory = Memory::new(serde_json::from_value(record).unwrap(), vec![FoundMr { mr: merged, state: MrState::Merged }]);
         let found = tracks(&Sections::default(), Some(&plans(MyPart::default())), &memory);
         assert!(found[0].is_mine);
+    }
+
+    #[test]
+    fn an_mr_of_mine_that_only_names_a_plan_of_somebody_else_does_not_make_it_mine() {
+        let mention = QueueMr { description: format!("Follows {PATH}."), ..mr(2, "nina", "notes", "main") };
+        let track = shown(&plans(MyPart::default()), vec![on("B", mr(1, "omar", "rows", "main")), mention]).remove(0);
+        assert!(track.steps.iter().any(|step| step.role == Role::Beside && step.id.to_string() == "!2"));
+        assert_eq!((track.is_mine, can_start(&[track]).len()), (false, 0));
     }
 
     #[test]
