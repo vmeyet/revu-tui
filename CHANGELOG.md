@@ -7,7 +7,7 @@ Each entry says what changed, then where, then how to use it.
 
 ## Unreleased
 
-## 0.22.1 - 2026-12-24
+## 0.22.1 - 2026-12-28
 
 ### Fixed
 
