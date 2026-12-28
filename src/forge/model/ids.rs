@@ -50,6 +50,12 @@ impl MrKey {
         Self { host: Where::Main, project: project.into(), number }
     }
 
+    /// Whether both name one MR: forges ignore letter case in a project's path, and a reader may type any.
+    pub(crate) fn is_same_mr(&self, other: &Self) -> bool {
+        let same_project = self.project.as_str().eq_ignore_ascii_case(other.project.as_str());
+        same_project && self.host == other.host && self.number == other.number
+    }
+
     /// A worktree on this machine, not an MR on a forge: its diff changes under one head, so nothing of it is cached.
     pub(crate) fn is_local(&self) -> bool {
         self.host == Where::Local

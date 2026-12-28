@@ -88,14 +88,15 @@ impl App {
     pub(super) fn why_not_the_named_mr(&self, act: Act, named: &MrKey, typed: &str) -> Option<String> {
         let pane = if reads_the_open_diff(act) { Focus::Review } else { self.focus };
         let Some(here) = self.mr_under_keys_of(pane) else {
-            return Some(self.still_loading().unwrap_or_else(|| format!("no MR to act on: `:go {typed}` opens it")));
+            let loading = self.still_loading().filter(|_| matches!(pane, Focus::Review | Focus::Side));
+            return Some(loading.unwrap_or_else(|| format!("no MR to act on: `:go {typed}` opens it")));
         };
         let which = match here {
             MrHere::Row(_) => "the MR under the cursor",
             MrHere::Open(_) => "the open MR",
         };
         let key = here.key();
-        (key != *named).then(|| format!("{which} is {}, not {typed}: `:go {typed}` opens it", self.name_for_go(&key, here.web_url())))
+        (!key.is_same_mr(named)).then(|| format!("{which} is {}: `:go {typed}` opens the other", self.name_for_go(&key, here.web_url())))
     }
 
     /// The row of a whole stack names each of its MRs, and none to open.
@@ -332,6 +333,19 @@ mod tests {
                 run_line(&mut app, line);
                 assert!(app.live_toast().is_none_or(|toast| !toast.text.starts_with("the open MR is")), ":{line} on its own row");
             }
+        }
+    }
+
+    #[test]
+    fn a_review_that_names_the_open_mr_is_refused_on_the_row_of_another_one() {
+        for mut app in [on_another_step(), on_another_queue_row()] {
+            app.agent = true;
+            app.take_actions();
+            assert_eq!(
+                (run_line(&mut app, "review !411"), toast(&app)),
+                (vec![], "the MR under the cursor is !412: `:go !411` opens the other")
+            );
+            assert!(matches!(run_line(&mut app, "review !412").as_slice(), [Action::QuickReview(mr)] if mr.key == mr_of(412)));
         }
     }
 
