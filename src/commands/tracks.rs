@@ -52,7 +52,15 @@ impl From<&AgentCounts> for AgentsJson {
 struct TrackJson<'a> {
     #[serde(flatten)]
     track: &'a Track,
+    /// The reader put it away: it gives no step to `can_start`.
+    archived: bool,
     about: About,
+}
+
+impl<'a> From<&'a Track> for TrackJson<'a> {
+    fn from(track: &'a Track) -> Self {
+        Self { track, archived: track.is_archived(), about: about(track, |day| day.date_naive().to_string()) }
+    }
 }
 
 /// A step of `tracks` that waits on me, by its ids.
@@ -229,7 +237,7 @@ fn page<'a>(tracks: &'a [Track], agents: &AgentCounts) -> TracksJson<'a> {
         agents: AgentsJson::from(agents),
         waits_on_you: track::waits_on_me(tracks).into_iter().map(WaitingJson::from).collect(),
         can_start: track::can_start(tracks).into_iter().map(StartableJson::from).collect(),
-        tracks: tracks.iter().map(|track| TrackJson { track, about: about(track, |day| day.date_naive().to_string()) }).collect(),
+        tracks: tracks.iter().map(TrackJson::from).collect(),
     }
 }
 
@@ -248,15 +256,22 @@ fn text(tracks: &[Track], agents: &AgentCounts, project: Option<&ProjectPath>, k
     }
     let waiting = track::waits_on_me(tracks).iter().map(|waiting| waiting_row(waiting, now)).collect();
     let startable = track::can_start(tracks).iter().map(startable_row).collect();
-    let to_check = tracks.iter().flat_map(|track| rows_to_check(track, kind)).collect();
-    let (mine, others): (Vec<&Track>, Vec<&Track>) = tracks.iter().partition(|track| track.is_mine);
+    let (archived, shown): (Vec<&Track>, Vec<&Track>) = tracks.iter().partition(|track| track.is_archived());
+    let to_check = shown.iter().flat_map(|track| rows_to_check(track, kind)).collect();
+    let (mine, others): (Vec<&Track>, Vec<&Track>) = shown.into_iter().partition(|track| track.is_mine);
     let others = others.into_iter().map(|track| other_row(track, project)).collect();
     let blocks: String = mine.into_iter().map(|track| track_block(track, project, kind, theme, now)).collect();
     let titled = |title: &str, rows: Vec<Vec<Cell>>| {
         if rows.is_empty() { String::new() } else { theme.block(title, &rows.len().to_string(), &rows) }
     };
     let (waiting, startable) = (titled("WAITS ON YOU", waiting), titled("CAN START", startable));
-    format!("{scope}{agents}{waiting}{startable}{blocks}{}{}", titled("OTHERS", others), titled("TO CHECK", to_check))
+    let (others, to_check, archive) = (titled("OTHERS", others), titled("TO CHECK", to_check), archive_line(archived.len(), theme));
+    format!("{scope}{agents}{waiting}{startable}{blocks}{others}{to_check}{archive}")
+}
+
+/// `ARCHIVED 2`, as on the page while the archive is closed: `--json` has its tracks.
+fn archive_line(count: usize, theme: Theme) -> String {
+    if count == 0 { String::new() } else { theme.heading("ARCHIVED", &count.to_string()) }
 }
 
 /// `2 agents ask you · 4 working · 1 agent in no track`; nothing while none asks nor works.
@@ -400,6 +415,7 @@ mod tests {
     use crate::forge::local::tests::Repo;
     use crate::forge::{FoundMr, MergeVerdict, MrState, QueueMr, Sections};
     use crate::plans::tests::pushed;
+    use crate::track::Edit;
     use crate::track::fixture::{self, mr, plan_track};
     use chrono::TimeZone;
     use std::collections::HashMap;
@@ -485,6 +501,18 @@ mod tests {
         let tracks = fixture::tracks_with(&sections, Some(&plans), &Memory::default(), &sessions, &HashMap::new());
         let counts = AgentCounts::new(&tracks, &sessions);
         (tracks, counts)
+    }
+
+    #[test]
+    fn an_archived_track_is_only_counted_and_json_still_has_it() {
+        let sections = Sections { mine: vec![mr(61, "nina", "pdf-1", "main"), mr(62, "nina", "pdf-2", "pdf-1")], ..Sections::default() };
+        let stack = fixture::tracks(&sections, None, &Memory::default()).remove(0);
+        let archive = Edit::of_archive(&stack, fixture::today());
+        let tracks = fixture::tracks(&sections, None, &Memory::default().with_edit(&archive));
+        let printed = text(&tracks, &AgentCounts::default(), Some(&"acme/widgets".into()), GitLab, Theme::plain(), now());
+        assert!(printed.ends_with("ARCHIVED 1\n") && !printed.contains("2 steps"), "{printed}");
+        let json = |tracks: &[Track]| serde_json::to_value(page(tracks, &AgentCounts::default())).unwrap()["tracks"][0]["archived"].clone();
+        assert_eq!((json(&tracks), json(&[stack])), (true.into(), false.into()));
     }
 
     #[test]

@@ -10,12 +10,13 @@ An MR in no track goes straight to all tracks.
 
 ### All tracks
 
-The page has four parts, and one with nothing in it does not show:
+The page has five parts, and one with nothing in it does not show:
 
 1. Your tracks, a card each.
 2. `WAITS ON YOU`: the steps you move next, in any track.
 3. `CAN START`: the steps of your tracks to hand out.
 4. `OTHERS`: the tracks of other people, a line each.
+5. `ARCHIVED`: the tracks you [put away](#order-and-archive), one closed line.
 
 A track is [yours](#which-tracks-are-yours) when you wrote its plan or an MR that does a step of it.
 Your track shows a block per step, with its letter or its MR under it.
@@ -57,9 +58,28 @@ They read as `[display] people` says in the [config](../reference/config.md).
 | `o` `y` on a track | Open its MR in the browser, copy its link: the one that waits on you first, else its first open one, when the card shows its number |
 | `y` on a step that can start | Copy its brief, to paste to whoever builds it |
 | `a` | Open the [agent session](#the-agents-on-the-steps) on the step |
+| `<` `>` on your track | Move it [up or down](#order-and-archive) |
+| `x` on a track | [Archive](#order-and-archive) it, or bring it back |
 | `r` | Refresh |
 
 A click picks a row, a second click opens it, and the wheel moves the cursor.
+
+### Order and archive
+
+Your tracks that wait on you come first, then the last changed, until you move one with `<` or `>`.
+From then on they stay in your order, and none goes up because it waits on you.
+A new track comes on top, and the finished ones stay last.
+`OTHERS` keeps its own order.
+
+Press `x` on a track, yours or not, to archive it.
+`ARCHIVED · 2` at the bottom counts these tracks, and `enter` on it opens and closes the list.
+There, `enter` opens a track, and `x` brings it back where it was.
+An archived track stays there when it gets new MRs, and none of its steps is under `CAN START`.
+What you have to do in it, such as a review, still shows under `WAITS ON YOU`.
+
+revu keeps the order and the archive on this machine, with your name for the track.
+They too are for the list you are on: `--all` has its own.
+On the page of one track, `x` is about [an MR](#mrs-that-may-do-a-step), not the track.
 
 ### Your own name and description
 
@@ -136,7 +156,9 @@ revu tracks --all      # every project, on every host
 revu tracks --cached   # the last queue revu read, with no network
 ```
 
-It prints your tracks step by step, and those of others on one line each under `OTHERS`; `--json` has the steps of them all.
+It prints your tracks step by step, in [your order](#order-and-archive), and those of others on one line each under `OTHERS`.
+The archived ones are only counted, on the last line.
+`--json` has the steps of them all.
 
 ## What makes a track
 
@@ -170,8 +192,10 @@ A track whose steps are all merged goes to the end of the list, then leaves it a
 One with no MR in the queue and nothing new leaves it after 30 days.
 Yours stays if you committed to its plan meanwhile.
 A plan comes back with a new MR, or when you commit a new step to it.
-revu forgets your name for a track 180 days after its last MR or edit, and after 30 for a finished stack.
-A plan file that moves keeps your name, its merged steps and your answers.
+revu forgets your name for a track and its place 180 days after its last MR or edit.
+For a finished stack, it is 30 days.
+An archived track is kept as long as its plan is there or an MR of it is open.
+A plan file that moves keeps your name, its place, its merged steps and your answers.
 For this, its title, its goal and its steps must read the same, ticked or not, in one file only.
 Else revu follows it once its MRs are on the steps of the file at its new place.
 An MR you put there yourself does not count for this.
@@ -469,6 +493,8 @@ Set `ai` under `[tracks]` in the [config](../reference/config.md) to another mod
 
 `revu tracks --json` prints `waits_on_you` and `can_start`, in the same order, and `tracks` with every step.
 A track has `"mine": true` when it is [yours](#which-tracks-are-yours), and `can_start` holds steps of those only.
+It has `"archived": true` when you archived it: its steps are then not in `can_start`, but still in `waits_on_you`.
+Once you moved a track, yours come first in `tracks`, in your order.
 The `about` of a track is its line of text, and `by` says who wrote it.
 That is `reader` for you, `plan` for the goal of the plan, `ai` for the `✦` line, or `facts` for its MRs.
 A track and its steps have an `overview` when an AI wrote a line on them: `revu tracks` never asks for one.

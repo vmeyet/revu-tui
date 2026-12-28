@@ -48,7 +48,8 @@ A key like `]n` is two keys in a row: `]`, then `n`.
 | `^d` `^u` | scroll the story, or half a page; space too |
 | `enter` | open the track or the MR, or add the MR to its step |
 | `l` | in: the track, or the MR, also one that may do a step |
-| `x` | on one track: this MR is not in it; again undoes it |
+| `<` `>` | all tracks: move a track of yours up, down |
+| `x` | archive the track; on its page, refuse the MR |
 | `e` `E` | your name, your description of the track |
 | `y` | with no MR on the step, copy its brief |
 | `tab` | back to the open diff |

@@ -88,7 +88,9 @@ fn forget_old_overviews(cache: &Cache, today: NaiveDate) -> Result<()> {
 /// host may belong to a track another host's cache holds, so all are read before any row goes. Blocking.
 pub(crate) fn forget_old(caches: &[(Host, Cache)], today: NaiveDate) -> Result<()> {
     caches.iter().try_for_each(|(_, cache)| forget_old_overviews(cache, today))?;
-    let left: Vec<HashSet<MrOnHost>> = caches.iter().map(|(host, cache)| forget_old_tracks(host, cache, today)).collect::<Result<_>>()?;
+    let merged = merged_mrs(caches);
+    let left = caches.iter().map(|(host, cache)| forget_old_tracks(host, cache, today, &merged));
+    let left: Vec<HashSet<MrOnHost>> = left.collect::<Result<_>>()?;
     let left: HashSet<MrOnHost> = left.into_iter().flatten().collect();
     caches.iter().try_for_each(|(host, cache)| forget_rows_not_in(&left, host, cache))
 }
@@ -111,11 +113,24 @@ fn on_named_host(key: &MrKey, main: &Host) -> MrOnHost {
     (key.host.other().unwrap_or(main).clone(), key.project.clone(), key.number)
 }
 
+/// Those that left a queue and that their host said are merged.
+fn merged_mrs(caches: &[(Host, Cache)]) -> HashSet<MrOnHost> {
+    let rows_of =
+        |cache: &Cache, scope: Option<ProjectPath>| cache.read::<Vec<FoundMr>>(&keys::unlisted_mrs(scope.as_ref())).unwrap_or_default();
+    let on_their_host = |(host, cache): &(Host, Cache)| {
+        let rows = cache.scopes_of_tracks().into_iter().flat_map(|scope| rows_of(cache, scope));
+        let merged = rows.filter(|found| found.mr.host.is_main() && found.state == MrState::Merged);
+        merged.map(|found| on_named_host(&found.mr.key(), host)).collect::<Vec<_>>()
+    };
+    caches.iter().flat_map(on_their_host).collect()
+}
+
 /// The MRs of the tracks of `host`'s cache that are left.
-fn forget_old_tracks(host: &Host, cache: &Cache, today: NaiveDate) -> Result<HashSet<MrOnHost>> {
+fn forget_old_tracks(host: &Host, cache: &Cache, today: NaiveDate, merged: &HashSet<MrOnHost>) -> Result<HashSet<MrOnHost>> {
+    let is_merged = |mr: &MrKey| merged.contains(&on_named_host(mr, host));
     let mut left = HashSet::new();
     for scope in cache.scopes_of_tracks() {
-        let records = cache.update(&keys::tracks(scope.as_ref()), |records: Records| records.without_old(today))?;
+        let records = cache.update(&keys::tracks(scope.as_ref()), |records: Records| records.without_old(today, is_merged))?;
         left.extend(records.mrs().into_iter().map(|key| on_named_host(key, host)));
     }
     Ok(left)
@@ -329,6 +344,24 @@ mod tests {
         assert_eq!(rows(), [row(5, Where::Main)], "!6 is in no track, and a row of another host has no place here");
         forget_old(&caches, today() + chrono::TimeDelta::days(180)).unwrap();
         assert_eq!(rows(), []);
+    }
+
+    #[test]
+    fn the_prune_keeps_an_archived_track_until_its_last_mr_is_known_to_be_merged_on_any_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let caches = ["gitlab.com", "github.com"].map(|host| (Host::from(host), Cache::in_dir(dir.path().join(host))));
+        let members = json!([{"mr": keys(&[7])[0]}, {"mr": there_5()}]);
+        let [(_, here), (_, there)] = &caches;
+        here.write(&keys::tracks(None), &json!([{"id": "acme/widgets!7", "touched_on": today(), "archived": true, "members": members}]))
+            .unwrap();
+        here.write(&keys::unlisted_mrs(None), &[row(7, Where::Main)]).unwrap();
+        let left_after_a_year = || {
+            forget_old(&caches, today() + chrono::TimeDelta::days(365)).unwrap();
+            here.read::<Vec<Value>>(&keys::tracks(None)).unwrap().len()
+        };
+        assert_eq!(left_after_a_year(), 1);
+        there.write(&keys::unlisted_mrs(None), &[row(5, Where::Main)]).unwrap();
+        assert_eq!(left_after_a_year(), 0);
     }
 
     #[test]

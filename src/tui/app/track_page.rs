@@ -662,10 +662,6 @@ mod tests {
         let mut app = on_a_guess();
         press(&mut app, "?");
         let help = render(&mut app, 170, 60);
-        assert!(
-            help.contains("on one track: this MR is not in it")
-                && !help.contains("close the pane")
-                && !help.contains("next, previous hunk")
-        );
+        assert!(help.contains("on its page, refuse the MR") && !help.contains("close the pane") && !help.contains("next, previous hunk"));
     }
 }

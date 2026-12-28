@@ -73,7 +73,7 @@ impl Record {
         self.former_paths.iter().map(|path| TrackId::Plan { project: self.id.project().clone(), path: path.clone() })
     }
 
-    /// Under the path of `written_since`, the record of what was written there since the move, whose words and choices come first.
+    /// Under the path of `written_since`, the record of what was written there since the move, whose words, choices and place come first.
     fn moved_to(self, written_since: Self) -> Self {
         let paths = self.former_paths.iter().chain(&written_since.former_paths).map(String::as_str).chain(self.id.path());
         let former_paths = paths.filter(|path| Some(*path) != written_since.id.path()).map(str::to_owned).collect();
@@ -84,6 +84,7 @@ impl Record {
             words: written_since.words.or(&self.words),
             choices: written_since.choices.or(&self.choices),
             dates: self.dates.touched_with(written_since.dates),
+            place: written_since.place.or(self.place),
             signature: self.signature,
             came_after: self.came_after.union(&written_since.came_after).cloned().collect(),
             former_paths,

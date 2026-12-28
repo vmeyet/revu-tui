@@ -1,0 +1,28 @@
+---
+source: src/tui/app/track_places.rs
+expression: "render(&mut app, 110, 24)"
+---
+╭ Tracks · acme/widgets · 5 on you ──────────────────────────────────────────────────────────────────────────╮
+│                                                                                                            │
+│   import a report                                 ▒▒▒▒ ░░░░                                        2 steps │
+│   nina · 3d                                       !601 !602                                       1 on you │
+│                                                                                                            │
+│   ── WAITS ON YOU · 5 ──────────────────────────────────────────────────────────────────────────────────── │
+│   merge          !411 export a report of any size       export a report of… frees 3                   2d M │
+│   review         !72  retry the 請 求 書  upload when the… 請 求 書  upload keep…                    omar · 1d   │
+│   fix pipeline   !414 export to CSV                     export a report of…                           2d ✗ │
+│   mark ready     !413 send the export by mail           export a report of… frees 1                   2d D │
+│   try merging    !601 import a report                   import a report     frees 1                   3d   │
+│                                                                                                            │
+│   ── OTHERS · 1 ────────────────────────────────────────────────────────────────────────────────────────── │
+│   sync the calendar, part                               lea                 0 of 9   9 in review           │
+│                                                                                                            │
+│   ── ARCHIVED · 2 ──────────────────────────────────────────────────────────────────────────────────────── │
+│   export a report of any size                           nina                0 of 4   3 in review · 1 draft │
+│ ▎ 請 求 書  upload keeps the 日 本 語  file name of every in… omar                0 of 2   2 in review           │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ ✓ archived: x under ARCHIVED brings it back                                                           ? help

@@ -2,6 +2,7 @@
 mod flow;
 mod matching;
 mod moved;
+mod page_place;
 
 use super::*;
 use crate::forge::MergeVerdict;
@@ -456,8 +457,8 @@ fn all_merged(mrs: [QueueMr; 2], plans: Option<&Plans>) -> Memory {
 fn a_finished_stack_shows_for_seven_days_and_is_forgotten_after_thirty() {
     let memory = all_merged(stack(), None);
     assert_eq!((shown_after(6, &memory, &open([]), None), shown_after(7, &memory, &open([]), None)), (1, 0));
-    assert_eq!(memory.records.clone().without_old(days_later(29)), memory.records);
-    assert_eq!(memory.records.without_old(days_later(30)), Records::default());
+    assert_eq!(memory.records.clone().without_old(days_later(29), |_| false), memory.records);
+    assert_eq!(memory.records.without_old(days_later(30), |_| false), Records::default());
 }
 
 #[test]
@@ -514,7 +515,7 @@ fn a_finished_stack_with_a_new_mr_shows_again_and_counts_anew_once_that_merged()
 #[test]
 fn a_finished_plan_not_ticked_does_not_show_again_as_not_started_even_when_i_change_it() {
     let memory = all_merged(of_plan(), Some(&plan()));
-    let kept = Memory { records: memory.records.clone().without_old(days_later(179)), ..memory };
+    let kept = Memory { records: memory.records.clone().without_old(days_later(179), |_| false), ..memory };
     assert_eq!((shown_after(8, &kept, &open([]), Some(&plan())), shown_after(100, &kept, &open([]), Some(&plan()))), (0, 0));
 }
 
@@ -558,21 +559,21 @@ fn a_named_stack_left_for_two_months_keeps_its_name_and_its_merged_base() {
     let whole = open([base, top.clone(), more.clone()]);
     let named = renamed(landed(Memory::default(), &whole, None), &whole, None, "Mine");
     let left = open([QueueMr { target_branch: "main".into(), ..top }, more]);
-    let back = seen_after(60, Memory { records: named.records.without_old(days_later(60)), ..Memory::default() }, &left, None);
+    let back = seen_after(60, Memory { records: named.records.without_old(days_later(60), |_| false), ..Memory::default() }, &left, None);
     assert_eq!((names(&back, &left, None), numbers(&back.unlisted(&left).to_ask)), (vec!["Mine".to_owned()], vec![1]));
 }
 
 #[test]
 fn a_track_nobody_touched_for_180_days_is_forgotten() {
     let records = landed(Memory::default(), &open(stack()), None).records;
-    assert_eq!([179, 180].map(|days| records.clone().without_old(days_later(days)).0.len()), [1, 0]);
+    assert_eq!([179, 180].map(|days| records.clone().without_old(days_later(days), |_| false).0.len()), [1, 0]);
 }
 
 #[test]
 fn a_record_with_no_date_or_a_later_one_counts_from_the_day_it_is_first_looked_at() {
     let text = r#"[{"id": "acme/widgets!1", "members": []}, {"id": "acme/widgets!2", "members": [], "touched_on": "9999-01-01"}]"#;
-    let dated = serde_json::from_str::<Records>(text).unwrap().without_old(today());
-    assert_eq!([179, 180].map(|days| dated.clone().without_old(days_later(days)).0.len()), [2, 0]);
+    let dated = serde_json::from_str::<Records>(text).unwrap().without_old(today(), |_| false);
+    assert_eq!([179, 180].map(|days| dated.clone().without_old(days_later(days), |_| false).0.len()), [2, 0]);
 }
 
 #[test]
@@ -730,7 +731,7 @@ fn a_track_whose_mrs_the_forge_never_answers_for_leaves_after_30_days_and_is_for
     let memory = (1..=40).fold(left, |memory, day| seen_after(day, memory, &open([]), None));
     assert_eq!([29, 30].map(|days| shown_after(days, &memory, &open([]), None)), [1, 0]);
     assert_eq!(numbers(&memory.unlisted(&open([])).to_ask), [1, 2], "no answer is not a merge");
-    assert_eq!([179, 180].map(|days| memory.records.clone().without_old(days_later(days)).0.len()), [1, 0]);
+    assert_eq!([179, 180].map(|days| memory.records.clone().without_old(days_later(days), |_| false).0.len()), [1, 0]);
 }
 
 /// What the reader chose, as `kept` gives the members: the MRs put in a step, then the refused ones.

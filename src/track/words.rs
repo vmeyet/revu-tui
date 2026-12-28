@@ -91,6 +91,17 @@ pub(super) enum Change {
     Text(TrackField, Option<TrackText>),
     /// With no choice, whether it is in the track is a question again.
     Mr(MrKey, Option<Choice>),
+    /// Its place among my tracks, from the top.
+    Rank(usize),
+    /// Whether it is in the archive.
+    Archive(bool),
+}
+
+impl Change {
+    /// It is work on the track, which then shows and is remembered longer; where it is on the page is not.
+    pub(super) fn is_work(&self) -> bool {
+        matches!(self, Self::Text(..) | Self::Mr(..))
+    }
 }
 
 impl Edit {
@@ -100,6 +111,15 @@ impl Edit {
 
     pub(crate) fn of_mr(track: &Track, mr: MrKey, choice: Option<Choice>, today: NaiveDate) -> Self {
         Self::new(track, Change::Mr(mr, choice), today)
+    }
+
+    pub(super) fn of_rank(track: &Track, rank: usize, today: NaiveDate) -> Self {
+        Self::new(track, Change::Rank(rank), today)
+    }
+
+    /// Into the archive, or back on the page when it is there.
+    pub(crate) fn of_archive(track: &Track, today: NaiveDate) -> Self {
+        Self::new(track, Change::Archive(!track.is_archived()), today)
     }
 
     fn new(track: &Track, change: Change, today: NaiveDate) -> Self {
@@ -112,6 +132,8 @@ impl Edit {
         match &self.change {
             Change::Text(field, _) => format!("{field:?} {}", self.track),
             Change::Mr(mr, _) => format!("{mr:?} {}", self.track),
+            Change::Rank(_) => format!("rank {}", self.track),
+            Change::Archive(_) => format!("archive {}", self.track),
         }
     }
 }

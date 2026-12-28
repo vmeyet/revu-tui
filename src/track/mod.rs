@@ -14,6 +14,7 @@ mod inputs;
 mod links;
 mod order;
 mod overview;
+mod page_place;
 mod plan;
 mod planned;
 mod prose;
@@ -34,6 +35,7 @@ pub(crate) use guess::Guess;
 pub(crate) use id::TrackId;
 pub(crate) use inputs::{Inputs, Origin, Outcome};
 pub(crate) use overview::{AI_MARK, Basis, Overview, OverviewKey, Overviews, overview_prompt};
+pub(crate) use page_place::moved_past_next;
 pub(crate) use plan::{MyPart, OpenQuestion, PartCount, Plan, PlanNotes, StepNotes};
 pub(crate) use planned::Plans;
 pub(crate) use record::{Memory, Records, Sighting, Unlisted, with_answers};
@@ -49,6 +51,7 @@ use agents::StepAt;
 use chrono::{DateTime, Utc};
 use links::Share;
 use order::StepIndexes;
+use page_place::PagePlace;
 use plan::PlanSignature;
 use planned::Planned;
 use record::{Branches, Pool};
@@ -284,6 +287,8 @@ pub(crate) struct Track {
     /// How many days it still shows, once finished; `None` too while the memory is not read.
     #[serde(skip)]
     finished_days_left: Option<i64>,
+    #[serde(skip)]
+    place: PagePlace,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -357,8 +362,8 @@ struct Sources<'a> {
 }
 
 /// The tracks of the queue and of the plans, with the MRs that left the queue as `memory` holds them: the ones that wait on me in the
-/// order of `waits_on_me`, then the last changed first, and the finished ones at the end. `Memory::without_past` says which ones to
-/// show.
+/// order of `waits_on_me`, then the last changed first, and the finished ones at the end, unless the reader moved one.
+/// `Memory::without_past` says which ones to show.
 fn from_queue(sources: Sources<'_>, memory: &Memory) -> Vec<Track> {
     let Sources { sections, hosts, me, plans, sessions, last_read, looks_for_guesses } = sources;
     let memory = &*memory.with_plans_moved(plans);
@@ -380,7 +385,7 @@ fn from_queue(sources: Sources<'_>, memory: &Memory) -> Vec<Track> {
         let first = track.waits_on_me().map(|waiting| waiting.rank()).min();
         (track.is_finished(), first.is_none(), first, Reverse(track.last_changed()))
     });
-    tracks
+    page_place::in_reader_order(tracks)
 }
 
 /// Every step that waits on me, the most pressing first.
@@ -390,9 +395,10 @@ pub(crate) fn waits_on_me(tracks: &[Track]) -> Vec<Waiting<'_>> {
     waiting
 }
 
-/// Every step of my tracks that may start now, the one that frees the most first.
+/// Every step of my tracks out of the archive that may start now, the one that frees the most first.
 pub(crate) fn can_start(tracks: &[Track]) -> Vec<TrackStep<'_>> {
-    let steps = tracks.iter().filter(|track| track.is_mine).flat_map(|track| track.steps.iter().map(move |step| TrackStep { track, step }));
+    let offered = tracks.iter().filter(|track| track.is_mine && !track.is_archived());
+    let steps = offered.flat_map(|track| track.steps.iter().map(move |step| TrackStep { track, step }));
     let mut startable: Vec<TrackStep<'_>> = steps.filter(|startable| startable.step.can_start()).collect();
     startable.sort_by_key(|startable| Reverse(startable.step.frees));
     startable
@@ -444,7 +450,8 @@ impl Track {
         let is_step_of_the_track = |step: &&Step| is_stack || step.notes.is_some();
         let is_mine = is_plan_by_me || steps.iter().filter(is_step_of_the_track).flat_map(Step::every_mr).any(is_by_me);
         let knows_open = reader.knows_open;
-        Self { id, name, description, overview: None, project, is_mine, plan, steps, guesses, knows_open, finished_days_left: None }
+        let (overview, finished_days_left, place) = (None, None, PagePlace::default());
+        Self { id, name, description, overview, project, is_mine, plan, steps, guesses, knows_open, finished_days_left, place }
     }
 
     /// The MR that joined `step` on the word of Jev: it shows there, and still counts for nothing.

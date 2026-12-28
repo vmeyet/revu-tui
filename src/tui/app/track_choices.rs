@@ -18,8 +18,8 @@ impl App {
         if let Some(guess) = self.tracks.guess_here().map(|row| row.guess.clone()) {
             return self.answer_guess(&guess, Choice::Refused);
         }
-        let Some(TrackStep { track, step }) = self.tracks.step_here().filter(|_| self.tracks.shows_one()) else {
-            self.toast("open the track first: x acts on the MR of a step");
+        let Some(TrackStep { track, step }) = self.tracks.step_here() else {
+            self.did_nothing();
             return vec![];
         };
         let Some(guess) = self.added_by_reader(track, step).or_else(|| track.joined_guess(step).cloned()) else {
@@ -224,12 +224,6 @@ mod tests {
         assert_eq!((press(&mut app, "x"), toast(&app)), (vec![], "!420 stays: its description names the plan"));
         press(&mut app, "g");
         assert_eq!((press(&mut app, "x").len(), toast(&app).starts_with("no MR on")), (0, true), "{}", toast(&app));
-    }
-
-    #[test]
-    fn x_on_all_tracks_says_to_open_one_first() {
-        let mut app = on_plan();
-        assert_eq!((press(&mut app, "x"), toast(&app)), (vec![], "open the track first: x acts on the MR of a step"));
     }
 
     #[test]

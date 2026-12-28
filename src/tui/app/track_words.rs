@@ -1,7 +1,7 @@
 //! `e` and `E` on a track, `:name` and `:describe`: the reader's own name and description of it, typed in the palette. Only
 //! revu's cache holds them: neither the plan file nor the forge changes.
 use super::{Action, App, Focus};
-use crate::track::{Edit, Track, TrackField, TrackText};
+use crate::track::{Edit, Memory, Track, TrackField, TrackText};
 use crate::tui::palette::{Mode, Palette};
 
 impl App {
@@ -36,12 +36,17 @@ impl App {
         self.edit_track(Edit::of_track(&track, field, text, self.today.date_naive()))
     }
 
-    /// On the screen at once, and in the cache.
     pub(super) fn edit_track(&mut self, edit: Edit) -> Vec<Action> {
-        self.change_memory(|memory| memory.with_edit(&edit));
+        self.edit_tracks(vec![edit])
+    }
+
+    /// On the screen at once, and in the cache.
+    pub(super) fn edit_tracks(&mut self, edits: Vec<Edit>) -> Vec<Action> {
+        self.change_memory(|memory| edits.iter().fold(memory, Memory::with_edit));
         self.rebuild_tracks();
         self.next_save += 1;
-        vec![Action::EditTrack { scope: self.scope(), edit: Box::new(edit), order: self.next_save }]
+        let (scope, order) = (self.scope(), self.next_save);
+        edits.into_iter().map(|edit| Action::EditTrack { scope: scope.clone(), edit: Box::new(edit), order }).collect()
     }
 
     /// Why `:name` and `:describe` have no track to write to.

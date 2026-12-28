@@ -117,6 +117,10 @@ pub(crate) enum Act {
     EditDescription,
     /// The MR is not in this track.
     NotInTrack,
+    MoveTrackUp,
+    MoveTrackDown,
+    /// Into the archive, or back out of it.
+    ArchiveTrack,
     Pin,
     ViewedNext,
     ChangeTarget,
@@ -201,8 +205,10 @@ pub(crate) enum Pane {
     /// Wherever the keys go to a pane, before the pane gets them.
     Anywhere,
     Queue,
-    /// All tracks, the page over the queue.
+    /// All tracks, the page over the queue, and the page of one.
     Tracks,
+    /// All tracks alone, before the keys of `Tracks`.
+    AllTracks,
     Diff,
     /// A thread, note or draft under the diff's cursor, before the diff's own keys.
     ThreadRow,
@@ -476,6 +482,9 @@ pub(crate) const ROWS: &[Row] = &[
     listed(Act::EditName, "edit_name", &["e"]).panes(&[Pane::Tracks]).report(Group::Tracks).reach(Reach::Hosted),
     listed(Act::EditDescription, "edit_description", &["E"]).panes(&[Pane::Tracks]).report(Group::Tracks).reach(Reach::Hosted),
     listed(Act::NotInTrack, "not_in_track", &["x"]).panes(&[Pane::Tracks]).report(Group::Tracks).reach(Reach::Hosted),
+    listed(Act::MoveTrackUp, "move_track_up", &["<"]).panes(&[Pane::AllTracks]).report(Group::Tracks).reach(Reach::Hosted),
+    listed(Act::MoveTrackDown, "move_track_down", &[">"]).panes(&[Pane::AllTracks]).report(Group::Tracks).reach(Reach::Hosted),
+    listed(Act::ArchiveTrack, "archive_track", &["x"]).panes(&[Pane::AllTracks]).report(Group::Tracks).reach(Reach::Hosted),
     listed(Act::Pin, "pin", &["b"]).panes(&[Pane::Queue]).report(Group::Queue).reach(Reach::Forge),
     listed(Act::ViewedNext, "viewed", &["m"]).panes(&[Pane::Diff]).report(Group::View).reach(Reach::Whole),
     listed(Act::ChangeTarget, "change_target", &["B"]).panes(&[Pane::Queue, Pane::Diff]).report(Group::App).reach(Reach::Local),
@@ -515,7 +524,8 @@ const HELP: &[Line] = &[
     line(Group::Tracks, "^d ^u", "scroll the story, or half a page; space too"),
     line(Group::Tracks, "enter", "open the track or the MR, or add the MR to its step"),
     line(Group::Tracks, "l", "in: the track, or the MR, also one that may do a step"),
-    line(Group::Tracks, "x", "on one track: this MR is not in it; again undoes it"),
+    line(Group::Tracks, "< >", "all tracks: move a track of yours up, down"),
+    line(Group::Tracks, "x", "archive the track; on its page, refuse the MR"),
     line(Group::Tracks, "e E", "your name, your description of the track"),
     line(Group::Tracks, "y", "with no MR on the step, copy its brief"),
     line(Group::Tracks, "tab", "back to the open diff"),
