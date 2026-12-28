@@ -27,7 +27,7 @@ expression: "render(&mut on_step(\"B\"), 60, 40)"
 ╰──────────────────────────────────────────────────────────╯
 ╭ B stream the rows ───────────────────────────────────────╮
 │ Read 1,000 rows at a time (D1).                          │
-│ - [ ] B1 the reader. Needs Z.                            │
+│ - [ ] B1 the reader. Needs A.                            │
 │   ```sh                                                  │
 │   # Needs C.                                             │
 │   export --all                                           │

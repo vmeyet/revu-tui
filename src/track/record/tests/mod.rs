@@ -576,12 +576,40 @@ fn a_record_with_no_date_or_a_later_one_counts_from_the_day_it_is_first_looked_a
 }
 
 #[test]
-fn an_mr_the_plan_writes_on_a_slice_does_not_end_the_step() {
+fn an_mr_the_plan_writes_on_a_part_does_not_end_the_step() {
     let text = "## Steps\n- [ ] **A. Job.**\n  - [x] A1 the table !1\n  - [ ] A2 the worker\n- [ ] **B. Rows.** Needs A.\n";
     let plans = Plans { project: "acme/widgets".into(), plans: vec![Plan::parse(PATH, text).unwrap()] };
     let mr = mr(1, "nina", "x", "main");
     let memory = landed(Memory::default(), &open([mr.clone()]), Some(&plans)).with_found(vec![found(&mr, MrState::Merged)]);
-    assert_eq!(stages(&tracks(&memory, &open([]), Some(&plans))), [step("A", Stage::InReview), step("B", Stage::Waits)]);
+    assert_eq!(stages(&tracks(&memory, &open([]), Some(&plans))), [step("A", Stage::CanStart), step("B", Stage::Waits)]);
+}
+
+#[test]
+fn a_merged_mr_does_the_box_it_is_written_on_even_with_no_id() {
+    let text = "## Steps\n- [ ] **K. Job.**\n  - [x] K1 the table\n  - [ ] The docs. !7\n- [ ] **M. Rows.** Needs K.\n";
+    let plans = Plans { project: "acme/widgets".into(), plans: vec![Plan::parse(PATH, text).unwrap()] };
+    let docs = mr(7, "nina", "x", "main");
+    let memory = landed(Memory::default(), &open([docs.clone()]), Some(&plans)).with_found(vec![found(&docs, MrState::Merged)]);
+    assert_eq!(stages(&tracks(&memory, &open([]), Some(&plans))), [step("K", Stage::Merged), step("M", Stage::CanStart)]);
+}
+
+#[test]
+fn a_part_with_a_merged_mr_and_one_not_on_main_yet_is_not_done() {
+    let text = "## Steps\n- [ ] **K. Job.**\n  - [ ] K1 the table\n  - [ ] K2 the worker\n- [ ] **M. Rows.** Needs K1.\n";
+    let plans = Plans { project: "acme/widgets".into(), plans: vec![Plan::parse(PATH, text).unwrap()] };
+    let doing =
+        |number, source: &str, target: &str| QueueMr { description: format!("Plan: {PATH}#K1"), ..mr(number, "nina", source, target) };
+    let (merged, base) = (doing(1, "x", "main"), mr(3, "nina", "base", "main"));
+    let (still_open, into_base) = (doing(2, "y", "main"), doing(2, "y", "base"));
+    let is_met = |left: &[QueueMr], also_merged: Option<&QueueMr>| {
+        let all: Vec<QueueMr> = [&merged].into_iter().chain(also_merged).chain(left).cloned().collect();
+        let gone = [&merged].into_iter().chain(also_merged).map(|mr| found(mr, MrState::Merged)).collect();
+        let memory = landed(Memory::default(), &open(all), Some(&plans)).with_found(gone);
+        stages(&tracks(&memory, &open(left), Some(&plans))).contains(&step("M", Stage::CanStart))
+    };
+    assert!(is_met(&[], None));
+    assert!(!is_met(&[still_open], None), "the other one is open");
+    assert!(!is_met(&[base], Some(&into_base)), "the other one merged into the branch of an open one");
 }
 
 /// `mr` merged, saying it does `part` of the plan.
@@ -592,15 +620,31 @@ fn merged_doing(part: &str, plans: &Plans) -> Track {
 }
 
 #[test]
-fn a_step_merged_in_part_stays_in_review_until_the_plan_ticks_it() {
-    let sliced = |tick: &str| {
-        let text = format!("## Steps\n- [{tick}] **A. Job.**\n  - [x] A1 the table\n  - [ ] A2 the worker\n- [ ] **B. Rows.** Needs A.\n");
+fn a_merged_mr_does_a_part_named_as_a_decision() {
+    let steps = "- [ ] **D. Rows.**\n  - [ ] D1. The table.\n  - [ ] D2. The worker.\n- [ ] **E. Bar.** Needs D1.\n";
+    let text = format!("## Steps\n{steps}\n## Decisions\n- **D1. CSV only.** Why.\n");
+    let plans = Plans { project: "acme/widgets".into(), plans: vec![Plan::parse(PATH, &text).unwrap()] };
+    let track = merged_doing("D1", &plans);
+    assert_eq!(track.steps[0].parts_words().as_deref(), Some("1 of 2 parts done"));
+    assert_eq!(stages(&[track]), [step("D", Stage::CanStart), step("E", Stage::CanStart)]);
+}
+
+#[test]
+fn a_step_merged_in_part_may_go_on_and_ends_with_its_box_or_an_mr_of_the_whole() {
+    let parted = |tick: &str, parts: &str| {
+        let text = format!("## Steps\n- [{tick}] **A. Job.**\n{parts}- [ ] **B. Rows.** Needs A.\n");
         Plans { project: "acme/widgets".into(), plans: vec![Plan::parse(PATH, &text).unwrap()] }
     };
-    let in_part = merged_doing("A1", &sliced(" "));
-    assert_eq!(stages(std::slice::from_ref(&in_part)), [step("A", Stage::InReview), step("B", Stage::Waits)]);
-    assert_eq!(in_part.reason(&in_part.steps[0]), "a part of it merged, and the plan does not tick it yet");
-    for whole in [merged_doing("A", &sliced(" ")), merged_doing("A1", &sliced("x"))] {
+    let boxes = "  - [ ] A1 the table\n  - [ ] A2 the worker\n";
+    let in_part = merged_doing("A1", &parted(" ", boxes));
+    assert_eq!(stages(std::slice::from_ref(&in_part)), [step("A", Stage::CanStart), step("B", Stage::Waits)]);
+    assert_eq!(in_part.reason(&in_part.steps[0]), "1 of 2 parts done · nobody started the next one");
+    let unlisted = merged_doing("A1", &parted(" ", ""));
+    assert_eq!(stages(std::slice::from_ref(&unlisted)), [step("A", Stage::InReview), step("B", Stage::Waits)]);
+    assert_eq!(unlisted.reason(&unlisted.steps[0]), "a part of it merged, and the plan does not tick it yet");
+    for whole in
+        [merged_doing("A", &parted(" ", boxes)), merged_doing("A1", &parted("x", boxes)), merged_doing("A1, A2", &parted(" ", boxes))]
+    {
         assert_eq!(stages(&[whole]), [step("A", Stage::Merged), step("B", Stage::CanStart)]);
     }
 }

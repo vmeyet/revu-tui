@@ -1,16 +1,23 @@
-//! A plan file read as a track: `## Goal`, `## Steps`, `## Follow-ups`, `## Decisions` and `## Out of scope`.
+//! A plan file read as a track: `## Goal`, `## Steps`, `## Follow-ups`, `## Decisions`, `## Open questions` and `## Out of scope`.
 //! Reading never fails: a line revu cannot use becomes a `Problem`, and the rest still shows.
 mod lines;
+mod parts;
+mod questions;
 mod step;
 
-pub(super) use step::{LeadingIds, WrittenMr};
+pub(crate) use parts::PartCount;
+pub(super) use parts::{PartPlace, PartWork, PartsDone};
+pub(crate) use questions::{Blocker, OpenQuestion};
+pub(super) use step::{LeadingIds, PartMr, WrittenMr};
 
 use super::order::{self, Need};
 use super::{Role, StepId, hash_of};
 use lines::{Block, Line};
+use parts::{Needs, Part};
+use questions::OpenQuestions;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use step::{ItemKind, StepDetails, UnresolvedStep, is_id};
+use step::{ItemKind, ReservedIds, StepDetails, UnresolvedPart, UnresolvedStep, Waits, is_id};
 
 /// A list longer than this is cut: no reader follows it, and the file is not revu's own.
 const MOST_STEPS: usize = 200;
@@ -21,7 +28,9 @@ const MOST_PROBLEMS: usize = 50;
 pub(crate) struct Plan {
     pub(super) notes: PlanNotes,
     pub(super) steps: Vec<PlanStep>,
-    /// The ids of its decisions, which name no step though they may read as a slice of one: `D1`.
+    /// Where each part of a step is, by its id in lower case.
+    parts: HashMap<String, PartPlace>,
+    /// The ids of its decisions, which name no step though they may read as a part of one: `D1`.
     decisions: HashSet<String>,
     /// Some step says what it needs. When none does, only the place of the steps in the file says their order.
     pub(super) has_needs: bool,
@@ -75,10 +84,14 @@ pub(super) struct PlanStep {
     pub(super) name: String,
     pub(super) role: Role,
     pub(super) needs: Vec<StepId>,
+    /// The parts of other steps it needs.
+    needed_parts: Vec<PartPlace>,
+    /// None when no box inside it has an id.
+    parts: Vec<Part>,
     /// The MRs its text writes.
     pub(super) mrs: Vec<WrittenMr>,
-    /// The MRs written on a box inside it: each does a part of the step.
-    pub(super) slice_mrs: Vec<WrittenMr>,
+    /// The MRs written on a box inside it.
+    pub(super) part_mrs: Vec<PartMr>,
     pub(super) notes: StepNotes,
 }
 
@@ -89,9 +102,9 @@ pub(crate) struct StepNotes {
     pub(crate) text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) done_when: Option<String>,
-    /// Something no step holds, in the words of the plan.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) blocked_by: Option<String>,
+    /// Something no step holds.
+    #[serde(flatten)]
+    pub(crate) blocker: Option<Blocker>,
     /// The decisions its text names.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) decisions: Vec<Decision>,
@@ -132,7 +145,11 @@ impl Plan {
         let before = steps_in(&read("Prerequisites"), Role::Before, &mut problems);
         let after = steps_in(&read("Follow-ups"), Role::After, &mut problems);
         let decisions: Vec<Decision> = lines::blocks(&read("Decisions")).iter().filter_map(decision).take(MOST_DECISIONS).collect();
-        let (steps, has_needs) = with_needs(&[before, steps, after].into_iter().flatten().collect::<Vec<_>>(), &decisions, &mut problems);
+        let listed = with_unique_ids([before, steps, after].into_iter().flatten(), &mut problems);
+        let names = Names::new(&listed, &decisions);
+        let said = Said { decisions: &decisions, questions: &OpenQuestions::read(&read("Open questions")) };
+        let (steps, has_needs) = with_needs(&listed, &names, &said, &mut problems);
+        let parts = names.parts_in_lower_case();
         let decisions = decisions.into_iter().map(|decision| decision.id).collect();
         problems.sort_by_key(|problem| problem.line);
         problems.truncate(MOST_PROBLEMS);
@@ -148,7 +165,7 @@ impl Plan {
             problems,
         };
         let signature = PlanSignature::new(&notes, &steps);
-        Some(Self { notes, steps, decisions, signature, has_needs, my_part: MyPart::default() })
+        Some(Self { notes, steps, parts, decisions, signature, has_needs, my_part: MyPart::default() })
     }
 
     pub(crate) fn with_my_part(self, my_part: MyPart) -> Self {
@@ -174,26 +191,38 @@ impl Plan {
         self.notes.slugs()
     }
 
-    /// The step `id` names: itself, else the one it is a slice of, `B` for `B6b-1`.
+    /// The step `id` names: itself, else the one it is a part of: the one with a box of that id inside it, or `B` for `B6b-1`.
     pub(super) fn step_named(&self, id: &str) -> Option<usize> {
-        let is_decision = self.decisions.contains(id);
-        let names = |step: &PlanStep| step.id.0 == id || (!is_decision && step::is_slice(id, &step.id.0));
-        let named = (0..self.steps.len()).filter(|&at| names(&self.steps[at])).max_by_key(|&at| self.steps[at].id.0.len());
-        named.or_else(|| self.steps.iter().position(|step| step.id.0.eq_ignore_ascii_case(id)))
+        let is = |at: &usize| self.steps[*at].id.0 == id;
+        let read_as_part = |at: &usize| !self.decisions.contains(id) && step::is_part_name(id, &self.steps[*at].id.0);
+        let mut steps = 0..self.steps.len();
+        let itself = steps.clone().find(is).or_else(|| Some(self.part_named(id)?.step));
+        let by_its_name = || steps.clone().filter(read_as_part).max_by_key(|&at| self.steps[at].id.0.len());
+        itself.or_else(by_its_name).or_else(|| steps.find(|&at| self.steps[at].id.0.eq_ignore_ascii_case(id)))
     }
 
-    /// Whether `id` names a part of a step rather than the step: `A1` where the plan lists `A`.
-    pub(super) fn is_slice(&self, id: &str) -> bool {
-        self.step_named(id).is_some_and(|at| !self.steps[at].id.0.eq_ignore_ascii_case(id))
+    /// The places in its step of what `id` names there, `None` when it names the step itself. For `A1` where the plan lists `A` and has
+    /// no box `A1`, no place at all.
+    pub(super) fn parts_named(&self, id: &str) -> Option<Vec<usize>> {
+        let step = &self.steps[self.step_named(id)?];
+        let listed = self.part_named(id).map(|place| place.part);
+        (!step.id.0.eq_ignore_ascii_case(id)).then(|| listed.into_iter().collect())
     }
 
-    pub(super) fn has_step(&self, id: &str) -> bool {
-        self.steps.iter().any(|step| step.id.0 == id)
+    fn part_named(&self, id: &str) -> Option<PartPlace> {
+        self.parts.get(&id.to_ascii_lowercase()).copied()
+    }
+
+    /// Whether the plan writes `id` itself, on a step or on a part of one.
+    pub(super) fn lists(&self, id: &str) -> bool {
+        self.steps.iter().any(|step| step.id.0 == id) || self.part_named(id).is_some()
     }
 
     /// Follow-ups do not count: a track is done without them.
     pub(super) fn has_work_left(&self) -> bool {
-        self.steps.iter().any(|step| step.role != Role::After && !step.notes.is_ticked)
+        let parts = PartsDone::new(self, &PartWork::default());
+        let is_done = |at: usize| self.steps[at].notes.is_ticked || parts.count_of(at).is_some_and(PartCount::is_all);
+        self.steps.iter().enumerate().any(|(at, step)| step.role != Role::After && !is_done(at))
     }
 }
 
@@ -256,58 +285,143 @@ fn free_id(role: Role, place: usize, taken: &mut HashSet<String>) -> String {
     id
 }
 
-/// The steps with their needs looked up, and whether any of them says what it needs.
-fn with_needs(listed: &[LetteredStep], decisions: &[Decision], problems: &mut Vec<Problem>) -> (Vec<PlanStep>, bool) {
-    let mut places: HashMap<&str, usize> = HashMap::new();
-    let mut unique: Vec<&LetteredStep> = vec![];
-    for step in listed {
-        if places.contains_key(step.id.as_str()) {
-            problems.push(Problem { line: step.head.line, what: format!("another step is named {}: this one is left out", step.id) });
-        } else {
-            places.insert(&step.id, unique.len());
-            unique.push(step);
+fn with_unique_ids(listed: impl Iterator<Item = LetteredStep>, problems: &mut Vec<Problem>) -> Vec<LetteredStep> {
+    let mut taken = HashSet::new();
+    let (unique, again): (Vec<_>, Vec<_>) = listed.partition(|step| taken.insert(step.id.clone()));
+    let what = |id: &str| format!("another step is named {id}: this one is left out");
+    problems.extend(again.iter().map(|step| Problem { line: step.head.line, what: what(&step.id) }));
+    unique
+}
+
+/// What a need may name, by its place: a step first, then a part, the first one of each name.
+struct Names<'a> {
+    steps: HashMap<&'a str, usize>,
+    parts: HashMap<&'a str, PartPlace>,
+    /// By the place of their step too, as two steps may have a part of the same name.
+    parts_by_step: HashMap<(usize, &'a str), PartPlace>,
+    reserved: ReservedIds<'a>,
+}
+
+impl<'a> Names<'a> {
+    fn new(listed: &'a [LetteredStep], decisions: &'a [Decision]) -> Self {
+        let steps: HashMap<&str, usize> = listed.iter().enumerate().map(|(at, step)| (step.id.as_str(), at)).collect();
+        let decisions = decisions.iter().map(|decision| decision.id.as_str()).collect();
+        let reserved = ReservedIds { steps: steps.keys().copied().collect(), decisions };
+        let (mut parts, mut parts_by_step) = (HashMap::new(), HashMap::new());
+        for (step, listed) in listed.iter().enumerate() {
+            for (part, id) in listed.head.part_ids(&listed.id, &reserved) {
+                let place = PartPlace { step, part };
+                parts.entry(id).or_insert(place);
+                parts_by_step.entry((step, id)).or_insert(place);
+            }
+        }
+        Self { steps, parts, parts_by_step, reserved }
+    }
+
+    fn all(&self) -> HashSet<&'a str> {
+        self.steps.keys().chain(self.parts.keys()).copied().collect()
+    }
+
+    /// What a step needs.
+    fn needs_of_step(&self, needs: &[String]) -> Needs {
+        self.places_of(needs, |need| self.parts.get(need))
+    }
+
+    /// What a part of the step at `step` needs: of two parts of one name, the one of its own step.
+    fn needs_of_part(&self, step: usize, needs: &[String]) -> Needs {
+        self.places_of(needs, |need| self.parts_by_step.get(&(step, need)).or_else(|| self.parts.get(need)))
+    }
+
+    fn places_of<'n>(&self, needs: &'n [String], part_named: impl Fn(&'n str) -> Option<&PartPlace>) -> Needs {
+        let mut seen = HashSet::new();
+        let needs: Vec<&str> = needs.iter().map(String::as_str).filter(|need| seen.insert(*need)).collect();
+        let is_step = |need: &&&str| self.steps.contains_key(**need);
+        Needs {
+            steps: needs.iter().filter_map(|need| self.steps.get(need).copied()).collect(),
+            parts: needs.iter().filter(|need| !is_step(need)).filter_map(|need| part_named(need).copied()).collect(),
         }
     }
-    let ids: HashSet<&str> = places.keys().copied().collect();
-    let said: Vec<StepDetails> = unique.iter().map(|step| step.head.details(&ids)).collect();
-    let mut needs: Vec<Vec<usize>> =
-        said.iter().map(|said| said.needs.iter().filter_map(|id| places.get(id.as_str()).copied()).collect()).collect();
-    let has_needs = needs.iter().any(|needs| !needs.is_empty());
+
+    fn parts_in_lower_case(&self) -> HashMap<String, PartPlace> {
+        self.parts.iter().map(|(id, &place)| (id.to_ascii_lowercase(), place)).collect()
+    }
+}
+
+/// What the other sections say of the steps.
+struct Said<'a> {
+    decisions: &'a [Decision],
+    questions: &'a OpenQuestions,
+}
+
+/// The steps with their needs looked up, and whether any of them says what it needs.
+fn with_needs(listed: &[LetteredStep], names: &Names<'_>, said: &Said<'_>, problems: &mut Vec<Problem>) -> (Vec<PlanStep>, bool) {
+    let all_names = names.all();
+    let details: Vec<StepDetails> = listed.iter().map(|step| step.head.details(&step.id, &all_names, &names.reserved)).collect();
+    let needs: Vec<Needs> = details.iter().map(|details| names.needs_of_step(&details.waits.needs)).collect();
+    let has_needs = needs.iter().any(|needs| !needs.steps.is_empty() || !needs.parts.is_empty());
+    let (steps_needed, parts_needed): (Vec<_>, Vec<_>) = needs.into_iter().map(|needs| (needs.steps, needs.parts)).unzip();
+    let steps_needed = without_circles(steps_needed, listed, problems);
+    let preliminary: Vec<usize> = (0..listed.len()).filter(|&at| listed[at].role == Role::Before).collect();
+    let steps =
+        listed.iter().zip(details).zip(steps_needed.into_iter().zip(parts_needed)).map(|((step, details), (needs, needed_parts))| {
+            let says_nothing = needs.is_empty() && needed_parts.is_empty();
+            let needs = if says_nothing && step.role == Role::Main { preliminary.clone() } else { needs };
+            let words: HashSet<&str> = details.text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').collect();
+            let decisions = said.decisions.iter().filter(|decision| words.contains(decision.id.as_str())).cloned().collect();
+            let notes = StepNotes {
+                is_ticked: step.head.is_ticked,
+                blocker: blocker(&step.id, &details.waits, said.questions, step.head.line, problems),
+                decisions,
+                text: details.text,
+                done_when: details.done_when,
+            };
+            PlanStep {
+                id: StepId(step.id.clone()),
+                name: step.head.name.clone(),
+                role: step.role,
+                needs: needs.into_iter().map(|at| StepId(listed[at].id.clone())).collect(),
+                needed_parts,
+                parts: details.parts.into_iter().map(|part| part_of(step, part, names, said.questions, problems)).collect(),
+                mrs: details.mrs,
+                part_mrs: details.part_mrs,
+                notes,
+            }
+        });
+    (steps.collect(), has_needs)
+}
+
+/// `part` of `step` with its needs looked up; nothing holds one that is ticked.
+fn part_of(step: &LetteredStep, part: UnresolvedPart, names: &Names<'_>, questions: &OpenQuestions, problems: &mut Vec<Problem>) -> Part {
+    let UnresolvedPart { id, is_ticked, within, waits, .. } = part;
+    let is_open = !is_ticked && !step.head.is_ticked;
+    let named = id.as_deref().unwrap_or(&step.id);
+    let blocker = if is_open { blocker(named, &waits, questions, step.head.line, problems) } else { None };
+    Part { needs: names.needs_of_part(names.steps[step.id.as_str()], &waits.needs), blocker, is_ticked, within }
+}
+
+fn without_circles(mut needs: Vec<Vec<usize>>, listed: &[LetteredStep], problems: &mut Vec<Problem>) -> Vec<Vec<usize>> {
     for Need { step, needed } in order::without_circles(&mut needs).circular {
-        let (id, other) = (&unique[step].id, &unique[needed].id);
+        let (id, other) = (&listed[step].id, &listed[needed].id);
         let what = if id == other {
             format!("{id} needs itself: it is read without that need")
         } else {
             format!("{id} and {other} wait on each other: {id} is read without that need")
         };
-        problems.push(Problem { line: unique[step].head.line, what });
+        problems.push(Problem { line: listed[step].head.line, what });
     }
-    let preliminary: Vec<usize> = (0..unique.len()).filter(|&at| unique[at].role == Role::Before).collect();
-    let steps = unique.iter().zip(said).zip(needs).map(|((step, said), needs)| {
-        let missing = said.unknown_needs.join(", ");
-        if !missing.is_empty() {
-            problems.push(Problem { line: step.head.line, what: format!("{} needs {missing}, which is no step of the plan", step.id) });
-        }
-        let unread = said.has_unread_needs.then_some("needs revu cannot read: write them as `Needs A, B`");
-        if let Some(unread) = unread {
-            problems.push(Problem { line: step.head.line, what: format!("{} has {unread}", step.id) });
-        }
-        let missing = (!missing.is_empty()).then(|| format!("{missing}, which is no step of the plan"));
-        let needs = if needs.is_empty() && step.role == Role::Main { preliminary.clone() } else { needs };
-        let words: HashSet<&str> = said.text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').collect();
-        let decisions = decisions.iter().filter(|decision| words.contains(decision.id.as_str())).cloned().collect();
-        let notes = StepNotes {
-            is_ticked: step.head.is_ticked,
-            blocked_by: said.blocked_by.or(missing).or_else(|| unread.map(str::to_owned)),
-            decisions,
-            text: said.text,
-            done_when: said.done_when,
-        };
-        let needs = needs.into_iter().map(|at| StepId(unique[at].id.clone())).collect();
-        let (id, name) = (StepId(step.id.clone()), step.head.name.clone());
-        PlanStep { id, name, role: step.role, needs, mrs: said.mrs, slice_mrs: said.slice_mrs, notes }
-    });
-    (steps.collect(), has_needs)
+    needs
+}
+
+/// What holds the step or the part `id` and is no step, in the words of the plan. What revu cannot read holds it too, and is a problem
+/// of the step at `line`.
+fn blocker(id: &str, waits: &Waits, questions: &OpenQuestions, line: usize, problems: &mut Vec<Problem>) -> Option<Blocker> {
+    let missing = waits.unknown_needs.join(", ");
+    let missing = (!missing.is_empty()).then(|| format!("{missing}, which is no step of the plan"));
+    let unread = waits.is_unread().then_some("needs revu cannot read: write them as `Needs A, B`");
+    problems.extend(missing.iter().map(|missing| Problem { line, what: format!("{id} needs {missing}") }));
+    problems.extend(unread.iter().map(|unread| Problem { line, what: format!("{id} has {unread}") }));
+    let words = waits.blocked_by.clone().or(missing).or_else(|| unread.map(str::to_owned))?;
+    Some(questions.blocker(words))
 }
 
 /// `- **D1. CSV only.** Excel opens it`, or `| D1 | CSV only | Excel opens it |`. One with no id is left in the file,
@@ -344,6 +458,12 @@ mod tests {
         plan.steps.iter().find(|step| step.id.0 == id).unwrap_or_else(|| panic!("no step {id}"))
     }
 
+    impl StepNotes {
+        fn blocked_by(&self) -> Option<&str> {
+            self.blocker.as_ref().map(|blocker| blocker.words.as_str())
+        }
+    }
+
     /// Each step as `B: A` for a step B that needs A.
     fn needs(plan: &Plan) -> Vec<String> {
         let ids = |ids: &[StepId]| ids.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ");
@@ -377,8 +497,8 @@ mod tests {
         assert_eq!(b.name, "stream the rows");
         assert_eq!(b.notes.done_when.as_deref(), Some("a million rows export in a constant memory"));
         assert_eq!(
-            b.notes.text, "Read 1,000 rows at a time (D1).\n- [ ] B1 the reader. Needs Z.\n  ```sh\n  # Needs C.\n  export --all\n  ```",
-            "a slice and a code block are never read"
+            b.notes.text, "Read 1,000 rows at a time (D1).\n- [ ] B1 the reader. Needs A.\n  ```sh\n  # Needs C.\n  export --all\n  ```",
+            "what a part or a block of code says stays in it"
         );
         assert_eq!(b.notes.decisions, [Decision { id: "D1".into(), text: "CSV only".into(), why: "Excel opens it.".into() }]);
         assert_eq!(step(&plan, "D").notes.decisions[0].text, "Links die after 7 days", "from a table too");
@@ -388,8 +508,8 @@ mod tests {
     #[test]
     fn a_step_is_blocked_by_words_or_by_a_step_the_plan_does_not_have() {
         let plan = export();
-        assert_eq!(step(&plan, "E").notes.blocked_by.as_deref(), Some("the quota request"));
-        assert_eq!(step(&plan, "F").notes.blocked_by.as_deref(), Some("Q7, which is no step of the plan"));
+        assert_eq!(step(&plan, "E").notes.blocked_by(), Some("the quota request"));
+        assert_eq!(step(&plan, "F").notes.blocked_by(), Some("Q7, which is no step of the plan"));
         assert_eq!(problems(&plan), ["35: F needs Q7, which is no step of the plan"]);
     }
 
@@ -400,7 +520,7 @@ mod tests {
         assert_eq!(needs(&plan), ["A:", "B:", "C: A"]);
         assert_eq!(step(&plan, "B").notes.text, "Needs S3 access.");
         assert_eq!(step(&plan, "C").notes.text, "Needs A once deployed.");
-        assert_eq!((&step(&plan, "B").notes.blocked_by, problems(&plan).len()), (&None, 0));
+        assert_eq!((step(&plan, "B").notes.blocked_by(), problems(&plan).len()), (None, 0));
     }
 
     /// What a step C that says `text` needs, in a plan that has A and B.
@@ -432,7 +552,7 @@ mod tests {
             let text = format!("## Steps\n- [ ] **1. Job.**\n- [ ] **2. Rows.**\n- [ ] **3. Bar.** {need}\n");
             let step = Plan::parse("docs/plans/x-plan.md", &text).unwrap().steps.remove(2);
             let needs: Vec<String> = step.needs.iter().map(ToString::to_string).collect();
-            (needs.join(" "), step.notes.blocked_by, step.mrs.len())
+            (needs.join(" "), step.notes.blocked_by().map(str::to_owned), step.mrs.len())
         };
         let steps = |needs: &str| (needs.to_owned(), None, 0);
         for need in [
@@ -447,6 +567,9 @@ mod tests {
         }
         assert_eq!(read("Needs #1 and #2."), steps("1 2"));
         assert_eq!(read("Needs #1 (!42)."), steps("1"));
+        for need in ["Needs #1 — !42", "Needs #1 - !42.", "Needs:\n  - #1 — !42", "Needs #1 — !2"] {
+            assert_eq!(read(need), ("1".to_owned(), None, 1), "{need}: it does the step, as after a letter");
+        }
         for need in ["Needs #1 from !42.", "Needs #1, in !42.", "Needs:\n  - #1 from !42"] {
             let (_, blocker, mrs) = read(need);
             assert_eq!((blocker.is_some(), mrs), (true, 0), "{need}: !42 is no MR of this step");
@@ -465,17 +588,17 @@ mod tests {
             assert_eq!(said(text), 1, "{text}");
         }
         let unread = plan("- [ ] **A. One.**\n- [ ] **B. Two.** Needs the table of A.");
-        assert!(step(&unread, "B").notes.blocked_by.is_some(), "it never reads as free to start");
+        assert!(step(&unread, "B").notes.blocked_by().is_some(), "it never reads as free to start");
         for text in ["Needs A once deployed.", "Needs a new table.", "Needs nothing."] {
             assert_eq!(said(text), 0, "{text}");
         }
     }
 
     #[test]
-    fn a_step_writes_its_mr_between_marks_and_that_of_a_slice_apart() {
+    fn a_step_writes_its_mr_between_marks_and_that_of_a_part_apart() {
         for under in [" !42", "\n    - !42", "\n\n    Done in !42", "\n    Done when: it reads. !42"] {
-            let sliced = &plan(&format!("- [ ] **A. One.**\n  - [x] A1 the reader{under}\n\n  Then !43.")).steps[0];
-            assert_eq!((sliced.mrs.len(), sliced.slice_mrs.len()), (1, 1), "{under}");
+            let parted = &plan(&format!("- [ ] **A. One.**\n  - [x] A1 the reader{under}\n\n  Then !43.")).steps[0];
+            assert_eq!((parted.mrs.len(), parted.part_mrs.len()), (1, 1), "{under}");
         }
         for text in ["**!42**", "`!42`", "<https://gitlab.com/acme/widgets/-/merge_requests/42>"] {
             assert_eq!(plan(&format!("- [ ] **A. One.** {text}")).steps[0].mrs.len(), 1, "{text}");
@@ -509,7 +632,7 @@ mod tests {
         for blocker in blockers.into_iter().chain(in_words).chain(by_link.iter().map(String::as_str)) {
             for text in [format!("Needs {blocker}."), format!("Depends on {blocker}"), format!("Needs:\n  - {blocker}")] {
                 let step = read(&text);
-                assert_eq!((step.notes.blocked_by.as_deref(), step.mrs.len()), (Some(blocker), 0), "{text}");
+                assert_eq!((step.notes.blocked_by(), step.mrs.len()), (Some(blocker), 0), "{text}");
             }
         }
         for text in [
@@ -523,7 +646,7 @@ mod tests {
             "Needs [A](#a) !42",
         ] {
             let step = read(text);
-            assert_eq!((step.notes.blocked_by, step.needs.len(), step.mrs.len()), (None, 1, 1), "{text}");
+            assert_eq!((step.notes.blocked_by(), step.needs.len(), step.mrs.len()), (None, 1, 1), "{text}");
         }
         for text in [
             "Needs review: !42",
@@ -534,9 +657,9 @@ mod tests {
             "Needs [A], done in [!42](https://gitlab.com/acme/widgets/-/merge_requests/42)",
         ] {
             let step = read(text);
-            assert_eq!((step.notes.blocked_by, step.mrs.len()), (None, 1), "{text}");
+            assert_eq!((step.notes.blocked_by(), step.mrs.len()), (None, 1), "{text}");
         }
-        assert_eq!(read("\n  - [ ] B1 the reader. Needs !42.\n  - [ ] B2 the rows. !43").slice_mrs.len(), 1, "a slice too");
+        assert_eq!(read("\n  - [ ] B1 the reader. Needs !42.\n  - [ ] B2 the rows. !43").part_mrs.len(), 1, "a part too");
     }
 
     #[test]
@@ -557,11 +680,11 @@ mod tests {
     fn a_need_and_a_blocker_in_one_sentence_are_both_read() {
         let plan = plan("- [ ] **A. One.**\n- [ ] **B. Two.** Fast; small. Needs A; blocked by the quota.");
         let b = step(&plan, "B");
-        assert_eq!((b.notes.blocked_by.as_deref(), b.notes.text.as_str()), (Some("the quota"), "Fast; small."));
+        assert_eq!((b.notes.blocked_by(), b.notes.text.as_str()), (Some("the quota"), "Fast; small."));
     }
 
     #[test]
-    fn what_a_slice_needs_is_its_own_whatever_its_bullet() {
+    fn what_a_part_needs_is_its_own_whatever_its_bullet() {
         for bullet in ["-", "*", "1."] {
             assert_eq!(needs_of_c(&format!("\n  {bullet} [ ] C1 the reader. Needs A.")), "C:", "{bullet}");
         }
@@ -651,7 +774,7 @@ mod tests {
     }
 
     #[test]
-    fn a_slice_names_the_step_it_is_part_of() {
+    fn a_part_names_the_step_it_is_in() {
         let plan = plan("- [ ] **A1. a.**\n- [ ] **A10. b.**\n- [ ] **B. c.**\n- [ ] **I2. d.**");
         let named = |id: &str| plan.step_named(id).map(|at| plan.steps[at].id.to_string());
         let cases = [

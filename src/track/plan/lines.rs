@@ -76,6 +76,8 @@ pub(super) fn sections<'l, 'a>(lines: &'l [Line<'a>]) -> impl Iterator<Item = &'
 /// A list item at the start of a line, with everything indented under it.
 pub(super) struct Item<'a> {
     pub(super) line: usize,
+    /// `2` for `2. …`.
+    pub(super) number: Option<usize>,
     /// Its bullet left out of the first one.
     lines: Vec<Line<'a>>,
 }
@@ -86,7 +88,7 @@ pub(super) fn items<'a>(section: &[Line<'a>]) -> Vec<Item<'a>> {
     let (mut is_open, mut after_blank) = (false, false);
     for line in section {
         if let Some(text) = without_bullet(line.text.strip_prefix(' ').unwrap_or(line.text)).filter(|_| !line.is_code) {
-            items.push(Item { line: line.number, lines: vec![Line { text, ..*line }] });
+            items.push(Item { line: line.number, number: number_of(line.text), lines: vec![Line { text, ..*line }] });
             is_open = true;
         } else if let Some(item) = items.last_mut().filter(|_| is_open) {
             let is_indented = line.text.starts_with([' ', '\t']);
@@ -96,6 +98,12 @@ pub(super) fn items<'a>(section: &[Line<'a>]) -> Vec<Item<'a>> {
         after_blank = line.is_blank();
     }
     items
+}
+
+/// The one a line of a numbered list starts with.
+fn number_of(text: &str) -> Option<usize> {
+    let text = text.trim_start();
+    text[..text.find(|c: char| !c.is_ascii_digit())?].parse().ok()
 }
 
 pub(super) fn without_bullet(text: &str) -> Option<&str> {

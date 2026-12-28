@@ -344,8 +344,8 @@ fn about_line(track: &Track, theme: Theme, now: DateTime<Utc>) -> String {
 fn step_row(track: &Track, step: &Step, kind: Kind, now: DateTime<Utc>) -> Vec<Cell> {
     let (why, age) = match (&step.turn, step.stage) {
         (Some(turn), _) => (why(turn, step), age_of(turn, now)),
-        (None, Stage::Blocked) => (render::truncate(step.blocked_by().unwrap_or_default(), BLOCKER_W), String::new()),
-        (None, _) => (String::new(), String::new()),
+        (None, Stage::Blocked) => (render::truncate(&step.blocked_by().unwrap_or_default(), BLOCKER_W), String::new()),
+        (None, _) => (step.parts_words().unwrap_or_default(), String::new()),
     };
     let joined = track.joined_guess(step).map(|guess| format!("{}? may do it", kind.reference(guess.mr.number)));
     let why = joined.into_iter().chain(Some(why).filter(|why| !why.is_empty())).collect::<Vec<_>>().join(" · ");
@@ -552,6 +552,16 @@ mod tests {
     #[test]
     fn a_plan_prints_its_steps_left_what_can_start_and_what_to_check() {
         insta::assert_snapshot!(text(&planned(), &AgentCounts::default(), Some(&"acme/widgets".into()), GitLab, Theme::plain(), now()));
+    }
+
+    #[test]
+    fn a_step_says_how_many_parts_are_done_or_the_question_that_blocks_it() {
+        let steps = "- [ ] **A. Mail.**\n  - [x] A1. x.\n  - [ ] A2. y.\n- [ ] **B. Send.** Blocked by open question 1.\n";
+        let track = plan_track(&format!("## Steps\n{steps}\n## Open questions\n1. **Who pays.** Finance?\n"));
+        let page = text(&[track], &AgentCounts::default(), Some(&"acme/widgets".into()), GitLab, Theme::plain(), now());
+        let rows: Vec<String> = page.lines().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
+        assert!(rows.contains(&"A Mail can start 1 of 2 parts done".to_owned()), "{page}");
+        assert!(rows.contains(&"B Send blocked Who pays".to_owned()), "{page}");
     }
 
     /// The bulk export plan, mine, and an MR that says, in prose, that it does its step C.

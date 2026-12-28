@@ -402,7 +402,8 @@ pub(super) fn turn_with_no_open_mr(agents: &[StepAgent], mrs: &[Member], stage: 
         SessionState::Working | SessionState::Done | SessionState::Stopped => None,
     });
     says.or_else(|| {
-        let why = agents.iter().filter(|_| stage == Stage::CanStart).find_map(|agent| match agent.state() {
+        let did_a_part = |agent: &StepAgent| mrs.iter().any(|member| agent.mrs.contains(&member.mr.key()));
+        let why = agents.iter().filter(|agent| stage == Stage::CanStart && !did_a_part(agent)).find_map(|agent| match agent.state() {
             SessionState::Waiting => Some((agent, "its agent waits for you on another step")),
             SessionState::Done if agent.is_session_read() => Some((agent, "its agent finished, and no MR does the step yet")),
             SessionState::Done => Some((agent, "its agent finished, and you read its other step first")),

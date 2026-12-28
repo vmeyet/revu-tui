@@ -267,7 +267,7 @@ mod tests {
 
     #[test]
     fn a_review_request_to_me_pins_it_against_stale_and_approved_but_not_against_not_ready() {
-        let asked = |state| QueueMr { reviewers: vec![ReviewerState { username: "me".into(), state }], ..mr() };
+        let asked = |state| QueueMr { reviewers: vec![ReviewerState { username: "me".into(), state, is_bot: false }], ..mr() };
         let old_and_approved = |m: QueueMr| QueueMr {
             updated_at: now() - chrono::Duration::days(40),
             approved_by: vec!["omar".into()],

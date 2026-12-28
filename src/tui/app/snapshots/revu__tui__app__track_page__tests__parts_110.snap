@@ -1,0 +1,30 @@
+---
+source: src/tui/app/track_page.rs
+expression: "render(&mut app, 110, 26)"
+---
+╭ Tracks › Digest ───────────────────────────────────────────╮╭ B Send ──────────────────────────────────────╮
+│                                                            ││ OPEN QUESTION                                │
+│   ░░░ ░░░                                    0 of 2 merged ││ 1 Who pays. Finance, or us?                  │
+│    A   B                                                   ││                                              │
+│                                                            ││ NEXT                                         │
+│   ── STEPS · 2 ─────────────────────────────────────────── ││ blocked · Who pays                           │
+│   ○ A Mail                                     can start   ││                                              │
+│   │   1 of 2 parts done · frees B                          ││ NEEDS                                        │
+│ ▎ × B Send                                       blocked   ││ ○ A Mail                           can start │
+│ ▎     Who pays                                             ││                                              │
+│                                                            ││ NO MR YET                                    │
+│                                                            ││ y copies this step as a brief. Its MR shows  │
+│                                                            ││ here once its description ends with:         │
+│                                                            ││ Plan: docs/plans/digest.md#B                 │
+│                                                            ││                                              │
+│                                                            ││                                              │
+│                                                            ││                                              │
+│                                                            ││                                              │
+│                                                            ││                                              │
+│                                                            ││                                              │
+│                                                            ││                                              │
+│                                                            ││                                              │
+│                                                            ││                                              │
+│                                                            ││                                              │
+╰────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────╯
+ gitlab.com · nina · B: Who pays, y copies its brief                                                   ? help

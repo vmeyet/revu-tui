@@ -9,7 +9,7 @@ expression: "render(&mut on_step(plan_with_agents(), \"B\"), 110, 40)"
 │   p○ A  B?  C»  D◌   E   F                                 ││ here: it is on the branch of the step        │
 │                                                            ││                                              │
 │   ── BEFORE · 1 ────────────────────────────────────────── ││ Read 1,000 rows at a time (D1).              │
-│   ◐     p1○ Bigger disk for the workers       read agent   ││ - [ ] B1 the reader. Needs Z.                │
+│   ◐     p1○ Bigger disk for the workers       read agent   ││ - [ ] B1 the reader. Needs A.                │
 │   │         no MR yet · frees 6 steps                      ││   ```sh                                      │
 │   │                                                        ││   # Needs C.                                 │
 │   │     ── STEPS · 6 ───────────────────────────────────── ││   export --all                               │
