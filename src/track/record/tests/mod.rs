@@ -6,14 +6,14 @@ mod moved;
 use super::*;
 use crate::forge::MergeVerdict;
 use crate::track::fixture::{self, mr, today};
-use crate::track::{Choice, Drift, Plan, Plans, Stage, TrackField, TrackText};
+use crate::track::{Choice, Drift, MyPart, Plan, Plans, Stage, TrackField, TrackText};
 
 const PATH: &str = "docs/plans/export-plan.md";
 const MOVED: &str = "docs/plans/done/export-plan.md";
 
 fn plan() -> Plans {
     let plan = Plan::parse(PATH, "## Steps\n- [ ] **A. Job.**\n- [ ] **B. Rows.** Needs A.\n").unwrap();
-    Plans { project: "acme/widgets".into(), plans: vec![plan.with_my_change(true)] }
+    Plans { project: "acme/widgets".into(), plans: vec![plan.of_mine()] }
 }
 
 /// The MR of step A of `plan`, and the one of step B.
@@ -532,7 +532,7 @@ fn a_plan_first_read_once_its_stack_was_past_takes_its_mrs_over() {
 fn a_plan_with_work_left_and_no_open_mr_shows_for_30_days_or_while_i_change_it() {
     let [a, _] = of_plan();
     let memory = landed(Memory::default(), &open([a.clone()]), Some(&plan())).with_found(vec![found(&a, MrState::Merged)]);
-    let of_others = Plans { plans: plan().plans.into_iter().map(|plan| plan.with_my_change(false)).collect(), ..plan() };
+    let of_others = Plans { plans: plan().plans.into_iter().map(|plan| plan.with_my_part(MyPart::default())).collect(), ..plan() };
     assert_eq!([29, 30].map(|days| shown_after(days, &memory, &open([]), Some(&of_others))), [1, 0]);
     assert_eq!(shown_after(100, &memory, &open([]), Some(&plan())), 1);
 }
@@ -634,7 +634,7 @@ fn mrs_that_merged_into_each_other_are_merged() {
 /// Two steps that name their MRs, in the file at `path`.
 fn plan_at(path: &str) -> Plans {
     let plan = Plan::parse(path, "## Steps\n- [ ] **A. Job.** !1\n- [ ] **B. Rows.** Needs A. !2\n").unwrap();
-    Plans { project: "acme/widgets".into(), plans: vec![plan.with_my_change(true)] }
+    Plans { project: "acme/widgets".into(), plans: vec![plan.of_mine()] }
 }
 
 #[test]
@@ -834,13 +834,13 @@ fn an_mr_merged_into_a_branch_that_lives_on_is_done_though_the_cache_says_it_bui
 /// Two steps, of which `mr` does the second.
 fn plan_at_with(path: &str, mr: &str) -> Plans {
     let plan = Plan::parse(path, &format!("## Steps\n- [ ] **A. Job.**\n- [ ] **B. Rows.** {mr}\n")).unwrap();
-    Plans { project: "acme/widgets".into(), plans: vec![plan.with_my_change(true)] }
+    Plans { project: "acme/widgets".into(), plans: vec![plan.of_mine()] }
 }
 
 #[test]
 fn an_mr_a_step_needs_is_not_the_one_that_does_it() {
     let text = "## Steps\n- [ ] **A. Job.**\n- [ ] **B. Rows.** Needs !99 merged first.\n- [ ] **C. Bar.** Depends on !98.\n";
-    let plans = Plans { project: "acme/widgets".into(), plans: vec![Plan::parse(PATH, text).unwrap().with_my_change(true)] };
+    let plans = Plans { project: "acme/widgets".into(), plans: vec![Plan::parse(PATH, text).unwrap().of_mine()] };
     let others = [mr(99, "omar", "unrelated-fix", "main"), mr(98, "omar", "other-fix", "main")];
     let memory = landed(Memory::default(), &open(others.clone()), Some(&plans));
     let merged = memory.clone().with_found(others.iter().map(|mr| found(mr, MrState::Merged)).collect());

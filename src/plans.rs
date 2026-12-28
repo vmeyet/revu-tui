@@ -4,7 +4,7 @@ use crate::blocking;
 use crate::cache::{Cache, keys};
 use crate::log::OrWarn as _;
 use crate::open::{Checkout, safe_path};
-use crate::track::{Plan, Plans};
+use crate::track::{MyPart, Plan, Plans};
 use anyhow::{Context as _, Result, bail, ensure};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::process::Stdio;
 use tokio::io::AsyncWriteExt as _;
+use tokio::time::error::Elapsed;
 
 /// The default branch, and the only name to trust for it: anyone who may push can make a `master`.
 const DEFAULT_BRANCH: &str = "refs/remotes/origin/HEAD";
@@ -21,9 +22,11 @@ const MOST_BYTES: usize = 256 * 1024;
 const MOST_BYTES_IN_ALL: usize = 16 * 1024 * 1024;
 /// A plan I changed since is work of mine that goes on.
 const RECENT_DAYS: i64 = 30;
-/// Bump it when a file left out before is read now: such a file is not in the cache.
-const READER_VERSION: u32 = 2;
-/// git answers from its own files; past this it is stuck.
+/// Bump it when a file left out before is read now, or when more is read of each: neither is in the cache.
+const READER_VERSION: u32 = 3;
+/// Every Markdown file, as a plan may have been written outside the folder and moved there since.
+const MARKDOWN: &str = ":(top,icase)*.md";
+/// git answers from its own files; past this it is stuck, or the history is too long to read.
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// The plan files as last read, kept in the cache.
@@ -38,14 +41,31 @@ pub(crate) struct PlanFiles {
 struct PlanFile {
     path: String,
     text: String,
-    /// When I last committed to it, within `RECENT_DAYS` of the reading.
+    #[serde(flatten)]
+    history: FileHistory,
+}
+
+/// What the commits say I did in a file, wherever it was before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct FileHistory {
+    /// I wrote its first version.
+    is_by_me: bool,
+    /// When I last committed to it.
     changed_by_me: Option<DateTime<Utc>>,
+}
+
+/// The history of each file by its path, as far as git has it.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Histories {
+    by_path: HashMap<String, FileHistory>,
+    /// git may have more of it later though the folder stays the same, so it is asked again.
+    may_grow: bool,
 }
 
 /// The plans under `folder`; none when the default branch has no such folder.
 pub(crate) async fn read(checkout: &Checkout, folder: &str, cache: &Cache, now: DateTime<Utc>) -> Result<Plans> {
     let files = match Folder::find(&checkout.root, folder).await? {
-        Some(folder) => folder.files(cache, &keys::plans(&checkout.project), now).await?,
+        Some(folder) => folder.files(cache, &keys::plans(&checkout.project)).await?,
         None => vec![],
     };
     let project = checkout.project.clone();
@@ -54,8 +74,20 @@ pub(crate) async fn read(checkout: &Checkout, folder: &str, cache: &Cache, now: 
 
 impl PlanFile {
     fn plan(&self, now: DateTime<Utc>) -> Option<Plan> {
-        let is_recent = self.changed_by_me.is_some_and(|changed| now - changed < Duration::days(RECENT_DAYS));
-        Some(Plan::parse(&self.path, &self.text)?.with_my_change(is_recent))
+        let changed_lately = self.history.changed_by_me.is_some_and(|changed| now - changed < Duration::days(RECENT_DAYS));
+        let part = MyPart { wrote_first: self.history.is_by_me, changed_lately };
+        Some(Plan::parse(&self.path, &self.text)?.with_my_part(part))
+    }
+}
+
+impl FileHistory {
+    fn first_written(is_by_me: bool) -> Self {
+        Self { is_by_me, changed_by_me: None }
+    }
+
+    /// Once I committed to it at `time`, `None` when somebody else did.
+    fn changed(self, time: Option<DateTime<Utc>>) -> Self {
+        Self { changed_by_me: self.changed_by_me.max(time), ..self }
     }
 }
 
@@ -79,7 +111,7 @@ impl<'a> Folder<'a> {
     }
 
     /// From the cache under `key` while the folder did not change.
-    async fn files(&self, cache: &Cache, key: &str, now: DateTime<Utc>) -> Result<Vec<PlanFile>> {
+    async fn files(&self, cache: &Cache, key: &str) -> Result<Vec<PlanFile>> {
         let me = Author::here(self.root).await;
         let version = format!("{READER_VERSION} {} {} {} <{}>", self.path, self.tree, me.name, me.email);
         let (cached, name) = (cache.clone(), key.to_owned());
@@ -87,22 +119,19 @@ impl<'a> Folder<'a> {
         if let Some(kept) = kept.filter(|kept| kept.version == version) {
             return Ok(kept.files);
         }
-        let mine = match self.changed_by(&me, now).await {
-            Ok(mine) => mine,
-            Err(error) => {
-                tracing::warn!("no plan is known to be mine: {error:#}");
-                return self.read_files(HashMap::new()).await;
-            }
-        };
-        let read = PlanFiles { version, files: self.read_files(mine).await? };
+        let histories = histories(self.root, &me).await;
+        let read = PlanFiles { version, files: self.read_files(&histories.by_path).await? };
+        if histories.may_grow {
+            return Ok(read.files);
+        }
         let (cache, name, saved) = (cache.clone(), key.to_owned(), read.clone());
         blocking::run(move || cache.write(&name, &saved)).await.or_warn("caching the plans");
         Ok(read.files)
     }
 
-    /// `mine` says when I last changed the files I did. A file a partial clone has not fetched fails them all: it may be a plan,
-    /// and one that is not read must not pass for one that is no more.
-    async fn read_files(&self, mine: HashMap<String, DateTime<Utc>>) -> Result<Vec<PlanFile>> {
+    /// A file a partial clone has not fetched fails them all: it may be a plan, and one that is not read must not pass for one that
+    /// is no more.
+    async fn read_files(&self, histories: &HashMap<String, FileHistory>) -> Result<Vec<PlanFile>> {
         let listed = git(self.root, &["ls-tree", "-r", "-l", "-z", &self.tree], "").await.with_context(|| how_to_fetch(self.path))?;
         let listed = String::from_utf8_lossy(&listed);
         let listed: Vec<Blob> = listed.split('\0').filter_map(Blob::listed).collect();
@@ -117,21 +146,53 @@ impl<'a> Folder<'a> {
         let ids: String = blobs.iter().map(|blob| format!("{}\n", blob.id)).collect();
         let printed = git(self.root, &["cat-file", "--batch"], &ids).await?;
         let folder = self.path.to_owned();
-        let file = move |(blob, text): (Blob, String)| {
+        let plan = move |(blob, text): (Blob, String)| {
             let path = format!("{folder}/{}", blob.path);
-            Plan::parse(&path, &text)?;
-            Some(PlanFile { changed_by_me: mine.get(&path).copied(), path, text })
+            Plan::parse(&path, &text).map(|_| (path, text))
         };
-        blocking::run(move || Ok(blobs.into_iter().zip(texts_of(&printed)).filter_map(file).collect())).await
+        let plans: Vec<(String, String)> =
+            blocking::run(move || Ok(blobs.into_iter().zip(texts_of(&printed)).filter_map(plan).collect())).await?;
+        let with_history = |(path, text): (String, String)| {
+            let history = histories.get(&path).copied().unwrap_or_default();
+            PlanFile { path, text, history }
+        };
+        Ok(plans.into_iter().map(with_history).collect())
     }
+}
 
-    /// The files `author` committed to in the last `RECENT_DAYS`, and when they last did.
-    async fn changed_by(&self, author: &Author, now: DateTime<Utc>) -> Result<HashMap<String, DateTime<Utc>>> {
-        let since = format!("--since=@{}", (now - Duration::days(RECENT_DAYS)).timestamp());
-        let args = ["-c", "core.quotepath=off", "log", &since, "--no-show-signature", "--no-color", "--no-renames", "--no-relative"];
-        let args = [&args[..], &["--name-only", "--format=@%ct %aN <%aE>", DEFAULT_BRANCH, "--", self.path]].concat();
-        Ok(changed_by(author, &String::from_utf8_lossy(&git(self.root, &args, "").await?)))
-    }
+/// What `me` did in the Markdown files of the default branch, all read at once. When git cannot tell, nobody is known to have
+/// written them.
+async fn histories(root: &Path, me: &Author) -> Histories {
+    read_histories(root, me).await.unwrap_or_else(|error| {
+        tracing::warn!("no plan is known to be mine: {error:#}");
+        // A history too long to read would keep git busy on every refresh.
+        let is_too_long = error.is::<Elapsed>();
+        Histories { may_grow: !is_too_long, ..Histories::default() }
+    })
+}
+
+async fn read_histories(root: &Path, me: &Author) -> Result<Histories> {
+    let is_shallow = git(root, &["rev-parse", "--is-shallow-repository"], "").await?.starts_with(b"true");
+    // The first commit of a shallow clone reads as the author of every file there was: it says nothing.
+    let least_parents = if is_shallow { "--min-parents=1" } else { "--min-parents=0" };
+    let log = match log_of_markdown(root, "-M", least_parents).await {
+        Err(error) if !error.is::<Elapsed>() => {
+            tracing::warn!("only the files moved with no change keep their author: {error:#}");
+            log_of_markdown(root, "-M100%", least_parents).await?
+        }
+        log => log?,
+    };
+    let me = me.clone();
+    let by_path = blocking::run(move || Ok(histories_in(&me, &String::from_utf8_lossy(&log)))).await?;
+    Ok(Histories { by_path, may_grow: is_shallow })
+}
+
+/// The commits to the Markdown files, the oldest first. `renames` says how alike two files are for one to be the other moved: a partial
+/// clone lacks the old files, so there git can only tell those that read the same.
+async fn log_of_markdown(root: &Path, renames: &str, least_parents: &str) -> Result<Vec<u8>> {
+    let args = ["-c", "core.quotepath=off", "-c", "log.follow=false", "log", "--reverse", "--topo-order", renames, least_parents];
+    let printed = ["--no-show-signature", "--no-color", "--no-relative", "--name-status", "--format=@%ct %aN <%aE>"];
+    git(root, &[&args[..], &printed, &[DEFAULT_BRANCH, "--", MARKDOWN]].concat(), "").await
 }
 
 /// For a partial clone, which reads a file from the forge only when a command needs it.
@@ -177,7 +238,7 @@ fn texts_of(printed: &[u8]) -> Vec<String> {
 }
 
 /// Who git writes in a commit.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Author {
     name: String,
     email: String,
@@ -198,20 +259,42 @@ impl Author {
     }
 }
 
-/// The files of `log` whose last change by `me` it dates. My name or my email is enough: a forge that squashes an MR may
-/// write another email of mine.
-fn changed_by(me: &Author, log: &str) -> HashMap<String, DateTime<Utc>> {
-    let is_me = |author: &str| Author::written(author).is_some_and(|author| author.name == me.name || author.email == me.email);
-    let mut changed = HashMap::new();
-    let mut mine = None;
-    for line in log.lines().filter(|line| !line.is_empty()) {
-        if let Some((time, author)) = line.strip_prefix('@').and_then(|line| line.split_once(' ')) {
-            mine = time.parse().ok().and_then(|time| DateTime::from_timestamp(time, 0)).filter(|_| is_me(author));
-        } else if let Some(time) = mine {
-            changed.entry(line.to_owned()).or_insert(time);
-        }
+/// What a commit did to a file.
+struct Change<'a> {
+    /// `A` for a new file, `D` for one deleted, `R087` for one moved.
+    kind: &'a str,
+    path: &'a str,
+    moved_to: Option<&'a str>,
+}
+
+impl<'a> Change<'a> {
+    /// From `M\t<path>`, or `R087\t<old path>\t<new path>`.
+    fn written(line: &'a str) -> Option<Self> {
+        let mut parts = line.split('\t');
+        Some(Self { kind: parts.next()?, path: parts.next()?, moved_to: parts.next() })
     }
-    changed
+}
+
+/// The history of the files of `log`, its oldest commit first. My name or my email is enough: a forge that squashes an MR may
+/// write another email of mine.
+fn histories_in(me: &Author, log: &str) -> HashMap<String, FileHistory> {
+    let is_me = |author: &str| Author::written(author).is_some_and(|author| author.name == me.name || author.email == me.email);
+    let mut histories: HashMap<String, FileHistory> = HashMap::new();
+    let mut mine_at = None;
+    for line in log.lines() {
+        if let Some((time, author)) = line.strip_prefix('@').and_then(|line| line.split_once(' ')) {
+            mine_at = time.parse().ok().and_then(|time| DateTime::from_timestamp(time, 0)).filter(|_| is_me(author));
+            continue;
+        }
+        let Some(Change { kind, path, moved_to }) = Change::written(line) else { continue };
+        let known = histories.remove(path);
+        if kind == "D" {
+            continue;
+        }
+        let history = known.unwrap_or_else(|| FileHistory::first_written(kind == "A" && mine_at.is_some()));
+        histories.insert(moved_to.unwrap_or(path).to_owned(), history.changed(mine_at));
+    }
+    histories
 }
 
 /// What `git` prints in `root` once fed `input`.
@@ -281,8 +364,8 @@ pub(crate) mod tests {
     async fn files_in(repo: &Repo) -> Vec<PlanFile> {
         let root = repo.path();
         let folder = Folder::find(&root, "docs/plans").await.unwrap().unwrap();
-        let mine = folder.changed_by(&Author::here(&root).await, now()).await.unwrap();
-        folder.read_files(mine).await.unwrap()
+        let histories = read_histories(&root, &Author::here(&root).await).await.unwrap();
+        folder.read_files(&histories.by_path).await.unwrap()
     }
 
     #[tokio::test]
@@ -337,13 +420,67 @@ pub(crate) mod tests {
         assert_eq!(read_in(&repo, &Cache::in_dir(dir.path())).await.plans, []);
     }
 
+    /// Commits all of `repo` as `name`, a clone's `origin/main` with it.
+    fn pushed_by(repo: &Repo, name: &str) {
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-qm", "plans", "--author", &format!("{name} <{name}@acme.test>")]);
+        repo.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    }
+
+    /// Three specs omar moved to the plans in one commit: his own `a.md`, and `b.md` and `c.md` that nina wrote. The text of `b.md`
+    /// changed on the way. Nina asks.
+    fn with_plans_moved() -> Repo {
+        let repo = with_plans(&[("README.md", "acme")]);
+        std::fs::create_dir_all(repo.path().join("docs/specs")).unwrap();
+        for (name, path) in [("omar", "docs/specs/a.md"), ("nina", "docs/specs/b.md"), ("nina", "docs/specs/c.md")] {
+            repo.write(path, &format!("{PLAN}\n{path}\n{}", format!("What {name} wrote.\n").repeat(9)));
+            pushed_by(&repo, name);
+        }
+        for file in ["a.md", "b.md", "c.md"] {
+            repo.git(&["mv", &format!("docs/specs/{file}"), &format!("docs/plans/{file}")]);
+        }
+        repo.write("docs/plans/b.md", &format!("{PLAN}\nMoved.\n{}", "What nina wrote.\n".repeat(9)));
+        pushed_by(&repo, "omar");
+        repo
+    }
+
+    fn by_me(files: &[PlanFile]) -> Vec<(&str, bool)> {
+        files.iter().map(|file| (file.path.as_str(), file.history.is_by_me)).collect()
+    }
+
     #[tokio::test]
-    async fn a_plan_i_committed_to_lately_is_mine() {
-        let repo = with_plans(&[("docs/plans/a.md", PLAN)]);
-        assert!(files_in(&repo).await[0].changed_by_me.is_some());
-        repo.git(&["config", "user.name", "omar"]);
-        repo.git(&["config", "user.email", "omar@acme.test"]);
-        assert_eq!(files_in(&repo).await[0].changed_by_me, None);
+    async fn a_plan_is_by_who_wrote_its_first_version_wherever_its_file_was() {
+        let repo = with_plans_moved();
+        assert_eq!(by_me(&files_in(&repo).await), [("docs/plans/a.md", false), ("docs/plans/b.md", true), ("docs/plans/c.md", true)]);
+    }
+
+    /// `upstream` with only its last commit, as `git clone --depth 1` leaves it.
+    fn shallow_clone(upstream: &Repo) -> Repo {
+        let clone = fetched(upstream, "--depth=1");
+        clone.git(&["config", "user.name", "nina"]);
+        clone
+    }
+
+    #[tokio::test]
+    async fn nobody_wrote_the_plans_of_a_shallow_clone_until_it_has_their_first_commit() {
+        let upstream = with_plans(&[("docs/plans/a.md", PLAN)]);
+        upstream.write("docs/plans/b.md", PLAN);
+        pushed_by(&upstream, "nina");
+        let (clone, dir) = (shallow_clone(&upstream), tempfile::tempdir().unwrap());
+        let cache = Cache::in_dir(dir.path());
+        let mine = async || read_in(&clone, &cache).await.plans.iter().filter(|plan| plan.is_by_me()).count();
+        assert_eq!(mine().await, 0, "the only commit it has reads as if it wrote every file");
+        clone.git(&["fetch", "-q", "--unshallow", "origin"]);
+        assert_eq!(mine().await, 2);
+    }
+
+    #[tokio::test]
+    async fn a_partial_clone_without_the_old_files_knows_who_wrote_the_plans_that_moved_unchanged() {
+        let upstream = with_plans_moved();
+        let clone = fetched(&upstream, "--filter=blob:none");
+        clone.git(&["config", "user.name", "nina"]);
+        clone.git(&["archive", "-o", "/dev/null", "origin/HEAD:docs/plans"]);
+        assert_eq!(by_me(&files_in(&clone).await), [("docs/plans/a.md", false), ("docs/plans/b.md", false), ("docs/plans/c.md", true)]);
     }
 
     #[tokio::test]
@@ -368,14 +505,14 @@ pub(crate) mod tests {
         assert!(failed.to_string().contains("git remote set-head origin --auto"), "{failed:#}");
     }
 
-    /// A clone of `upstream` that fetches only what `filter` lets through.
-    fn partial_clone(upstream: &Repo, filter: &str) -> Repo {
+    /// A clone of `upstream` that fetches only what `option` lets through.
+    fn fetched(upstream: &Repo, option: &str) -> Repo {
         upstream.git(&["config", "uploadpack.allowFilter", "true"]);
         upstream.git(&["config", "uploadpack.allowAnySHA1InWant", "true"]);
         upstream.git(&["branch", "-f", "main", "HEAD"]);
         let clone = Repo::new();
         clone.git(&["remote", "add", "origin", &format!("file://{}", upstream.path().display())]);
-        clone.git(&["fetch", "-q", filter, "origin"]);
+        clone.git(&["fetch", "-q", option, "origin"]);
         clone.git(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
         clone
     }
@@ -384,7 +521,7 @@ pub(crate) mod tests {
     async fn plans_a_partial_clone_has_not_fetched_are_unknown_and_read_once_it_has() {
         let upstream = with_plans(&[("docs/plans/a.md", PLAN)]);
         for filter in ["--filter=blob:none", "--filter=tree:0"] {
-            let (clone, dir) = (partial_clone(&upstream, filter), tempfile::tempdir().unwrap());
+            let (clone, dir) = (fetched(&upstream, filter), tempfile::tempdir().unwrap());
             let (checkout, cache) = (Checkout { root: clone.path(), project: "acme/widgets".into() }, Cache::in_dir(dir.path()));
             let failed = format!("{:#}", read(&checkout, "docs/plans", &cache, now()).await.unwrap_err());
             assert!(failed.contains("git archive -o /dev/null 'origin/HEAD:docs/plans'"), "{filter}: {failed}");
@@ -393,14 +530,32 @@ pub(crate) mod tests {
         }
     }
 
+    /// `log` as nina reads it: each file with who wrote it, and the time of my last change.
+    fn read_log(log: &str) -> Vec<(String, bool, Option<i64>)> {
+        let histories = histories_in(&Author::written("Nina <nina@acme.test> 5 +0100").unwrap(), log);
+        let mut read: Vec<_> = histories
+            .into_iter()
+            .map(|(path, history)| (path, history.is_by_me, history.changed_by_me.map(|time| time.timestamp())))
+            .collect();
+        read.sort();
+        read
+    }
+
     #[test]
     fn my_last_change_counts_under_my_name_or_my_email() {
-        let log = "@30 Nina <nina@forge.test>\n\ndocs/a.md\n@20 omar <omar@acme.test>\n\ndocs/b.md\n@10 n <nina@acme.test>\n\ndocs/a.md\ndocs/b.md\n";
-        let mut changed: Vec<(String, i64)> = changed_by(&Author::written("Nina <nina@acme.test> 5 +0100").unwrap(), log)
-            .into_iter()
-            .map(|(path, time)| (path, time.timestamp()))
-            .collect();
-        changed.sort();
-        assert_eq!(changed, [("docs/a.md".to_owned(), 30), ("docs/b.md".to_owned(), 10)]);
+        let log =
+            "@10 n <nina@acme.test>\n\nA\ta.md\nA\tb.md\n@20 omar <omar@acme.test>\n\nM\tb.md\n@30 Nina <nina@forge.test>\n\nM\ta.md\n";
+        assert_eq!(read_log(log), [("a.md".to_owned(), true, Some(30)), ("b.md".to_owned(), true, Some(10))]);
+    }
+
+    #[test]
+    fn a_file_written_again_once_deleted_is_by_who_wrote_it_last() {
+        let log = "@10 Nina <n>\n\nA\ta.md\n@20 omar <o>\n\nD\ta.md\n@30 omar <o>\n\nA\ta.md\n";
+        assert_eq!(read_log(log), [("a.md".to_owned(), false, None)]);
+    }
+
+    #[test]
+    fn a_file_whose_first_commit_git_lacks_is_by_nobody() {
+        assert_eq!(read_log("@10 Nina <n>\n\nR090\told.md\ta.md\n"), [("a.md".to_owned(), false, Some(10))]);
     }
 }

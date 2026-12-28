@@ -1,5 +1,5 @@
-//! All tracks: one card per track, a coloured block per step with its MR under it, then the steps that wait on the reader and the ones
-//! that can start.
+//! All tracks: a card per track of mine, a coloured block per step with its MR under it, then the steps that wait on the reader, the
+//! ones that can start, and a line per track of somebody else.
 use super::app::{App, List, ListRow, StepMark, TrackRow};
 use super::marks::{self, Marks};
 use super::queue_view::{BAR_W, author_of, bar, scope_name, settle, slot, stale_mark, tail_w, title_style};
@@ -31,6 +31,15 @@ const MOVE_W: usize = 15;
 const MOST_BEFORE: usize = 4;
 /// The widest title of a waiting step, so its track stays near.
 const TITLE_MAX: usize = 56;
+/// Under `VERY_WIDE`, a waiting step says its author only while its title keeps this many columns.
+const TITLE_BESIDE_AUTHOR: usize = 30;
+/// ` · omar`, beside the age of a waiting step.
+const AUTHOR_W: usize = 12;
+const AUTHORS_W: usize = 20;
+/// Between how far a track of somebody else went and what is in the way.
+const STATE_GAP: &str = "   ";
+/// The name of such a track keeps this many columns before the rest of its line.
+const LEAST_NAME_W: usize = 16;
 
 pub(super) type Spans = Vec<Span<'static>>;
 
@@ -44,8 +53,7 @@ pub(super) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     let theme = app.theme;
     app.areas.tracks = area;
     let rows = app.tracks.rows();
-    let sections = Sections::of_rows(&rows);
-    let title = title(app, &sections, usize::from(area.width.saturating_sub(4)));
+    let title = title(app, &rows, usize::from(area.width.saturating_sub(4)));
     let block = pane::framed(&theme, &title, true);
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -55,8 +63,9 @@ pub(super) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     }
     let (width, height) = (usize::from(inner.width), usize::from(inner.height));
     let columns = Columns::for_rows(app, &rows, width);
+    let other_columns = OtherColumns::for_rows(&rows, width);
     let selected = app.tracks.selected_in(&rows);
-    let heights: Vec<usize> = rows.iter().enumerate().map(|(at, row)| height_of(row, sections.at(at).is_some(), width)).collect();
+    let heights: Vec<usize> = rows.iter().enumerate().map(|(at, row)| height_of(row, heading(&rows, at).is_some(), width)).collect();
     let scroll = settle(app.tracks.scroll, selected, &heights, height);
     let mut lines: Vec<Line<'static>> = vec![];
     let (mut list_rows, mut named) = (vec![], vec![]);
@@ -65,21 +74,21 @@ pub(super) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
             break;
         }
         let selected = index == selected;
-        let lead = sections
-            .at(index)
+        let lead = heading(&rows, index)
             .map(|label| vec![Line::default(), indented(rule(theme, &label, width.saturating_sub(BAR_W)))])
             .unwrap_or_default();
         let drawn = match row {
-            TrackRow::Track(track) => Drawn { lead: vec![Line::default()], lines: card(app, track, selected, width) },
+            TrackRow::Mine(track) => Drawn { lead: vec![Line::default()], lines: card(app, track, selected, width) },
             TrackRow::Waiting(waiting) => Drawn { lead, lines: vec![waiting_line(app, waiting, &columns, selected, width)] },
             TrackRow::Startable(startable) => Drawn { lead, lines: vec![startable_line(app, *startable, &columns, selected)] },
+            TrackRow::Other(track) => Drawn { lead, lines: vec![other_line(app, track, &other_columns, selected, width)] },
         };
         let top = lines.len() + drawn.lead.len();
         if top < height {
             let shown = drawn.lines.len().min(height - top) as u16;
             list_rows.push(ListRow { area: Rect { y: inner.y + top as u16, height: shown, ..inner }, list: List::Tracks, index });
         }
-        if let TrackRow::Track(track) = row {
+        if let TrackRow::Mine(track) = row {
             named.extend(named_mrs(app, track, drawn.lines.iter().take(height.saturating_sub(top))));
         }
         lines.extend(drawn.lead);
@@ -91,27 +100,46 @@ pub(super) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     app.drawn.list_rows.extend(list_rows);
 }
 
-/// How many rows each part of the page holds, in the order it shows them.
-struct Sections {
-    tracks: usize,
-    waiting: usize,
-    startable: usize,
+/// The parts of the page; `TrackRow`s come one part after the other.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Mine,
+    WaitsOnMe,
+    CanStart,
+    Others,
 }
 
-impl Sections {
-    fn of_rows(rows: &[TrackRow<'_>]) -> Self {
-        let waiting = rows.iter().filter(|row| matches!(row, TrackRow::Waiting(_))).count();
-        let startable = rows.iter().filter(|row| matches!(row, TrackRow::Startable(_))).count();
-        Self { tracks: rows.len() - waiting - startable, waiting, startable }
+impl Section {
+    fn of_row(row: &TrackRow<'_>) -> Self {
+        match row {
+            TrackRow::Mine(_) => Self::Mine,
+            TrackRow::Waiting(_) => Self::WaitsOnMe,
+            TrackRow::Startable(_) => Self::CanStart,
+            TrackRow::Other(_) => Self::Others,
+        }
     }
 
-    /// The heading over the row at `index`, when it opens a list of steps.
-    fn at(&self, index: usize) -> Option<String> {
-        if self.waiting > 0 && index == self.tracks {
-            return Some(format!("WAITS ON YOU · {}", self.waiting));
+    /// `None` for the cards, which open the page.
+    fn label(self) -> Option<&'static str> {
+        match self {
+            Self::Mine => None,
+            Self::WaitsOnMe => Some("WAITS ON YOU"),
+            Self::CanStart => Some("CAN START"),
+            Self::Others => Some("OTHERS"),
         }
-        (self.startable > 0 && index == self.tracks + self.waiting).then(|| format!("CAN START · {}", self.startable))
     }
+
+    fn count(self, rows: &[TrackRow<'_>]) -> usize {
+        rows.iter().filter(|row| Self::of_row(row) == self).count()
+    }
+}
+
+/// `WAITS ON YOU · 3`, over the row at `index` when it is the first of its section.
+fn heading(rows: &[TrackRow<'_>], index: usize) -> Option<String> {
+    let section = Section::of_row(&rows[index]);
+    let is_first = index == 0 || Section::of_row(&rows[index - 1]) != section;
+    let label = section.label().filter(|_| is_first)?;
+    Some(format!("{label} · {}", section.count(rows)))
 }
 
 /// How long a fact stays in the title as its room shrinks, the first to go first.
@@ -124,18 +152,18 @@ enum Weight {
     WaitsOnMe,
 }
 
-/// `Tracks · acme/widgets · 1 agent asks you · 3 on you · 2 can start`; what waits on the reader is the last to go when `width` has
+/// `Tracks · acme/widgets · 1 agent asks you · 2 can start · 3 on you`; what waits on the reader is the last to go when `width` has
 /// no room for all of it.
-fn title(app: &App, sections: &Sections, width: usize) -> String {
+fn title(app: &App, rows: &[TrackRow<'_>], width: usize) -> String {
     let some = |count: usize, words: &str| (count > 0).then(|| format!("{count} {words}"));
     let [asking, working, in_no_track] = app.agent_counts().words();
-    let (on_me, can_start) = (some(sections.waiting, "on you"), some(sections.startable, "can start"));
+    let (on_me, can_start) = (some(Section::WaitsOnMe.count(rows), "on you"), some(Section::CanStart.count(rows), "can start"));
     let facts = [
         (Weight::Scope, Some(scope_name(app))),
         (Weight::WaitsOnMe, asking),
         (Weight::Working, working),
-        (Weight::WaitsOnMe, on_me),
         (Weight::CanStart, can_start),
+        (Weight::WaitsOnMe, on_me),
         (Weight::InNoTrack, in_no_track),
     ];
     let from = |least: Weight| {
@@ -156,10 +184,10 @@ fn nothing_shown(app: &App) -> &'static str {
 
 fn height_of(row: &TrackRow<'_>, has_heading: bool, width: usize) -> usize {
     match row {
-        TrackRow::Track(_) if width >= WIDE => 3,
-        TrackRow::Track(_) => 4,
-        TrackRow::Waiting(_) | TrackRow::Startable(_) if has_heading => 3,
-        TrackRow::Waiting(_) | TrackRow::Startable(_) => 1,
+        TrackRow::Mine(_) if width >= WIDE => 3,
+        TrackRow::Mine(_) => 4,
+        TrackRow::Waiting(_) | TrackRow::Startable(_) | TrackRow::Other(_) if has_heading => 3,
+        TrackRow::Waiting(_) | TrackRow::Startable(_) | TrackRow::Other(_) => 1,
     }
 }
 
@@ -185,13 +213,14 @@ fn named_mrs<'a>(app: &App, track: &Track, lines: impl Iterator<Item = &'a Line<
     track.steps.iter().filter_map(Step::next_mr).map(QueueMr::key).filter(|key| words.contains(app.hosts.reference(key).as_str())).collect()
 }
 
-/// The name and the goal of the track, else what is known of it, its blocks over their ids, how far it went and what
-/// is left to me.
+/// The name and the goal of the track, else what is known of it, its blocks over their ids, how far it went, or how long it still shows
+/// once finished, and what is left to me.
 fn card(app: &App, track: &Track, selected: bool, width: usize) -> Vec<Line<'static>> {
     let theme = app.theme;
     let bar = bar(theme, selected);
     let name = vec![bar.clone(), Span::styled(track.name.clone(), title_style(selected))];
-    let count = vec![Span::styled(track.progress(), Style::default().fg(theme.muted))];
+    let standing = track.finished_words().unwrap_or_else(|| track.progress());
+    let count = vec![Span::styled(standing, Style::default().fg(theme.muted))];
     let to_do = to_do(theme, track);
     if width < WIDE {
         let [squares, ids] = blocks(app, track, width.saturating_sub(bar.width() + TAIL_W));
@@ -202,7 +231,8 @@ fn card(app: &App, track: &Track, selected: bool, width: usize) -> Vec<Line<'sta
         ];
     }
     let blocks_w = (width / 3).clamp(40, 60);
-    let [squares, ids] = blocks(app, track, blocks_w).map(Line::from);
+    let wider_tail = tail_w(&count).saturating_sub(TAIL_W);
+    let [squares, ids] = blocks(app, track, blocks_w - wider_tail).map(Line::from);
     let beside = |blocks: Line<'static>, tail: Spans| spread(blocks.spans, tail, blocks_w + TAIL_W).spans;
     let facts = [vec![bar], about(app, track)].concat();
     vec![spread(name, beside(squares, count), width), spread(facts, beside(ids, to_do), width)]
@@ -293,12 +323,14 @@ struct Columns {
     track: Option<usize>,
     frees: usize,
     meta: usize,
+    /// On a track of somebody else, though the row has no room for its size.
+    names_author: bool,
 }
 
 impl Columns {
     fn for_rows(app: &App, rows: &[TrackRow<'_>], width: usize) -> Self {
         let listed = rows.iter().filter_map(|row| match row {
-            TrackRow::Track(_) => None,
+            TrackRow::Mine(_) | TrackRow::Other(_) => None,
             TrackRow::Waiting(Waiting { step, .. }) | TrackRow::Startable(TrackStep { step, .. }) => Some(step),
         });
         let name = listed.map(|step| step_name(app, step).width()).max().unwrap_or_default() + 1;
@@ -307,8 +339,12 @@ impl Columns {
             WIDE.. => (Some(20), 10, 8),
             _ => (None, 0, 8),
         };
-        let used = BAR_W + MOVE_W + name + track.unwrap_or_default() + frees + meta;
-        Self { name, title: width.saturating_sub(used).min(TITLE_MAX), track, frees, meta }
+        let title = width.saturating_sub(BAR_W + MOVE_W + name + track.unwrap_or_default() + frees + meta);
+        let is_of_another = |row: &TrackRow<'_>| matches!(row, TrackRow::Waiting(waiting) if !waiting.track.is_mine);
+        let has_room = (WIDE..VERY_WIDE).contains(&width) && title >= TITLE_BESIDE_AUTHOR + AUTHOR_W;
+        let names_author = has_room && rows.iter().any(is_of_another);
+        let author = if names_author { AUTHOR_W } else { 0 };
+        Self { name, title: (title - author).min(TITLE_MAX), track, frees, meta: meta + author, names_author }
     }
 }
 
@@ -320,13 +356,57 @@ fn waiting_line(app: &App, waiting: &Waiting<'_>, columns: &Columns, selected: b
     let mr = step.next_mr();
     let marks = step.next_open_mr().map(|mr| Marks::for_row(app, mr)).unwrap_or_default();
     let badge = slot(app, marks.badge.or(marks.approval));
-    let meta = truncate(&meta(app, mr, turn.since, width), columns.meta.saturating_sub(3));
+    let is_very_wide = width >= VERY_WIDE;
+    let size = mr.filter(|_| is_very_wide).and_then(size_words);
+    let author = mr.filter(|_| is_very_wide || (columns.names_author && !track.is_mine)).map(|mr| author_of(app, mr));
+    let age = turn.since.map(|since| age(app, since));
+    let meta = truncate(&joined([size, author, age]), columns.meta.saturating_sub(3));
     spread(left, vec![Span::styled(format!("{meta} "), Style::default().fg(theme.faded)), badge], width)
 }
 
 /// `start   E  Progress bar   Bulk export  frees 2`.
 fn startable_line(app: &App, startable: TrackStep<'_>, columns: &Columns, selected: bool) -> Line<'static> {
     Line::from(step_columns(app, "start", StepMark::CanStart, startable, columns, selected))
+}
+
+/// How wide each part of a track of somebody else is, one width for them all so they line up.
+struct OtherColumns {
+    name: usize,
+    /// None where the page has no room for them.
+    authors: Option<usize>,
+    count: usize,
+}
+
+impl OtherColumns {
+    fn for_rows(rows: &[TrackRow<'_>], width: usize) -> Self {
+        let widest = |words: fn(&Track) -> String| {
+            let of_others = rows.iter().filter_map(|row| match row {
+                TrackRow::Other(track) => Some(words(track).width()),
+                TrackRow::Mine(_) | TrackRow::Waiting(_) | TrackRow::Startable(_) => None,
+            });
+            of_others.max().unwrap_or_default()
+        };
+        let (name, count, state) = (widest(|track| track.name.clone()) + 2, widest(Track::merged_of_all), widest(Track::state_words));
+        let authors = (width >= WIDE).then_some(AUTHORS_W);
+        let used = BAR_W + authors.unwrap_or_default() + count + STATE_GAP.width() + state;
+        Self { name: name.min(width.saturating_sub(used).clamp(LEAST_NAME_W, TITLE_MAX)), authors, count }
+    }
+}
+
+/// `Address book tools   omar, nina   12 of 18   8 in review · 1 blocked`, then its project on a list of every one.
+fn other_line(app: &App, track: &Track, columns: &OtherColumns, selected: bool, width: usize) -> Line<'static> {
+    let theme = app.theme;
+    let muted = Style::default().fg(theme.muted);
+    let mut spans = vec![bar(theme, selected), Span::styled(column(&track.name, columns.name), title_style(selected))];
+    if let Some(authors_w) = columns.authors {
+        let authors: Vec<String> = track.mr_by_author().into_iter().map(|mr| author_of(app, mr)).collect();
+        spans.push(Span::styled(column(&authors.join(", "), authors_w), muted));
+    }
+    let project = app.scope().is_none().then(|| track.project.to_string());
+    let state = joined([Some(track.state_words()), project]);
+    let count = format!("{:>1$}", track.merged_of_all(), columns.count);
+    spans.push(Span::styled(format!("{count}{STATE_GAP}{state}"), muted));
+    truncate_line(&Line::from(spans), width)
 }
 
 /// What to do in the colour of `mark`, the step, its track and what it frees.
@@ -367,11 +447,9 @@ pub(super) fn size_words(mr: &QueueMr) -> Option<String> {
     mr.size.map(|size| format!("+{} −{}", size.additions, size.deletions))
 }
 
-/// `+182 −31 · omar · 2d`, only the age where the row has no room for more.
-fn meta(app: &App, mr: Option<&QueueMr>, since: Option<DateTime<Utc>>, width: usize) -> String {
-    let mr = mr.filter(|_| width >= VERY_WIDE);
-    let facts = [mr.and_then(size_words), mr.map(|mr| author_of(app, mr)), since.map(|since| age(app, since))];
-    facts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+/// The facts there are, `+182 −31 · omar · 2d`.
+fn joined(facts: impl IntoIterator<Item = Option<String>>) -> String {
+    facts.into_iter().flatten().filter(|fact| !fact.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
 pub(super) fn age(app: &App, day: DateTime<Utc>) -> String {

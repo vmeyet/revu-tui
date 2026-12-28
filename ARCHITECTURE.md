@@ -26,7 +26,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `forge/downloads.rs` | `Downloads`: the one redirect revu follows, to the signed link of a file a forge keeps on another host, with no token |
 | `forge/queue.rs`, `rules.rs`, `checks.rs`, `budget.rs`, `image.rs` | The queue and its sections, the "needs me" rules, CI runs, the rate limit, pictures in notes |
 | `forge/identity.rs` | `Me`, my username on one host, compared without case, and `Identities`, one per host of the queue |
-| `track/` | Tracks, pure and derived from the queue and the plans: `mod.rs` holds the model (`Track`, `Step`) and `Outline`, what a source says a track is made of; `id.rs` names a track by its base MR or its plan file; `plan/` reads a plan file (`lines.rs` cuts it, `step.rs` reads one step); `links.rs` reads which steps of a plan a description links, and `planned.rs` joins plans with the open MRs; `guess.rs` finds the MRs that probably do a step, as `prose.rs` reads it in their description, and `choice.rs` holds what the reader answered; `score.rs` finds the few MRs whose words are close to a step, for Jev to judge, and says what its answers make of them; `stack.rs` finds one author's stacked MRs, for the queue's stack rows and as the other source of tracks; `inputs.rs` goes from a queue to what to show, save and ask; `order.rs` puts steps after the ones they need; `graph.rs` lays them out in lanes, section by section; `turn.rs` says who moves an MR next and why, and `agents.rs` which agent sessions are on each step and what they change in it; `record/` holds the `Memory` of which MRs each track has, so a merged one stays in it, and says which record each track is (`matching.rs`) and where a plan whose file moved is now (`moved.rs`), `words.rs` the name and description the reader gives one, `about.rs` its one line of text and who wrote it, `check.rs` what the reader has to check in it, `overview.rs` what an AI is asked about it (`overview_prompt`), what it wrote and what it had read then (`Basis`), and `dates.rs` the days that say how long it is remembered; `title.rs` names an MR and a stack |
+| `track/` | Tracks, pure and derived from the queue and the plans: `mod.rs` holds the model (`Track`, `Step`) and `Outline`, what a source says a track is made of; `id.rs` names a track by its base MR or its plan file; `plan/` reads a plan file (`lines.rs` cuts it, `step.rs` reads one step); `links.rs` reads which steps of a plan a description links, and `planned.rs` joins plans with the open MRs; `guess.rs` finds the MRs that probably do a step, as `prose.rs` reads it in their description, and `choice.rs` holds what the reader answered; `score.rs` finds the few MRs whose words are close to a step, for Jev to judge, and says what its answers make of them; `stack.rs` finds one author's stacked MRs, for the queue's stack rows and as the other source of tracks; `inputs.rs` goes from a queue to what to show, save and ask; `order.rs` puts steps after the ones they need; `graph.rs` lays them out in lanes, section by section; `turn.rs` says who moves an MR next and why, and `agents.rs` which agent sessions are on each step and what they change in it; `record/` holds the `Memory` of which MRs each track has, so a merged one stays in it, and says which record each track is (`matching.rs`) and where a plan whose file moved is now (`moved.rs`), `words.rs` the name and description the reader gives one, `about.rs` its one line of text and who wrote it, `summary.rs` how far it went, what is in the way and who writes it in a few words, `check.rs` what the reader has to check in it, `overview.rs` what an AI is asked about it (`overview_prompt`), what it wrote and what it had read then (`Basis`), and `dates.rs` the days that say how long it is remembered; `title.rs` names an MR and a stack |
 | `plans.rs` | The plan files of the checkout, read with `git` from the default branch of `origin` and kept in the cache by the id of their folder |
 | `named_files.rs` | The Markdown files an MR's description names, by path or by link: the specs of a quick review and the plan of an MR |
 | `review/` | `Review`: the value the TUI edits; `file.rs` (hunks and syntax colours), `rows.rs` (the pane in reading order), folds, drafts, where threads hang; `level.rs`, how serious a comment is, read from and written as the words it starts with; `markdown.rs`, the drafts as one message for an agent session |
@@ -50,7 +50,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `tui/thread_view/` | The thread pane and the compose box in `mod.rs`; notes, drafts and the rows under a diff line in `conversation.rs`; bodies in `body.rs`: revu draws fenced code, suggestions and pictures, `prose.rs` draws the Markdown between them with mrk |
 | `tui/theme.rs` | revu's colours over vtui's palette: the fills of a changed line; code colours come from vtui's `Syntax` |
 | `tui/palette.rs`, `palette_view.rs`, `help.rs` | revu's side of the `ctrl-k` palette (its modes, commands and what it lists) and of the `?` overlay (its groups of keys per pane, and from the queue the legend of its marks, `App::legend`) |
-| `tui/tracks_view.rs` | All tracks, `-`: a page over the panes, a card per track, then the steps that wait on the reader |
+| `tui/tracks_view.rs` | All tracks, `-`: a page over the panes, a card per track of mine, the steps that wait on the reader, the ones that can start, then a line per track of others; `Section` heads each part |
 | `tui/track_view.rs` | One track: the graph of its steps, and the story of the one under the cursor; beside a diff, the graph alone |
 | `tui/marks.rs` | Every mark a queue row, a track's step or a diff line's coverage carries, one `Glyph` each (glyph, colour, motion, meaning) in the `Slot` the row keeps for it, and `Marks`, what one row holds in each; the rows, the `?` legend, the status row and `docs/reference/marks.md` read it |
 | `tui/prose.rs`, `table.rs`, `images.rs` | Markdown drawn by mrk (files block by block, note bodies), the tables of a Markdown file in the diff, pictures in the thread pane |
@@ -118,6 +118,9 @@ Building the tracks: `revu tracks` and the page both fill `track::Inputs`, and `
    Only `origin/HEAD` names that branch, as anyone who may push can make a `master`; without it the plans fail with the command that sets it.
    A file a partial clone has not fetched fails the reading, so it never passes for a plan that is no more: the page keeps the plans it had.
    While that id and my git name are the ones in the cache, nothing else is read; else every Markdown file of the folder is, from git's objects and never from the disk, and cleaned with `sanitize::text`.
+   One `git log` with renames over every Markdown file of the branch says who wrote the first version of each plan and when I last changed it (`Histories`), as a plan may have moved into the folder.
+   The first commit of a shallow clone reads as the author of every file, so it is left out and that reading is not kept; one that takes too long is kept with no author, or git would run on every refresh.
+   A partial clone lacks the old texts git compares, so there only a file moved with no change keeps its author.
    `Plan::parse` never fails: a line it cannot use becomes a `Problem`, and a step with needs it cannot read is blocked.
 3. `from_queue` first gives the plans their MRs (`planned.rs`), of the checkout's project only.
    Plans join a queue scoped to that project and no other (`Plans::is_told_by`): a queue of every project lacks the MRs that do not concern me.
@@ -126,8 +129,9 @@ Building the tracks: `revu tracks` and the page both fill `track::Inputs`, and `
    Prose is never read for a step, as a wrong one marks work as started or merged: `Depends on plan.md#A` only names the plan.
    A link through a branch with a `/` in its name does not say where the path starts, so `NamedFile::paths` gives each path it may be.
    An MR that names the plan and no step is `Beside`; the MRs a plan's MR builds on are `Before`, the others of its stack `Beside`.
-   A plan with no MR, open or merged, is a track only while it has work left and I committed to its file in the last 30 days, or while the reader's choices on it are kept.
-   `Memory::without_past` leaves out what is too old to show: a track finished seven days ago, and one with no MR in the queue and nothing new for 30 days, unless I changed its plan lately.
+   A plan with no MR, open or merged, is a track only while it has work left and I wrote it (`MyPart`) and committed to its file in the last 30 days, or while the reader's choices on it are kept.
+   `Memory::without_past` leaves out what is too old to show: a track finished seven days ago, and one with no MR in the queue and nothing new for 30 days, unless it is mine and I changed its plan lately.
+   It also says how many days a finished one still shows (`Track::finished_words`).
    An MR that left the queue and that the forge never answers for stays open and is asked again, but does not keep its track.
 4. The MRs left are grouped by stack: two or more are an `Outline`, a step per MR, base first.
    A guess, an MR whose description says a step in prose, stays out of every step, in `Track::guesses`: no stage, count or turn can rest on one.
@@ -136,6 +140,7 @@ Building the tracks: `revu tracks` and the page both fill `track::Inputs`, and `
    `Outcome::to_score` is what Jev has not answered; `Inputs::scores` gives what it has, and a very sure one shows on its step (`Guess::joined`), still in no step.
    The text of an MR may try to talk Jev into it, so it is sent as data, cut short, and a wrong answer costs a `?` and no count.
 5. `Track::new` works out the rest from the outlines: the stage of each step, the steps it frees, where the plan and the forge disagree (`Drift`), and its `Turn`, who moves next and the fact that says so.
+   `Track::is_mine` is one whose plan I wrote first, or with an MR of mine, merged or not.
    READY and TO REVIEW decide which MRs wait for my review, so the "needs me" rules apply to tracks too.
    A step is merged when no MR of it is open and one merged, or the plan ticks it; the merged MRs come from the `Memory`.
    One that does a part of a step, `#A1` where the plan lists `A` or a number on a box inside it, does not end it: the step stays in review until the plan ticks it or an MR of the whole step merges.
@@ -148,7 +153,7 @@ Building the tracks: `revu tracks` and the page both fill `track::Inputs`, and `
    An agent has its say on its own MR (`turn_with_agent`): one that asks or finished makes it mine, and one at work takes over what its author would do; one on several steps waits on one of them.
    `AgentCounts` keeps those that ask or work on no step, so none is lost.
 6. `track::waits_on_me` lists the steps I move next: answer an agent, merge, review, fix, answer or get a review, read an agent, mark ready, try merging; then the step that frees the most, then the one untouched for longest.
-   `track::can_start` lists the steps nobody started, no agent included, whose needs are all merged; `Track::brief` is such a step as text for whoever builds it.
+   `track::can_start` lists the steps of my tracks nobody started, no agent included, whose needs are all merged; `Track::brief` is such a step as text for whoever builds it.
 7. `Outcome::to_save` is what the tracks of a fresh queue add to the memory, `None` when nothing.
    Until the forge was asked about the MRs that left (`Origin::ForgeAsked`), only tracks nobody knew are learnt, so a stack is not remembered as cut in two; an ask with no answer counts too, and the TUI waits for its last one.
    `Records::with_sighting` takes it over what the cache holds: an MR is in one track, so it moves to the one that has it now, a stack that joins a plan included.
@@ -173,6 +178,8 @@ Showing them, `-` or `:tracks`:
    When a stack joins a plan or another stack, or before the memory is read, the id is another one: `Tracks::track_now` and `Track::step_now` then follow the MRs.
    The page of one track, `TrackPage`, lays its `Graph` out again there and nowhere else: a frame only reads it.
 3. `Focus::Tracks` shows the page of `Showing::All` or `Showing::Track` alone, over the queue, the diff and the right pane, so a key, a command or an answer that concerns the hidden diff leaves it alone; `Tracks::mr_to_act_on` is the MR the keys act on there, and `Tracks::mr_to_open` the one a key only opens.
+   The rows of all tracks come section after section (`track_rows::rows_of`): the cards of my tracks, what waits on me in any track, what can start in mine, then a line per track of somebody else.
+   `RowId::Track` names a whole track in either section, so the cursor follows one that becomes mine.
 4. `Trail` holds the stops behind the reader (queue, all tracks, one track, diff), each once at most, so `esc` goes back one stop and never in a circle.
    A diff entered from the track that has its MR shows it in the queue's place, `Showing::Beside`, where the diff shows, so commands act on it while the cursor names no other MR, and `]m` walks the track's MRs.
    `enter` adds the stop it leaves; `-` up to a stop already behind the reader is back to it.
@@ -462,6 +469,7 @@ The internals:
 - **A source of tracks**: a function in `track/` that returns `Outline`s from values already read, each step after the ones it needs; `from_queue` turns every outline into a `Track`.
 - **A move that waits on me**: a `Move` variant with its words and rank in `track/turn.rs`, and the rule that gives it.
 - **A word for who moves, how far a step went or what it is to its track**: `Who::words`, `Stage::words` and `Role::words`, which the CLI and the TUI both read.
+- **A part of the page of all tracks**: a `TrackRow` variant, its place in `track_rows::rows_of`, and its `Section` with its heading and line in `tui/tracks_view.rs`.
 - **A thing to check in a track**: `Track::to_check` in `track/check.rs`; the page and `revu tracks` list what it gives.
 - **A look for a step**: a `StepMark` in `tui/app/track_rows.rs`, given by `StepMark::from_step`, its `Glyph` and its dot in `tui/marks.rs`; run `UPDATE_DOCS=1 cargo test docs`.
 - **A queue mark**: its `Glyph` in `tui/marks.rs`, under the `Slot` the row keeps for it, set in `Marks::for_row`; run `UPDATE_DOCS=1 cargo test docs`.
@@ -491,6 +499,7 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | track | A body of work cut in steps: a plan, or a stack; `track::Track` |
 | plan | A Markdown file of the repository whose `## Steps` lists the steps of a track; `track::Plan` |
 | all tracks | The page over the queue that shows every track, and the steps that wait on me; `tui::app::Tracks` |
+| my track | A track whose plan I wrote first, or with an MR of mine; any other is of others; `Track::is_mine` |
 | story | What a track's page says of the step under the cursor, beside the graph |
 | step | One piece of a track, with its MRs, the steps it needs and the steps it frees; `track::Step` |
 | memory | Which MRs each track has, the merged ones too, kept in the cache as one record per track; `track::Memory` |

@@ -46,7 +46,7 @@ Each entry says what changed, then where, then how to use it.
   On the pages of `:tracks` and in `revu tracks`, on GitLab and GitHub: a stack whose first MR merged stays one track.
   Press `enter` on a merged step to read its MR, and look under `TO CHECK` for the boxes left to tick.
 - **A finished track leaves the list after seven days.**
-  On the pages of `:tracks` and in `revu tracks`: all its steps are merged and no MR of it is open.
+  On the pages of `:tracks` and in `revu tracks`: all its steps are merged and no MR of it is open; it says `finished · 6 days left`.
   A plan comes back with a new MR, or when you commit a new step to it.
 - **A track shows the MRs that probably do one of its steps, for you to accept or refuse.**
   On the page of a track and in `revu tracks`: an open MR whose description says `does step C` in prose, with no link to the step.
@@ -57,6 +57,9 @@ Each entry says what changed, then where, then how to use it.
 - **A track you open gets a line that says what it is and where it stands, and so does each of its steps.**
   On the pages of `:tracks`, with `[agent] enabled` and Claude Code: an AI wrote the lines with a `✦`, and `revu tracks` shows those it has.
   Press `E` to describe the track yourself, or set `[tracks] ai` to another Claude model, or to `"off"` for none.
+- **Your tracks come first, and those of other people take one line each.**
+  On the page `:tracks` opens and in `revu tracks`: yours are those whose plan or MR you wrote, and only they fill `CAN START`.
+  Press `enter` on a line under `OTHERS` to open that track; `--json` says `mine` for each.
 - **`tab` goes back to the open diff, whatever row you are on.**
   In the queue and on the pages of `:tracks`, also when no row is the one of the open MR.
   Press `tab`.

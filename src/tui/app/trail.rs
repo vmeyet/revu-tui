@@ -239,8 +239,7 @@ mod tests {
         assert_eq!(walk(&mut app, &[UP]), [Zoom::Track]);
         assert_eq!(step_here(&app), "!1523");
         assert_eq!(walk(&mut app, &[UP, UP]), [Zoom::AllTracks; 2]);
-        render(&mut app, 110, 40);
-        assert_eq!(app.tracks.mr_to_act_on().unwrap().number, 1521, "on the track left, whose first open step acts");
+        assert_eq!(app.tracks.track_here().unwrap().steps[0].id.to_string(), "!1521", "on the track left");
     }
 
     #[test]
@@ -284,7 +283,7 @@ mod tests {
     #[test]
     fn a_waiting_step_goes_straight_to_its_diff_and_esc_back_to_its_row() {
         let mut app = on_tracks(three_tracks());
-        press(&mut app, "GG");
+        select_last_step(&mut app);
         let row = app.tracks.selected();
         assert_eq!(walk(&mut app, &[KeyCode::Enter, KeyCode::Esc]), [Zoom::Diff, Zoom::AllTracks]);
         assert_eq!(app.tracks.selected(), row);
@@ -307,7 +306,7 @@ mod tests {
         for (width, stop) in [(60, Zoom::AllTracks), (170, Zoom::Queue)] {
             let mut app = on_tracks(three_tracks());
             render(&mut app, width, 40);
-            press(&mut app, "G");
+            select_last_step(&mut app);
             assert_eq!(walk(&mut app, &[KeyCode::Enter, KeyCode::Char('h')]), [Zoom::Diff, stop], "{width}");
         }
     }
@@ -338,7 +337,7 @@ mod tests {
     fn a_stop_on_the_queue_forgets_the_way_back_to_the_tracks() {
         let mut app = on_tracks(three_tracks());
         render(&mut app, 170, 40);
-        press(&mut app, "G");
+        select_last_step(&mut app);
         walk(&mut app, &[KeyCode::Enter]);
         let key = app.shown_key().cloned().unwrap();
         app.apply(opened(key));
@@ -350,7 +349,7 @@ mod tests {
     fn esc_goes_past_a_track_that_left_the_queue() {
         let mut app = on_tracks(three_tracks());
         walk(&mut app, &[KeyCode::Enter; 2]);
-        app.apply(queue_answer(Some("acme/widgets"), many_tracks(1), false));
+        app.apply(queue_answer(Some("acme/widgets"), many_tracks("lea", 1), false));
         assert_eq!(walk(&mut app, &[KeyCode::Esc]), [Zoom::AllTracks]);
     }
 

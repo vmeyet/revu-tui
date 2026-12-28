@@ -205,7 +205,7 @@ mod tests {
             app.handle_key(code(KeyCode::Backspace));
         }
         let first = app.tracks.track_here().unwrap().id.clone();
-        press(&mut app, "j");
+        press(&mut app, "G");
         let next = app.tracks.track_here().unwrap().id.clone();
         press(&mut app, ":name Exports");
         app.handle_key(code(KeyCode::Enter));

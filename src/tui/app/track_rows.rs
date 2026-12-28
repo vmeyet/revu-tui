@@ -1,9 +1,10 @@
 //! The rows of the tracks' pages: what each one is, the step it acts on, and how the cursor finds it again.
-use crate::track::{Stage, Step, StepId, Track, TrackId, TrackStep, Waiting, Who};
+use crate::track::{self, Stage, Step, StepId, Track, TrackId, TrackStep, Waiting, Who};
 
 /// Where the cursor is, whatever row shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum RowId {
+    /// A whole track, whose section changes once it becomes mine.
     Track(TrackId),
     Waiting(TrackId, StepId),
     Startable(TrackId, StepId),
@@ -11,11 +12,23 @@ pub(super) enum RowId {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TrackRow<'a> {
-    Track(&'a Track),
+    /// A track of mine, as a card.
+    Mine(&'a Track),
     /// A step that waits on me, under WAITS ON YOU.
     Waiting(Waiting<'a>),
-    /// A step nobody started, under CAN START.
+    /// A step of my tracks nobody started, under CAN START.
     Startable(TrackStep<'a>),
+    /// A track of somebody else, on one line under OTHERS.
+    Other(&'a Track),
+}
+
+/// The rows of all tracks, section after section, each in the order of `tracks` or the most pressing step first.
+pub(super) fn rows_of(tracks: &[Track]) -> Vec<TrackRow<'_>> {
+    let (mine, others): (Vec<&Track>, Vec<&Track>) = tracks.iter().partition(|track| track.is_mine);
+    let waiting = track::waits_on_me(tracks).into_iter().map(TrackRow::Waiting);
+    let startable = track::can_start(tracks).into_iter().map(TrackRow::Startable);
+    let mine = mine.into_iter().map(TrackRow::Mine);
+    mine.chain(waiting).chain(startable).chain(others.into_iter().map(TrackRow::Other)).collect()
 }
 
 /// How far a step went and who holds it back, which its block says by its colour.
@@ -76,7 +89,7 @@ impl StepMark {
 impl<'a> TrackRow<'a> {
     pub(super) fn id(self) -> RowId {
         match self {
-            Self::Track(track) => RowId::Track(track.id.clone()),
+            Self::Mine(track) | Self::Other(track) => RowId::Track(track.id.clone()),
             Self::Waiting(Waiting { track, step, .. }) => RowId::Waiting(track.id.clone(), step.id.clone()),
             Self::Startable(TrackStep { track, step }) => RowId::Startable(track.id.clone(), step.id.clone()),
         }
@@ -84,10 +97,10 @@ impl<'a> TrackRow<'a> {
 
     pub(super) fn is_at(self, id: &RowId) -> bool {
         match (self, id) {
-            (Self::Track(track), RowId::Track(id)) => track.id == *id,
+            (Self::Mine(track) | Self::Other(track), RowId::Track(id)) => track.id == *id,
             (Self::Waiting(waiting), RowId::Waiting(track, step)) => waiting.track.id == *track && waiting.step.id == *step,
             (Self::Startable(startable), RowId::Startable(track, step)) => startable.track.id == *track && startable.step.id == *step,
-            (Self::Track(_) | Self::Waiting(_) | Self::Startable(_), _) => false,
+            (Self::Mine(_) | Self::Waiting(_) | Self::Startable(_) | Self::Other(_), _) => false,
         }
     }
 
@@ -95,7 +108,7 @@ impl<'a> TrackRow<'a> {
     pub(super) fn step(self) -> Option<TrackStep<'a>> {
         match self {
             Self::Waiting(Waiting { track, step, .. }) | Self::Startable(TrackStep { track, step }) => Some(TrackStep { track, step }),
-            Self::Track(track) => {
+            Self::Mine(track) | Self::Other(track) => {
                 let step = track.first_on_me().or_else(|| track.steps.iter().find(|step| step.turn.is_some()))?;
                 Some(TrackStep { track, step })
             }
@@ -118,5 +131,157 @@ impl TrackStep<'_> {
             Stage::Merged => format!("{} is merged, and revu knows no MR of it", self.step.id),
             _ => format!("no MR on {} yet · y copies its brief", self.step.id),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TrackRow;
+    use crate::forge::{FoundMr, MrState, Sections};
+    use crate::people::People;
+    use crate::tui::app::test_support::*;
+    use crate::tui::app::track_fixtures::*;
+
+    /// Each row as its kind and its first step.
+    fn rows(app: &App) -> Vec<(&'static str, String)> {
+        let named = |row: TrackRow<'_>| match row {
+            TrackRow::Mine(track) => ("mine", track.steps[0].id.to_string()),
+            TrackRow::Waiting(waiting) => ("waiting", waiting.step.id.to_string()),
+            TrackRow::Startable(startable) => ("startable", startable.step.id.to_string()),
+            TrackRow::Other(track) => ("other", track.steps[0].id.to_string()),
+        };
+        app.tracks.rows().into_iter().map(named).collect()
+    }
+
+    fn kinds(app: &App) -> Vec<&'static str> {
+        let mut kinds: Vec<&str> = rows(app).into_iter().map(|(kind, _)| kind).collect();
+        kinds.dedup();
+        kinds
+    }
+
+    fn select_track(app: &mut App, first_step: &str) {
+        let at = rows(app).iter().position(|(kind, id)| matches!(*kind, "mine" | "other") && id == first_step);
+        app.tracks.select(at.unwrap());
+    }
+
+    /// The bulk export plan is mine; eight stacks are not, and one of them waits for my review.
+    fn with_every_section() -> App {
+        let mut app = on_plan();
+        app.apply(queue_answer(
+            Some("acme/widgets"),
+            Sections {
+                mine: app.sections.as_ref().unwrap().mine.clone(),
+                to_review: three_tracks().to_review,
+                open: [three_tracks().open, many_tracks("lea", 6).open].concat(),
+                ..Sections::default()
+            },
+            false,
+        ));
+        app
+    }
+
+    #[test]
+    fn my_tracks_come_first_and_those_of_others_last() {
+        assert_eq!(kinds(&with_every_section()), ["mine", "waiting", "startable", "other"]);
+        assert_eq!(kinds(&on_tracks(many_tracks("lea", 2))), ["other"], "a section with no row is not there");
+    }
+
+    #[test]
+    fn the_keys_and_the_wheel_go_through_every_section_and_back() {
+        for (width, height) in [(60, 16), (110, 20)] {
+            let mut app = with_every_section();
+            press(&mut app, "g");
+            let last = app.tracks.rows().len() - 1;
+            for down in [true, false] {
+                for step in 1..=last {
+                    if step % 2 == 0 {
+                        press(&mut app, if down { "j" } else { "k" });
+                    } else {
+                        render(&mut app, width, height);
+                        wheel(&mut app, down, 20, 8);
+                    }
+                    let here = if down { step } else { last - step };
+                    render(&mut app, width, height);
+                    assert_eq!(app.tracks.selected(), here);
+                    assert!(app.drawn.list_rows.iter().any(|row| row.index == here), "row {here} is on screen at {width}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_row_on_screen_takes_the_click_on_its_own_line() {
+        let mut app = with_every_section();
+        press(&mut app, "G");
+        press_keys(&mut app, &[code(KeyCode::PageUp)]);
+        render(&mut app, 60, 24);
+        for row in app.drawn.list_rows.clone().into_iter().filter(|row| row.list == List::Tracks) {
+            click(&mut app, (row.area.x + 4, row.area.y));
+            assert_eq!(app.tracks.selected(), row.index);
+        }
+    }
+
+    #[test]
+    fn a_track_of_somebody_else_opens_on_its_page_and_esc_is_back_on_its_line() {
+        let mut app = with_every_section();
+        select_track(&mut app, "!1521");
+        let row = app.tracks.selected();
+        press_keys(&mut app, &[code(KeyCode::Enter)]);
+        assert_eq!(app.tracks.page().unwrap().0.steps[0].id.to_string(), "!1521");
+        press_keys(&mut app, &[code(KeyCode::Esc)]);
+        assert_eq!((app.tracks.shows_one(), app.tracks.selected()), (false, row));
+    }
+
+    #[test]
+    fn the_cursor_follows_a_track_that_becomes_mine() {
+        let mut app = with_every_section();
+        select_track(&mut app, "!1521");
+        let mut sections = app.sections.clone().unwrap();
+        sections.open.iter_mut().filter(|mr| mr.number >= 1521).for_each(|mr| mr.author = "nina".into());
+        app.apply(queue_answer(Some("acme/widgets"), sections, false));
+        assert_eq!(rows(&app)[app.tracks.selected()], ("mine", "!1521".to_owned()));
+    }
+
+    #[test]
+    fn authors_read_as_the_reader_asked() {
+        let named = |people: People| {
+            let mut sections = many_tracks("omar.haddad", 1);
+            sections.open.iter_mut().for_each(|mr| mr.author_name = "Omar Haddad".into());
+            let mut app = on_tracks(sections);
+            app.people = people;
+            render(&mut app, 110, 12)
+        };
+        let line = |screen: String| screen.lines().find(|line| line.contains("0 of 2")).unwrap().to_owned();
+        assert!(line(named(People::Handle)).contains("  omar  "));
+        assert!(line(named(People::Name)).contains("Omar Haddad"));
+        assert!(line(named(People::FirstName)).contains("  Omar  "));
+    }
+
+    #[test]
+    fn a_finished_track_says_how_long_it_still_shows_in_each_section() {
+        for author in ["nina", "lea"] {
+            let mut app = scoped_app();
+            app.apply_all([memory_lands(), queue_lands(many_tracks(author, 1)), queue_lands(Sections::default())]);
+            let found = many_tracks(author, 1).open.into_iter().map(|mr| FoundMr { mr, state: MrState::Merged }).collect();
+            app.apply(Incoming::Unlisted { scope: Some("acme/widgets".into()), ask: 1, found });
+            app.show_all_tracks();
+            for width in [60, 110] {
+                let screen = render(&mut app, width, 20);
+                assert!(screen.contains("finished · 7 days left"), "{author} at {width}:\n{screen}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_finished_track_with_many_steps_keeps_its_words_whole() {
+        let steps = || (1..=30).map(|at| stacked(100 + at, "nina", "feat: long", ("long", at), 3));
+        let mut app = scoped_app();
+        let open = Sections { mine: steps().collect(), ..Sections::default() };
+        app.apply_all([memory_lands(), queue_lands(open), queue_lands(Sections::default())]);
+        let found = steps().map(|mr| FoundMr { mr, state: MrState::Merged }).collect();
+        app.apply(Incoming::Unlisted { scope: Some("acme/widgets".into()), ask: 1, found });
+        app.show_all_tracks();
+        let screen = render(&mut app, 110, 20);
+        assert!(screen.contains("more") && screen.contains("finished · 7 days left"), "{screen}");
     }
 }

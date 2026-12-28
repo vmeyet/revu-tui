@@ -3,14 +3,14 @@ use super::keys::moved_row;
 use super::mouse::NOTCH_ROWS;
 use super::track_overview::OverviewAsks;
 use super::track_page::GuessRow;
-use super::track_rows::{RowId, TrackRow};
+use super::track_rows::{self, RowId, TrackRow};
 use super::track_scores::StepScores;
 use super::trail::Zoom;
 use super::zen::Walk;
 use super::{Action, App, Focus, List, MrKey, TrackPage};
 use crate::act::{Act, Pane};
 use crate::forge::{QueueMr, SizeAt};
-use crate::track::{self, GraphRow, Guess, Memory, Move, Origin, Plans, Step, StepId, Track, TrackField, TrackId, TrackStep};
+use crate::track::{GraphRow, Guess, Memory, Move, Origin, Plans, Step, StepId, Track, TrackField, TrackId, TrackStep};
 use chrono::{DateTime, Utc};
 use crossterm::event::KeyEvent;
 use std::collections::HashSet;
@@ -57,11 +57,8 @@ impl Tracks {
         (self.memory, self.origin, self.overviews.awaits_unlisted) = (None, Origin::Cache, false);
     }
 
-    /// The tracks, then the steps that wait on me, the most pressing first, then the ones that can start.
     pub(crate) fn rows(&self) -> Vec<TrackRow<'_>> {
-        let waiting = track::waits_on_me(&self.all).into_iter().map(TrackRow::Waiting);
-        let startable = track::can_start(&self.all).into_iter().map(TrackRow::Startable);
-        self.all.iter().map(TrackRow::Track).chain(waiting).chain(startable).collect()
+        track_rows::rows_of(&self.all)
     }
 
     /// The track the reader opened, while one shows; `None` too once it left the queue.
@@ -141,7 +138,7 @@ impl Tracks {
     fn open_under_cursor(&mut self) -> bool {
         let rows = self.rows();
         let (track, step) = match rows.get(self.selected_in(&rows)).filter(|_| self.showing == Showing::All) {
-            Some(TrackRow::Track(track)) => (*track, None),
+            Some(TrackRow::Mine(track) | TrackRow::Other(track)) => (*track, None),
             Some(TrackRow::Startable(TrackStep { track, step })) => (*track, Some(step.id.clone())),
             Some(TrackRow::Waiting(_)) | None => return false,
         };
@@ -260,10 +257,10 @@ impl Tracks {
         self.all.iter().find(|track| track.id == id)
     }
 
-    /// The cursor is on the card of a whole track.
-    pub(super) fn is_on_a_card(&self) -> bool {
+    /// The cursor is on the row of a whole track, the card of mine or the line of another.
+    pub(super) fn is_on_a_whole_track(&self) -> bool {
         let rows = self.rows();
-        self.showing == Showing::All && matches!(rows.get(self.selected_in(&rows)), Some(TrackRow::Track(_)))
+        self.showing == Showing::All && matches!(rows.get(self.selected_in(&rows)), Some(TrackRow::Mine(_) | TrackRow::Other(_)))
     }
 
     /// The MR the row under the cursor names, for the keys that only open it or take its link: also one that only joined the step.
@@ -305,13 +302,13 @@ impl Tracks {
         self.all.iter().flat_map(|track| &track.steps).flat_map(|step| &step.agents).any(|agent| agent.is_unread_on(key, last_read))
     }
 
-    /// The step the keys act on: the one of the cursor's row, and on the card of a track only one whose MR the card names.
+    /// The step the keys act on: the one of the cursor's row, and on the row of a whole track only one whose MR its card names.
     pub(super) fn step_here(&self) -> Option<TrackStep<'_>> {
         let is_named = |here: &TrackStep<'_>| here.step.next_mr().is_some_and(|mr| self.named_on_cards.contains(&mr.key()));
-        self.step_under_cursor().filter(|here| !self.is_on_a_card() || is_named(here))
+        self.step_under_cursor().filter(|here| !self.is_on_a_whole_track() || is_named(here))
     }
 
-    /// The step of the cursor's row, which the status row tells of: on the card of a track, the first that waits on me, else its
+    /// The step of the cursor's row, which the status row tells of: on the row of a whole track, the first that waits on me, else its
     /// first open one.
     fn step_under_cursor(&self) -> Option<TrackStep<'_>> {
         match self.showing {
@@ -365,7 +362,7 @@ impl App {
             return Some(format!("{}? may do it: {enter}, x refuses", self.hosts.reference(&joined.mr.key())));
         }
         let name = here.step.next_mr().map_or_else(|| here.step.id.to_string(), |mr| self.hosts.reference(&mr.key()));
-        let brief = if here.has_brief() && !self.tracks.is_on_a_card() { ", y copies its brief" } else { "" };
+        let brief = if here.has_brief() && !self.tracks.is_on_a_whole_track() { ", y copies its brief" } else { "" };
         let asked: String = here.step.questions().into_iter().map(|question| format!(" · {question}")).collect();
         Some(format!("{name}: {}{asked}{brief}", here.track.reason(here.step)))
     }
@@ -522,12 +519,14 @@ mod tests {
 
     #[test]
     fn a_block_takes_the_colour_of_who_moves_its_step() {
-        let mut app = on_tracks(three_tracks());
+        let mut sections = three_tracks();
+        sections.mine[3].pipeline = Some(PipelineStatus::Running);
+        let mut app = on_tracks(sections);
         press(&mut app, "g");
         let theme = app.theme;
         let buffer = render_buffer(&mut app, 110, 28);
         let colour = |text: &str| cell_of(&buffer, text).fg;
-        assert_eq!((colour("!411"), colour("!412"), colour("!1521")), (theme.warn, theme.faded, theme.accent));
+        assert_eq!((colour("!411"), colour("!412"), colour("!414")), (theme.warn, theme.faded, theme.accent));
         assert_eq!(cell_of(&buffer, "▒▒▒▒").fg, theme.warn);
         assert!(cell_of(&buffer, "export a report").modifier.contains(Modifier::BOLD), "the cursor's track");
     }
@@ -552,7 +551,7 @@ mod tests {
     #[test]
     fn y_copies_the_brief_of_a_step_nobody_started() {
         let mut app = on_plan();
-        press(&mut app, "G");
+        select_last_step(&mut app);
         assert!(render(&mut app, 110, 20).lines().last().unwrap().contains("C: nobody started it, y copies its brief"));
         assert_eq!((press(&mut app, "o"), toast(&app)), (vec![], "no MR on C yet · y copies its brief"));
         let copied = press(&mut app, "y");
@@ -565,7 +564,7 @@ mod tests {
     fn an_mr_that_leaves_a_plan_for_another_does_not_take_the_cursor_with_it() {
         let read = |path: &str| {
             let steps = "## Steps\n- [ ] **A. One.**\n- [ ] **B. Two.**\n";
-            crate::track::Plan::parse(path, steps).unwrap().with_my_change(true)
+            crate::track::Plan::parse(path, steps).unwrap().of_mine()
         };
         let on = |path: &str| {
             let mr = QueueMr { description: format!("Plan: {path}#A"), ..stacked(420, "lea", "feat: one", ("rows", 1), 1) };
@@ -622,10 +621,11 @@ mod tests {
         let mut app = on_tracks(three_tracks());
         press(&mut app, "g");
         assert_eq!(next(&app), Some(411), "the merge");
-        press(&mut app, "j");
-        assert_eq!(next(&app), Some(72), "the review, above a step that is not mine");
-        press(&mut app, "j");
-        assert_eq!(next(&app), Some(1521), "nothing on me: its first step");
+        let idle = Sections {
+            mine: vec![stacked(1, "nina", "a", ("idle", 1), 1), stacked(2, "nina", "b", ("idle", 2), 1)],
+            ..Sections::default()
+        };
+        assert_eq!(next(&on_tracks(idle)), Some(1), "nothing on me: its first step");
     }
 
     #[test]
@@ -634,7 +634,7 @@ mod tests {
             let mut app = on_plan();
             (app.agent, app.share_targets) = (true, vec![share_target(None)]);
             let actions = press_or_run(&mut app, keys);
-            assert_eq!((actions, toast(&app)), (vec![], "this card is a track: enter shows its MRs"), "{keys}");
+            assert_eq!((actions, toast(&app)), (vec![], "this row is a track: enter shows its MRs"), "{keys}");
             assert!(app.sharing.is_none(), "{keys}");
         }
     }
@@ -656,7 +656,7 @@ mod tests {
     #[test]
     fn o_and_y_take_the_link_of_the_mr_enter_opens() {
         let mut app = on_tracks(three_tracks());
-        press(&mut app, "G");
+        select_last_step(&mut app);
         let url = format!("https://gitlab.com/acme/widgets/-/merge_requests/{}", next(&app).unwrap());
         assert_eq!(press(&mut app, "o"), vec![Action::OpenUrl(url.clone())]);
         assert_eq!(press(&mut app, "y"), vec![Action::Copy { text: url.clone(), done: format!("copied {url}") }]);
@@ -672,7 +672,7 @@ mod tests {
     #[test]
     fn the_cursor_stays_on_its_step_when_a_refresh_moves_the_rows() {
         let mut app = on_tracks(three_tracks());
-        press(&mut app, "G");
+        select_last_step(&mut app);
         let before = next(&app);
         let reviewed = Sections { to_review: vec![], ..three_tracks() };
         app.apply(queue_answer(Some("acme/widgets"), reviewed, false));
@@ -693,13 +693,13 @@ mod tests {
     #[test]
     fn a_step_that_no_longer_waits_leaves_the_cursor_on_the_row_that_took_its_place() {
         let mut app = on_tracks(three_tracks());
-        press(&mut app, "gjjj");
+        press(&mut app, "gj");
         assert_eq!(next(&app), Some(411), "the first waiting step");
         let mut merged = three_tracks();
         merged.mine.remove(0);
         app.apply(queue_answer(Some("acme/widgets"), merged, false));
         assert!(matches!(app.tracks.rows()[app.tracks.selected()], TrackRow::Waiting(_)));
-        assert_eq!(app.tracks.selected(), 3);
+        assert_eq!(app.tracks.selected(), 1);
     }
 
     #[test]
@@ -707,20 +707,20 @@ mod tests {
         let mut merged = three_tracks();
         merged.mine.remove(0);
         merged.mine[0].merge_verdict = MergeVerdict::NotAllowed;
-        for (keys, before, after) in [("g", 411, 414), ("gjjjjj", 414, 414)] {
+        for (keys, before, after, row) in [("g", 411, 414, 0), ("gjjj", 414, 414, 2)] {
             let mut app = on_tracks(three_tracks());
             press(&mut app, keys);
             assert_eq!(next(&app), Some(before));
             app.apply(queue_answer(Some("acme/widgets"), merged.clone(), false));
             assert_eq!(next(&app), Some(after));
-            assert_ne!(app.tracks.selected(), keys.len() - 1, "the rows moved under the cursor");
+            assert_eq!(app.tracks.selected(), row, "one waiting step less above it");
         }
     }
 
     #[test]
     fn a_stack_that_joins_a_plan_keeps_the_cursor_on_the_mr_of_its_step() {
         let mut app = on_tracks(stack_of_the_plan());
-        press(&mut app, "G");
+        select_last_step(&mut app);
         assert_eq!(next(&app), Some(432));
         app.apply(plan_lands());
         assert_eq!(next(&app), Some(432));
@@ -757,31 +757,35 @@ mod tests {
 
     #[test]
     fn more_tracks_than_fit_scroll_with_the_cursor() {
-        let mut app = on_tracks(many_tracks(30));
-        let top = render(&mut app, 110, 20);
-        press(&mut app, "G");
-        let bottom = render(&mut app, 110, 20);
-        let last = app.tracks.rows().last().and_then(|row| row.step()).unwrap().step.id.to_string();
-        assert!(bottom.contains(&last) && bottom != top, "{bottom}");
-        assert_eq!(app.drawn.list_rows.last().map(|row| row.index), Some(29));
+        for (author, width) in [("nina", 110), ("lea", 110), ("nina", 60), ("lea", 60)] {
+            let mut app = on_tracks(many_tracks(author, 30));
+            let top = render(&mut app, width, 20);
+            press(&mut app, "G");
+            let bottom = render(&mut app, width, 20);
+            let last = app.tracks.rows().len() - 1;
+            assert!(bottom != top, "{bottom}");
+            assert_eq!(app.drawn.list_rows.last().map(|row| row.index), Some(last), "{author} at {width}");
+        }
     }
 
     #[test]
-    fn a_page_moves_by_the_tracks_on_screen_so_none_is_skipped() {
-        let mut app = on_tracks(many_tracks(50));
-        press(&mut app, "g");
-        render(&mut app, 110, 30);
-        let last_shown = app.drawn.list_rows.last().unwrap().index;
-        app.handle_key(code(KeyCode::PageDown));
-        assert_eq!(app.tracks.selected(), last_shown);
-        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
-        assert_eq!(app.tracks.selected(), last_shown - last_shown.div_ceil(2));
+    fn a_page_moves_by_the_rows_on_screen_so_none_is_skipped() {
+        for author in ["nina", "lea"] {
+            let mut app = on_tracks(many_tracks(author, 50));
+            press(&mut app, "g");
+            render(&mut app, 110, 30);
+            let last_shown = app.drawn.list_rows.last().unwrap().index;
+            app.handle_key(code(KeyCode::PageDown));
+            assert_eq!(app.tracks.selected(), last_shown);
+            app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+            assert_eq!(app.tracks.selected(), last_shown - last_shown.div_ceil(2));
+        }
     }
 
     #[test]
     fn a_track_with_more_steps_than_fit_counts_the_rest() {
-        let steps = (1..=30).map(|at| stacked(100 + at, "lea", "feat: long", ("long", at), 3)).collect();
-        let mut app = on_tracks(Sections { open: steps, ..Sections::default() });
+        let steps = (1..=30).map(|at| stacked(100 + at, "nina", "feat: long", ("long", at), 3)).collect();
+        let mut app = on_tracks(Sections { mine: steps, ..Sections::default() });
         for (width, more) in [(60, "… 25 more"), (110, "… 24 more"), (170, "… 21 more")] {
             let screen = render(&mut app, width, 20);
             assert!(screen.contains(more), "{more}: {screen}");
@@ -791,9 +795,10 @@ mod tests {
     #[test]
     fn a_click_picks_a_row_and_a_second_click_opens_it() {
         let mut app = on_tracks(three_tracks());
-        assert_eq!(click_row(&mut app, List::Tracks, 2), vec![]);
-        assert_eq!((app.tracks.selected(), app.focus), (2, Focus::Tracks));
-        click_row(&mut app, List::Tracks, 2);
+        let row = app.tracks.rows().len() - 1;
+        assert_eq!(click_row(&mut app, List::Tracks, row), vec![]);
+        assert_eq!((app.tracks.selected(), app.focus), (row, Focus::Tracks));
+        click_row(&mut app, List::Tracks, row);
         assert_eq!(app.tracks.page().unwrap().0.steps[0].id.to_string(), "!1521");
     }
 
@@ -857,7 +862,7 @@ mod tests {
     fn an_mr_that_fails_to_open_does_not_take_the_reader_off_the_queue() {
         let mut app = on_tracks(three_tracks());
         render(&mut app, 170, 40);
-        press(&mut app, "G");
+        select_last_step(&mut app);
         let key = app.tracks.mr_to_act_on().unwrap().key();
         press_keys(&mut app, &[code(KeyCode::Enter), code(KeyCode::Char('h'))]);
         app.apply(Incoming::Failed { what: Failure::Open { key }, message: "offline".into() });
@@ -891,7 +896,7 @@ mod tests {
         let mut app = on_plan();
         press(&mut app, ":title Stream every row");
         assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![]);
-        assert_eq!(toast(&app), "this card is a track: :name renames it, enter shows its MRs");
+        assert_eq!(toast(&app), "this row is a track: :name renames it, enter shows its MRs");
         let waiting = app.tracks.rows().iter().position(|row| matches!(row, TrackRow::Waiting(_))).unwrap();
         app.tracks.select(waiting);
         press(&mut app, ":title Stream every row");
@@ -902,7 +907,7 @@ mod tests {
     #[test]
     fn a_track_on_another_host_opens_there() {
         let there = |mr: QueueMr| QueueMr { host: Where::Other("github.com".into()), ..mr };
-        let sections = Sections { open: many_tracks(1).open.into_iter().map(there).collect(), ..Sections::default() };
+        let sections = Sections { open: many_tracks("lea", 1).open.into_iter().map(there).collect(), ..Sections::default() };
         let mut app = on_tracks(sections);
         app.handle_key(code(KeyCode::Enter));
         let opened = app.handle_key(code(KeyCode::Enter));

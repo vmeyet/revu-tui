@@ -35,7 +35,7 @@ fn some_queue(dice: &mut Dice) -> Sections {
             let of_plan = stack_of_the_plan().mine;
             sections = Sections { mine: [of_plan, sections.mine].concat(), open: vec![guessed()], ..Sections::default() };
         }
-        _ => sections = many_tracks(2),
+        _ => sections = many_tracks("lea", 2),
     }
     sections
 }
@@ -108,7 +108,7 @@ fn row_under_the_cursor(app: &App, screen: &str) -> String {
 #[test]
 fn a_card_cut_by_the_bottom_of_the_screen_names_only_the_mrs_still_on_it() {
     for height in 4..24 {
-        let mut app = on_tracks(many_tracks(4));
+        let mut app = on_tracks(many_tracks("nina", 4));
         press(&mut app, "g");
         let screen = render(&mut app, 110, height);
         let cards = app.drawn.list_rows.iter().filter(|row| row.list == List::Tracks).map(|row| row.area);
@@ -140,7 +140,7 @@ fn a_key_on_a_list_acts_on_an_mr_the_screen_names() {
             }
             let on_a_list = matches!(app.focus, Focus::Queue | Focus::Tracks);
             let named_by =
-                if app.tracks.is_on_a_card() && app.focus == Focus::Tracks { row_under_the_cursor(&app, &screen) } else { screen };
+                if app.tracks.is_on_a_whole_track() && app.focus == Focus::Tracks { row_under_the_cursor(&app, &screen) } else { screen };
             let key = dice.pick(&keys);
             walked.push(key);
             for number in press_named(&mut app, key).iter().filter_map(acted_on).filter(|_| on_a_list) {

@@ -51,8 +51,8 @@ impl App {
         if self.focus != Focus::Tracks {
             return None;
         }
-        if self.tracks.is_on_a_card() {
-            return Some("this card is a track: enter shows its MRs".to_owned());
+        if self.tracks.is_on_a_whole_track() {
+            return Some("this row is a track: enter shows its MRs".to_owned());
         }
         if let Some(joined) = self.tracks.joined_here() {
             return Some(format!("{} may do {}: accept it under TO CHECK first", self.hosts.reference(&joined.mr.key()), joined.step));

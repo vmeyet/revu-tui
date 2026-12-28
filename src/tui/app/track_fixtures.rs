@@ -1,5 +1,6 @@
 //! Invented tracks the tests of their pages and of the way between them share.
 use super::test_support::*;
+use super::track_rows::TrackRow;
 use crate::forge::{MergeVerdict, Size};
 pub(super) use crate::track::fixture::mergeable;
 use crate::track::{Plan, Plans};
@@ -49,6 +50,12 @@ pub(super) fn on_tracks(sections: Sections) -> App {
     app
 }
 
+/// The cursor on the last step of all tracks that waits on me or can start, above the tracks of others.
+pub(super) fn select_last_step(app: &mut App) {
+    let at = app.tracks.rows().iter().rposition(|row| matches!(row, TrackRow::Waiting(_) | TrackRow::Startable(_)));
+    app.tracks.select(at.unwrap());
+}
+
 /// The memory of acme/widgets, empty.
 pub(super) fn memory_lands() -> Incoming {
     Incoming::TrackMemory { scope: Some("acme/widgets".into()), memory: Box::default() }
@@ -59,8 +66,9 @@ pub(super) fn queue_lands(sections: Sections) -> Incoming {
     queue_answer(Some("acme/widgets"), sections, false)
 }
 
-pub(super) fn many_tracks(count: u64) -> Sections {
-    let pair = |at: u64| [1, 2].map(|step| stacked(at * 10 + step, "lea", &format!("feat: part {at}"), (&format!("many{at}"), step), 3));
+/// `count` stacks of `author`, none of which waits on me when it is not nina.
+pub(super) fn many_tracks(author: &str, count: u64) -> Sections {
+    let pair = |at: u64| [1, 2].map(|step| stacked(at * 10 + step, author, &format!("feat: part {at}"), (&format!("many{at}"), step), 3));
     Sections { open: (1..=count).flat_map(pair).collect(), ..Sections::default() }
 }
 
@@ -105,7 +113,7 @@ pub(super) fn stack_of_the_plan() -> Sections {
 pub(super) fn on_plan() -> App {
     let rows =
         QueueMr { description: format!("Plan: {PLAN}#B"), ..mergeable(stacked(420, "nina", "feat: stream the rows", ("rows", 1), 1)) };
-    let mut app = on_tracks(Sections { mine: vec![rows], open: many_tracks(1).open, ..Sections::default() });
+    let mut app = on_tracks(Sections { mine: vec![rows], open: many_tracks("lea", 1).open, ..Sections::default() });
     app.apply(plan_lands());
     press(&mut app, "g");
     app

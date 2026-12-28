@@ -1,6 +1,6 @@
 ---
 source: src/commands/tracks.rs
-expression: "text(&tracks(), Some(&\"acme/widgets\".into()), Theme::plain(), now())"
+expression: "text(&tracks(), &AgentCounts::default(), Some(&\"acme/widgets\".into()), GitLab,\nTheme::plain(), now())"
 ---
 acme/widgets · --all for every project
 
@@ -14,7 +14,5 @@ store the page · 2 steps · 2 on you
   !61  store the page                   you: merge       it can merge   2d
   !62  label PDFs        draft  on !61  you: mark ready  it is a draft  2d
 
-count the rows · 2 steps · 1 on you
-  omar · 2d
-  !71  count the rows                omar         it has conflicts            2d
-  !72  retry the export      on !71  you: review  omar waits for your review  2d
+OTHERS 1
+  count the rows  omar  0 of 2  2 in review

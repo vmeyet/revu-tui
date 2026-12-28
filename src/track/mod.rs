@@ -20,6 +20,7 @@ mod prose;
 mod record;
 mod score;
 pub(crate) mod stack;
+mod summary;
 pub(crate) mod title;
 mod turn;
 mod words;
@@ -33,7 +34,7 @@ pub(crate) use guess::Guess;
 pub(crate) use id::TrackId;
 pub(crate) use inputs::{Inputs, Origin, Outcome};
 pub(crate) use overview::{AI_MARK, Basis, Overview, OverviewKey, Overviews, overview_prompt};
-pub(crate) use plan::{Plan, PlanNotes, StepNotes};
+pub(crate) use plan::{MyPart, Plan, PlanNotes, StepNotes};
 pub(crate) use planned::Plans;
 pub(crate) use record::{Memory, Records, Sighting, Unlisted, with_answers};
 #[cfg(test)]
@@ -198,6 +199,8 @@ struct Outline {
     plan: Option<PlanNotes>,
     /// Its source says what each step needs; else only the first step nobody started may start.
     has_needs: bool,
+    /// I wrote the first version of its plan; `false` for a stack.
+    is_plan_by_me: bool,
     guesses: Vec<Guess>,
 }
 
@@ -250,6 +253,9 @@ pub(crate) struct Track {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) overview: Option<TrackText>,
     pub(crate) project: ProjectPath,
+    /// I wrote the first version of its plan, or an MR of it, merged or not.
+    #[serde(rename = "mine")]
+    pub(crate) is_mine: bool,
     /// `None` for a stack.
     pub(crate) plan: Option<PlanNotes>,
     /// In dependency order: each step after the ones it needs.
@@ -260,6 +266,9 @@ pub(crate) struct Track {
     /// Every open MR was read, so a step with none is not started.
     #[serde(skip)]
     knows_open: bool,
+    /// How many days it still shows, once finished; `None` too while the memory is not read.
+    #[serde(skip)]
+    finished_days_left: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -359,9 +368,9 @@ pub(crate) fn waits_on_me(tracks: &[Track]) -> Vec<Waiting<'_>> {
     waiting
 }
 
-/// Every step that may start now, the one that frees the most first.
+/// Every step of my tracks that may start now, the one that frees the most first.
 pub(crate) fn can_start(tracks: &[Track]) -> Vec<TrackStep<'_>> {
-    let steps = tracks.iter().flat_map(|track| track.steps.iter().map(move |step| TrackStep { track, step }));
+    let steps = tracks.iter().filter(|track| track.is_mine).flat_map(|track| track.steps.iter().map(move |step| TrackStep { track, step }));
     let mut startable: Vec<TrackStep<'_>> = steps.filter(|startable| startable.step.can_start()).collect();
     startable.sort_by_key(|startable| Reverse(startable.step.frees));
     startable
@@ -377,7 +386,7 @@ impl Waiting<'_> {
 impl Track {
     /// `agents_on` gives those of the step at an index of the outline.
     fn new(outline: Outline, reader: &Reader<'_>, mut agents_on: impl FnMut(usize) -> Vec<StepAgent>) -> Self {
-        let Outline { id, name, project, steps, plan, has_needs, guesses } = outline;
+        let Outline { id, name, project, steps, plan, has_needs, is_plan_by_me, guesses } = outline;
         let merged: HashSet<StepId> = merged_steps(&steps, &reader.branches);
         let is_unstarted = |step: &&OutlineStep| step.role != Role::After && step.mrs.is_empty() && !merged.contains(&step.id);
         let progress = Progress {
@@ -405,7 +414,10 @@ impl Track {
         let is_left = |guess: &Guess| steps.iter().any(|step| step.id == guess.step && step.stage != Stage::Merged);
         let guesses = guesses.into_iter().filter(is_left).collect();
         let description = plan.as_ref().and_then(|plan| plan.goal.lines().next()).map(About::by_plan);
-        Self { id, name, description, overview: None, project, plan, steps, guesses, knows_open: reader.knows_open }
+        let is_by_me = |mr: &QueueMr| reader.me.on_row(mr).is(&mr.author);
+        let is_mine = is_plan_by_me || steps.iter().flat_map(Step::every_mr).any(is_by_me);
+        let knows_open = reader.knows_open;
+        Self { id, name, description, overview: None, project, is_mine, plan, steps, guesses, knows_open, finished_days_left: None }
     }
 
     /// The MR that joined `step` on the word of Jev: it shows there, and still counts for nothing.
@@ -456,15 +468,6 @@ impl Track {
 
     fn has_open_mr(&self) -> bool {
         self.steps.iter().any(|step| step.open_mrs().next().is_some())
-    }
-
-    /// `2 of 6 merged`; `3 steps` for a stack none of which merged yet.
-    pub(crate) fn progress(&self) -> String {
-        let steps = self.main_steps().count();
-        match (&self.plan, self.main_steps().filter(|step| step.stage == Stage::Merged).count()) {
-            (None, 0) => format!("{steps} step{}", if steps == 1 { "" } else { "s" }),
-            (_, merged) => format!("{merged} of {steps} merged"),
-        }
     }
 
     /// The needs of `step` left to merge.

@@ -428,7 +428,7 @@ mod tests {
     fn tracks_over(mine: Vec<QueueMr>, sessions: Vec<Watched>, opened: &HashMap<MrKey, DateTime<Utc>>, memory: &Memory) -> Vec<Track> {
         let steps = "## Steps\n- [x] **A. Job.**\n- [ ] **B. Rows.** Needs A.\n- [ ] **C. Bar.** Needs A.\n- [ ] **D. Link.** Needs B.\n";
         let plans = ["export", "import"].map(|name| Plan::parse(&format!("docs/plans/{name}.md"), steps).unwrap());
-        let [export, import] = plans.map(|plan| plan.with_my_change(true));
+        let [export, import] = plans.map(Plan::of_mine);
         let plans = Plans { project: "acme/widgets".into(), plans: vec![export, import] };
         let sessions: Vec<Arc<Watched>> = sessions.into_iter().map(Arc::new).collect();
         let sections = Sections { mine, ..Sections::default() };
@@ -723,8 +723,8 @@ mod tests {
             let sessions = [Arc::new(on_branch("acme/widgets", "export-c", session("bar", Working)))];
             on_steps(&fixture::tracks_with(&Sections::default(), Some(&plans), &Memory::default(), &sessions, &HashMap::new()))
         };
-        assert_eq!(on(vec![one.clone().with_my_change(true)]).len(), 1);
-        assert_eq!(on(vec![one.with_my_change(true), two]), [] as [String; 0], "though the second is no track");
+        assert_eq!(on(vec![one.clone().of_mine()]).len(), 1);
+        assert_eq!(on(vec![one.of_mine(), two]), [] as [String; 0], "though the second is no track");
     }
 
     #[test]

@@ -92,8 +92,8 @@ impl App {
                 self.finished_reason_of(&self.mr_under_keys_of(pane)?.key()).map(|reason| format!("cannot review: {reason}"))
             }
             Act::NameCommand | Act::DescribeCommand => self.track_edit_refusal(),
-            Act::TitleCommand if pane == Focus::Tracks && self.tracks.is_on_a_card() => {
-                Some("this card is a track: :name renames it, enter shows its MRs".to_owned())
+            Act::TitleCommand if pane == Focus::Tracks && self.tracks.is_on_a_whole_track() => {
+                Some("this row is a track: :name renames it, enter shows its MRs".to_owned())
             }
             _ => None,
         }

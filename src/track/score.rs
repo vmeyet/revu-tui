@@ -129,14 +129,15 @@ impl Scoring<'_> {
         }
         let words = StepWords::new(tracks);
         let authors = authors(tracks);
-        let mine = self.plans.changed_by_me_lately();
+        let changed_by_me = self.plans.changed_by_me_lately();
         let refusals = self.memory.refusals(self.plans);
         let candidate = |mr: &'s QueueMr| {
             let key = mr.key();
             let is_mine = self.me.on_row(mr).is(&mr.author);
             let has_mrs_in = authors.get(mr.author.as_str());
-            let is_of_author =
-                |track: usize| has_mrs_in.is_some_and(|tracks| tracks.contains(&track)) || (is_mine && mine.contains(&tracks[track].id));
+            let is_of_author = |track: usize| {
+                has_mrs_in.is_some_and(|tracks| tracks.contains(&track)) || (is_mine && changed_by_me.contains(&tracks[track].id))
+            };
             let works_on = |track: usize| placed.beside.get(&key).map_or_else(|| is_of_author(track), |&named| named == track);
             let names_a_plan = placed.beside.contains_key(&key);
             let is_refused = |id| if names_a_plan { refusals.of_named_plan(id, &key) } else { refusals.of_likely_plan(id, &key) };
@@ -389,7 +390,7 @@ mod tests {
         let mine = QueueMr { author: "nina".into(), ..titled(2, "feat: progress bar") };
         assert_eq!(asked_of(mine.clone()), [""; 0]);
         let mut plans = plans(STEPS);
-        plans.plans = plans.plans.into_iter().map(|plan| plan.with_my_change(true)).collect();
+        plans.plans = plans.plans.into_iter().map(Plan::of_mine).collect();
         assert_eq!(scored(&plans, &[mine], &Memory::default(), &[]).to_score.len(), 1);
     }
 

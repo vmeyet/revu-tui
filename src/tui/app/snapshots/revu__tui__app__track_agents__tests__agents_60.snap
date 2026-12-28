@@ -8,13 +8,13 @@ expression: "render(&mut plan_with_agents(), 60, 28)"
 │ ▎ ▪ ███ ▒▒▒ ▒▒▒ ░░░ ░░░ ░░░ +2                  2 on you │
 │ ▎ p○ A  B?  C»  D◌   E   F                               │
 │                                                          │
-│   part 1                                         2 steps │
-│   ▒▒▒ ▒▒▒                                                │
-│   !11 !12                                                │
-│                                                          │
 │   ── WAITS ON YOU · 2 ────────────────────────────────── │
 │   answer agent   B !420 stream the rows             4m M │
 │   read agent     p1     Bigger disk for the wo…     4m   │
+│                                                          │
+│   ── OTHERS · 1 ──────────────────────────────────────── │
+│   part 1  0 of 2   2 in review                           │
+│                                                          │
 │                                                          │
 │                                                          │
 │                                                          │

@@ -10,7 +10,15 @@ An MR in no track goes straight to all tracks.
 
 ### All tracks
 
-Each track shows a block per step, with its letter or its MR under it.
+The page has four parts, and one with nothing in it does not show:
+
+1. Your tracks, a card each.
+2. `WAITS ON YOU`: the steps you move next, in any track.
+3. `CAN START`: the steps of your tracks to hand out.
+4. `OTHERS`: the tracks of other people, a line each.
+
+A track is [yours](#which-tracks-are-yours) when you wrote its plan or an MR of it.
+Your track shows a block per step, with its letter or its MR under it.
 
 | Block | The step |
 |---|---|
@@ -23,13 +31,27 @@ Each track shows a block per step, with its letter or its MR under it.
 
 A small `▪` is work to do before the track, and `+2` counts its follow-ups.
 
-`WAITS ON YOU` lists your steps under the tracks, the most pressing first, then `CAN START` the ones to hand out.
+Once every step is merged, the card says how long it still shows: `finished · 6 days left`.
+
+`WAITS ON YOU` has the most pressing step first.
 A step with an MR shows its number, and the status row says why it waits.
+On a track of somebody else it names the author of the MR too, from 90 columns when its title keeps enough room.
+
+`OTHERS` says who writes the MRs of each track, the one with the most first, how many steps merged, and what is in the way:
+
+```
+  ── OTHERS · 2 ─────────────────────────────────────────────
+  Address book tools   omar, nina   12 of 18   8 in review · 1 blocked
+  Better reports       omar          4 of 6
+```
+
+Under 90 columns the authors are left out.
+They read as `[display] people` says in the [config](../reference/config.md).
 
 | Key | Does |
 |---|---|
 | `j` `k` `g` `G` | Move |
-| `enter` on a track | Open the track on the first step that waits on you, or on the step you left if it is the last track you opened |
+| `enter` on a track, yours or not | Open the track on the first step that waits on you, or on the step you left if it is the last track you opened |
 | `enter` on a step | Open its MR when it waits on you, the session of an agent that asks, or its track when it can start |
 | `esc` | Back where you came from, one stop at a time |
 | `o` `y` on a track | Open its MR in the browser, copy its link: the one that waits on you first, else its first open one, when the card shows its number |
@@ -114,6 +136,8 @@ revu tracks --all      # every project, on every host
 revu tracks --cached   # the last queue revu read, with no network
 ```
 
+It prints your tracks step by step, and those of others on one line each under `OTHERS`; `--json` has the steps of them all.
+
 ## What makes a track
 
 A track is a plan file of the repository, or a stack of open MRs.
@@ -136,19 +160,38 @@ revu reads it in the checkout, from the default branch as you last fetched it, a
 When revu says git does not know the default branch, run `git remote set-head origin --auto`.
 In a partial clone, `revu tracks` says how to fetch the plans git has not fetched yet.
 It shows when it has an open MR, or one revu saw merge.
-It shows too when you committed to it in the last 30 days and it has steps left.
+A plan you wrote shows too when you committed to it in the last 30 days and it has steps left.
+A commit to a plan of somebody else is not enough.
 So it does when you accepted or refused an MR there.
 It shows on the list of its project only: with `--all`, revu does not see every open MR, so it cannot say what is left.
 `[tracks] plans` in the [config](../reference/config.md) names another folder.
 
 A track whose steps are all merged goes to the end of the list, then leaves it after seven days.
-One with no MR in the queue and nothing new leaves it after 30 days, unless you committed to its plan meanwhile.
+One with no MR in the queue and nothing new leaves it after 30 days.
+Yours stays if you committed to its plan meanwhile.
 A plan comes back with a new MR, or when you commit a new step to it.
 revu forgets your name for a track 180 days after its last MR or edit, and after 30 for a finished stack.
 A plan file that moves keeps your name, its merged steps and your answers.
 For this, its title, its goal and its steps must read the same, ticked or not, in one file only.
 Else revu follows it once its MRs are on the steps of the file at its new place.
 An MR you put there yourself does not count for this.
+
+### Which tracks are yours
+
+A track is yours when one of these is true:
+
+- You wrote the first version of its plan, wherever its file was then.
+- You wrote an MR of it, open or merged.
+
+Else it is under `OTHERS`, also when you committed to its plan, renamed it, or accepted or refused an MR in it.
+
+git says who wrote the plans, by the name or the email you commit with here.
+revu reads the history of every Markdown file of the default branch for that, once each time the plans folder changes.
+A file moved and rewritten in the same commit counts as a new one, by whoever moved it.
+In a shallow clone the first commit of a plan may be missing: then nobody is known as its author.
+Only its MRs make it yours, until `git fetch --unshallow` gets the whole history.
+So it is when git takes more than 20 seconds to read the history.
+In a partial clone, a plan whose text changed as its file moved has no known author either.
 
 ## Write a plan
 
@@ -311,7 +354,8 @@ A stack holds one author's MRs: revu does not see that yours builds on someone e
 
 ## What can start
 
-`CAN START` lists the steps nobody started whose needs are all merged, the one that frees the most first.
+`CAN START` lists the steps of [your tracks](#which-tracks-are-yours) nobody started whose needs are all merged, the one that frees the most first.
+The page of a track of somebody else still says which of its steps can start.
 A step whose MR revu never saw reads as not started until its box is ticked and you fetch.
 A step whose [agent](#the-agents-on-the-steps) works, asks or finished is not there; one whose agent stopped is.
 It stays empty when revu cannot see every open MR of the project: some did not load, or there are more than 300.
@@ -388,6 +432,7 @@ Set `ai` under `[tracks]` in the [config](../reference/config.md) to another mod
 ## Use it in a script
 
 `revu tracks --json` prints `waits_on_you` and `can_start`, in the same order, and `tracks` with every step.
+A track has `"mine": true` when it is [yours](#which-tracks-are-yours), and `can_start` holds steps of those only.
 The `about` of a track is its line of text, and `by` says who wrote it.
 That is `reader` for you, `plan` for the goal of the plan, `ai` for the `✦` line, or `facts` for its MRs.
 A track and its steps have an `overview` when an AI wrote a line on them: `revu tracks` never asks for one.

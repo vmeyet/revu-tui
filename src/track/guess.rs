@@ -102,7 +102,7 @@ impl<'a> Authors<'a> {
 #[cfg(test)]
 mod tests {
     use super::super::fixture::{self, mr, today};
-    use super::super::{Choice, Edit, Memory, Plan, Role, Sighting, Sources, Stage, Track, can_start, from_queue, waits_on_me};
+    use super::super::{Choice, Edit, Memory, MyPart, Plan, Role, Sighting, Sources, Stage, Track, can_start, from_queue, waits_on_me};
     use super::*;
     use crate::forge::{FoundMr, Hosts, Kind, MrState, Sections, Where};
 
@@ -112,7 +112,7 @@ mod tests {
     fn plans() -> Plans {
         let steps = "- [x] **A. Job.**\n- [ ] **B. Rows.** Needs A.\n- [ ] **C. Bar.** Needs A.\n- [ ] **D. Link.** Needs B, C.\n";
         let plan = Plan::parse(PATH, &format!("# Export\n\n## Steps\n\n{steps}")).unwrap();
-        Plans { project: "acme/widgets".into(), plans: vec![plan.with_my_change(true)] }
+        Plans { project: "acme/widgets".into(), plans: vec![plan.of_mine()] }
     }
 
     fn saying(description: &str) -> QueueMr {
@@ -256,7 +256,7 @@ mod tests {
         let refused =
             Edit::of_mr(&track(vec![part_of_the_plan()], &Memory::default()), part_of_the_plan().key(), Some(Choice::Refused), today());
         let other = Plan::parse("docs/plans/other.md", "## Steps\n- [ ] **A. Job.**\n- [ ] **C. Bar.**\n").unwrap();
-        let other = Plans { project: "acme/widgets".into(), plans: vec![other.with_my_change(true)] };
+        let other = Plans { project: "acme/widgets".into(), plans: vec![other.of_mine()] };
         let open = vec![saying("Part of docs/plans/other.md.\nIt does step C.")];
         let tracks = fixture::tracks(&Sections { open, ..Sections::default() }, Some(&other), &Memory::default().with_edit(&refused));
         assert_eq!(tracks.iter().map(|track| track.guesses.len()).sum::<usize>(), 1);
@@ -323,7 +323,7 @@ mod tests {
     #[test]
     fn a_plan_whose_only_mr_was_refused_stays_a_track_to_take_it_back() {
         let mut plans = plans();
-        plans.plans[0].changed_by_me_lately = false;
+        plans.plans[0] = plans.plans[0].clone().with_my_part(MyPart::default());
         let alone = QueueMr { source_branch: "bar".into(), ..part_of_the_plan() };
         let before = track(vec![alone], &Memory::default());
         let refused = chosen(Memory::default(), &before, Some(Choice::Refused));

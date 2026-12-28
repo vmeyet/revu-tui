@@ -90,7 +90,7 @@ pub(crate) fn seen(sections: &Sections) -> Sighting {
 
 /// The one track of a plan of mine with no MR.
 pub(crate) fn plan_track(text: &str) -> Track {
-    let plan = Plan::parse("docs/plans/x.md", text).unwrap().with_my_change(true);
+    let plan = Plan::parse("docs/plans/x.md", text).unwrap().of_mine();
     let plans = Plans { project: "acme/widgets".into(), plans: vec![plan] };
     tracks(&Sections::default(), Some(&plans), &Memory::default()).remove(0)
 }
