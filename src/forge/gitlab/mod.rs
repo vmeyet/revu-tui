@@ -2,6 +2,7 @@
 //! turn into the neutral model at this edge.
 mod award;
 mod commits;
+mod coverage;
 mod graphql;
 mod issues;
 mod merge;

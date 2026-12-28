@@ -311,6 +311,21 @@ impl Transport {
     }
 }
 
+/// The body of `answer`, or `None` past `max` bytes: it stops reading there, whatever length the host announced.
+pub(super) async fn body_within(mut answer: Response, max: usize) -> Result<Option<Vec<u8>>> {
+    if answer.content_length().is_some_and(|length| length > max as u64) {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = answer.chunk().await.map_err(scrub)? {
+        if bytes.len() + chunk.len() > max {
+            return Ok(None);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(Some(bytes))
+}
+
 /// `text` percent-encoded to sit in one path segment or one query value: a `/` is `%2F`, a space `%20`.
 /// Form encoding writes a space as `+`, which a URL path keeps as a plus; a `+` in the text is already `%2B`, so every `+` left is a space.
 pub(super) fn encode_segment(text: &str) -> String {
@@ -614,6 +629,15 @@ mod tests {
         let answer = tokio::time::timeout(Duration::from_secs(5), transport.get_text("user")).await.expect("the request ended");
         let err = answer.unwrap_err().to_string();
         assert!(err.contains("timed out"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_body_past_the_cap_is_dropped() {
+        let server = MockServer::start().await;
+        Mock::given(path("/file")).respond_with(ResponseTemplate::new(200).set_body_bytes(vec![7; 100])).mount(&server).await;
+        let file = async || transport(&server.uri()).send(Method::GET, "file", None).await.unwrap();
+        assert_eq!(body_within(file().await, 100).await.unwrap(), Some(vec![7; 100]));
+        assert_eq!(body_within(file().await, 99).await.unwrap(), None);
     }
 
     #[test]

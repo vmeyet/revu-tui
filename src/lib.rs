@@ -9,6 +9,7 @@ mod changelog;
 pub mod cli;
 pub mod commands;
 mod config;
+mod coverage;
 pub mod ctx;
 mod desktop;
 mod diff;

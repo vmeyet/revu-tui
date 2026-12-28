@@ -45,6 +45,8 @@ pub enum Command {
     Show(RefArgs),
     /// The coloured diff of a merge request, through your pager.
     Diff(RefArgs),
+    /// The added lines of a merge request its pipeline's tests did not run, as `path:line` (GitLab).
+    Coverage(RefArgs),
     /// Post a public comment on a merge request, on a line with `--at path:line`.
     Comment(CommentArgs),
     /// Approve a merge request (`--undo` takes it back).
