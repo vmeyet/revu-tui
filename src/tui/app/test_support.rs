@@ -483,15 +483,15 @@ pub(super) fn with_note(body: &str) -> App {
     with_suggestion(body, json!([]))
 }
 
-/// The scoped queue with a three-MR PDF chain by `romain.courtois` added to Open.
+/// The scoped queue with a three-MR PDF chain by `zephyr.quill` added to Open.
 pub(super) fn stacked_sections() -> Sections {
     let mut sections = scoped_sections();
     let seed = sections.open[0].clone();
     let link = |number: u64, title: &str, source: &str, target: &str, pipeline: Option<PipelineStatus>| QueueMr {
         number,
         title: title.into(),
-        author: "romain.courtois".into(),
-        author_name: "Romain".into(),
+        author: "zephyr.quill".into(),
+        author_name: "Zephyr".into(),
         source_branch: source.into(),
         target_branch: target.into(),
         pipeline,

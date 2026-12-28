@@ -44,8 +44,8 @@ impl People {
         }
     }
 
-    /// `name_of` for a row with little room: a username reads up to its first `.`, `_` or `-` (`romain.courtois` is
-    /// `romain`), the rest being a surname or a company suffix the eye does not need.
+    /// `name_of` for a row with little room: a username reads up to its first `.`, `_` or `-` (`zephyr.quill` is
+    /// `zephyr`), the rest being a surname or a company suffix the eye does not need.
     pub(crate) fn short_name_of<'a>(self, person: Person<'_>, others: impl IntoIterator<Item = Person<'a>>) -> String {
         match self.name_to_show(person, others) {
             Some(name) => vtui::text::truncate(name, WIDTH),
@@ -129,10 +129,10 @@ mod tests {
     #[test]
     fn a_short_handle_reads_up_to_its_first_separator() {
         let cases = [
-            ("romain.courtois", "romain"),
-            ("cyrille_enroll", "cyrille"),
-            ("adumoulin-enroll", "adumoulin"),
-            ("vivien11", "vivien11"),
+            ("zephyr.quill", "zephyr"),
+            ("mango_otter", "mango"),
+            ("turnip-acme", "turnip"),
+            ("gizmo42", "gizmo42"),
             ("nina", "nina"),
             ("_hidden", "_hidden"),
             (".dot", ".dot"),
@@ -145,15 +145,15 @@ mod tests {
 
     #[test]
     fn a_long_username_is_never_cut() {
-        let long = Person { username: "alexandre.dupont-enroll", name: "Alexandre Dupont" };
-        assert_eq!(People::Handle.name_of(long, []), "alexandre.dupont-enroll");
-        assert_eq!(People::Handle.short_name_of(long, []), "alexandre");
+        let long = Person { username: "bartholomew.pumpernickel-acme", name: "Bartholomew Pumpernickel" };
+        assert_eq!(People::Handle.name_of(long, []), "bartholomew.pumpernickel-acme");
+        assert_eq!(People::Handle.short_name_of(long, []), "bartholomew");
     }
 
     #[test]
     fn a_name_the_forge_filled_with_the_username_reads_as_the_username() {
-        let login = Person { username: "alexandre.dupont-enroll", name: "alexandre.dupont-enroll" };
-        assert_eq!(People::Name.short_name_of(login, []), "alexandre");
+        let login = Person { username: "bartholomew.pumpernickel-acme", name: "bartholomew.pumpernickel-acme" };
+        assert_eq!(People::Name.short_name_of(login, []), "bartholomew");
     }
 
     #[test]

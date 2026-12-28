@@ -251,7 +251,7 @@ fn comfortable(app: &App, mr: &QueueMr, selected: bool, indent: usize, width: us
     (vec![Line::from(first), Line::from(second)], Some(link))
 }
 
-/// `romain · !1797 · +7 −5` then the age flush right, one faded colour so the eye goes from
+/// `zephyr · !1797 · +7 −5` then the age flush right, one faded colour so the eye goes from
 /// title to title. The size, then the host, drop first when the pane is narrow. Also where the
 /// number starts, for its link.
 fn meta(app: &App, mr: &QueueMr, room: usize) -> (Vec<Span<'static>>, usize) {
@@ -308,7 +308,7 @@ fn compact(app: &App, mr: &QueueMr, selected: bool, indent: usize, width: usize)
     (vec![Line::from(spans)], Some(link))
 }
 
-/// A folded stack as one row: `▸ feat read shared PDFs` then `romain · 7 MRs` with the newest
+/// A folded stack as one row: `▸ feat read shared PDFs` then `zephyr · 7 MRs` with the newest
 /// age. Unfolded, `▾`, and its MRs follow indented.
 fn stack_lines(app: &App, mrs: &[&QueueMr], open: bool, selected: bool, width: usize) -> Vec<Line<'static>> {
     let theme = app.theme;
