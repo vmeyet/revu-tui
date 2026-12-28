@@ -229,7 +229,7 @@ mod tests {
     #[test]
     fn enter_on_a_step_that_can_start_opens_its_track_there() {
         let mut app = on_plan();
-        press(&mut app, "G");
+        select_last_step(&mut app);
         assert_eq!(app.handle_key(code(KeyCode::Enter)), vec![]);
         assert_eq!(step_here(&app), "C");
     }
@@ -483,7 +483,7 @@ mod tests {
     fn up_from_a_track_that_left_goes_to_all_tracks() {
         let mut app = beside_the_diff(three_tracks());
         press(&mut app, "h");
-        app.apply(queue_answer(Some("acme/widgets"), many_tracks(1), false));
+        app.apply(queue_answer(Some("acme/widgets"), many_tracks("lea", 1), false));
         press(&mut app, "-");
         assert!(app.tracks_hide_the_diff() && !app.tracks.shows_one());
     }

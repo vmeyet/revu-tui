@@ -249,11 +249,14 @@ fn text(tracks: &[Track], agents: &AgentCounts, project: Option<&ProjectPath>, k
     let waiting = track::waits_on_me(tracks).iter().map(|waiting| waiting_row(waiting, now)).collect();
     let startable = track::can_start(tracks).iter().map(startable_row).collect();
     let to_check = tracks.iter().flat_map(|track| rows_to_check(track, kind)).collect();
-    let blocks: String = tracks.iter().map(|track| track_block(track, project, kind, theme, now)).collect();
+    let (mine, others): (Vec<&Track>, Vec<&Track>) = tracks.iter().partition(|track| track.is_mine);
+    let others = others.into_iter().map(|track| other_row(track, project)).collect();
+    let blocks: String = mine.into_iter().map(|track| track_block(track, project, kind, theme, now)).collect();
     let titled = |title: &str, rows: Vec<Vec<Cell>>| {
         if rows.is_empty() { String::new() } else { theme.block(title, &rows.len().to_string(), &rows) }
     };
-    format!("{scope}{agents}{}{}{blocks}{}", titled("WAITS ON YOU", waiting), titled("CAN START", startable), titled("TO CHECK", to_check))
+    let (waiting, startable) = (titled("WAITS ON YOU", waiting), titled("CAN START", startable));
+    format!("{scope}{agents}{waiting}{startable}{blocks}{}{}", titled("OTHERS", others), titled("TO CHECK", to_check))
 }
 
 /// `2 agents ask you · 4 working · 1 agent in no track`; nothing while none asks nor works.
@@ -270,6 +273,19 @@ fn startable_row(startable: &TrackStep<'_>) -> Vec<Cell> {
         cell(render::truncate(&step.name, NAME_W), Style::Plain),
         cell(render::truncate(&track.name, NAME_W), Style::Dim),
         cell(track.frees_words(step), Style::Plain),
+    ]
+}
+
+/// A track of somebody else: its steps are in `--json` only.
+fn other_row(track: &Track, scope: Option<&ProjectPath>) -> Vec<Cell> {
+    let authors: Vec<&str> = track.mr_by_author().into_iter().map(|mr| mr.author.as_str()).collect();
+    let project = scope.is_none().then(|| track.project.to_string());
+    vec![
+        cell(format!("  {}", render::truncate(&track.name, NAME_W)), Style::Plain),
+        cell(authors.join(", "), Style::Dim),
+        right(track.merged_of_all(), Style::Dim),
+        cell(track.state_words(), Style::Dim),
+        cell(project.unwrap_or_default(), Style::Dim),
     ]
 }
 
@@ -307,7 +323,7 @@ fn waiting_row(waiting: &Waiting<'_>, now: DateTime<Utc>) -> Vec<Cell> {
 fn track_block(track: &Track, scope: Option<&ProjectPath>, kind: Kind, theme: Theme, now: DateTime<Utc>) -> String {
     let on_me = Some(track.waits_on_me().count()).filter(|&count| count > 0).map(|count| format!("{count} on you"));
     let project = scope.is_none().then(|| track.project.to_string());
-    let count = format!("· {}", track.progress());
+    let count = format!("· {}", track.finished_words().unwrap_or_else(|| track.progress()));
     let facts: Vec<String> = [Some(count), on_me, project].into_iter().flatten().collect();
     let left = track.steps.iter().filter(|step| step.stage != Stage::Merged || step.agent_state().is_some());
     let rows: Vec<Vec<Cell>> = left.map(|step| step_row(track, step, kind, now)).collect();
@@ -417,10 +433,17 @@ mod tests {
 
     #[test]
     fn a_list_of_every_project_names_the_one_of_each_track() {
-        assert!(
-            text(&tracks(), &AgentCounts::default(), None, GitLab, Theme::plain(), now())
-                .contains("\nstore the page · 2 steps · 2 on you · acme/widgets\n")
-        );
+        let printed = text(&tracks(), &AgentCounts::default(), None, GitLab, Theme::plain(), now());
+        assert!(printed.contains("\nstore the page · 2 steps · 2 on you · acme/widgets\n"), "{printed}");
+        let other = printed.lines().find(|line| line.contains("count the rows") && line.contains("omar")).unwrap();
+        assert!(other.trim_end().ends_with("2 in review  acme/widgets"), "{printed}");
+    }
+
+    #[test]
+    fn json_says_which_tracks_are_mine() {
+        let page = serde_json::to_value(page(&tracks(), &AgentCounts::default())).unwrap();
+        let mine: Vec<_> = page["tracks"].as_array().unwrap().iter().map(|track| (&track["name"], &track["mine"])).collect();
+        assert_eq!(mine, [(&"store the page".into(), &true.into()), (&"count the rows".into(), &false.into())]);
     }
 
     #[test]
@@ -531,7 +554,7 @@ mod tests {
         insta::assert_snapshot!(text(&planned(), &AgentCounts::default(), Some(&"acme/widgets".into()), GitLab, Theme::plain(), now()));
     }
 
-    /// The bulk export plan and an MR that says, in prose, that it does its step C.
+    /// The bulk export plan, mine, and an MR that says, in prose, that it does its step C.
     fn guessed() -> Vec<Track> {
         let path = "docs/plans/bulk-export-plan.md";
         let bar = QueueMr {
@@ -539,7 +562,7 @@ mod tests {
             description: format!("Part of {path}. Follows step A, does step C."),
             ..mr(83, "lea", "how-far", "main")
         };
-        let plan = track::Plan::parse(path, include_str!("../track/fixtures/bulk-export-plan.md")).unwrap();
+        let plan = track::Plan::parse(path, include_str!("../track/fixtures/bulk-export-plan.md")).unwrap().of_mine();
         let plans = Plans { project: "acme/widgets".into(), plans: vec![plan] };
         fixture::tracks(&Sections { open: vec![bar], ..Sections::default() }, Some(&plans), &Memory::default())
     }

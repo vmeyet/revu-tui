@@ -382,16 +382,21 @@ impl Memory {
         tracks.into_iter().zip(matches).map(known).collect()
     }
 
-    /// The ones of `tracks` to show: without those that finished a while ago, nor those with no open MR that nobody touched
-    /// for long, unless I changed their plan lately. `new_sighting` needs them all, so they are left out after it.
+    /// The ones of `tracks` to show, the finished ones with the days left to them: without those that finished a while ago, nor those
+    /// with no open MR that nobody touched for long, unless they are mine and I changed their plan lately. `new_sighting` needs them
+    /// all, so they are left out after it.
     pub(in crate::track) fn without_past(&self, tracks: Vec<Track>, plans: Option<&Plans>, today: NaiveDate) -> Vec<Track> {
         let changed_by_me = plans.map(Plans::changed_by_me_lately).unwrap_or_default();
         let memory = self.with_plans_moved(plans);
-        let is_past = |track: &Track| {
-            let dates = memory.dates_of(track, today);
-            dates.finished_long_ago(today) || (dates.is_idle(today) && !changed_by_me.contains(&track.id))
+        let shown = |track: Track| {
+            let dates = memory.dates_of(&track, today);
+            let is_going_on = track.is_mine && changed_by_me.contains(&track.id);
+            let is_past = dates.finished_long_ago(today) || (dates.is_idle(today) && !is_going_on);
+            let idle_days_left = dates.idle_days_left(today).filter(|_| !is_going_on);
+            let finished_days_left = dates.finished_days_left(today).map(|days| idle_days_left.map_or(days, |idle| days.min(idle)));
+            (!is_past).then_some(Track { finished_days_left, ..track })
         };
-        tracks.into_iter().filter(|track| !is_past(track)).collect()
+        tracks.into_iter().filter_map(shown).collect()
     }
 
     /// A track with no record of its own finished when the ones that had its MRs did: those of a plan show as a stack while the plans

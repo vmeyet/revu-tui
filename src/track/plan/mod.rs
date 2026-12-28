@@ -26,8 +26,15 @@ pub(crate) struct Plan {
     /// Some step says what it needs. When none does, only the place of the steps in the file says their order.
     pub(super) has_needs: bool,
     pub(super) signature: PlanSignature,
-    /// I changed its file lately, so it is a track before any MR names it.
-    pub(super) changed_by_me_lately: bool,
+    pub(super) my_part: MyPart,
+}
+
+/// What I did in the file of a plan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct MyPart {
+    /// I wrote its first version, wherever its file was then.
+    pub(crate) wrote_first: bool,
+    pub(crate) changed_lately: bool,
 }
 
 /// A hash of the title, the goal and the steps of a plan, ticked or not: what tells it from the others once its file moved.
@@ -141,11 +148,26 @@ impl Plan {
             problems,
         };
         let signature = PlanSignature::new(&notes, &steps);
-        Some(Self { notes, steps, decisions, signature, has_needs, changed_by_me_lately: false })
+        Some(Self { notes, steps, decisions, signature, has_needs, my_part: MyPart::default() })
     }
 
-    pub(crate) fn with_my_change(self, changed_by_me_lately: bool) -> Self {
-        Self { changed_by_me_lately, ..self }
+    pub(crate) fn with_my_part(self, my_part: MyPart) -> Self {
+        Self { my_part, ..self }
+    }
+
+    /// One I wrote and changed lately.
+    #[cfg(test)]
+    pub(crate) fn of_mine(self) -> Self {
+        self.with_my_part(MyPart { wrote_first: true, changed_lately: true })
+    }
+
+    pub(crate) fn is_by_me(&self) -> bool {
+        self.my_part.wrote_first
+    }
+
+    /// It is a track before any MR names it.
+    pub(super) fn is_going_on_for_me(&self) -> bool {
+        self.my_part.wrote_first && self.my_part.changed_lately && self.has_work_left()
     }
 
     pub(super) fn slugs(&self) -> impl Iterator<Item = &str> {

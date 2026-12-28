@@ -37,7 +37,7 @@ impl Plans {
     }
 
     pub(super) fn changed_by_me_lately(&self) -> BTreeSet<TrackId> {
-        self.plans.iter().filter(|plan| plan.changed_by_me_lately).map(|plan| self.id_of(plan)).collect()
+        self.plans.iter().filter(|plan| plan.my_part.changed_lately).map(|plan| self.id_of(plan)).collect()
     }
 }
 
@@ -82,7 +82,7 @@ enum Work {
     Own(Role),
 }
 
-/// One outline per plan that has an MR, or that I changed lately with work left. Without `looks_for_guesses`, none has a guess.
+/// One outline per plan that has an MR, or that has work left and is mine and changed lately, or has an answer of the reader. Without `looks_for_guesses`, none has a guess.
 pub(super) fn outlines<'a>(
     plans: &Plans,
     rows: &[&'a QueueMr],
@@ -106,7 +106,7 @@ pub(super) fn outlines<'a>(
     let merged_into = merged_into(rows, &places, history);
     let placed = PlacedMrs { rows, history, below: &below, places: &places, hosts, plans: &plans.plans, merged_into };
     let tracked = plans.plans.iter().zip(&members).zip(guesses).filter(|((plan, members), _)| {
-        !members.is_empty() || (plan.has_work_left() && (plan.changed_by_me_lately || history.choices_of(&plans.id_of(plan)).is_some()))
+        !members.is_empty() || plan.is_going_on_for_me() || (plan.has_work_left() && history.choices_of(&plans.id_of(plan)).is_some())
     });
     Planned {
         outlines: tracked.map(|((plan, members), guesses)| placed.outline(plans, plan, members, guesses)).collect(),
@@ -218,6 +218,7 @@ impl PlacedMrs<'_, '_> {
             steps: order::steps_after_needs(steps, &self.stacked_needs(plan, members)),
             plan: Some(plan.notes.clone()),
             has_needs: plan.has_needs,
+            is_plan_by_me: plan.is_by_me(),
             guesses,
         }
     }
@@ -391,7 +392,7 @@ fn reference(written: &WrittenMr, here: &ProjectPath, hosts: &Hosts) -> Option<S
 #[cfg(test)]
 mod tests {
     use super::super::fixture::{self, mr};
-    use super::super::{Drift, Memory, Stage, Track, can_start, waits_on_me};
+    use super::super::{Drift, Memory, MyPart, Stage, Track, can_start, waits_on_me};
     use super::*;
     use crate::forge::{Sections, Where};
 
@@ -399,7 +400,7 @@ mod tests {
 
     fn plans(steps: &str) -> Plans {
         let plan = Plan::parse(PATH, &format!("# Export\n\n## Goal\n\nNo timeout.\n\n## Steps\n\n{steps}")).unwrap();
-        Plans { project: "acme/widgets".into(), plans: vec![plan.with_my_change(true)] }
+        Plans { project: "acme/widgets".into(), plans: vec![plan.of_mine()] }
     }
 
     /// A, merged; B and C that need it; D that needs both.
@@ -587,7 +588,7 @@ mod tests {
     #[test]
     fn the_line_of_a_brief_is_read_back_whatever_the_path() {
         for path in ["docs/plans/bulk export.md", "docs/plans/export(v2).md", "docs/plans/a:b.md", "docs/plans/bob's.md"] {
-            let plan = Plan::parse(path, "## Steps\n- [ ] **A. Job.**\n").unwrap().with_my_change(true);
+            let plan = Plan::parse(path, "## Steps\n- [ ] **A. Job.**\n").unwrap().of_mine();
             let plans = Plans { project: "acme/widgets".into(), plans: vec![plan] };
             let found = tracks(&plans, vec![]);
             let brief = found[0].brief(&found[0].steps[0]).unwrap();
@@ -692,7 +693,8 @@ mod tests {
 
     #[test]
     fn a_plan_nobody_works_on_is_a_track_only_with_an_open_mr() {
-        let idle = |plans: Plans| Plans { plans: plans.plans.into_iter().map(|plan| plan.with_my_change(false)).collect(), ..plans };
+        let idle =
+            |plans: Plans| Plans { plans: plans.plans.into_iter().map(|plan| plan.with_my_part(MyPart::default())).collect(), ..plans };
         assert_eq!(tracks(&idle(fork()), vec![]).len(), 0);
         assert_eq!(tracks(&idle(fork()), vec![saying(PATH, mr(42, "nina", "x", "main"))]).len(), 1);
         assert_eq!(tracks(&plans("- [x] **A. Job.**\n"), vec![]).len(), 0, "all merged");

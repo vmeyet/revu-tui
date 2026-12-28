@@ -7,12 +7,12 @@ expression: "render(&mut plan_with_agents(), 110, 24)"
 │ ▎ Bulk export                                     ▪ ███ ▒▒▒ ▒▒▒ ░░░ ░░░ ░░░ +2               1 of 6 merged │
 │ ▎ Anyone can export a report of any size, with n… p○ A  B?  C»  D◌   E   F                        2 on you │
 │                                                                                                            │
-│   part 1                                          ▒▒▒ ▒▒▒                                          2 steps │
-│   lea · 3d                                        !11 !12                                                  │
-│                                                                                                            │
 │   ── WAITS ON YOU · 2 ──────────────────────────────────────────────────────────────────────────────────── │
 │   answer agent   B !420 stream the rows                             Bulk export         frees 3       4m M │
 │   read agent     p1     Bigger disk for the workers                 Bulk export         frees 6       4m   │
+│                                                                                                            │
+│   ── OTHERS · 1 ────────────────────────────────────────────────────────────────────────────────────────── │
+│   part 1  lea                 0 of 2   2 in review                                                         │
 │                                                                                                            │
 │                                                                                                            │
 │                                                                                                            │

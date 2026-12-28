@@ -8,7 +8,7 @@ pub(super) fn plans<const N: usize>(files: [(&str, &str); N]) -> Plans {
 }
 
 fn plans_of<'a>(files: impl Iterator<Item = (&'a str, &'a str)>) -> Plans {
-    let parse = |(path, text): (&str, &str)| Plan::parse(path, text).unwrap().with_my_change(true);
+    let parse = |(path, text): (&str, &str)| Plan::parse(path, text).unwrap().of_mine();
     Plans { project: "acme/widgets".into(), plans: files.map(parse).collect() }
 }
 

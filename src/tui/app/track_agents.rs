@@ -353,7 +353,7 @@ mod tests {
 
     #[test]
     fn a_step_an_agent_took_is_not_one_to_start_on_the_card_nor_on_the_page() {
-        let plan = Plan::parse(PLAN, include_str!("../../track/fixtures/bulk-export-plan.md")).unwrap().with_my_change(true);
+        let plan = Plan::parse(PLAN, include_str!("../../track/fixtures/bulk-export-plan.md")).unwrap().of_mine();
         let mut app = on_tracks(Sections::default());
         app.apply(Incoming::Plans(Box::new(Plans { project: "acme/widgets".into(), plans: vec![plan] })));
         press(&mut app, "g");
