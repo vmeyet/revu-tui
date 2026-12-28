@@ -257,7 +257,7 @@ impl App {
 }
 
 /// Whether `act` works on the diff on screen, which the tracks hide.
-fn reads_the_open_diff(act: Act) -> bool {
+pub(super) fn reads_the_open_diff(act: Act) -> bool {
     matches!(
         act,
         Act::Approve

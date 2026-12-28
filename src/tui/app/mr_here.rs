@@ -1,7 +1,9 @@
 //! The MR a review, a share, a session or a new title is for, and why there is none: the one place that says which, so none of
 //! them reaches for a row that is not on screen. On the tracks, a key that only opens an MR reads `Tracks::mr_to_open`.
+use super::local::reads_the_open_diff;
 use super::queue::QueueRow;
 use super::{App, Focus, Open};
+use crate::act::Act;
 use crate::forge::{MrKey, QueueMr};
 use crate::track::TrackStep;
 
@@ -73,6 +75,20 @@ impl App {
         // On a step with several MRs, `l` goes back to the open one.
         let key = if pane == Focus::Tracks && self.tracks.is_on_the_step_of(open) { "enter" } else { "l" };
         (row != *open).then(|| format!("the open MR is {}, not {1}: tab goes back to it, {key} opens {1}", name(open), name(&row)))
+    }
+
+    /// Why `act`, typed with the MR `named`, is refused: it acts on another one. `typed` is how the reader wrote it.
+    pub(super) fn why_not_the_named_mr(&self, act: Act, named: &MrKey, typed: &str) -> Option<String> {
+        let pane = if reads_the_open_diff(act) { Focus::Review } else { self.focus };
+        let Some(here) = self.mr_under_keys_of(pane) else {
+            return Some(self.still_loading().unwrap_or_else(|| format!("no MR to act on: `:go {typed}` opens it")));
+        };
+        let (which, web_url) = match here {
+            MrHere::Row(row) => ("the MR under the cursor", &row.web_url),
+            MrHere::Open(open) => ("the open MR", &open.review.mr.web_url),
+        };
+        let key = here.key();
+        (key != *named).then(|| format!("{which} is {}, not {typed}: `:go {typed}` opens it", self.name_for_go(&key, web_url)))
     }
 
     /// The row of a whole stack names each of its MRs, and none to open.

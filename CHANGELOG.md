@@ -78,6 +78,9 @@ Each entry says what changed, then where, then how to use it.
 - **`:approve`, `:publish`, `:threads`, `:commits` and `:view` no longer act on the open MR from the row of another one.**
   In the queue beside a diff: they say which MR is open.
   Press `tab` to go back to it, or `l` to open the one under the cursor.
+- **`:approve !41` no longer approves the open MR when that is another one.**
+  In the queue and the diff, also with `:publish`, `:threads`, `:commits`, `:review` and `:copy`: they say which MR they act on, and do nothing.
+  Type `:go !41` to open the other one first; a command that takes nothing after it now refuses any other word.
 - **`o`, `y` and `r` in the pipeline pane no longer act on the run of the MR you left.**
   In the pane `p` opens, while the next MR loads: they say `!42 is still loading`.
 - **The error of a run that did not load no longer shows under another MR.**
