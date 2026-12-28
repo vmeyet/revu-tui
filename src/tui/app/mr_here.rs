@@ -293,6 +293,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn on_a_phone_the_commands_that_only_read_still_open_from_the_queue() {
+        for line in ["threads", "commits"] {
+            let mut app = with_review();
+            phone(&mut app);
+            app.focus = Focus::Queue;
+            run_line(&mut app, line);
+            assert_eq!(app.focus, Focus::Side, ":{line}");
+        }
+    }
+
+    #[test]
+    fn on_a_phone_a_command_that_only_reads_is_refused_on_the_row_of_another_mr() {
+        for line in ["threads", "commits", "view src/sum.rs"] {
+            let mut app = on_another_queue_row();
+            phone(&mut app);
+            app.take_actions();
+            assert_eq!(
+                (run_line(&mut app, line), toast(&app)),
+                (vec![], "the open MR is !411, not !412: tab goes back to it, l opens !412"),
+                ":{line}"
+            );
+        }
+    }
+
     const ON_THE_OPEN_MR: [&str; 5] = ["approve", "publish", "threads", "commits", "view src/sum.rs"];
 
     /// The diff of !411 on screen, the keys on the track beside it, on !412.
@@ -432,7 +457,7 @@ mod tests {
 
     #[test]
     fn the_start_of_a_refused_command_runs_no_other_one() {
-        for typed in [":vi", ":vie", ":Vi", ":VIEW", ":app", ":pub", ":thr", ":com"] {
+        for typed in [":v", ":a", ":p", ":vi", ":vie", ":Vi", ":VIEW", ":app", ":pub", ":thr", ":com"] {
             let mut app = on_another_queue_row();
             app.take_actions();
             assert_eq!(

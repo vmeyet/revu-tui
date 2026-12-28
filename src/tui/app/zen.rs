@@ -279,6 +279,15 @@ mod tests {
     }
 
     #[test]
+    fn esc_while_the_first_mr_loads_shows_the_queue_the_keys_act_on() {
+        let mut app = app();
+        app.start_on(mr_key());
+        app.apply(queue_answer(None, sections(), false));
+        app.handle_key(code(KeyCode::Esc));
+        assert_eq!((app.focus, app.layout.zen), (Focus::Queue, false));
+    }
+
+    #[test]
     fn starting_on_an_mr_that_fails_to_open_leaves_zen_for_the_queue() {
         let mut app = app();
         app.start_on(mr_key());
