@@ -461,6 +461,20 @@ fn a_finished_stack_shows_for_seven_days_and_is_forgotten_after_thirty() {
 }
 
 #[test]
+fn a_finished_track_says_the_days_left_before_the_first_rule_that_hides_it() {
+    let merged = of_plan().map(|mr| found(&mr, MrState::Merged));
+    let left_when_finished_after = |days, my_part| {
+        let plans = Plans { plans: vec![plan().plans.remove(0).with_my_part(my_part)], ..plan() };
+        let memory = landed(Memory::default(), &open(of_plan()), Some(&plans)).with_found(merged.clone().into());
+        let memory = seen_after(days, memory, &open([]), Some(&plans));
+        memory.without_past(tracks(&memory, &open([]), Some(&plans)), Some(&plans), days_later(days))[0].finished_days_left
+    };
+    let (untouched, changed_by_me) = (MyPart::default(), MyPart { wrote_first: true, changed_lately: true });
+    assert_eq!([0, 23, 27].map(|days| left_when_finished_after(days, untouched)), [Some(7), Some(7), Some(3)]);
+    assert_eq!(left_when_finished_after(27, changed_by_me), Some(7), "the 30 days do not hide it");
+}
+
+#[test]
 fn an_mr_that_came_back_and_left_again_shows_as_it_last_was() {
     let [base, top] = stack();
     let renamed = QueueMr { title: "feat: a new title".into(), ..base.clone() };

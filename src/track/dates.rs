@@ -64,9 +64,14 @@ impl Dates {
         self.finished_on.is_some_and(|finished| today - finished >= SHOWS_FINISHED)
     }
 
-    /// How many days a finished track still shows.
+    /// How many days a finished track still shows, when `idle_days_left` does not end first.
     pub(super) fn finished_days_left(self, today: NaiveDate) -> Option<i64> {
         self.finished_on.map(|finished| (SHOWS_FINISHED - (today - finished)).num_days())
+    }
+
+    /// How many days it still shows if nothing touches it.
+    pub(super) fn idle_days_left(self, today: NaiveDate) -> Option<i64> {
+        self.touched_on.map(|touched| (SHOWS_UNTOUCHED - (today - touched)).num_days())
     }
 
     pub(super) fn is_idle(self, today: NaiveDate) -> bool {

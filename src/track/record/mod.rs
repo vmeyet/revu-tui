@@ -392,7 +392,9 @@ impl Memory {
             let dates = memory.dates_of(&track, today);
             let is_going_on = track.is_mine && changed_by_me.contains(&track.id);
             let is_past = dates.finished_long_ago(today) || (dates.is_idle(today) && !is_going_on);
-            (!is_past).then(|| Track { finished_days_left: dates.finished_days_left(today), ..track })
+            let idle_days_left = dates.idle_days_left(today).filter(|_| !is_going_on);
+            let finished_days_left = dates.finished_days_left(today).map(|days| idle_days_left.map_or(days, |idle| days.min(idle)));
+            (!is_past).then_some(Track { finished_days_left, ..track })
         };
         tracks.into_iter().filter_map(shown).collect()
     }
