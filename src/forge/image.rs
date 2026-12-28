@@ -12,17 +12,6 @@ pub(crate) const MAX_BYTES: usize = 5 * 1024 * 1024;
 /// A picture that takes longer shows its `[image: …]` line instead.
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(15);
 
-/// A client without the token and without redirects, for the signed links a forge hands out:
-/// such a link carries its own right to read, so nothing else needs to travel with it.
-pub(super) fn bare_client() -> Result<reqwest::Client> {
-    crate::http::client()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(TIMEOUT)
-        .user_agent(concat!("revu/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .context("building the download client")
-}
-
 /// The body of a successful answer when it is a picture no larger than [`MAX_BYTES`].
 /// GitLab uploads and GitHub's raw files come untyped, so such a body counts when its bytes are an image.
 pub(crate) async fn read(response: Response) -> Result<Vec<u8>> {
@@ -62,7 +51,8 @@ mod tests {
     async fn served(template: ResponseTemplate) -> Result<Vec<u8>> {
         let server = MockServer::start().await;
         Mock::given(method("GET")).and(path("/p")).respond_with(template).mount(&server).await;
-        let response = bare_client().unwrap().get(format!("{}/p", server.uri())).send().await.unwrap();
+        let client = crate::http::client().build().unwrap();
+        let response = client.get(format!("{}/p", server.uri())).send().await.unwrap();
         read(response).await
     }
 

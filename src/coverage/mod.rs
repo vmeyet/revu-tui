@@ -6,6 +6,7 @@ mod paths;
 use crate::diff::{Hunk, LineKind};
 use crate::forge::{Coverage, FileCoverage, LineCoverage, NoCoverage, ProjectPath};
 use flate2::bufread::MultiGzDecoder;
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufReader, Read as _};
 
@@ -37,7 +38,7 @@ pub(crate) fn merge(reports: Vec<Report>) -> Coverage {
 }
 
 /// The added lines of a file that a report names, by number on the new side.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct AddedLines {
     pub(crate) covered: Vec<u32>,
     pub(crate) not_covered: Vec<u32>,

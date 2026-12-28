@@ -98,6 +98,7 @@ Fixtures are invented: `acme/widgets!42`, user `nina`, token `glpat-xxxx`.
 - `GITLAB_TOKEN`, `GITHUB_TOKEN` (or `GH_TOKEN`) override the keychain for one host of their forge only: `--host`, else `GITLAB_HOST`, else the forge's default host; the config's `host` and the extra hosts of the queue use their keychain entry.
 - The token reaches one host: `forge::http::Transport` refuses any other scheme, host or port, and follows no redirect.
 - The one exception is github.com attachments: `Transport::fetch_web` takes the token to the web host, same scheme, for that single request.
+- A file a forge keeps on another host (a GitHub attachment, a GitLab coverage report) comes back as a redirect to a signed link: `forge::downloads` follows that one link, over `https`, with a client that holds no token and no cookie, and never logs or shows it.
 - No token in config, cache, logs, fixtures or `Debug` output; `Credentials` prints `<redacted>`.
 - AI keys follow the same rules: keychain or environment only, never the config.
 - The cache holds MR content, so it is private to the user (`ARCHITECTURE.md` § Caching); `revu logout` wipes it.

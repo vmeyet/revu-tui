@@ -144,6 +144,9 @@ pub(crate) struct DiffFile {
     pub(crate) deleted_file: bool,
     #[serde(default)]
     pub(crate) too_large: bool,
+    /// Set on a file whose diff GitLab holds back, or only folds in its own page: then the diff is there.
+    #[serde(default)]
+    pub(crate) collapsed: bool,
 }
 
 impl From<DiffFile> for forge::DiffFile {
@@ -155,7 +158,8 @@ impl From<DiffFile> for forge::DiffFile {
             () if file.diff.is_empty() && file.a_mode != file.b_mode => forge::FileKind::Mode,
             () => forge::FileKind::Modified,
         };
-        Self { diff: file.diff, old_path: file.old_path, new_path: file.new_path, change, too_large: file.too_large }
+        let too_large = file.too_large || (file.collapsed && file.diff.is_empty());
+        Self { diff: file.diff, old_path: file.old_path, new_path: file.new_path, change, too_large }
     }
 }
 
@@ -517,6 +521,16 @@ mod tests {
         assert_eq!(kind(serde_json::json!({"diff": "", "a_mode": "100644", "b_mode": "100755"})), forge::FileKind::Mode);
         assert_eq!(kind(serde_json::json!({"a_mode": "100644", "b_mode": "100755"})), forge::FileKind::Modified);
         assert_eq!(kind(serde_json::json!({})), forge::FileKind::Modified);
+    }
+
+    #[test]
+    fn a_collapsed_file_is_too_large_only_when_its_diff_is_held_back() {
+        let is_too_large = |diff: &str| {
+            let file = serde_json::json!({"diff": diff, "old_path": "a.rs", "new_path": "a.rs", "collapsed": true});
+            forge::DiffFile::from(parse::<DiffFile>(&file.to_string())).too_large
+        };
+        assert!(is_too_large(""));
+        assert!(!is_too_large("@@ -1 +1 @@\n-a\n+b\n"));
     }
 
     fn refs() -> Refs {

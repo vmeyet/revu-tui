@@ -12,7 +12,7 @@ mod mr;
 mod reaction;
 
 pub(crate) use commit::{Commit, CommitMessage};
-pub(crate) use coverage::{Coverage, FileCoverage, LineCoverage, NoCoverage};
+pub(crate) use coverage::{Coverage, FileCoverage, LeftOut, LineCoverage, NoCoverage};
 pub(crate) use diff::{DiffFile, FileKind, LineRef, Position, Side};
 pub(crate) use discussion::{Applicable, Discussion, Draft, NewDraft, Note, NoteKind, NoteLines, Suggestion, SuggestionSpan};
 pub(crate) use ids::{HeldDraftId, Host, MentionId, MrKey, NoteId, ProjectId, ProjectPath, Sha, SuggestionId, ThreadId, Where};

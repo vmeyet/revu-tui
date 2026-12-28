@@ -1,5 +1,5 @@
-//! The HTTP transport both forges share: the token rides on a client that follows no redirect and
-//! reaches the origin of its base URL, and of its web URL when a forge sets one; lists are read page by page and a rate limit is waited
+//! The HTTP transport both forges share: the token rides on a client that follows no redirect (`Downloads` fetches the
+//! one a forge answers a file with, without the token) and reaches the origin of its base URL, and of its web URL when a forge sets one; lists are read page by page and a rate limit is waited
 //! out once. What differs between forges is a `Flavor`.
 use super::budget::{self, Budget, RateLimit};
 use anyhow::{Context, Result, bail, ensure};
@@ -156,6 +156,12 @@ impl Transport {
         self.send_to(Method::GET, self.url(path)?, None, Some(accept)).await
     }
 
+    /// One GET of `path`, a redirect given back as is for `Downloads::follow`, never followed with the token.
+    pub(super) async fn get_or_redirect(&self, path: &str) -> Result<Response> {
+        let is_answer = |status: StatusCode| status.is_success() || status.is_redirection();
+        self.send_until(is_answer, Method::GET, self.url(path)?, None, None).await
+    }
+
     /// One GET of `path` on the web origin, answered as is: a redirect comes back, never followed.
     pub(super) async fn fetch_web(&self, path: &str, accept: &'static str) -> Result<Response> {
         let web = self.web.as_ref().context("no web host to send the token to")?;
@@ -225,11 +231,23 @@ impl Transport {
         self.send_to(method, self.url(path)?, body, None).await
     }
 
+    async fn send_to(&self, method: Method, url: Url, body: Option<&serde_json::Value>, accept: Option<&str>) -> Result<Response> {
+        self.send_until(|status| status.is_success(), method, url, body, accept).await
+    }
+
+    /// The answer whose status `is_answer`, any other being an `HttpError`.
     /// Retried once after the wait the forge asks for when it rate-limits; a wait past `MAX_WAIT`
     /// fails at once, saying until when, and the budget holds that time.
-    async fn send_to(&self, method: Method, url: Url, body: Option<&serde_json::Value>, accept: Option<&str>) -> Result<Response> {
+    async fn send_until(
+        &self,
+        is_answer: impl Fn(StatusCode) -> bool,
+        method: Method,
+        url: Url,
+        body: Option<&serde_json::Value>,
+        accept: Option<&str>,
+    ) -> Result<Response> {
         let first = self.send_once(method.clone(), url.clone(), body, accept).await?;
-        if first.status().is_success() {
+        if is_answer(first.status()) {
             return Ok(first);
         }
         let wait = Box::pin(self.limit_wait(first, &method, &url)).await?;
@@ -239,7 +257,7 @@ impl Transport {
         }
         tokio::time::sleep(wait).await;
         let second = self.send_once(method.clone(), url.clone(), body, accept).await?;
-        self.checked(second, &method, &url).await
+        if is_answer(second.status()) { Ok(second) } else { Err(self.refusal(second, &method, &url).await.into()) }
     }
 
     async fn send_once(&self, method: Method, url: Url, body: Option<&serde_json::Value>, accept: Option<&str>) -> Result<Response> {
@@ -278,13 +296,6 @@ impl Transport {
 
     fn is_spent(&self, headers: &HeaderMap) -> bool {
         budget::header_number(headers, self.flavor.remaining) == Some(0)
-    }
-
-    async fn checked(&self, response: Response, method: &Method, url: &Url) -> Result<Response> {
-        if response.status().is_success() {
-            return Ok(response);
-        }
-        Err(self.refusal(response, method, url).await.into())
     }
 
     async fn refusal(&self, response: Response, method: &Method, url: &Url) -> HttpError {
@@ -537,6 +548,17 @@ mod tests {
             .await;
         let shown = serde_json::json!({"body": "```suggestion:-0+0\nif ok⟨U+202E⟩ {\n```"});
         transport(&format!("{}/api/", server.uri())).post_json::<serde_json::Value>("notes", &shown).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_redirect_after_a_429_is_given_back_too() {
+        let server = MockServer::start().await;
+        let limited = ResponseTemplate::new(429).insert_header("Retry-After", "0");
+        Mock::given(method("GET")).respond_with(limited).up_to_n_times(1).mount(&server).await;
+        let redirect = ResponseTemplate::new(302).insert_header("location", "https://cdn.acme.test/1.gz");
+        Mock::given(method("GET")).respond_with(redirect).mount(&server).await;
+        let answer = transport(&server.uri()).get_or_redirect("report").await.unwrap();
+        assert_eq!(answer.status(), StatusCode::FOUND);
     }
 
     #[tokio::test]
