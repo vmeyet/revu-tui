@@ -509,6 +509,16 @@ pub(crate) mod tests {
         Review::new(mr(), &[charge(), lock()], discussions(), &["*.lock".into()])
     }
 
+    /// The reports of the fixture MR: line 13 of `charge.rs` ran, 14 and 42 did not, and no report names 43.
+    pub(crate) fn coverage_of_charge() -> crate::forge::Coverage {
+        use crate::forge::LineCoverage::{Covered, NotCovered};
+        let mut lines = crate::forge::FileCoverage::default();
+        for (number, says) in [(12, Covered), (13, Covered), (14, NotCovered), (15, Covered), (42, NotCovered)] {
+            lines.record(number, says);
+        }
+        crate::forge::Coverage { files: [("src/pay/charge.rs".to_owned(), lines)].into(), ..Default::default() }
+    }
+
     /// Lea's open thread on the whole file at `path`.
     pub(crate) fn on_file(path: &str) -> Discussion {
         let mut thread = fixture::discussion(include_str!("../forge/gitlab/fixtures/file_note.json"));

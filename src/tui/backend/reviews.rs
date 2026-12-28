@@ -3,12 +3,12 @@ use super::saves::Saves;
 use super::{Homes, drafts, read_cache, run_blocking, warn_stopped, write_cache};
 use crate::cache::{Entry, keys};
 use crate::diff::fold::{FoldGlob, FoldState};
-use crate::forge::{DiffFile, Discussion, Draft as HeldDraft, Forge, Mr, MrKey, Sha, local};
+use crate::forge::{Coverage, DiffFile, Discussion, Draft as HeldDraft, Forge, Mr, MrKey, NoCoverage, Refs, Sha, local};
 use crate::log::OrWarn as _;
 use crate::review::{Draft, Review};
 use crate::tui::app::{self, Ahead, Incoming};
 use crate::tui::lanes::Lanes;
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -187,6 +187,28 @@ impl Reviews {
         }
     }
 
+    /// What the tests ran of the files the reader sees, whose diff was read at `refs`, or why that is not known.
+    /// Only a whole answer is cached: a reason may go away, with a pipeline that ends or a job run again.
+    pub(in crate::tui) async fn coverage(&self, key: &MrKey, refs: &Refs) -> Result<Result<Coverage, NoCoverage>> {
+        let shown = self.diffs_at(key, &refs.head).await?;
+        let entry = keys::coverage(key, &refs.head, &digest(&shown));
+        let (wanted, reading) = (key.clone(), entry.clone());
+        let cached: Option<Coverage> = read_cache(&self.homes, move |homes| homes.cache_to_read(&wanted)?.read(&reading)).await;
+        if let Some(coverage) = cached {
+            return Ok(Ok(coverage));
+        }
+        let forge = self.homes.forge_of(key)?;
+        let answer = forge.coverage(key, refs, &shown).await?;
+        if let Ok(coverage) = &answer {
+            ensure_same_diff(forge, key, &refs.head, &shown).await?;
+            if coverage.is_final() {
+                let (wanted, saved) = (key.clone(), coverage.clone());
+                write_cache("caching the coverage", &self.homes, move |homes| homes.cache_of(&wanted)?.write(&entry, &saved)).await;
+            }
+        }
+        Ok(answer)
+    }
+
     /// What the commit `sha` changed, as a review of `at`: no thread and no draft, and nothing the reader saved for the MR.
     /// A commit's diff never changes, so the cache serves it for as long as it keeps the MR.
     pub(in crate::tui) async fn commit_diff(&self, key: &MrKey, sha: &Sha, at: Mr) -> Result<Review> {
@@ -295,6 +317,26 @@ impl Reviews {
         review.colour_first_screen();
         review
     }
+}
+
+/// Names the lines of `files`: equal digests mean the same diff.
+fn digest(files: &[DiffFile]) -> String {
+    let mut hash = sha1_smol::Sha1::new();
+    for part in files.iter().flat_map(|file| [&file.new_path, &file.diff]) {
+        hash.update(part.as_bytes());
+        hash.update(b"\0");
+    }
+    hash.digest().to_string()
+}
+
+/// Fails unless `shown` is the diff of `head`. Opening reads both at once, so a push between the two pairs the diff of
+/// one head with the name of the other, and coverage would then mark the wrong lines. Reading the diff, then the MR again
+/// tells: the head was already `head` before, so the diff read between is its own.
+async fn ensure_same_diff(forge: &Forge, key: &MrKey, head: &Sha, shown: &[DiffFile]) -> Result<()> {
+    let now = forge.diffs(key).await?;
+    let is_same = forge.mr(key).await?.refs.head == *head && digest(&now) == digest(shown);
+    ensure!(is_same, "the diff changed while it was read · r reads it again");
+    Ok(())
 }
 
 /// What the reader folded wins over the defaults, file by file.
@@ -472,6 +514,71 @@ mod tests {
             panic!("the head moved")
         };
         assert!(review.files.is_empty(), "the diffs came from the cache, not the forge");
+    }
+
+    /// GitLab whose MR 42 passed its pipeline, with a job for each of `jobs`; the first sent a report on `a.rs`, asked for
+    /// `reads` times.
+    async fn mount_coverage(server: &wiremock::MockServer, jobs: serde_json::Value, reads: u64) {
+        use serde_json::json;
+        use wiremock::matchers::path;
+        let report = crate::coverage::tests::PAY.replace("widgets/packages/pay", "widgets").replace("src/charge.ts", "a.rs");
+        let answers = [
+            (
+                "projects/acme%2Fwidgets/merge_requests/42/pipelines",
+                json!([{"id": 9, "project_id": 7, "sha": "bbbb", "status": "success"}]),
+            ),
+            ("projects/7", json!({"path_with_namespace": "acme/widgets"})),
+            ("projects/7/pipelines/9/bridges", json!([])),
+            ("projects/7/pipelines/9/jobs", jobs),
+        ];
+        for (at, body) in answers {
+            let answer = wiremock::ResponseTemplate::new(200).set_body_json(body);
+            wiremock::Mock::given(path(format!("/api/v4/{at}"))).respond_with(answer).mount(server).await;
+        }
+        let gzipped = wiremock::ResponseTemplate::new(200).set_body_bytes(crate::coverage::tests::gzip(&report));
+        let artifacts = wiremock::Mock::given(path("/api/v4/projects/7/jobs/1/artifacts"));
+        artifacts.respond_with(gzipped).expect(reads).mount(server).await;
+    }
+
+    /// The coverage of MR 42 at `bbbb`, whose diff the reader sees is `shown`, asked twice.
+    async fn coverage_asked_twice(jobs: serde_json::Value, reads: u64, shown: &str) -> [Result<Result<Coverage, NoCoverage>>; 2] {
+        let server = wiremock::MockServer::start().await;
+        mount_mr(&server, "2026-09-22T09:00:00Z", [reads, reads, reads, 0, 0]).await;
+        mount_coverage(&server, jobs, reads).await;
+        let dir = tempfile::tempdir().unwrap();
+        let reviews = reviews(homes_on(&server, dir.path()));
+        let file = DiffFile { diff: shown.into(), old_path: "a.rs".into(), new_path: "a.rs".into(), ..DiffFile::default() };
+        reviews.homes.cache.write(&keys::diffs(&key(), &"bbbb".into()), &vec![file]).unwrap();
+        let refs = Refs { base: "aaaa".into(), start: "aaaa".into(), head: "bbbb".into() };
+        [reviews.coverage(&key(), &refs).await, reviews.coverage(&key(), &refs).await]
+    }
+
+    fn sent_a_report() -> serde_json::Value {
+        serde_json::json!({"id": 1, "name": "unit", "status": "success", "artifacts": [{"file_type": "cobertura"}]})
+    }
+
+    #[tokio::test]
+    async fn a_whole_coverage_is_read_once_then_served_from_the_cache() {
+        let [first, second] = coverage_asked_twice(serde_json::json!([sent_a_report()]), 1, "@@ -1 +1 @@\n-a\n+b\n").await;
+        let first = first.unwrap().unwrap();
+        assert!(first.files["a.rs"].line(12).is_some());
+        assert_eq!(second.unwrap().unwrap(), first);
+    }
+
+    #[tokio::test]
+    async fn a_coverage_with_a_failed_job_is_read_again() {
+        let failed = serde_json::json!({"id": 2, "name": "e2e", "status": "failed", "artifacts": []});
+        let jobs = serde_json::json!([sent_a_report(), failed]);
+        let [first, second] = coverage_asked_twice(jobs, 2, "@@ -1 +1 @@\n-a\n+b\n").await;
+        assert_eq!((first.unwrap().unwrap().failed_jobs, second.unwrap().unwrap().failed_jobs), (vec!["e2e".into()], vec!["e2e".into()]));
+    }
+
+    #[tokio::test]
+    async fn a_diff_that_is_not_the_one_of_the_head_gives_no_coverage() {
+        let [first, second] = coverage_asked_twice(serde_json::json!([sent_a_report()]), 2, "@@ -9 +9 @@\n-old\n+push\n").await;
+        for asked in [first, second] {
+            assert_eq!(asked.unwrap_err().to_string(), "the diff changed while it was read · r reads it again");
+        }
     }
 
     async fn local_reviews(repo: &local::tests::Repo, cache: &std::path::Path) -> (Reviews, MrKey) {

@@ -128,11 +128,20 @@ pub(crate) struct Host {
 }
 
 /// How a diff opens.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Review {
     /// Glob patterns of files that open folded: lockfiles, snapshots, generated code.
     #[serde(default)]
     pub(crate) fold: Vec<crate::diff::fold::FoldGlob>,
+    /// Bars beside the lines the tests ran, and those they did not.
+    #[serde(default = "on")]
+    pub(crate) coverage: bool,
+}
+
+impl Default for Review {
+    fn default() -> Self {
+        Self { fold: vec![], coverage: true }
+    }
 }
 
 impl Review {
@@ -302,7 +311,7 @@ mod tests {
             host: Some("gitlab.com".into()),
             username: Some("nina".into()),
             queue: Queue { watch_labels: vec!["infra".into()], ..Queue::default() },
-            review: Review { fold: vec!["*.lock".into()] },
+            review: Review { fold: vec!["*.lock".into()], ..Review::default() },
             tui: Tui { theme: Some("nord".into()), ..Tui::default() },
             display: Display { people: People::FirstName },
             ai: Ai::default(),

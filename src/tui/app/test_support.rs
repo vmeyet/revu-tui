@@ -79,6 +79,7 @@ pub(super) fn settings() -> Settings {
         whats_new: WhatsNew::default(),
         ignored_settings: vec![],
         agent: false,
+        coverage: true,
     }
 }
 
@@ -153,6 +154,13 @@ pub(super) fn with_review() -> App {
     app.apply(Incoming::Review { key: mr_key(), review: Box::new(review()), cached: None });
     let asked = app.take_actions();
     assert!(asked.iter().any(|a| matches!(a, Action::LoadDeployments { branch, .. } if branch == "feat/checkout")), "{asked:?}");
+    app
+}
+
+/// The review open, `coverage` read for its head.
+pub(super) fn with_coverage(coverage: crate::forge::Coverage) -> App {
+    let mut app = with_review();
+    app.apply(Incoming::Coverage { key: mr_key(), head: "bbbb".into(), coverage: Ok(coverage) });
     app
 }
 

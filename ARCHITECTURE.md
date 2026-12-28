@@ -46,13 +46,13 @@ When a boundary or a flow changes, change this page in the same MR.
 | `tui/backend/other_space.rs` | What the palette lists of the other space: the worktrees from the forge, the forge's cached queue from the worktrees |
 | `tui/backend/cache_shapes.rs` | Tests only: one fixture per type written to the cache, so a change that stops reading an older file fails (the cache would drop it, and the reader's pins, viewed files and drafts with it); a new cached type adds its fixture here |
 | `tui/ui.rs`, `tui/*_view.rs` | Drawing: layout in `ui.rs`, one view module per pane or modal |
-| `tui/diff_view/` | The review pane: the visible window of rows in `mod.rs`, then one file per part: the header, row kinds, painted lines, side by side, wrapping, the anchor column, drag selection |
+| `tui/diff_view/` | The review pane: the visible window of rows in `mod.rs`, then one file per part: the header, row kinds, painted lines, side by side, wrapping, the anchor column, the coverage bar, drag selection |
 | `tui/thread_view/` | The thread pane and the compose box in `mod.rs`; notes, drafts and the rows under a diff line in `conversation.rs`; bodies in `body.rs`: revu draws fenced code, suggestions and pictures, `prose.rs` draws the Markdown between them with mrk |
 | `tui/theme.rs` | revu's colours over vtui's palette: the fills of a changed line; code colours come from vtui's `Syntax` |
 | `tui/palette.rs`, `palette_view.rs`, `help.rs` | revu's side of the `ctrl-k` palette (its modes, commands and what it lists) and of the `?` overlay (its groups of keys per pane, and from the queue the legend of its marks, `App::legend`) |
 | `tui/tracks_view.rs` | All tracks, `-`: a page over the panes, a card per track, then the steps that wait on the reader |
 | `tui/track_view.rs` | One track: the graph of its steps, and the story of the one under the cursor; beside a diff, the graph alone |
-| `tui/marks.rs` | Every mark a queue row or a track's step carries, one `Glyph` each (glyph, colour, motion, meaning) in the `Slot` the row keeps for it, and `Marks`, what one row holds in each; the rows, the `?` legend, the status row and `docs/reference/marks.md` read it |
+| `tui/marks.rs` | Every mark a queue row, a track's step or a diff line's coverage carries, one `Glyph` each (glyph, colour, motion, meaning) in the `Slot` the row keeps for it, and `Marks`, what one row holds in each; the rows, the `?` legend, the status row and `docs/reference/marks.md` read it |
 | `tui/prose.rs`, `table.rs`, `images.rs` | Markdown drawn by mrk (files block by block, note bodies), the tables of a Markdown file in the diff, pictures in the thread pane |
 | `tui/drag.rs` | Text selection by drag; `$EDITOR` for a comment is `vtui::editor` |
 | `cache.rs`, `blocking.rs` | JSON files under the cache folder; `cache::keys` spells the path of every entry; `blocking::run`, blocking work on tokio's blocking pool |
@@ -241,6 +241,19 @@ Reading the coverage of an MR, `revu coverage`:
 6. `coverage::merge` joins them: a line is not covered only when every report that names it says so, and a line none names is absent.
    One report that cannot be read fails the whole answer, as the lines it ran would show as not covered.
 
+Showing the coverage beside the diff (`tui/app/coverage.rs`):
+
+1. A fresh review, never the cached one or one loaded ahead, sends `Action::LoadCoverage` with the refs on screen; the diff is already drawn, and nothing waits on the answer.
+   GitHub and `revu local` send nothing: `App::ask_coverage` writes the reason down itself.
+2. `Reviews::coverage` reads it as above, for the very diff on screen.
+   Opening an MR reads its refs and its diff at once, so a push between the two may pair the diff of one head with the name of another: before it answers, it reads the diff then the MR again, and answers only if both are the ones on screen.
+3. `Incoming::Coverage` carries the head it was asked at, and an answer for another head or MR is dropped.
+   `MrCoverage::new` counts the added lines once as it arrives, so a frame only looks lines up.
+4. `Open::with_review` keeps it only while the head and the files stay the same: after a push the bars go at once, and the new head is asked.
+5. A reason, a failed request and a coverage with a failed job may change with a job run again: a refresh asks again, and so does the MR's own poll when its pipeline moved.
+   Nothing is said until `zu` asks.
+6. `diff_view/coverage.rs` draws a line whole, then puts its bar over the blank that ends its numbers (`Gutter::Bar` adds that blank where no number shows), so no other column knows of it.
+
 Merging an MR:
 
 1. Reading one MR, each backend turns the forge's own answer into `Mr::merge_verdict`: GitLab's `detailed_merge_status` and `user.can_merge` in `forge/gitlab/merge.rs`, GitHub's `mergeStateStatus` and `viewerPermission` in `forge/github/wire.rs` (`MergeFacts`), which a queue row reads the same way.
@@ -414,6 +427,7 @@ The internals:
 - Diffs are keyed by head sha; a file at a sha is cached forever.
 - A queue row's size is kept by head sha too, in its MR's folder (`keys::size`): a head that did not move is never counted again.
 - One commit's diff is kept with its MR, by its sha, under a name of its own: it never changes, and it goes when the MR's folder is pruned.
+- The coverage of an MR is kept by its head and the digest of its diff (`keys::coverage`), and only when it is final (`Coverage::is_final`): a reason why there is none is asked again.
 - Plan files are kept with the id git gives their folder: while it does not move, git is asked for that id and nothing else.
 - The tracks of a scope are kept in two files: `keys::tracks` holds only keys, the reader's words and choices, and two days (`track/dates.rs`), so a new `FORGE_TEXT` loses none of it, and `keys::unlisted_mrs` the rows of the MRs that left the queue, asked again when missing.
   Those rows are forge text, so each one is in the cache of its own host, which `revu logout` wipes; `track_store::read` puts them together, and the prune keeps a row while the tracks of any host's cache have it.
@@ -424,7 +438,7 @@ The internals:
   That is longer than it shows, as the reader may be away while its MRs are open, and a finished plan with boxes not ticked would come back as not started.
   Stage, turn and what a step frees are never stored.
 - What an AI wrote of the tracks is forge text too: `keys::overviews`, one file in the cache of the host of the track, never in `keys::tracks`; the daily prune drops an overview 30 days after it was written.
-- Files holding forge text (queue, ready list, plans, MRs of tracks that left the queue, overviews, MR, diffs, one commit's diff, threads, files at a commit) carry `keys::FORGE_TEXT` in their name: files from before revu cleaned that text are never read, and the forge is asked again.
+- Files holding forge text (queue, ready list, plans, MRs of tracks that left the queue, overviews, MR, diffs, one commit's diff, coverage, threads, files at a commit) carry `keys::FORGE_TEXT` in their name: files from before revu cleaned that text are never read, and the forge is asked again.
 - Each MR keeps `state.json`: folds, viewed files, the cursor spot, the side-by-side setting.
   It also holds when the reader last had the diff on screen after an agent finished on it (`agent_read_at`): `opened_at` moves with every poll, so it says nothing of what was read.
   With no MR to read, opening the session of the agent from its step reads it: `keys::read_session` keeps when, in one file per session.
@@ -463,6 +477,8 @@ The words users see are also in [`docs/concepts.md`](docs/concepts.md).
 | forge | The host's code platform: GitLab or GitHub |
 | file | One changed file in the MR diff |
 | hunk | One `@@` block inside a file |
+| coverage | Which lines of an MR's files the tests of its pipeline ran; `forge::Coverage` |
+| coverage bar | The mark of a diff line between its number and its sign: a test ran it, or none did; a line no report names has no bar |
 | spec | What an MR was supposed to do: an issue it closes, or a plan or spec file its description names or links to; `agent::spec::Spec` |
 | gap | What an MR misses, adds or does another way than its spec; `agent::spec::Gap` |
 | stack | One author's MRs that build on each other, each targeting the branch of the one below; `track::stack::Stack` |

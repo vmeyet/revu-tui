@@ -393,10 +393,17 @@ impl App {
     }
 
     fn set(&mut self, key: &str, value: &str) -> Vec<Action> {
-        if key != "theme" {
-            self.warn(format!("unknown setting `{key}` · try :set theme=nord"));
-            return vec![];
+        match key {
+            "theme" => self.set_theme(value),
+            "coverage" => self.set_coverage(value),
+            _ => {
+                self.warn(format!("unknown setting `{key}` · try :set theme=nord"));
+                vec![]
+            }
         }
+    }
+
+    fn set_theme(&mut self, value: &str) -> Vec<Action> {
         let Some(theme) = Theme::named(value) else {
             self.warn(format!("no theme `{value}` · try {}", Theme::NAMES.join(", ")));
             return vec![];

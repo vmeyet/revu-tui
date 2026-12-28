@@ -1,15 +1,17 @@
 //! The anchor column: the mark a line carries and the range comment the pane is on.
 use super::ANCHOR_W;
+use super::coverage::CoverageBars;
 use crate::review::{Level, Mark, Marker, Markers, Place, Review, Row, Side};
 use crate::tui::app::{ConversationList, EntryKind};
 use crate::tui::theme::Theme;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
-/// What the anchor column draws from: the marks of every line, and the range comment the pane is on.
+/// What a line shows besides its code: its marks, the range comment the pane is on, and the coverage when it shows.
 pub(super) struct Anchors<'m> {
     pub(super) markers: &'m Markers,
     pub(super) stretch: Option<Stretch>,
+    pub(super) coverage: Option<CoverageBars<'m>>,
 }
 
 /// The lines of a range comment before its last, which carries the mark.

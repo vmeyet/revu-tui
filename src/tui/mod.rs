@@ -210,6 +210,7 @@ impl Session {
             whats_new: whats_new(&Cache::shared(), crate::changelog::Changelog::embedded()?),
             ignored_settings: crate::config::warnings(),
             agent: backend.agent.is_some(),
+            coverage: ctx.config.review.coverage,
         };
         let mut app = App::new(settings);
         let first = match start {

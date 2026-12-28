@@ -3,7 +3,7 @@
 use crate::forge::{Approvals, Deployment, Kind, Mr, MrState, PipelineStatus, approvals_in_words};
 use crate::people::{People, Person};
 use crate::review::{Review, Side};
-use crate::tui::app::{OneCommit, Open, progress_bar};
+use crate::tui::app::{MrCoverage, OneCommit, Open, progress_bar};
 use crate::tui::theme::Theme;
 use crate::tui::thread_view::wrap;
 use crate::tui::ui::{DEPLOYED, Link, short_age};
@@ -18,6 +18,8 @@ use vtui::text::truncate;
 const PROGRESS_W: usize = 10;
 /// Room for a review app's environment name in the header before it is cut.
 const ENVIRONMENT_W: usize = 32;
+/// What zen's one line keeps for the MR's title before it says the coverage.
+const ZEN_TITLE_W: usize = 4;
 const MIN_BRANCH_W: usize = 12;
 
 /// The pipeline word ends the header's first row; it links to the run on the forge.
@@ -40,7 +42,15 @@ pub(super) fn mr_ref(review: &Review, kind: Kind) -> String {
     format!("{}{}", review.mr.project, kind.reference(review.mr.number))
 }
 
-pub(super) fn header_lines<'a>(open: &Open, kind: Kind, people: People, theme: Theme, today: DateTime<Utc>, width: usize) -> Vec<Line<'a>> {
+pub(super) fn header_lines<'a>(
+    open: &Open,
+    coverage: Option<&MrCoverage>,
+    kind: Kind,
+    people: People,
+    theme: Theme,
+    today: DateTime<Utc>,
+    width: usize,
+) -> Vec<Line<'a>> {
     let mr = &open.review.mr;
     let muted = Style::default().fg(theme.muted);
     let dot = || Span::styled(" · ", Style::default().fg(theme.faded));
@@ -118,14 +128,32 @@ pub(super) fn header_lines<'a>(open: &Open, kind: Kind, people: People, theme: T
         }
         second.extend(deployment_spans(open, deployment, theme));
     }
+    let coverage = coverage.map(|coverage| coverage_spans(coverage, theme)).unwrap_or_default();
+    let taken: usize = second.iter().chain(&coverage).map(Span::width).sum::<usize>() + dot().width();
+    let (beside, below) = if taken <= width { (coverage, vec![]) } else { (vec![], coverage) };
+    if !beside.is_empty() {
+        if second.len() > 1 {
+            second.push(dot());
+        }
+        second.extend(beside);
+    }
+    let below = (!below.is_empty()).then(|| Line::from([vec![Span::raw("  ")], below].concat()));
     if second.len() == 1 {
-        return vec![first];
+        return [first].into_iter().chain(below).collect();
     }
     let names = approver_names(approvals, people).map_or_else(Vec::new, |names| vec![dot(), Span::styled(names, muted)]);
     if second.iter().chain(&names).map(Span::width).sum::<usize>() <= width {
         second.splice(names_at..names_at, names);
     }
-    vec![first, Line::from(second)]
+    [first, Line::from(second)].into_iter().chain(below).collect()
+}
+
+/// The added lines no test ran, then the jobs that failed; nothing when no report names an added line.
+fn coverage_spans<'a>(coverage: &MrCoverage, theme: Theme) -> Vec<Span<'a>> {
+    let Some(count) = coverage.count() else { return vec![] };
+    let failed = coverage.failed_jobs().map(|jobs| format!(", {jobs}")).unwrap_or_default();
+    let colour = if coverage.not_covered() > 0 { theme.danger } else { theme.muted };
+    vec![Span::styled(count, Style::default().fg(colour)), Span::styled(failed, Style::default().fg(theme.warn))]
 }
 
 /// `merged` or `closed`; an open MR shows no word.
@@ -276,8 +304,16 @@ pub(super) fn deployment_link(open: &Open, header: &[Line<'_>], area: Rect) -> O
     (x + u16::try_from(text.width()).ok()? <= area.right()).then(|| Link { x, y: area.y + 1, text, url })
 }
 
-/// Zen's one line on top: which MR, whose, its size, its pipeline and its unresolved threads, all quiet.
-pub(super) fn zen_header<'a>(open: &Open, reference: &str, people: People, theme: Theme, width: usize) -> Line<'a> {
+/// Zen's one line on top: which MR, whose, its size, its pipeline, its unresolved threads and its
+/// lines not covered, all quiet.
+pub(super) fn zen_header<'a>(
+    open: &Open,
+    coverage: Option<&MrCoverage>,
+    reference: &str,
+    people: People,
+    theme: Theme,
+    width: usize,
+) -> Line<'a> {
     let mr = &open.review.mr;
     let (adds, dels) = line_totals(open);
     let pipeline = mr.pipeline.as_ref().map(|p| format!(" {}", pipeline_glyph(p.status, theme).0)).unwrap_or_default();
@@ -289,8 +325,16 @@ pub(super) fn zen_header<'a>(open: &Open, reference: &str, people: People, theme
     let head = format!("{reference} ");
     let badge = peek_badge(open.review.peek, theme);
     let room = width.saturating_sub(badge.iter().map(Span::width).sum::<usize>() + head.width() + tail.width());
-    let title = truncate(&mr.title, room);
-    Line::from([badge, vec![Span::styled(format!("{head}{title}{tail}"), Style::default().fg(theme.faded))]].concat())
+    let not_covered = coverage.map(|coverage| zen_coverage(coverage, room.saturating_sub(ZEN_TITLE_W))).unwrap_or_default();
+    let title = truncate(&mr.title, room - not_covered.width());
+    Line::from([badge, vec![Span::styled(format!("{head}{title}{tail}{not_covered}"), Style::default().fg(theme.faded))]].concat())
+}
+
+/// The added lines no test ran, with the jobs that failed when `room` allows; nothing when there is none.
+fn zen_coverage(coverage: &MrCoverage, room: usize) -> String {
+    let count = (coverage.not_covered() > 0).then(|| format!(" · {} not covered", coverage.not_covered()));
+    let failed = count.as_ref().zip(coverage.failed_jobs()).map(|(count, jobs)| format!("{count}, {jobs}"));
+    [failed, count].into_iter().flatten().find(|text| text.width() <= room).unwrap_or_default()
 }
 
 /// The side a peek reads, loud at the head of the header, then a gap; nothing while the diff shows.

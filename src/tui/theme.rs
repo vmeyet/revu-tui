@@ -19,6 +19,8 @@ pub(crate) struct Theme {
     pub(crate) removed_fill: Option<Color>,
     pub(crate) added_word: Option<Color>,
     pub(crate) removed_word: Option<Color>,
+    /// The bar of a line the tests ran: quieter than the palette's green, so only the others stand out.
+    pub(crate) covered: Color,
 }
 
 impl Deref for Theme {
@@ -34,6 +36,7 @@ const DIFF_GREEN: u32 = 0x3fb950;
 const DIFF_RED: u32 = 0xf85149;
 const FILL_PCT: u32 = 10;
 const WORD_PCT: u32 = 25;
+const COVERED_PCT: u32 = 45;
 
 impl Default for Theme {
     fn default() -> Self {
@@ -77,6 +80,7 @@ impl Theme {
             removed_fill: fill(red, FILL_PCT),
             added_word: fill(green, WORD_PCT),
             removed_word: fill(red, WORD_PCT),
+            covered: fill(green, COVERED_PCT).unwrap_or(ui.success),
         }
     }
 }

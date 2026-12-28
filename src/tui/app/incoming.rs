@@ -137,6 +137,7 @@ impl App {
             Incoming::Resolved { key, thread, resolved } => self.apply_resolved(&key, &thread, resolved),
             Incoming::Checks { key, checks } => self.apply_checks(&key, checks),
             Incoming::Commits { key, head, commits } => self.apply_commits(&key, &head, commits),
+            Incoming::Coverage { key, head, coverage } => self.apply_coverage(&key, &head, coverage),
             Incoming::CommitDiff { key, commit, review } => self.apply_commit_diff(&key, *commit, *review),
             Incoming::Prose { key, base, head, sides, versions } => {
                 self.settle_prose_read(&key, &base, &head, &sides, super::Texts::Ready(versions));
@@ -271,6 +272,8 @@ impl App {
             self.composed.extend(read);
             self.schedule_review();
             self.ask_reading();
+            let coverage = self.ask_coverage();
+            self.composed.extend(coverage);
             if self.prefetch_due {
                 self.prefetch();
             }
@@ -295,9 +298,14 @@ impl App {
         }
         let Some(open) = self.open.take_if(|o| o.key == *key) else { return };
         let same_head = open.review.mr.refs.head == mr.refs.head;
+        let pipeline_moved = open.review.mr.pipeline != mr.pipeline;
         self.open = Some(if same_head { Open { review: open.review.with_mr(mr), cached: None, look_failed: None, ..open } } else { open });
         self.offline = None;
         self.schedule_review();
+        if pipeline_moved {
+            let coverage = self.ask_coverage();
+            self.composed.extend(coverage);
+        }
     }
 
     fn apply_failure(&mut self, what: Failure, message: String) {

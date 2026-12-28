@@ -40,6 +40,8 @@ pub(crate) struct Open {
     pub(crate) sticky_file: Option<usize>,
     /// Where the branch was deployed; `None` until the forge was asked.
     pub(crate) deployments: Option<Vec<crate::forge::Deployment>>,
+    /// What the tests ran at the head on screen; one commit's diff never asks.
+    pub(crate) coverage: Arc<super::CoverageRead>,
     /// Why the last look at a local diff failed: what shows may be stale, so the header says so until a look works.
     pub(crate) look_failed: Option<String>,
     /// Where the relative links in its notes lead; `None` leaves them as text.
@@ -68,6 +70,7 @@ impl Open {
             prose: None,
             sticky_file: None,
             deployments: None,
+            coverage: Arc::default(),
             look_failed: None,
             link_base,
         }
@@ -75,11 +78,13 @@ impl Open {
 
     /// Fresh data under the same cursor: the row it was on is found again, else the index is kept.
     /// The reader's inline or side by side choice outlives the refresh; the lines read around hunks and
-    /// the selection only while the head stays.
+    /// the selection only while the head stays, and the coverage only while the very same diff does.
     pub(super) fn with_review(self, review: Review) -> Self {
         let same_head = review.mr.refs.head == self.review.mr.refs.head;
         let select_from = self.select_from.filter(|_| same_head);
-        Self { select_from, ..self }.relaid(|old| Review {
+        let same_diff = same_head && review.files == self.review.files;
+        let coverage = if same_diff { self.coverage } else { Arc::default() };
+        Self { select_from, coverage, ..self }.relaid(|old| Review {
             side_by_side: old.side_by_side,
             wide: old.wide,
             peek: old.peek,

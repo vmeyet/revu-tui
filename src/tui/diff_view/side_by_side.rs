@@ -105,7 +105,12 @@ fn half_line(review: &Review, anchors: &Anchors<'_>, half: &Half<'_>, marked: bo
     let anchor = if stretched { range_spans(theme) } else { anchor_spans(marker, theme) };
     let drawn = numbered_spans(format!("{} ", number(number_here)), &half.line, half.code, marked, width.saturating_sub(ANCHOR_W), theme);
     let drawn = if half.quiet { with_quiet_sign(drawn, theme) } else { drawn };
-    Line::from([anchor, with_table_lines(drawn, file, &half.line.text, HALF_INDENT, Overflow::Cut(width), theme)].concat())
+    let drawn = with_table_lines(drawn, file, &half.line.text, HALF_INDENT, Overflow::Cut(width), theme);
+    let drawn = match (anchors.coverage, half.side, number_here) {
+        (Some(bars), Side::New, Some(number)) => bars.on_line(path, number, drawn, theme),
+        _ => drawn,
+    };
+    Line::from([anchor, drawn].concat())
 }
 
 #[cfg(test)]
@@ -115,7 +120,7 @@ mod tests {
 
     /// Every screen row of the diff lines as its old half and its new half, trimmed, halves 20 columns wide.
     fn halves_of(review: &Review, overflow: Overflow) -> Vec<(String, String)> {
-        let anchors = Anchors { markers: &review.markers(), stretch: None };
+        let anchors = Anchors { markers: &review.markers(), stretch: None, coverage: None };
         let rows = review.rows();
         let lines = rows.iter().filter_map(|row| side_by_side_lines(review, &anchors, row, false, overflow, Theme::default()));
         let split = |line: Line<'_>| {
@@ -164,7 +169,7 @@ mod tests {
         let diff = include_str!("../../review/fixtures/cart.ts.diff");
         let review = side_by_side_of(diff, "src/cart.ts");
         let theme = Theme::named("tokyonight").unwrap();
-        let anchors = Anchors { markers: &review.markers(), stretch: None };
+        let anchors = Anchors { markers: &review.markers(), stretch: None, coverage: None };
         let pair = Row::Pair { file: 0, hunk: 0, removed: 1, added: 2 };
         let line = &side_by_side_lines(&review, &anchors, &pair, false, Overflow::Cut(200), theme).unwrap()[0];
         let keywords = line.spans.iter().filter(|s| s.content == "const" && s.style.fg == Some(theme.syntax.keyword)).count();

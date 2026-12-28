@@ -1,5 +1,6 @@
 //! The review pane: rows from `Review::rows()` turned into styled lines, only for the visible window.
 mod anchors;
+mod coverage;
 mod header;
 mod line;
 mod rows;
@@ -16,6 +17,7 @@ use super::thread_view;
 use super::ui::{draw_empty, settle_scroll};
 use crate::review::{Review, Row};
 use anchors::{Anchors, focused_range};
+use coverage::CoverageBars;
 pub(super) use header::pipeline_glyph;
 use header::{
     commit_header, deployment_link, header_lines, local_header, local_zen_header, mr_ref, nothing_ahead, pipeline_link, title_link,
@@ -48,12 +50,13 @@ const THREAD_RULE: &str = "│ ";
 const COMMIT_SHARE: u16 = 3;
 
 /// The line numbers before the sign: both sides, the one side a line is read on when the window is narrow, or none
-/// in the compact layout, which leaves the sign alone.
+/// in the compact layout, which leaves the sign alone, after the coverage bar in a file a report names.
 #[derive(Clone, Copy)]
 pub(super) enum Gutter {
     Both,
     One,
     Sign,
+    Bar,
 }
 
 impl Gutter {
@@ -63,6 +66,7 @@ impl Gutter {
             Self::Both => format!("{} {} ", number(old), number(new)),
             Self::One => format!("{} ", number(new.or(old))),
             Self::Sign => String::new(),
+            Self::Bar => " ".to_owned(),
         }
     }
 
@@ -71,6 +75,15 @@ impl Gutter {
             Self::Both => 2 * (GUTTER_W + 1),
             Self::One => GUTTER_W + 1,
             Self::Sign => 0,
+            Self::Bar => 1,
+        }
+    }
+
+    /// The gutter of the lines of a file: with no number to follow, the coverage bar needs a column of its own.
+    fn for_file(self, has_coverage: bool) -> Self {
+        match self {
+            Self::Sign if has_coverage => Self::Bar,
+            other => other,
         }
     }
 
@@ -79,7 +92,7 @@ impl Gutter {
     fn path(self, path: &str, room: usize) -> String {
         match self {
             Self::Both | Self::One => truncate(path, room),
-            Self::Sign => truncate_middle(path, room),
+            Self::Sign | Self::Bar => truncate_middle(path, room),
         }
     }
 
@@ -148,17 +161,19 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, gutter: Gutter)
     let compose_legend = app.input_legend();
     let composes_at_foot = app.composes_outside_the_diff() && app.areas.side.is_empty();
     let people = app.people;
+    let shows_coverage = app.shows_coverage;
     let Some(open) = app.open.as_mut() else { return };
     let local = open.key.is_local();
+    let coverage = open.coverage.shown(shows_coverage);
     let header = match &open.one_commit {
         Some(one) if zen || !short => {
             commit_header(open, one, theme, today, inner.width as usize, usize::from(inner.height / COMMIT_SHARE))
         }
         _ if zen && local => vec![local_zen_header(open, theme, inner.width as usize), Line::default()],
-        _ if zen => vec![zen_header(open, &app.hosts.reference(&open.key), people, theme, inner.width as usize), Line::default()],
+        _ if zen => vec![zen_header(open, coverage, &app.hosts.reference(&open.key), people, theme, inner.width as usize), Line::default()],
         _ if short => vec![],
         _ if local => local_header(open, theme, today, inner.width as usize),
-        _ => header_lines(open, app.hosts.kind_of(&open.key), people, theme, today, inner.width as usize),
+        _ => header_lines(open, coverage, app.hosts.kind_of(&open.key), people, theme, today, inner.width as usize),
     };
     app.drawn.diff_header = header.len() as u16;
     let body = Rect { y: inner.y + header.len() as u16, height: inner.height.saturating_sub(header.len() as u16), ..inner };
@@ -191,7 +206,12 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, gutter: Gutter)
     let thread_rows = &mut app.thread_rows;
     let on_row = open.row_view();
     let stretch = focused_range(&open.review, on_row.as_ref().or_else(|| app.kept.pane_view(open)));
-    let anchors = Anchors { markers: app.kept.markers(open), stretch };
+    let bars = open.coverage.shown(shows_coverage).map(|coverage| CoverageBars { coverage, ascii: app.ascii });
+    let anchors = Anchors { markers: app.kept.markers(open), stretch, coverage: bars };
+    let gutter_of = |open: &Open, row: &Row| {
+        let path = row.file().map(|file| &open.review.files[file].new_path);
+        gutter.for_file(bars.zip(path).is_some_and(|(bars, path)| bars.coverage.names_file(path)))
+    };
     let height = body.height as usize;
     let width = body.width as usize;
     let mut row_lines = |open: &Open, i: usize| -> Vec<Line<'static>> {
@@ -207,6 +227,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, gutter: Gutter)
         {
             return lines;
         }
+        let gutter = gutter_of(open, row);
         let text_row = matches!(row, Row::Line { .. } | Row::Pair { .. } | Row::Context { .. });
         let found = |line: Line<'static>| match &sought {
             Some(query) if text_row => {
@@ -258,7 +279,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, gutter: Gutter)
             break;
         }
         let top = body.y + lines.len() as u16;
-        selectable.extend(text_rows(&open.review, &open.rows[i], i, Rect { y: top, ..body }, gutter, wrap));
+        selectable.extend(text_rows(&open.review, &open.rows[i], i, Rect { y: top, ..body }, gutter_of(open, &open.rows[i]), wrap));
         lines.extend(drawn.pop_front().unwrap_or_else(|| render(open, i)));
         if let Some((_, rows)) = compose.filter(|(row, _)| *row == i) {
             let top = body.y + lines.len().saturating_sub(rows) as u16;

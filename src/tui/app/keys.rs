@@ -468,6 +468,7 @@ impl App {
             Act::LineToTop => self.update_open(|open| super::Open { scroll: open.selected, ..open }),
             Act::LineToBottom => self.update_open(|open| super::Open { scroll: 0, ..open }),
             Act::Viewed => return self.toggle_viewed(),
+            Act::Coverage => return self.toggle_coverage(),
             Act::NextMr | Act::PrevMr => return self.step_mr(Toward::next_if(act == Act::NextMr)),
             Act::NextHunk | Act::PrevHunk => self.review_jump(Toward::next_if(act == Act::NextHunk), |r| matches!(r, Row::Hunk { .. })),
             Act::NextThread | Act::PrevThread => return self.jump_to_marked(Toward::next_if(act == Act::NextThread)),

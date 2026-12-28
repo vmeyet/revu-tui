@@ -441,6 +441,7 @@ impl App {
             Failure::Approve { .. } => self.warn(message),
             Failure::Checks { key } => self.checks_failed(&key, message),
             Failure::Commits { key, head } => self.commits_failed(&key, &head, message),
+            Failure::Coverage { key, head } => self.coverage_failed(&key, &head, &message),
             Failure::CommitDiff { key, sha } => self.commit_diff_failed(&key, &sha, &message),
             Failure::Prose { key, base, head, sides } => {
                 self.settle_prose_read(&key, &base, &head, &sides, super::Texts::Failed(message));

@@ -148,7 +148,7 @@ impl Client {
         let jobs = jobs?;
         no_child?;
         let wanted: BTreeSet<String> = files.iter().filter(|f| f.change != FileKind::Deleted).map(|f| f.new_path.clone()).collect();
-        let withheld = files.iter().filter(|file| file.too_large).map(|file| file.new_path.clone());
+        let withheld: Vec<String> = files.iter().filter(|file| file.too_large).map(|file| file.new_path.clone()).collect();
         let reports = self.reports(&pipeline, &jobs.with_report, &checkout?, Arc::new(wanted)).await?;
         let coverage = Coverage { failed_jobs: jobs.failed, ..coverage::merge(reports) };
         Ok(coverage.leaving_out(changed_on_target, LeftOut::ChangedOnTarget).leaving_out(withheld, LeftOut::DiffWithheld))
@@ -210,7 +210,8 @@ impl Client {
             let (checkout, wanted) = (checkout.clone(), Arc::clone(&wanted));
             crate::blocking::run(move || Ok(coverage::read_report(&gzip, &checkout, &wanted)?)).await
         });
-        futures_util::stream::iter(reports).buffer_unordered(AT_ONCE).try_collect().await
+        // Collected: a stream over the borrowed iterator is not `Send`, and the TUI asks from a task of its own.
+        futures_util::stream::iter(reports.collect::<Vec<_>>()).buffer_unordered(AT_ONCE).try_collect().await
     }
 
     /// The report of one job, gzipped. gitlab.com redirects to the host that keeps it, others may send it themselves.

@@ -187,7 +187,8 @@ mod tests {
         app.queue_move(0);
         app.handle_key(code(KeyCode::Enter));
         app.apply(Incoming::Review { key: mr_key(), review: Box::new(review()), cached: None });
-        let asked: Vec<Action> = app.take_actions().into_iter().filter(|a| !matches!(a, Action::LoadDeployments { .. })).collect();
+        let asked: Vec<Action> =
+            app.take_actions().into_iter().filter(|a| !matches!(a, Action::LoadDeployments { .. } | Action::LoadCoverage { .. })).collect();
         let [Action::Read { head, files, .. }] = asked.as_slice() else { panic!("{asked:?}") };
         assert_ne!(files.as_slice(), []);
         let path = files[0].0.clone();
