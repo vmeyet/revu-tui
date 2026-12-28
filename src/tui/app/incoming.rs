@@ -137,7 +137,7 @@ impl App {
             Incoming::Resolved { key, thread, resolved } => self.apply_resolved(&key, &thread, resolved),
             Incoming::Checks { key, checks } => self.apply_checks(&key, checks),
             Incoming::Commits { key, head, commits } => self.apply_commits(&key, &head, commits),
-            Incoming::Coverage { key, head, coverage } => self.apply_coverage(&key, &head, coverage),
+            Incoming::Coverage { key, refs, coverage } => self.apply_coverage(&key, &refs, coverage),
             Incoming::CommitDiff { key, commit, review } => self.apply_commit_diff(&key, *commit, *review),
             Incoming::Prose { key, base, head, sides, versions } => {
                 self.settle_prose_read(&key, &base, &head, &sides, super::Texts::Ready(versions));

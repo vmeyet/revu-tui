@@ -315,10 +315,9 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
             }
             Action::LoadCoverage { key, refs } => {
                 let outcome = backend.reviews.coverage(&key, &refs).await;
-                let head = refs.head;
                 send(match outcome {
-                    Ok(coverage) => Incoming::Coverage { key, head, coverage },
-                    Err(e) => failed(Failure::Coverage { key, head }, &e),
+                    Ok(coverage) => Incoming::Coverage { key, refs, coverage },
+                    Err(e) => failed(Failure::Coverage { key, refs }, &e),
                 });
             }
             Action::LoadCommits { key, head } => {

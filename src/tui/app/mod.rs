@@ -559,10 +559,10 @@ pub(crate) enum Failure {
     Checks {
         key: MrKey,
     },
-    /// The coverage of `key` at `head` could not be read; `zu` says why.
+    /// The coverage of `key`, its diff read at `refs`, could not be read; `zu` says why.
     Coverage {
         key: MrKey,
-        head: Sha,
+        refs: crate::forge::Refs,
     },
     /// The commits of `key` up to `head` could not be read; the commit pane says why.
     Commits {
@@ -695,10 +695,10 @@ pub(crate) enum Incoming {
         key: MrKey,
         discussions: Vec<Discussion>,
     },
-    /// What the tests ran of the MR's files at `head`, or why that is not known.
+    /// What the tests ran of the MR's files, its diff read at `refs`, or why that is not known.
     Coverage {
         key: MrKey,
-        head: Sha,
+        refs: crate::forge::Refs,
         coverage: Result<crate::forge::Coverage, crate::forge::NoCoverage>,
     },
     Done(String),

@@ -1,7 +1,7 @@
 //! The coverage of the open MR: asked once the MR is on screen, true for the head it was asked at and dropped with it.
 use super::{Action, App, MrKey, Open};
 use crate::coverage::AddedLines;
-use crate::forge::{Coverage, Kind, LineCoverage, NoCoverage, Sha};
+use crate::forge::{Coverage, Kind, LineCoverage, NoCoverage, Refs};
 use crate::review::File;
 use std::collections::BTreeMap;
 
@@ -85,7 +85,7 @@ impl MrCoverage {
     /// The count, then all that makes it less than the whole truth.
     fn summary(&self) -> String {
         let count = self.count().unwrap_or_else(|| "no coverage report names an added line".to_owned());
-        let failed = self.failed_jobs().map(|jobs| format!("{jobs} and sent no report, so a line it ran may show as not covered"));
+        let failed = self.failed_jobs().map(|jobs| format!("{jobs} and sent no report: lines run nowhere else show as not covered"));
         let left_out = self.coverage.left_out.iter().map(|(path, reason)| format!("{path} left out: {reason}"));
         std::iter::once(count).chain(failed).chain(left_out).collect::<Vec<_>>().join(" · ")
     }
@@ -147,24 +147,24 @@ impl App {
         ask
     }
 
-    /// The forge answered for `head`: nothing changes when another MR or another head shows by now.
-    pub(super) fn apply_coverage(&mut self, key: &MrKey, head: &Sha, answer: Result<Coverage, NoCoverage>) {
-        self.coverage_answered(key, head, |open| {
+    /// The forge answered for the diff of `refs`: nothing changes when another one shows by now.
+    pub(super) fn apply_coverage(&mut self, key: &MrKey, refs: &Refs, answer: Result<Coverage, NoCoverage>) {
+        self.coverage_answered(key, refs, |open| {
             let read = answer.map_or_else(missing, |found| CoverageRead::Ready(MrCoverage::new(&open.review.files, found)));
             Open { coverage: read.into(), ..open }
         });
     }
 
     /// The request failed: what was known stays, else the reason waits for the reader to ask.
-    pub(super) fn coverage_failed(&mut self, key: &MrKey, head: &Sha, message: &str) {
-        self.coverage_answered(key, head, |open| match *open.coverage {
+    pub(super) fn coverage_failed(&mut self, key: &MrKey, refs: &Refs, message: &str) {
+        self.coverage_answered(key, refs, |open| match *open.coverage {
             CoverageRead::Ready(_) => open,
             _ => Open { coverage: CoverageRead::Missing(format!("coverage not read: {message}")).into(), ..open },
         });
     }
 
-    fn coverage_answered(&mut self, key: &MrKey, head: &Sha, change: impl FnOnce(Open) -> Open) {
-        let Some(open) = self.open.as_ref().filter(|open| open.key == *key && open.review.mr.refs.head == *head) else { return };
+    fn coverage_answered(&mut self, key: &MrKey, refs: &Refs, change: impl FnOnce(Open) -> Open) {
+        let Some(open) = self.open.as_ref().filter(|open| open.key == *key && open.review.mr.refs == *refs) else { return };
         let is_asked_again = open.coverage_request == CoverageRequest::AskedAgain;
         self.update_open(|open| Open { coverage_request: CoverageRequest::Idle, ..change(open) });
         if is_asked_again {
@@ -227,8 +227,12 @@ mod tests {
         actions.iter().any(|action| matches!(action, Action::LoadCoverage { .. }))
     }
 
+    fn refs_at(head: &str) -> Refs {
+        Refs { head: head.into(), ..mr().refs }
+    }
+
     fn answered(head: &str, coverage: Result<Coverage, NoCoverage>) -> Incoming {
-        Incoming::Coverage { key: mr_key(), head: head.into(), coverage }
+        Incoming::Coverage { key: mr_key(), refs: refs_at(head), coverage }
     }
 
     fn fresh(review: Review) -> Incoming {
@@ -236,9 +240,7 @@ mod tests {
     }
 
     fn pushed() -> Review {
-        let mr = mr();
-        let refs = crate::forge::Refs { head: "cccc".into(), ..mr.refs.clone() };
-        Review::new(Mr { refs, ..mr }, &diffs(), discussions(), &[])
+        Review::new(Mr { refs: refs_at("cccc"), ..mr() }, &diffs(), discussions(), &[])
     }
 
     fn missing_a_job() -> Coverage {
@@ -295,11 +297,13 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_for_an_older_head_or_another_mr_is_dropped() {
+    fn an_answer_for_an_older_head_another_base_or_another_mr_is_dropped() {
         let mut app = with_review();
         app.apply(answered("aaaa", Ok(coverage_of_charge())));
+        let refs = Refs { base: "9999".into(), ..refs_at("bbbb") };
+        app.apply(Incoming::Coverage { key: mr_key(), refs, coverage: Ok(coverage_of_charge()) });
         let other = MrKey::new("acme/widgets", 43);
-        app.apply(Incoming::Coverage { key: other, head: "bbbb".into(), coverage: Ok(coverage_of_charge()) });
+        app.apply(Incoming::Coverage { key: other, refs: refs_at("bbbb"), coverage: Ok(coverage_of_charge()) });
         assert_eq!(app.coverage_on_screen(), None);
         app.apply(answered("bbbb", Ok(coverage_of_charge())));
         assert_eq!(app.coverage_on_screen().unwrap().count().unwrap(), "2 of 3 added lines not covered");
@@ -349,7 +353,7 @@ mod tests {
 
     #[test]
     fn a_failed_request_says_why_on_zu_and_never_takes_marks_away() {
-        let failed = || Incoming::Failed { what: Failure::Coverage { key: mr_key(), head: "bbbb".into() }, message: "timed out".into() };
+        let failed = || Incoming::Failed { what: Failure::Coverage { key: mr_key(), refs: refs_at("bbbb") }, message: "timed out".into() };
         let mut app = with_review();
         app.apply(failed());
         assert_eq!(app.toast, None);
@@ -370,7 +374,7 @@ mod tests {
         press(&mut app, "zu");
         assert_eq!(
             toast(&app),
-            "2 of 3 added lines not covered · `e2e` failed and sent no report, so a line it ran may show as not covered"
+            "2 of 3 added lines not covered · `e2e` failed and sent no report: lines run nowhere else show as not covered"
         );
         assert!(app.coverage_on_screen().is_some());
     }

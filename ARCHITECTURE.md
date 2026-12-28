@@ -247,7 +247,7 @@ Showing the coverage beside the diff (`tui/app/coverage.rs`):
    GitHub and `revu local` send nothing: `App::ask_coverage` writes the reason down itself.
 2. `Reviews::coverage` reads it as above, for the very diff on screen.
    Opening an MR reads its refs and its diff at once, so a push between the two may pair the diff of one head with the name of another: before it answers, it reads the diff then the MR again, and answers only if both are the ones on screen.
-3. `Incoming::Coverage` carries the head it was asked at, and an answer for another head or MR is dropped.
+3. `Incoming::Coverage` carries the refs it was asked at, and an answer for another diff or MR is dropped.
    `MrCoverage::new` counts the added lines once as it arrives, so a frame only looks lines up.
 4. `Open::with_review` keeps it only while the head and the files stay the same: after a push the bars go at once, and the new head is asked.
 5. A reason, a failed request and a coverage with a failed job may change with a job run again: a refresh asks again, and so does the MR's own poll when its pipeline moved.

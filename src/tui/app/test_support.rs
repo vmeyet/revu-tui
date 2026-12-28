@@ -160,7 +160,7 @@ pub(super) fn with_review() -> App {
 /// The review open, `coverage` read for its head.
 pub(super) fn with_coverage(coverage: crate::forge::Coverage) -> App {
     let mut app = with_review();
-    app.apply(Incoming::Coverage { key: mr_key(), head: "bbbb".into(), coverage: Ok(coverage) });
+    app.apply(Incoming::Coverage { key: mr_key(), refs: mr().refs, coverage: Ok(coverage) });
     app
 }
 
