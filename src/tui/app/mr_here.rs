@@ -1,7 +1,9 @@
 //! The MR a review, a share, a session or a new title is for, and why there is none: the one place that says which, so none of
 //! them reaches for a row that is not on screen. On the tracks, a key that only opens an MR reads `Tracks::mr_to_open`.
+use super::local::reads_the_open_diff;
 use super::queue::QueueRow;
 use super::{App, Focus, Open};
+use crate::act::Act;
 use crate::forge::{MrKey, QueueMr};
 use crate::track::TrackStep;
 
@@ -18,6 +20,13 @@ impl MrHere<'_> {
         match self {
             Self::Row(row) => row.key(),
             Self::Open(open) => open.key.clone(),
+        }
+    }
+
+    fn web_url(&self) -> &str {
+        match self {
+            Self::Row(row) => &row.web_url,
+            Self::Open(open) => &open.review.mr.web_url,
         }
     }
 }
@@ -73,6 +82,21 @@ impl App {
         // On a step with several MRs, `l` goes back to the open one.
         let key = if pane == Focus::Tracks && self.tracks.is_on_the_step_of(open) { "enter" } else { "l" };
         (row != *open).then(|| format!("the open MR is {}, not {1}: tab goes back to it, {key} opens {1}", name(open), name(&row)))
+    }
+
+    /// Why `act`, typed with the MR `named`, is refused: it acts on another one. `typed` is how the reader wrote it.
+    pub(super) fn why_not_the_named_mr(&self, act: Act, named: &MrKey, typed: &str) -> Option<String> {
+        let pane = if reads_the_open_diff(act) { Focus::Review } else { self.focus };
+        let Some(here) = self.mr_under_keys_of(pane) else {
+            let loading = self.still_loading().filter(|_| matches!(pane, Focus::Review | Focus::Side));
+            return Some(loading.unwrap_or_else(|| format!("no MR to act on: `:go {typed}` opens it")));
+        };
+        let which = match here {
+            MrHere::Row(_) => "the MR under the cursor",
+            MrHere::Open(_) => "the open MR",
+        };
+        let key = here.key();
+        (!key.is_same_mr(named)).then(|| format!("{which} is {}: `:go {typed}` opens the other", self.name_for_go(&key, here.web_url())))
     }
 
     /// The row of a whole stack names each of its MRs, and none to open.
@@ -309,6 +333,19 @@ mod tests {
                 run_line(&mut app, line);
                 assert!(app.live_toast().is_none_or(|toast| !toast.text.starts_with("the open MR is")), ":{line} on its own row");
             }
+        }
+    }
+
+    #[test]
+    fn a_review_that_names_the_open_mr_is_refused_on_the_row_of_another_one() {
+        for mut app in [on_another_step(), on_another_queue_row()] {
+            app.agent = true;
+            app.take_actions();
+            assert_eq!(
+                (run_line(&mut app, "review !411"), toast(&app)),
+                (vec![], "the MR under the cursor is !412: `:go !411` opens the other")
+            );
+            assert!(matches!(run_line(&mut app, "review !412").as_slice(), [Action::QuickReview(mr)] if mr.key == mr_of(412)));
         }
     }
 

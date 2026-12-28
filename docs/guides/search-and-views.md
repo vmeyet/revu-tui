@@ -59,6 +59,9 @@ Back in the queue, `tab` goes to the open diff again, whatever row you are on.
 
 A link opens only on a host you are logged in to; for any other, revu says so and asks nothing.
 
+`:approve`, `:publish`, `:threads` and `:commits` act on the open MR, `:review` and `:copy` on the one under the cursor.
+You may name that MR, as in `:approve !42`: when you name another one, revu does nothing and says how to open it.
+
 The header of a finished MR says `merged` or `closed`.
 You can still comment, reply, resolve threads and react.
 `A`, `M` and `S` say why they do nothing there.

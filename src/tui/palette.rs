@@ -146,6 +146,28 @@ impl Command {
             Self::Quit => Act::QuitCommand,
         }
     }
+
+    /// Whether it acts on one MR and takes nothing else, so an MR typed after it can only be that one.
+    fn may_name_its_mr(&self) -> bool {
+        matches!(self, Self::Approve | Self::Publish | Self::Threads | Self::Commits | Self::QuickReview | Self::Copy)
+    }
+
+    /// Whether it reads what is typed after its word; for the others, anything there is refused.
+    fn takes_an_argument(&self) -> bool {
+        matches!(
+            self,
+            Self::Go(_)
+                | Self::Set { .. }
+                | Self::View(_)
+                | Self::AiOff
+                | Self::AiOn
+                | Self::Share(_)
+                | Self::SessionPick
+                | Self::Target(_)
+                | Self::Title(_)
+                | Self::EditTrack { .. }
+        )
+    }
 }
 
 /// revu's commands that match what is typed, best first.
@@ -153,8 +175,28 @@ pub(super) fn verbs_for(input: &str, offered: impl Fn(Act) -> bool) -> Vec<Verb>
     vtui::palette::verbs_for(input, act::verbs_where(offered))
 }
 
+/// A command that acts on one MR, and the MR as typed after it: `:approve !42`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CommandOnMr<'a> {
+    pub(super) command: Command,
+    pub(super) reference: &'a str,
+}
+
+/// `None` for a command that takes no MR after it, and for one with nothing after it.
+pub(super) fn command_on_mr(line: &str) -> Option<CommandOnMr<'_>> {
+    let TypedLine { verb, rest: reference, .. } = TypedLine::read(line);
+    let command = parse(verb).ok().filter(Command::may_name_its_mr)?;
+    (!reference.is_empty()).then_some(CommandOnMr { command, reference })
+}
+
 pub(crate) fn parse(line: &str) -> Result<Command, String> {
     let typed = TypedLine::read(line);
+    let TypedLine { verb, rest, .. } = typed;
+    let command = parse_typed(typed)?;
+    if rest.is_empty() || command.takes_an_argument() { Ok(command) } else { Err(format!(":{verb} takes nothing after it")) }
+}
+
+fn parse_typed(typed: TypedLine<'_>) -> Result<Command, String> {
     let TypedLine { verb, rest, .. } = typed;
     match verb {
         "" => Err("type a command, tab completes".into()),
@@ -178,8 +220,7 @@ pub(crate) fn parse(line: &str) -> Result<Command, String> {
         "session" if rest.is_empty() => Ok(Command::Session),
         "session" if rest == "pick" => Ok(Command::SessionPick),
         "session" => Err(":session or :session pick".into()),
-        "review" if rest.is_empty() => Ok(Command::QuickReview),
-        "review" => Err(":review takes nothing after it".into()),
+        "review" => Ok(Command::QuickReview),
         "news" => Ok(Command::News),
         "target" if rest.is_empty() => Err(":target needs a branch, like main".into()),
         "target" => Ok(Command::Target(rest.to_owned())),

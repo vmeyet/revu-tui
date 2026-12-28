@@ -6,7 +6,7 @@ use crate::agent::Choice;
 use crate::forge::{MrKey, ProjectPath, QueueMr, Where};
 use crate::mrref::{self, MrLink};
 use crate::query::Query;
-use crate::tui::palette::{self, Candidate, Command, Mode, Palette, PaletteRow, Slot, Target};
+use crate::tui::palette::{self, Candidate, Command, CommandOnMr, Mode, Palette, PaletteRow, Slot, Target};
 use crate::tui::theme::Theme;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use vtui::fuzzy;
@@ -147,7 +147,7 @@ impl App {
         if palette.mode == Mode::Commands {
             let line = palette.submit();
             self.palette_history.clone_from(&palette.history);
-            return match palette::parse(&line) {
+            return match self.read_command(&line) {
                 Ok(command) if !self.offers_command(command.act()) => {
                     let served = command.act().row().reach.serves(self.open_diff());
                     let refusal = self.refusal(command.act()).filter(|_| served);
@@ -250,7 +250,7 @@ impl App {
     pub(crate) fn completions_for(&self, line: &str) -> Vec<String> {
         match palette::slot(line) {
             Slot::Verb => act::verbs_where(|act| self.offers_command(act)).map(|verb| verb.word.to_owned()).collect(),
-            Slot::Mr => self.queue_mrs().into_iter().map(|mr| self.name_for_go(mr)).collect(),
+            Slot::Mr => self.queue_mrs().into_iter().map(|mr| self.name_for_go(&mr.key(), &mr.web_url)).collect(),
             Slot::Setting => vec!["theme=".to_owned()],
             Slot::Theme => Theme::NAMES.iter().map(|name| format!("theme={name}")).collect(),
             Slot::File => {
@@ -260,6 +260,15 @@ impl App {
             Slot::Session => vec!["pick".to_owned()],
             Slot::Free => vec![],
         }
+    }
+
+    /// The command of `line`; the MR it may name is the one it acts on, or it is refused. A worktree is no MR to name.
+    fn read_command(&self, line: &str) -> Result<Command, String> {
+        let Some(CommandOnMr { command, reference }) = palette::command_on_mr(line).filter(|_| !self.is_local()) else {
+            return palette::parse(line);
+        };
+        let named = self.resolve(reference)?;
+        self.why_not_the_named_mr(command.act(), &named, reference).map_or(Ok(command), Err)
     }
 
     fn run_command(&mut self, command: Command) -> Vec<Action> {
@@ -324,10 +333,13 @@ impl App {
         }
     }
 
-    /// `!42`, `#42` or `42` name the MR of that number in the checkout's project, and in the queue outside a checkout or
-    /// among worktrees; `group/project!42` and a link name one anywhere. Fails with what to type instead.
+    /// `!42`, `#42` or `42` name the MR of that number in the checkout's project, and in the queue, else the open one, outside
+    /// a checkout or among worktrees; `group/project!42` and a link name one anywhere. Fails with what to type instead.
     fn resolve(&self, reference: &str) -> Result<MrKey, String> {
         let unread = || format!("not an MR: {reference} · try !42, group/project!42 or its link");
+        if reference.contains(char::is_whitespace) {
+            return Err(unread());
+        }
         if mrref::is_url(reference) {
             return self.key_of_link(MrLink::parse(reference).ok_or_else(unread)?);
         }
@@ -340,16 +352,18 @@ impl App {
             return Ok(MrKey::new(project, number));
         }
         let queued = self.queue_mrs().into_iter().find(|mr| mr.number == number).map(QueueMr::key);
-        queued.ok_or_else(|| format!("no MR {reference} in the queue · name it in full: group/project!42"))
+        let open = || self.open.as_ref().map(|open| open.key.clone()).filter(|key| key.number == number);
+        queued.or_else(open).ok_or_else(|| format!("no MR {reference} in the queue · name it in full: group/project!42"))
     }
 
-    /// What `:go` takes to open `mr`: its number, or its full name when the number alone means another MR.
-    fn name_for_go(&self, mr: &QueueMr) -> String {
-        let number = self.hosts.reference(&mr.key());
-        match &mr.host {
-            _ if self.resolve(&number).is_ok_and(|key| key == mr.key()) => number,
-            Where::Main | Where::Local => format!("{}{number}", mr.project),
-            Where::Other(_) => mr.web_url.clone(),
+    /// What `:go` takes to open `key`, whose page is `web_url`: its number, or its full name when the number alone means
+    /// another MR.
+    pub(super) fn name_for_go(&self, key: &MrKey, web_url: &str) -> String {
+        let number = self.hosts.reference(key);
+        match &key.host {
+            _ if self.resolve(&number).is_ok_and(|named| named == *key) => number,
+            Where::Main | Where::Local => format!("{}{number}", key.project),
+            Where::Other(_) => web_url.to_owned(),
         }
     }
 
@@ -540,6 +554,156 @@ mod tests {
             let mut app = on_two_hosts();
             assert_eq!(run_line(&mut app, &format!("go {link}")), vec![]);
             assert_eq!(toast(&app), format!("not logged in to {host}: run `revu login {host}`"));
+        }
+    }
+
+    /// !42 of acme/widgets on screen, with a draft to publish.
+    fn with_draft_and_agent() -> App {
+        let mut app = with_saved_draft();
+        app.agent = true;
+        app
+    }
+
+    const ON_THE_MR: [&str; 6] = ["approve", "publish", "threads", "commits", "review", "copy"];
+
+    fn assert_did_nothing(app: &App, actions: &[Action], line: &str) {
+        assert_eq!(actions, [], ":{line}");
+        assert!(app.publish.is_none() && app.quick_reviews.is_empty() && !app.should_quit, ":{line}");
+        assert!(app.open.as_ref().is_none_or(|open| !open.side_open()), ":{line}");
+    }
+
+    #[test]
+    fn a_command_that_names_another_mr_than_the_open_one_does_nothing_and_says_which_is_open() {
+        let link = "https://gitlab.com/acme/widgets/-/merge_requests/41";
+        for verb in ON_THE_MR.into_iter().chain(["a", "p"]) {
+            for named in ["!41", "#41", "41", "acme/widgets!41", link] {
+                let (mut app, line) = (with_draft_and_agent(), format!("{verb} {named}"));
+                let actions = run_line(&mut app, &line);
+                assert_did_nothing(&app, &actions, &line);
+                assert_eq!(toast(&app), format!("the open MR is !42: `:go {named}` opens the other"), ":{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_command_that_names_the_open_mr_works_as_without_a_name() {
+        let ran = |line: &str| {
+            let mut app = with_draft_and_agent();
+            let actions = run_line(&mut app, line);
+            (actions, app.publish.is_some(), app.open.as_ref().is_some_and(Open::side_open))
+        };
+        for verb in ON_THE_MR {
+            let alone = ran(verb);
+            assert_ne!(alone, (vec![], false, false), ":{verb}");
+            for named in ["!42", "#42", "42", "acme/widgets!42", "https://gitlab.com/acme/widgets/-/merge_requests/42/diffs"] {
+                assert_eq!(ran(&format!("{verb} {named}")), alone, ":{verb} {named}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_number_of_the_open_mr_in_another_project_or_on_another_host_names_another_mr() {
+        for named in ["acme/billing!42", "https://github.com/acme/widgets/pull/42"] {
+            let mut app = with_draft_and_agent();
+            app.hosts.others = vec![("github.com".into(), Kind::GitHub)];
+            assert_eq!(run_line(&mut app, &format!("approve {named}")), vec![]);
+            assert_eq!(toast(&app), format!("the open MR is !42: `:go {named}` opens the other"));
+        }
+    }
+
+    #[test]
+    fn a_number_is_read_in_the_project_of_the_checkout_and_the_open_mr_of_another_one_is_named_in_full() {
+        let mut app = with_review();
+        app.project = Some("acme/billing".into());
+        assert_eq!(run_line(&mut app, "approve !42"), vec![]);
+        assert_eq!(toast(&app), "the open MR is acme/widgets!42: `:go !42` opens the other");
+    }
+
+    #[test]
+    fn a_name_of_another_mr_is_refused_before_what_the_open_one_refuses() {
+        let mut app = with_review();
+        let mut own = review();
+        Arc::make_mut(&mut own.mr).approvals.user_can_approve = false;
+        app.apply(Incoming::Review { key: mr_key(), review: Box::new(own), cached: None });
+        run_line(&mut app, "approve !41");
+        assert_eq!(toast(&app), "the open MR is !42: `:go !41` opens the other");
+        run_line(&mut app, "approve !42");
+        assert!(toast(&app).starts_with("cannot approve: it is yours"), "{}", toast(&app));
+    }
+
+    #[test]
+    fn a_review_of_a_named_mr_reads_the_row_under_the_cursor_of_the_queue() {
+        let mut app = with_queue();
+        app.agent = true;
+        let row = app.selected_mr().unwrap().number;
+        assert_eq!(run_line(&mut app, "review !41"), vec![]);
+        assert_eq!(toast(&app), format!("the MR under the cursor is !{row}: `:go !41` opens the other"));
+        assert!(matches!(run_line(&mut app, &format!("review !{row}")).as_slice(), [Action::QuickReview(mr)] if mr.key.number == row));
+    }
+
+    #[test]
+    fn a_command_that_names_an_mr_with_none_open_says_how_to_open_it() {
+        let mut app = with_queue();
+        assert_eq!((run_line(&mut app, "approve !41"), toast(&app)), (vec![], "no MR to act on: `:go !41` opens it"));
+    }
+
+    #[test]
+    fn a_command_that_names_an_mr_while_one_loads_waits_for_it() {
+        let mut app = with_review();
+        app.open_key(MrKey::new("acme/widgets", 41));
+        for named in ["!41", "!42"] {
+            assert_eq!((run_line(&mut app, &format!("approve {named}")), toast(&app)), (vec![], "!41 is still loading"), "{named}");
+        }
+    }
+
+    #[test]
+    fn words_after_a_link_are_refused_and_not_dropped() {
+        let link = "https://gitlab.com/acme/widgets/-/merge_requests/42";
+        for line in [format!("approve {link} now"), format!("go {link} !41")] {
+            let mut app = with_review();
+            assert_eq!(run_line(&mut app, &line), vec![], ":{line}");
+            assert!(toast(&app).starts_with("not an MR: https://"), "{}", toast(&app));
+        }
+    }
+
+    #[test]
+    fn the_number_of_the_open_mr_names_it_when_no_queue_lists_it() {
+        let mut app = with_review();
+        app.sections = Some(Sections::default());
+        assert!(matches!(run_line(&mut app, "approve !42").as_slice(), [Action::Approve { key, .. }] if *key == mr_key()));
+    }
+
+    #[test]
+    fn letter_case_in_a_project_names_the_same_mr() {
+        for named in ["Acme/Widgets!42", "https://gitlab.com/Acme/Widgets/-/merge_requests/42"] {
+            let actions = run_line(&mut with_review(), &format!("approve {named}"));
+            assert!(matches!(actions.as_slice(), [Action::Approve { key, .. }] if *key == mr_key()), "{named}: {actions:?}");
+        }
+    }
+
+    #[test]
+    fn a_word_after_a_command_that_takes_none_runs_nothing() {
+        for verb in ON_THE_MR {
+            let mut app = with_draft_and_agent();
+            let actions = run_line(&mut app, &format!("{verb} now"));
+            assert_did_nothing(&app, &actions, verb);
+            assert_eq!(toast(&app), "not an MR: now · try !42, group/project!42 or its link", ":{verb}");
+        }
+        for verb in ["tracks", "news", "local", "quit", "q", "exit"] {
+            let mut app = with_draft_and_agent();
+            let actions = run_line(&mut app, &format!("{verb} !42"));
+            assert_did_nothing(&app, &actions, verb);
+            assert_eq!(toast(&app), format!(":{verb} takes nothing after it"));
+        }
+    }
+
+    #[test]
+    fn a_worktree_takes_no_mr_after_a_command() {
+        for verb in ["send", "threads", "forge"] {
+            let mut app = local_app();
+            let actions = run_line(&mut app, &format!("{verb} !42"));
+            assert_did_nothing(&app, &actions, verb);
+            assert_eq!(toast(&app), format!(":{verb} takes nothing after it"));
         }
     }
 
