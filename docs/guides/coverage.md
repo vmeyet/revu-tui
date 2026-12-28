@@ -18,18 +18,18 @@ The bars come a moment after the diff, between the line number and the sign.
 
 ```
 ▾ src/pay/charge.rs                              +4 −2 · 2 not covered
-     12▏ pub async fn charge(card: &Card, amount: Money) {
+     12▕ pub async fn charge(card: &Card, amount: Money) {
      13 -    let client = Client::new();
-     13▏+    let client = Client::with_key(key(card));
-     14▌+    let attempt = Attempt::first();
-     15▏     client.charge(amount).await?;
+     13▕+    let client = Client::with_key(key(card));
+     14▐+    let attempt = Attempt::first();
+     15▕     client.charge(amount).await?;
      16  }
 ```
 
 | Bar | Means |
 |---|---|
-| `▌` red | No test ran the line |
-| `▏` green | A test ran the line |
+| `▐` red | No test ran the line |
+| `▕` green | A test ran the line |
 | None | No report names the line, or it is a removed one |
 
 - The file's row counts the added lines no test ran, and the header counts them for the MR: `2 of 18 added lines not covered`.

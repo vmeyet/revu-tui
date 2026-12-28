@@ -237,8 +237,8 @@ pub(crate) fn step(mark: StepMark) -> Glyph {
 
 pub(crate) fn coverage(line: LineCoverage, ascii: bool) -> Glyph {
     match line {
-        LineCoverage::NotCovered => still(if ascii { "|" } else { "▌" }, |t| t.danger, "no test ran the line"),
-        LineCoverage::Covered => still(if ascii { "." } else { "▏" }, |t| t.covered, "a test ran the line"),
+        LineCoverage::NotCovered => still(if ascii { "|" } else { "▐" }, |t| t.danger, "no test ran the line"),
+        LineCoverage::Covered => still(if ascii { "." } else { "▕" }, |t| t.covered, "a test ran the line"),
     }
 }
 

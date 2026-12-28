@@ -90,5 +90,5 @@ On a line of the diff that a coverage report names, `|` and `.` with `[tui] asci
 
 | Mark | Means |
 |---|---|
-| `▌` | no test ran the line |
-| `▏` | a test ran the line |
+| `▐` | no test ran the line |
+| `▕` | a test ran the line |

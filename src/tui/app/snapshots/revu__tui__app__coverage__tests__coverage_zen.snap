@@ -9,4 +9,4 @@ expression: "render(&mut app, 110, 8)"
 
  ▎▾ src/pay/charge.rs                                                  +4 −2  ✓1 · 2 not covered · 1 outdated
      ▾ @@ -12,4 +12,5 @@ pub async fn charge
-      12▏ pub async fn charge(card: &Card, amount: Money) -> Result<Receipt> {
+      12▕ pub async fn charge(card: &Card, amount: Money) -> Result<Receipt> {

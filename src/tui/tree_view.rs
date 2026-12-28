@@ -1,10 +1,8 @@
 //! The file tree pane: folders and files with the same counts and marks as the diff's file rows.
 use super::app::{App, Focus, List, ListRow};
 use super::diff_view::label_span;
-use super::marks::coverage as coverage_mark;
 use super::ui::{settle_scroll, side_pane};
 use crate::ai::triage::Risk;
-use crate::forge::LineCoverage;
 use crate::review::Review;
 use crate::review::tree::TreeRow;
 use ratatui::Frame;
@@ -58,8 +56,9 @@ fn row_line<'a>(app: &App, review: &Review, row: &TreeRow, selected: bool, width
     }
 }
 
+/// The diff's bar on the left half of its cell, so it does not touch the count after it.
 fn not_covered_mark(app: &App) -> &'static str {
-    coverage_mark(LineCoverage::NotCovered, app.ascii).symbol
+    if app.ascii { "|" } else { "▌" }
 }
 
 /// A file: its name, tinted by the risk Jev saw in it, then `+adds −dels`, `◆n` unresolved threads, `▌n` lines no test ran, `✓` once viewed and its label if it fits, right aligned.

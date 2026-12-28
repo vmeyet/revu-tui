@@ -165,7 +165,7 @@ const SETTINGS: &[Setting] = &[
         key: "coverage",
         kind: "true or false",
         default: "`true`",
-        meaning: "Bars beside the lines the tests ran, `▏`, and those they did not, `▌`; `zu` hides them until you quit.",
+        meaning: "Bars beside the lines the tests ran, `▕`, and those they did not, `▐`; `zu` hides them until you quit.",
         example: "false",
     },
     Setting { table: "tui", key: "theme", kind: "text", default: "`default`", meaning: "The colour palette.", example: "\"catppuccin\"" },

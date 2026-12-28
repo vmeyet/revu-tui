@@ -2,13 +2,13 @@
 source: src/tui/diff_view/coverage.rs
 expression: "drawn(&review(), Gutter::Both, false).join(\"\\n\")"
 ---
-     12   12▏ pub as
+     12   12▕ pub as
  ✓   13      -    le
-          13▏+    le
-          14▌+    le
-     14   15▏     le
+          13▕+    le
+          14▐+    le
+     14   15▕     le
      15   16      au
      40   41  fn ide
-     41   42▌~    Ke
+     41   42▐~    Ke
           43 +    //
      42   44  }
