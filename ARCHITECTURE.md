@@ -183,7 +183,8 @@ Showing them, `-` or `:tracks`:
    The rows of all tracks come section after section (`track_rows::rows_of`): the cards of my tracks, what waits on me in any track, what can start in mine, a line per track of somebody else, then the archive.
    `RowId::Track` names a whole track in any section, so the cursor follows one that becomes mine.
    The keys of `Pane::AllTracks` go before those of `Pane::Tracks` there: `x` archives a track, and refuses an MR on the page of one.
-   A move is one `Edit` per track whose rank changes, all of mine the first time; until then `from_queue` alone orders them, then `page_place::in_reader_order` does.
+   A move swaps the ranks of two tracks, one `Edit` each; a track with no rank first gets one above every rank the `Memory` holds, so it takes none of a track that does not show now.
+   While the `Memory` holds a rank, `page_place::in_reader_order` orders my tracks; else `from_queue` alone does.
 4. `Trail` holds the stops behind the reader (queue, all tracks, one track, diff), each once at most, so `esc` goes back one stop and never in a circle.
    A diff entered from the track that has its MR shows it in the queue's place, `Showing::Beside`, where the diff shows, so commands act on it while the cursor names no other MR, and `]m` walks the track's MRs.
    `enter` adds the stop it leaves; `-` up to a stop already behind the reader is back to it.

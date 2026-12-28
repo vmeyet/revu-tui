@@ -385,7 +385,7 @@ fn from_queue(sources: Sources<'_>, memory: &Memory) -> Vec<Track> {
         let first = track.waits_on_me().map(|waiting| waiting.rank()).min();
         (track.is_finished(), first.is_none(), first, Reverse(track.last_changed()))
     });
-    page_place::in_reader_order(tracks)
+    if memory.lowest_rank().is_some() { page_place::in_reader_order(tracks) } else { tracks }
 }
 
 /// Every step that waits on me, the most pressing first.

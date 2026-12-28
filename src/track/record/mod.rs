@@ -168,7 +168,7 @@ impl Record {
             Change::Text(field, text) => Self { words: self.words.with(*field, text.clone()), ..self },
             Change::Mr(mr, choice) => Self { choices: self.choices.with(mr, choice.clone()), ..self },
             Change::Rank(rank) => Self { place: PagePlace { rank: Some(*rank), ..self.place }, ..self },
-            Change::Archive(is_archived) => Self { place: PagePlace { is_archived: *is_archived, ..self.place }, ..self },
+            Change::Archive(is_archived) => Self { place: PagePlace { in_archive: Some(*is_archived), ..self.place }, ..self },
         }
     }
 }
@@ -323,7 +323,7 @@ impl Records {
             record.dates.is_forgotten(today)
                 || (record.id.is_stack() && record.dates.finished_long_ago(today) && record.dates.is_idle(today))
         };
-        let stays_archived = |record: &Record| record.place.is_archived && record.has_plan_or_open_mr(&is_merged);
+        let stays_archived = |record: &Record| record.place.is_archived() && record.has_plan_or_open_mr(&is_merged);
         let dated = self.0.into_iter().map(|record| Record { dates: record.dates.dated(today), ..record });
         Self(dated.filter(|record| !is_old(record) || stays_archived(record)).collect())
     }
@@ -339,6 +339,10 @@ impl Records {
         };
         let elsewhere = self.0.into_iter().filter(|record| !is_stack_there(&record.id));
         Self(elsewhere.map(without).filter(Record::is_kept).collect())
+    }
+
+    fn lowest_rank(&self) -> Option<i64> {
+        self.0.iter().filter_map(|record| record.place.rank).min()
     }
 
     fn dates_under(&self, id: &TrackId) -> Dates {
@@ -381,6 +385,11 @@ impl Memory {
     pub(in crate::track) fn with_sighting(self, sighting: &Sighting) -> Self {
         let records = self.records.clone().with_sighting(sighting);
         self.with_records(records)
+    }
+
+    /// Of every track revu remembers, on the page or not; `None` until the reader moves one.
+    pub(super) fn lowest_rank(&self) -> Option<i64> {
+        self.records.lowest_rank()
     }
 
     pub(crate) fn with_edit(self, edit: &Edit) -> Self {

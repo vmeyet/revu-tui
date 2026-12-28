@@ -31,23 +31,39 @@ impl App {
             self.toast("only the cards of your tracks move");
             return vec![];
         };
-        let moved = moved_past_next(&self.tracks.all, &track.id, toward, self.today.date_naive());
-        let Some(edits) = moved else {
-            self.toast("no further: finished tracks stay last");
+        let today = self.today.date_naive();
+        let past_next = |memory| moved_past_next(memory, &self.tracks.all, &track.id, toward, today);
+        let Some(edits) = self.tracks.memory.as_deref().and_then(past_next) else {
+            self.toast(if self.has_card_next(toward) { "no further: finished tracks stay last" } else { "no further" });
             return vec![];
         };
         self.edit_tracks(edits)
     }
 
+    fn has_card_next(&self, toward: Toward) -> bool {
+        let at = self.tracks.selected();
+        let next = match toward {
+            Toward::Next => Some(at + 1),
+            Toward::Previous => at.checked_sub(1),
+        };
+        next.is_some_and(|next| matches!(self.tracks.rows().get(next), Some(TrackRow::Mine(_))))
+    }
+
+    /// The cursor follows a track out of the archive, and takes the row after one that goes in, so several go in a row.
     fn archive_track(&mut self) -> Vec<Action> {
         let Some(track) = self.tracks.whole_track_here() else {
             self.toast("x archives a track: go to its own row first");
             return vec![];
         };
         let done = if track.is_archived() { "back on the page" } else { "archived: x under ARCHIVED brings it back" };
+        let (goes_in, at) = (!track.is_archived(), self.tracks.selected());
         let edit = Edit::of_archive(track, self.today.date_naive());
         self.toast(done);
-        self.edit_track(edit)
+        let saved = self.edit_track(edit);
+        if goes_in {
+            self.tracks.select(at);
+        }
+        saved
     }
 
     /// `false` when the cursor is not on the line of the archive.
@@ -61,7 +77,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use crate::forge::Sections;
+    use crate::forge::{FoundMr, MrState, Sections};
     use crate::track::Track;
     use crate::tui::app::test_support::*;
     use crate::tui::app::track_fixtures::*;
@@ -109,9 +125,44 @@ mod tests {
         let saved = press(&mut app, ">");
         assert!(saved.len() == 2 && saved.iter().all(|action| matches!(action, Action::EditTrack { scope: Some(_), .. })), "{saved:?}");
         assert_eq!((cards(&app), name_here(&app)), (before.iter().rev().cloned().collect(), name));
-        assert_eq!((press(&mut app, ">"), toast(&app)), (vec![], "no further: finished tracks stay last"));
+        assert_eq!((press(&mut app, ">"), toast(&app)), (vec![], "no further"));
         press(&mut app, "<");
         assert_eq!(cards(&app), before);
+    }
+
+    #[test]
+    fn at_the_top_or_alone_a_track_goes_no_further() {
+        let mut app = with_two_of_mine();
+        assert_eq!((press(&mut app, "<"), toast(&app)), (vec![], "no further"));
+        press(&mut app, "x");
+        for key in ["<", ">"] {
+            assert_eq!((press(&mut app, key), toast(&app)), (vec![], "no further"));
+        }
+    }
+
+    #[test]
+    fn a_track_over_a_finished_one_goes_no_further_and_is_told_why() {
+        let mut app = with_two_of_mine();
+        let merged =
+            [1, 2].map(|at| FoundMr { mr: stacked(600 + at, "nina", "feat: import a report", ("import", at), 3), state: MrState::Merged });
+        app.apply(queue_lands(three_tracks()));
+        app.apply(Incoming::Unlisted { scope: app.scope(), ask: app.tracks.last_ask, found: merged.into() });
+        press(&mut app, "g");
+        assert_eq!((cards(&app).len(), press(&mut app, ">"), toast(&app)), (2, vec![], "no further: finished tracks stay last"));
+    }
+
+    #[test]
+    fn with_the_archive_open_x_leaves_the_cursor_in_place_so_several_go_in_a_row() {
+        let mut app = with_two_of_mine();
+        go_to(&mut app, |row| matches!(row, TrackRow::Other(_)));
+        press(&mut app, "xG");
+        enter(&mut app);
+        press(&mut app, "g");
+        let second = cards(&app)[1].clone();
+        press(&mut app, "x");
+        assert_eq!(name_here(&app), Some(second));
+        press(&mut app, "x");
+        assert_eq!((cards(&app), archive(&app)), (vec![], Some((3, true))));
     }
 
     #[test]

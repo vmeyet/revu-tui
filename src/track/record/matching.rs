@@ -27,12 +27,11 @@ pub(super) struct Given {
 }
 
 impl Given {
-    /// Its own first, then of what joined it. A stack brings its place only to a track no record has: a plan on the page does not go
-    /// to the archive with it.
+    /// Its own first, then of what joined it. A stack that joins brings no place: the track on the page does not go to the
+    /// archive with it.
     fn to(own: Option<&Record>, joined: &[&Record]) -> Self {
-        let brings_place = |joined: &Record| own.is_none() || !joined.id.is_stack();
         joined.iter().fold(own.map(Record::given).unwrap_or_default(), |given, joined| {
-            let place = if brings_place(joined) { joined.place } else { PagePlace::default() };
+            let place = if joined.id.is_stack() { PagePlace::default() } else { joined.place };
             given.or(&Self { place, ..joined.given() })
         })
     }

@@ -92,7 +92,7 @@ pub(super) enum Change {
     /// With no choice, whether it is in the track is a question again.
     Mr(MrKey, Option<Choice>),
     /// Its place among my tracks, from the top.
-    Rank(usize),
+    Rank(i64),
     /// Whether it is in the archive.
     Archive(bool),
 }
@@ -113,7 +113,7 @@ impl Edit {
         Self::new(track, Change::Mr(mr, choice), today)
     }
 
-    pub(super) fn of_rank(track: &Track, rank: usize, today: NaiveDate) -> Self {
+    pub(super) fn of_rank(track: &Track, rank: i64, today: NaiveDate) -> Self {
         Self::new(track, Change::Rank(rank), today)
     }
 

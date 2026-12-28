@@ -5,6 +5,8 @@ use crate::track::{Move, can_start, moved_past_next, waits_on_me};
 use chrono::Duration;
 use vtui::toward::Toward;
 
+const IMPORT: &str = "docs/plans/import-plan.md";
+
 /// Two stacked MRs of `author`, `!10` and `!11` for 10, that changed `days` later and do not wait on me.
 fn pair(base: u64, author: &str, days: i64) -> [QueueMr; 2] {
     let (low, high) = (format!("low-{base}"), format!("high-{base}"));
@@ -30,10 +32,14 @@ fn track_of(memory: &Memory, sections: &Sections, base: u64) -> Track {
     tracks(memory, sections, None).into_iter().find(|track| first_mr(track) == base).unwrap()
 }
 
-/// `memory` once the track `base` went one card up or down, as the cache holds it after a restart.
+/// `memory` once the track `base` went one card up or down with the plans not read, as the cache holds it after a restart.
 fn moved(memory: Memory, sections: &Sections, base: u64, toward: Toward) -> Memory {
     let id = track_of(&memory, sections, base).id;
-    let edits = moved_past_next(&tracks(&memory, sections, None), &id, toward, today()).unwrap();
+    placed(memory, &id, sections, None, toward)
+}
+
+fn placed(memory: Memory, id: &TrackId, sections: &Sections, plans: Option<&Plans>, toward: Toward) -> Memory {
+    let edits = moved_past_next(&memory, &tracks(&memory, sections, plans), id, toward, today()).unwrap();
     restarted(edits.iter().fold(memory, Memory::with_edit))
 }
 
@@ -69,7 +75,7 @@ fn the_order_is_todays_until_a_track_moves_and_is_then_kept() {
 fn a_second_move_changes_the_two_tracks_it_swaps_and_no_other() {
     let memory = thirty_down();
     let shown = tracks(&memory, &three(), None);
-    let past = |at: usize, toward| moved_past_next(&shown, &shown[at].id, toward, today()).map(|edits| edits.len());
+    let past = |at: usize, toward| moved_past_next(&memory, &shown, &shown[at].id, toward, today()).map(|edits| edits.len());
     assert_eq!((past(1, Toward::Next), past(0, Toward::Previous), past(2, Toward::Next)), (Some(2), None, None));
 }
 
@@ -98,7 +104,7 @@ fn a_finished_track_goes_last_and_neither_passes_nor_is_passed_by_the_others() {
     let memory = landed(memory.with_found(merged), &left, None);
     assert_eq!(order(&memory, &left), [20, 30, 10]);
     let shown = tracks(&memory, &left, None);
-    let past = |at: usize, toward| moved_past_next(&shown, &shown[at].id, toward, today());
+    let past = |at: usize, toward| moved_past_next(&memory, &shown, &shown[at].id, toward, today());
     assert_eq!((past(1, Toward::Next), past(2, Toward::Previous)), (None, None));
 }
 
@@ -131,20 +137,19 @@ fn an_archived_plan_with_no_mr_offers_no_step_to_start() {
     let memory = archived(Memory::default(), &track);
     let startable = |memory: &Memory| can_start(&tracks(memory, &none, Some(&plan))).len();
     assert_eq!((startable(&Memory::default()), startable(&memory)), (1, 0));
-    assert_eq!(archived(memory.clone(), &tracks(&memory, &none, Some(&plan))[0]), Memory::default(), "out of it, nothing is left to keep");
+    assert_eq!(startable(&archived(memory.clone(), &tracks(&memory, &none, Some(&plan))[0])), 1, "once out of it");
 }
 
 #[test]
 fn the_rank_and_the_archive_follow_a_plan_whose_file_moved() {
-    const OTHER: &str = "docs/plans/import-plan.md";
     let import = TEXT.replace("# Export", "# Import");
-    let (old, new, none) = (plans([(PATH, TEXT), (OTHER, &import)]), plans([(MOVED, TEXT), (OTHER, &import)]), open([]));
+    let (old, new, none) = (plans([(PATH, TEXT), (IMPORT, &import)]), plans([(MOVED, TEXT), (IMPORT, &import)]), open([]));
     let paths = |memory: &Memory, plans| {
         let shown = tracks(memory, &none, Some(plans));
         shown.into_iter().map(|track| (track.id.path().unwrap().to_owned(), track.is_archived())).collect::<Vec<_>>()
     };
     let shown = tracks(&Memory::default(), &none, Some(&old));
-    let edits = moved_past_next(&shown, &shown[0].id, Toward::Next, today()).unwrap();
+    let edits = moved_past_next(&Memory::default(), &shown, &shown[0].id, Toward::Next, today()).unwrap();
     let memory = edits.iter().fold(Memory::default(), Memory::with_edit);
     let first = tracks(&memory, &none, Some(&old)).into_iter().find(|track| track.id.path() == Some(PATH)).unwrap();
     let memory = landed(archived(memory, &first), &none, Some(&old));
@@ -214,4 +219,84 @@ fn a_place_on_the_page_does_not_make_a_track_show_longer() {
         |memory: Memory, edit: Edit| shown_after(33, &memory.with_edit(&Edit { written_on: days_later(20), ..edit }), &open([]), None);
     let track = track_of(&left, &open([]), 30);
     assert_eq!(late(left, Edit::of_archive(&track, today())), 0);
+}
+
+/// The plan files and the first MR of the stacks, from the top.
+fn ids(memory: &Memory, sections: &Sections, plans: Option<&Plans>) -> Vec<String> {
+    tracks(memory, sections, plans)
+        .iter()
+        .map(|track| track.id.path().map_or_else(|| format!("!{}", first_mr(track)), str::to_owned))
+        .collect()
+}
+
+/// Two plans of mine then the stacks `!20` and `!10`, all with a rank and saved.
+fn plans_and_stacks() -> (Memory, Sections, Plans) {
+    let plans = plans([(PATH, TEXT), (IMPORT, &TEXT.replace("# Export", "# Import"))]);
+    let sections = open([pair(10, "nina", 1), pair(20, "nina", 2)].concat());
+    let ranked = |memory: Memory, id: &str| {
+        let shown = tracks(&memory, &sections, Some(&plans));
+        let at = ids(&memory, &sections, Some(&plans)).iter().position(|shown| shown == id).unwrap();
+        (0..at).fold(memory, |memory, _| placed(memory, &shown[at].id, &sections, Some(&plans), Toward::Previous))
+    };
+    let memory = ["!10", "!20", IMPORT, PATH].into_iter().fold(landed(Memory::default(), &sections, Some(&plans)), ranked);
+    assert_eq!(ids(&memory, &sections, Some(&plans)), [PATH, IMPORT, "!20", "!10"]);
+    (memory, sections, plans)
+}
+
+#[test]
+fn a_move_before_the_plans_are_read_leaves_them_where_they_were() {
+    let (memory, sections, plans) = plans_and_stacks();
+    let memory = moved(memory, &sections, 10, Toward::Previous);
+    assert_eq!(ids(&memory, &sections, Some(&plans)), [PATH, IMPORT, "!10", "!20"]);
+}
+
+#[test]
+fn a_new_track_moved_before_the_plans_are_read_takes_the_rank_of_no_hidden_one() {
+    let (memory, sections, plans) = plans_and_stacks();
+    let more = open([sections.mine, pair(30, "nina", 3).into()].concat());
+    let memory = moved(memory, &more, 30, Toward::Next);
+    assert_eq!(ids(&memory, &more, None), ["!20", "!30", "!10"]);
+    assert_eq!(ids(&memory, &more, Some(&plans)), ["!20", PATH, IMPORT, "!30", "!10"]);
+}
+
+#[test]
+fn two_tracks_with_one_rank_still_swap() {
+    let edits = [10, 20].map(|base| Edit::of_rank(&track_of(&thirty_down(), &three(), base), 1, today()));
+    let memory = edits.iter().fold(thirty_down(), Memory::with_edit);
+    let before = order(&memory, &three());
+    let after = order(&moved(memory, &three(), before[1], Toward::Previous), &three());
+    assert_eq!(after, [before[1], before[0], before[2]]);
+}
+
+#[test]
+fn an_archived_stack_does_not_take_a_plan_with_no_mr_to_the_archive() {
+    let [low, high] = pair(10, "nina", 0);
+    let plan = plans([(PATH, TEXT)]);
+    let sections = open([low.clone(), high.clone()]);
+    let memory = landed(Memory::default(), &sections, Some(&plan));
+    let stack = tracks(&memory, &sections, Some(&plan)).into_iter().find(|track| track.id.is_stack()).unwrap();
+    let joined = open([QueueMr { description: format!("Plan: {PATH}#A"), ..low }, high]);
+    let memory = archived(memory, &stack);
+    assert_eq!(is_archived(&memory, &joined, Some(&plan)), [false]);
+    assert_eq!(is_archived(&landed(memory, &joined, Some(&plan)), &joined, Some(&plan)), [false], "nor once saved");
+}
+
+#[test]
+fn an_archived_plan_whose_file_moved_comes_back_at_once() {
+    let (old, new, none) = (plans([(PATH, TEXT)]), plans([(MOVED, TEXT)]), open([]));
+    let track = tracks(&Memory::default(), &none, Some(&old)).remove(0);
+    let memory = landed(archived(Memory::default(), &track), &none, Some(&old));
+    let there = tracks(&memory, &none, Some(&new)).remove(0);
+    assert!(there.is_archived());
+    let back = archived(memory, &there);
+    assert_eq!(is_archived(&back, &none, Some(&new)), [false]);
+    assert_eq!(is_archived(&landed(back, &none, Some(&new)), &none, Some(&new)), [false], "and once saved");
+}
+
+#[test]
+fn the_order_stays_the_readers_once_every_track_with_a_rank_left_the_page() {
+    let mut sections = open([pair(40, "nina", 0), pair(50, "nina", 1)].concat());
+    sections.mine[0].merge_verdict = MergeVerdict::Mergeable;
+    assert_eq!(order(&landed(Memory::default(), &sections, None), &sections), [40, 50]);
+    assert_eq!(order(&landed(thirty_down(), &sections, None), &sections), [50, 40]);
 }

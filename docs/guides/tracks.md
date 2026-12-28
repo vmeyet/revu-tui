@@ -70,6 +70,7 @@ Your tracks that wait on you come first, then the last changed, until you move o
 From then on they stay in your order, and none goes up because it waits on you.
 A new track comes on top, and the finished ones stay last.
 `OTHERS` keeps its own order.
+Once revu [forgot](#what-makes-a-track) every track you placed, the order is as before your first move.
 
 Press `x` on a track, yours or not, to archive it.
 `ARCHIVED · 2` at the bottom counts these tracks, and `enter` on it opens and closes the list.
