@@ -42,7 +42,8 @@ pub(crate) struct Open {
     pub(crate) deployments: Option<Vec<crate::forge::Deployment>>,
     /// What the tests ran at the head on screen; one commit's diff never asks.
     pub(crate) coverage: Arc<super::CoverageRead>,
-    pub(super) coverage_request: super::CoverageRequest,
+    /// Boxed to keep `App` small: clippy caps what a test may put on the stack.
+    pub(super) coverage_request: Option<Box<super::CoverageRequest>>,
     /// Why the last look at a local diff failed: what shows may be stale, so the header says so until a look works.
     pub(crate) look_failed: Option<String>,
     /// Where the relative links in its notes lead; `None` leaves them as text.
@@ -72,7 +73,7 @@ impl Open {
             sticky_file: None,
             deployments: None,
             coverage: Arc::default(),
-            coverage_request: super::CoverageRequest::default(),
+            coverage_request: None,
             look_failed: None,
             link_base,
         }

@@ -3,13 +3,17 @@ use super::saves::Saves;
 use super::{Homes, drafts, read_cache, run_blocking, warn_stopped, write_cache};
 use crate::cache::{Entry, keys};
 use crate::diff::fold::{FoldGlob, FoldState};
-use crate::forge::{Coverage, DiffFile, Discussion, Draft as HeldDraft, Forge, Mr, MrKey, NoCoverage, Refs, Sha, local};
+use crate::forge::{
+    Coverage, DiffFile, Discussion, Draft as HeldDraft, Forge, JobReports, MergedCoverage, Mr, MrKey, NoCoverage, Refs, Sha, local,
+};
 use crate::log::OrWarn as _;
 use crate::review::{Draft, Review};
 use crate::tui::app::{self, Ahead, Incoming};
 use crate::tui::lanes::Lanes;
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::{OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
@@ -179,42 +183,53 @@ impl Reviews {
         if key.is_local() {
             return self.homes.forge_of(key)?.diffs(key).await;
         }
-        let (wanted, at) = (key.clone(), head.clone());
-        let cached = read_cache(&self.homes, move |homes| homes.cache_to_read(&wanted)?.read(&keys::diffs(&wanted, &at))).await;
-        match cached {
+        match self.cached(key, keys::diffs(key, head)).await {
             Some(diffs) => Ok(diffs),
             None => self.homes.forge_of(key)?.diffs(key).await,
         }
     }
 
     /// What the tests ran of the files the reader sees, whose diff was read at `refs`, or why that is not known.
-    /// Only a whole answer is cached: a reason may go away, with a pipeline that ends or a job run again.
+    /// Only a final answer is cached whole: a reason may go away, with a pipeline that ends or a job run again. One that a
+    /// job run again may change keeps its reports, so asking again downloads those of new jobs alone. An answer that failed keeps none.
     pub(in crate::tui) async fn coverage(&self, key: &MrKey, refs: &Refs) -> Result<Result<Coverage, NoCoverage>> {
         let shown = self.diffs_at(key, &refs.head).await?;
-        let entry = keys::coverage(key, &refs.head, &digest(&shown));
-        let (wanted, reading) = (key.clone(), entry.clone());
-        let cached: Option<Coverage> = read_cache(&self.homes, move |homes| homes.cache_to_read(&wanted)?.read(&reading)).await;
-        if let Some(coverage) = cached {
+        let diff = digest(&shown);
+        let (whole, by_job) = (keys::coverage(key, &refs.head, &diff), keys::job_reports(key, &refs.head, &diff));
+        if let Some(coverage) = self.cached(key, whole.clone()).await {
             return Ok(Ok(coverage));
         }
+        let known: JobReports = self.cached(key, by_job.clone()).await.unwrap_or_default();
         let forge = self.homes.forge_of(key)?;
-        let answer = forge.coverage(key, refs, &shown).await?;
-        if let Ok(coverage) = &answer {
-            ensure_same_diff(forge, key, &refs.head, &shown).await?;
-            if coverage.is_final() {
-                let (wanted, saved) = (key.clone(), coverage.clone());
-                write_cache("caching the coverage", &self.homes, move |homes| homes.cache_of(&wanted)?.write(&entry, &saved)).await;
-            }
+        let MergedCoverage { coverage, reports } = match forge.coverage(key, refs, &shown, &known).await? {
+            Ok(merged) => merged,
+            Err(reason) => return Ok(Err(reason)),
+        };
+        ensure_same_diff(forge, key, &refs.head, &shown).await?;
+        if coverage.is_final() {
+            self.keep_coverage(key, whole, coverage.clone()).await;
+        } else if reports != known {
+            self.keep_coverage(key, by_job, reports).await;
         }
-        Ok(answer)
+        Ok(Ok(coverage))
+    }
+
+    /// What the cache of the host of `key` holds under the name `entry`.
+    async fn cached<T: DeserializeOwned + Send + 'static>(&self, key: &MrKey, entry: String) -> Option<T> {
+        let wanted = key.clone();
+        read_cache(&self.homes, move |homes| homes.cache_to_read(&wanted)?.read(&entry)).await
+    }
+
+    async fn keep_coverage<T: Serialize + Send + 'static>(&self, key: &MrKey, entry: String, value: T) {
+        let wanted = key.clone();
+        write_cache("caching the coverage", &self.homes, move |homes| homes.cache_of(&wanted)?.write(&entry, &value)).await;
     }
 
     /// What the commit `sha` changed, as a review of `at`: no thread and no draft, and nothing the reader saved for the MR.
     /// A commit's diff never changes, so the cache serves it for as long as it keeps the MR.
     pub(in crate::tui) async fn commit_diff(&self, key: &MrKey, sha: &Sha, at: Mr) -> Result<Review> {
         let cache_key = keys::commit_diff(key, sha);
-        let (wanted, reading) = (key.clone(), cache_key.clone());
-        let cached: Option<Vec<DiffFile>> = read_cache(&self.homes, move |homes| homes.cache_to_read(&wanted)?.read(&reading)).await;
+        let cached: Option<Vec<DiffFile>> = self.cached(key, cache_key.clone()).await;
         let fresh = cached.is_none();
         let files = match cached {
             Some(files) => files,
@@ -352,9 +367,11 @@ fn merged_fold(initial: FoldState, saved: FoldState) -> FoldState {
 mod tests {
     use super::*;
     use crate::diff::fold::Fold;
+    use crate::forge::LineCoverage;
     use crate::forge::gitlab::fixture::key;
     use crate::tui::backend::MrState;
     use crate::tui::backend::test_support::{homes_in, homes_on, mount_mr};
+    use std::collections::BTreeMap;
 
     fn reviews(homes: Homes) -> Reviews {
         let homes = Arc::new(homes);
@@ -516,12 +533,21 @@ mod tests {
         assert!(review.files.is_empty(), "the diffs came from the cache, not the forge");
     }
 
-    /// GitLab whose MR 42 passed its pipeline, with a job for each of `jobs`; the first sent a report on `a.rs`, asked for
-    /// `reads` times.
-    async fn mount_coverage(server: &wiremock::MockServer, jobs: serde_json::Value, reads: u64) {
+    /// A job that sent a report on `a.rs`.
+    struct Reporting {
+        id: u64,
+        /// How many times it ran line 12.
+        hits: u32,
+        /// How many times its report must be downloaded.
+        downloads: u64,
+    }
+
+    /// GitLab whose MR 42 passed its pipeline, with the jobs `reporting` and `others`.
+    async fn mount_coverage(server: &wiremock::MockServer, reporting: &[Reporting], others: &[serde_json::Value]) {
         use serde_json::json;
         use wiremock::matchers::path;
-        let report = crate::coverage::tests::PAY.replace("widgets/packages/pay", "widgets").replace("src/charge.ts", "a.rs");
+        let sent = |job: &Reporting| json!({"id": job.id, "name": "unit", "status": "success", "artifacts": [{"file_type": "cobertura"}]});
+        let jobs: serde_json::Value = reporting.iter().map(sent).chain(others.iter().cloned()).collect();
         let answers = [
             (
                 "projects/acme%2Fwidgets/merge_requests/42/pipelines",
@@ -535,49 +561,102 @@ mod tests {
             let answer = wiremock::ResponseTemplate::new(200).set_body_json(body);
             wiremock::Mock::given(path(format!("/api/v4/{at}"))).respond_with(answer).mount(server).await;
         }
-        let gzipped = wiremock::ResponseTemplate::new(200).set_body_bytes(crate::coverage::tests::gzip(&report));
-        let artifacts = wiremock::Mock::given(path("/api/v4/projects/7/jobs/1/artifacts"));
-        artifacts.respond_with(gzipped).expect(reads).mount(server).await;
+        let report = crate::coverage::tests::PAY.replace("widgets/packages/pay", "widgets").replace("src/charge.ts", "a.rs");
+        for job in reporting {
+            let hits = format!(r#"number="12" hits="{}""#, job.hits);
+            let gzipped = crate::coverage::tests::gzip(&report.replace(r#"number="12" hits="0""#, &hits));
+            wiremock::Mock::given(path(format!("/api/v4/projects/7/jobs/{}/artifacts", job.id)))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_bytes(gzipped))
+                .expect(job.downloads)
+                .mount(server)
+                .await;
+        }
     }
 
-    /// The coverage of MR 42 at `bbbb`, whose diff the reader sees is `shown`, asked twice.
-    async fn coverage_asked_twice(jobs: serde_json::Value, reads: u64, shown: &str) -> [Result<Result<Coverage, NoCoverage>>; 2] {
-        let server = wiremock::MockServer::start().await;
-        mount_mr(&server, "2026-09-22T09:00:00Z", [reads, reads, reads, 0, 0]).await;
-        mount_coverage(&server, jobs, reads).await;
-        let dir = tempfile::tempdir().unwrap();
-        let reviews = reviews(homes_on(&server, dir.path()));
-        let file = DiffFile { diff: shown.into(), old_path: "a.rs".into(), new_path: "a.rs".into(), ..DiffFile::default() };
+    /// The backend of a reader who sees `diff` as the one of MR 42.
+    fn reviews_showing(diff: &str, server: &wiremock::MockServer, dir: &std::path::Path) -> Reviews {
+        let reviews = reviews(homes_on(server, dir));
+        let file = DiffFile { diff: diff.into(), old_path: "a.rs".into(), new_path: "a.rs".into(), ..DiffFile::default() };
         reviews.homes.cache.write(&keys::diffs(&key(), &"bbbb".into()), &vec![file]).unwrap();
-        let refs = Refs { base: "aaaa".into(), start: "aaaa".into(), head: "bbbb".into() };
-        [reviews.coverage(&key(), &refs).await, reviews.coverage(&key(), &refs).await]
+        reviews
     }
 
-    fn sent_a_report() -> serde_json::Value {
-        serde_json::json!({"id": 1, "name": "unit", "status": "success", "artifacts": [{"file_type": "cobertura"}]})
+    const HEAD_DIFF: &str = "@@ -1 +1 @@\n-a\n+b\n";
+
+    async fn coverage_of_42(reviews: &Reviews) -> Result<Result<Coverage, NoCoverage>> {
+        let refs = Refs { base: "aaaa".into(), start: "aaaa".into(), head: "bbbb".into() };
+        reviews.coverage(&key(), &refs).await
+    }
+
+    fn failed_e2e() -> serde_json::Value {
+        serde_json::json!({"id": 2, "name": "e2e", "status": "failed", "artifacts": []})
     }
 
     #[tokio::test]
     async fn a_whole_coverage_is_read_once_then_served_from_the_cache() {
-        let [first, second] = coverage_asked_twice(serde_json::json!([sent_a_report()]), 1, "@@ -1 +1 @@\n-a\n+b\n").await;
-        let first = first.unwrap().unwrap();
+        let (server, dir) = (wiremock::MockServer::start().await, tempfile::tempdir().unwrap());
+        mount_mr(&server, "2026-09-22T09:00:00Z", [1, 1, 1, 0, 0]).await;
+        mount_coverage(&server, &[Reporting { id: 1, hits: 0, downloads: 1 }], &[]).await;
+        let reviews = reviews_showing(HEAD_DIFF, &server, dir.path());
+        let first = coverage_of_42(&reviews).await.unwrap().unwrap();
         assert!(first.files["a.rs"].line(12).is_some());
-        assert_eq!(second.unwrap().unwrap(), first);
+        assert_eq!(coverage_of_42(&reviews).await.unwrap().unwrap(), first);
     }
 
     #[tokio::test]
-    async fn a_coverage_with_a_failed_job_is_read_again() {
-        let failed = serde_json::json!({"id": 2, "name": "e2e", "status": "failed", "artifacts": []});
-        let jobs = serde_json::json!([sent_a_report(), failed]);
-        let [first, second] = coverage_asked_twice(jobs, 2, "@@ -1 +1 @@\n-a\n+b\n").await;
-        assert_eq!((first.unwrap().unwrap().failed_jobs, second.unwrap().unwrap().failed_jobs), (vec!["e2e".into()], vec!["e2e".into()]));
+    async fn a_coverage_with_a_failed_job_downloads_no_report_twice_and_only_the_one_of_a_job_run_again() {
+        let (server, dir) = (wiremock::MockServer::start().await, tempfile::tempdir().unwrap());
+        mount_mr(&server, "2026-09-22T09:00:00Z", [2, 2, 2, 0, 0]).await;
+        mount_coverage(&server, &[Reporting { id: 1, hits: 0, downloads: 1 }], &[failed_e2e()]).await;
+        let reviews = reviews_showing(HEAD_DIFF, &server, dir.path());
+        let first = coverage_of_42(&reviews).await.unwrap().unwrap();
+        assert_eq!((first.failed_jobs.as_slice(), first.files["a.rs"].line(12)), (&["e2e".to_owned()][..], Some(LineCoverage::NotCovered)));
+        assert_eq!(coverage_of_42(&reviews).await.unwrap().unwrap(), first);
+        server.verify().await;
+
+        server.reset().await;
+        mount_mr(&server, "2026-09-22T09:00:00Z", [1, 1, 1, 0, 0]).await;
+        let run_again = Reporting { id: 3, hits: 5, downloads: 1 };
+        mount_coverage(&server, &[Reporting { id: 1, hits: 0, downloads: 0 }, run_again], &[]).await;
+        let whole = coverage_of_42(&reviews).await.unwrap().unwrap();
+        assert_eq!((whole.failed_jobs.len(), whole.files["a.rs"].line(12)), (0, Some(LineCoverage::Covered)));
+    }
+
+    #[tokio::test]
+    async fn reports_kept_for_one_diff_are_not_used_for_another_at_the_same_head() {
+        let (server, dir) = (wiremock::MockServer::start().await, tempfile::tempdir().unwrap());
+        mount_mr(&server, "2026-09-22T09:00:00Z", [1, 1, 1, 0, 0]).await;
+        mount_coverage(&server, &[Reporting { id: 1, hits: 0, downloads: 1 }], &[failed_e2e()]).await;
+        let reviews = reviews_showing(HEAD_DIFF, &server, dir.path());
+        let without_a = digest(&[DiffFile { new_path: "b.rs".into(), ..DiffFile::default() }]);
+        let kept = JobReports([(crate::forge::JobId(1), BTreeMap::new())].into());
+        reviews.homes.cache.write(&keys::job_reports(&key(), &"bbbb".into(), &without_a), &kept).unwrap();
+        assert!(coverage_of_42(&reviews).await.unwrap().unwrap().files.contains_key("a.rs"));
+    }
+
+    #[tokio::test]
+    async fn damaged_reports_in_the_cache_are_downloaded_again() {
+        let (server, dir) = (wiremock::MockServer::start().await, tempfile::tempdir().unwrap());
+        mount_mr(&server, "2026-09-22T09:00:00Z", [2, 2, 2, 0, 0]).await;
+        mount_coverage(&server, &[Reporting { id: 1, hits: 0, downloads: 2 }], &[failed_e2e()]).await;
+        let reviews = reviews_showing(HEAD_DIFF, &server, dir.path());
+        let first = coverage_of_42(&reviews).await.unwrap().unwrap();
+        let shown: Vec<DiffFile> = reviews.homes.cache.read(&keys::diffs(&key(), &"bbbb".into())).unwrap();
+        let kept = keys::job_reports(&key(), &"bbbb".into(), &digest(&shown));
+        assert!(reviews.homes.cache.has(&kept));
+        reviews.homes.cache.write_bytes(&kept, br#"{"1": {"a.rs": {"12": "cov"#).unwrap();
+        assert_eq!(coverage_of_42(&reviews).await.unwrap().unwrap(), first);
     }
 
     #[tokio::test]
     async fn a_diff_that_is_not_the_one_of_the_head_gives_no_coverage() {
-        let [first, second] = coverage_asked_twice(serde_json::json!([sent_a_report()]), 2, "@@ -9 +9 @@\n-old\n+push\n").await;
-        for asked in [first, second] {
-            assert_eq!(asked.unwrap_err().to_string(), "the diff changed while it was read · r reads it again");
+        let (server, dir) = (wiremock::MockServer::start().await, tempfile::tempdir().unwrap());
+        mount_mr(&server, "2026-09-22T09:00:00Z", [2, 2, 2, 0, 0]).await;
+        mount_coverage(&server, &[Reporting { id: 1, hits: 0, downloads: 2 }], &[]).await;
+        let reviews = reviews_showing("@@ -9 +9 @@\n-old\n+push\n", &server, dir.path());
+        for _ in 0..2 {
+            let refused = coverage_of_42(&reviews).await.unwrap_err();
+            assert_eq!(refused.to_string(), "the diff changed while it was read · r reads it again");
         }
     }
 

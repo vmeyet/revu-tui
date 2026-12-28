@@ -4,24 +4,21 @@ mod cobertura;
 mod paths;
 
 use crate::diff::{Hunk, LineKind};
-use crate::forge::{Coverage, FileCoverage, LineCoverage, NoCoverage, ProjectPath};
+use crate::forge::{Coverage, FileCoverage, JobReport, LineCoverage, NoCoverage, ProjectPath};
 use flate2::bufread::MultiGzDecoder;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::io::{BufReader, Read as _};
 
 /// The most a report may unpack to: ten times what a large project's holds.
 const MAX_UNPACKED_BYTES: u64 = 64 * 1024 * 1024;
 
-/// What one report says of the wanted files, by path in the repository, before the others join it.
-pub(crate) type Report = BTreeMap<String, FileCoverage>;
-
 /// Reads a gzipped Cobertura report of the project whose checkout is `checkout`, for the files `wanted`.
-pub(crate) fn read_report(gzip: &[u8], checkout: &ProjectPath, wanted: &BTreeSet<String>) -> Result<Report, NoCoverage> {
+pub(crate) fn read_report(gzip: &[u8], checkout: &ProjectPath, wanted: &BTreeSet<String>) -> Result<JobReport, NoCoverage> {
     read_within(MAX_UNPACKED_BYTES, gzip, checkout, wanted)
 }
 
-fn read_within(max: u64, gzip: &[u8], checkout: &ProjectPath, wanted: &BTreeSet<String>) -> Result<Report, NoCoverage> {
+fn read_within(max: u64, gzip: &[u8], checkout: &ProjectPath, wanted: &BTreeSet<String>) -> Result<JobReport, NoCoverage> {
     let mut xml = BufReader::new(MultiGzDecoder::new(gzip).take(max + 1));
     let read = cobertura::read(&mut xml, checkout, wanted);
     let is_past_max = xml.get_ref().limit() == 0;
@@ -29,10 +26,10 @@ fn read_within(max: u64, gzip: &[u8], checkout: &ProjectPath, wanted: &BTreeSet<
 }
 
 /// What all the reports of a pipeline say together: a line is not covered only when each one that names it says so.
-pub(crate) fn merge(reports: Vec<Report>) -> Coverage {
+pub(crate) fn merge<'a>(reports: impl IntoIterator<Item = &'a JobReport>) -> Coverage {
     let mut merged = Coverage::default();
     for (path, lines) in reports.into_iter().flatten() {
-        merged.files.entry(path).or_default().record_all(lines);
+        merged.files.entry(path.clone()).or_default().record_all(lines);
     }
     merged
 }
@@ -80,7 +77,7 @@ pub(crate) mod tests {
         [CHARGE.to_owned()].into()
     }
 
-    fn read(gzip: &[u8]) -> Result<Report, NoCoverage> {
+    fn read(gzip: &[u8]) -> Result<JobReport, NoCoverage> {
         read_report(gzip, &"acme/widgets".into(), &wanted())
     }
 
@@ -92,8 +89,8 @@ pub(crate) mod tests {
     fn a_line_is_not_covered_only_when_every_report_that_names_it_says_so() {
         let shard = |hits: &str| read(&gzip(&PAY.replace("number=\"12\" hits=\"0\"", hits))).unwrap();
         let missed = || shard("number=\"12\" hits=\"0\"");
-        assert_eq!(line(&merge(vec![missed(), missed()]), 12), Some(LineCoverage::NotCovered));
-        assert_eq!(line(&merge(vec![missed(), shard("number=\"12\" hits=\"1\""), missed()]), 12), Some(LineCoverage::Covered));
+        assert_eq!(line(&merge(&[missed(), missed()]), 12), Some(LineCoverage::NotCovered));
+        assert_eq!(line(&merge(&[missed(), shard("number=\"12\" hits=\"1\""), missed()]), 12), Some(LineCoverage::Covered));
     }
 
     #[test]
@@ -110,7 +107,7 @@ pub(crate) mod tests {
     fn a_job_that_uploads_several_reports_has_them_all_read() {
         let second = PAY.replace("number=\"12\" hits=\"0\"", "number=\"12\" hits=\"3\"");
         let both = [gzip(PAY), gzip(&second)].concat();
-        assert_eq!(line(&merge(vec![read(&both).unwrap()]), 12), Some(LineCoverage::Covered));
+        assert_eq!(line(&merge(&[read(&both).unwrap()]), 12), Some(LineCoverage::Covered));
     }
 
     #[test]
@@ -123,7 +120,7 @@ pub(crate) mod tests {
     #[test]
     fn only_added_lines_a_report_names_are_counted() {
         let hunks = crate::diff::parse("@@ -10,3 +10,4 @@\n a\n-b\n+b2\n+c\n+d\n");
-        let coverage = merge(vec![read(&gzip(PAY)).unwrap()]);
+        let coverage = merge(&[read(&gzip(PAY)).unwrap()]);
         assert_eq!(AddedLines::new(&hunks, &coverage.files[CHARGE]), AddedLines { covered: vec![11], not_covered: vec![12] });
         let context = crate::diff::parse("@@ -11,2 +11,2 @@\n b2\n c\n");
         assert_eq!(AddedLines::new(&context, &coverage.files[CHARGE]), AddedLines::default());

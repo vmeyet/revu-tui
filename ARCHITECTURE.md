@@ -13,7 +13,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `commands/` | One module per subcommand, each with a `run`; plain output through `render.rs`, JSON through `ctx::emit`; `prompt.rs` asks on the terminal |
 | `ctx.rs` | `Ctx`: forge, credentials, config, cache and the checkout's project, opened once per command |
 | `forge/mod.rs` | `Forge`, one enum over the backends (GitLab, GitHub, local); every method takes and returns the neutral model |
-| `forge/model/` | The neutral model, one file per concern: `ids.rs` (`MrKey` and its `Where`, `Host`, `ProjectPath`, `Sha`, `ThreadId`, and the forge's numbers: `ProjectId`, `NoteId`, `HeldDraftId`, `SuggestionId`, `MentionId`), `mr.rs` (`Mr`, pipeline, approvals, merge and its `MergeVerdict`), `commit.rs` (`Commit`, `CommitMessage`), `coverage.rs` (`Coverage`, and `NoCoverage`, why there is none), `diff.rs` (`DiffFile`, `Position`), `discussion.rs` (`Discussion`, `Note` and its `NoteKind`, `Draft`), `mention.rs` (`Mention`), `issue.rs` (`Issue`), `reaction.rs` |
+| `forge/model/` | The neutral model, one file per concern: `ids.rs` (`MrKey` and its `Where`, `Host`, `ProjectPath`, `Sha`, `ThreadId`, and the forge's numbers: `ProjectId`, `NoteId`, `HeldDraftId`, `SuggestionId`, `MentionId`, `JobId`), `mr.rs` (`Mr`, pipeline, approvals, merge and its `MergeVerdict`), `commit.rs` (`Commit`, `CommitMessage`), `coverage.rs` (`Coverage`, `JobReports`, what each job's report says, and `NoCoverage`, why there is none), `diff.rs` (`DiffFile`, `Position`), `discussion.rs` (`Discussion`, `Note` and its `NoteKind`, `Draft`), `mention.rs` (`Mention`), `issue.rs` (`Issue`), `reaction.rs` |
 | `forge/gitlab/`, `forge/github/` | One backend each: the client in `mod.rs`, calls and wire shapes in `rest.rs` and GraphQL (`graphql.rs` on GitLab, `graphql/` on GitHub), shared shapes and conversion in `wire.rs` |
 | `forge/local/` | The local backend, `revu local`: a worktree's branch read with `git`, in `git.rs`, cut into files by `split.rs`, with no host and no token |
 | `forge/github/graphql/` | GitHub's GraphQL calls, one file per concern: `queue.rs`, `pr.rs` (one PR, readiness, reactions, auto-merge), `issues.rs` (the issues it closes), `threads.rs` (read page after page), `drafts.rs` (the pending review and replies) |
@@ -234,7 +234,7 @@ Reading the coverage of an MR, `revu coverage`:
 3. The newest pipeline must have passed on the head of the MR, or on a merge commit whose second parent is that head.
    For a merge commit whose first parent is not where the diff starts, one compare call lists the files the target changed, which are left out (`LeftOut`); a list GitLab cut short gives nothing.
    Its jobs list which of them hold a `cobertura` report; a part of a split job without one, a job run again, or a child pipeline gives nothing, as lines would show as not covered that a test ran.
-4. Each report is downloaded, up to 10 MB: gitlab.com redirects to a signed link on another host, which `Downloads::follow` asks without the token.
+4. Each report is downloaded, up to 10 MB, but those of the jobs the caller already knows (`JobReports`): gitlab.com redirects to a signed link on another host, which `Downloads::follow` asks without the token.
 5. `coverage::read_report` reads it on the blocking pool, up to 64 MB unpacked, and keeps only the files of the diff.
    It holds no text of the report: the paths it answers with are the diff's own.
    A report places a file by its one `<source>` folder, `/builds/<project>/…`, never by a relative folder or the end of a path, which may be those of another package's file.
@@ -251,7 +251,9 @@ Showing the coverage beside the diff (`tui/app/coverage.rs`):
    `MrCoverage::new` counts the added lines once as it arrives, so a frame only looks lines up.
 4. `Open::with_review` keeps it only while the head and the files stay the same: after a push the bars go at once, and the new head is asked.
 5. A reason, a failed request and a coverage with a failed job may change with a job run again: a refresh asks again, and so does the MR's own poll when its pipeline moved.
+   Asking again lists the pipeline and its jobs again, proves they are of the head again, and downloads only the reports of jobs that no earlier answer came from: a job run again has a new id.
    One request runs at a time (`CoverageRequest`); what asks meanwhile is asked once more after its answer, so no older answer replaces a newer one.
+   An answer that finds other refs on screen, as after a change of target branch, is dropped and asks for the new ones itself (`App::coverage_answered`), so whatever moves the refs has nothing to reset; a push does not wait for it.
    Nothing is said until `zu` or `]u` asks, or the cover page opens on a GitLab MR.
 6. `diff_view/coverage.rs` draws a line whole, then puts its bar over the blank that ends its numbers (`Gutter::Bar` adds that blank where no number shows), so no other column knows of it.
 7. `]u` and `[u` walk the rows the diff has with every fold open, as `]n` does (`pane::next_row`), and stop on the added lines of `MrCoverage` no test ran.
@@ -430,6 +432,8 @@ The internals:
 - A queue row's size is kept by head sha too, in its MR's folder (`keys::size`): a head that did not move is never counted again.
 - One commit's diff is kept with its MR, by its sha, under a name of its own: it never changes, and it goes when the MR's folder is pruned.
 - The coverage of an MR is kept by its head and the digest of its diff (`keys::coverage`), and only when it is final (`Coverage::is_final`): a reason why there is none is asked again.
+  One that is not final keeps what each job's report says instead (`keys::job_reports`), under the same head and digest, as a report is read for the files of one diff.
+  `forge/` knows nothing of that file: `Reviews::coverage` hands it the reports and takes them back.
 - Plan files are kept with the id git gives their folder: while it does not move, git is asked for that id and nothing else.
 - The tracks of a scope are kept in two files: `keys::tracks` holds only keys, the reader's words and choices, and two days (`track/dates.rs`), so a new `FORGE_TEXT` loses none of it, and `keys::unlisted_mrs` the rows of the MRs that left the queue, asked again when missing.
   Those rows are forge text, so each one is in the cache of its own host, which `revu logout` wipes; `track_store::read` puts them together, and the prune keeps a row while the tracks of any host's cache have it.
@@ -440,7 +444,7 @@ The internals:
   That is longer than it shows, as the reader may be away while its MRs are open, and a finished plan with boxes not ticked would come back as not started.
   Stage, turn and what a step frees are never stored.
 - What an AI wrote of the tracks is forge text too: `keys::overviews`, one file in the cache of the host of the track, never in `keys::tracks`; the daily prune drops an overview 30 days after it was written.
-- Files holding forge text (queue, ready list, plans, MRs of tracks that left the queue, overviews, MR, diffs, one commit's diff, coverage, threads, files at a commit) carry `keys::FORGE_TEXT` in their name: files from before revu cleaned that text are never read, and the forge is asked again.
+- Files holding forge text (queue, ready list, plans, MRs of tracks that left the queue, overviews, MR, diffs, one commit's diff, coverage, the reports of its jobs, threads, files at a commit) carry `keys::FORGE_TEXT` in their name: files from before revu cleaned that text are never read, and the forge is asked again.
 - Each MR keeps `state.json`: folds, viewed files, the cursor spot, the side-by-side setting.
   It also holds when the reader last had the diff on screen after an agent finished on it (`agent_read_at`): `opened_at` moves with every poll, so it says nothing of what was read.
   With no MR to read, opening the session of the agent from its step reads it: `keys::read_session` keeps when, in one file per session.
