@@ -34,6 +34,9 @@ The bars come a moment after the diff, between the line number and the sign.
 
 - The file's row counts the added lines no test ran, and the header counts them for the MR: `2 of 18 added lines not covered`.
 - Lines the MR did not change have bars too, but are never counted.
+- `]u` and `[u` go to the next and previous added line no test ran, across files; a folded file or hunk on the way opens.
+- The file tree, `t`, has the count of each file, as `▌2`.
+  The cover page, `i`, has the count of the MR, or says why there is none.
 - `zu` hides the bars until you quit, and brings them back.
   With no bars to hide, it says why there are none.
 - When revu leaves a file out, `zu` names it and says why: press it twice while other files have bars.

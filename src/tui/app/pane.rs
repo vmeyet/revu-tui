@@ -256,7 +256,7 @@ impl App {
     }
 
     /// The cursor on `target`; its folded file or hunk opens, and stays open like one opened by hand.
-    fn jump_to_row(&mut self, target: &Row) -> Vec<Action> {
+    pub(super) fn jump_to_row(&mut self, target: &Row) -> Vec<Action> {
         let Some(open) = self.open.take() else { return vec![] };
         let before = open.review.fold.clone();
         let laid = match target.file() {
@@ -425,17 +425,21 @@ fn first_link(text: &str) -> Option<String> {
     Some(rest[..end].to_owned())
 }
 
-/// The next row `threads` stops on after the cursor, wrapping, among the rows the review shows with every fold open.
-/// A line whose threads are all resolved is not open; one of my drafts keeps it open.
+/// The next row with an open conversation: a line whose threads are all resolved has none; one of my drafts is one.
 fn next_marked(open: &Open, toward: Toward) -> Option<Row> {
-    let every = open.review.clone().with_fold(crate::diff::fold::FoldState::default()).rows();
     let markers = open.review.markers();
+    next_row(open, toward, |row| open.mark_in(&markers, row).is_some_and(|mark| mark > Mark::Resolved))
+}
+
+/// The next row `is_stop` holds for after the cursor, wrapping, among the rows the review shows with every fold open.
+pub(super) fn next_row(open: &Open, toward: Toward, is_stop: impl Fn(&Row) -> bool) -> Option<Row> {
+    let every = open.review.clone().with_fold(crate::diff::fold::FoldState::default()).rows();
     let here = open.row().and_then(|row| every.iter().position(|r| super::relaid::same_place(r, row))).unwrap_or(0);
     let len = every.len();
     (1..=len)
         .map(|k| toward.wrapped(here, k, len))
         .filter(|&i| i != here && !matches!(every[i], Row::Thread { .. }))
-        .find(|&i| open.mark_in(&markers, &every[i]).is_some_and(|mark| mark > Mark::Resolved))
+        .find(|&i| is_stop(&every[i]))
         .map(|i| every[i].clone())
 }
 

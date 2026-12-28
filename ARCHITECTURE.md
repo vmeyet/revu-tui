@@ -252,8 +252,9 @@ Showing the coverage beside the diff (`tui/app/coverage.rs`):
 4. `Open::with_review` keeps it only while the head and the files stay the same: after a push the bars go at once, and the new head is asked.
 5. A reason, a failed request and a coverage with a failed job may change with a job run again: a refresh asks again, and so does the MR's own poll when its pipeline moved.
    One request runs at a time (`CoverageRequest`); what asks meanwhile is asked once more after its answer, so no older answer replaces a newer one.
-   Nothing is said until `zu` asks.
+   Nothing is said until `zu` or `]u` asks, or the cover page opens on a GitLab MR.
 6. `diff_view/coverage.rs` draws a line whole, then puts its bar over the blank that ends its numbers (`Gutter::Bar` adds that blank where no number shows), so no other column knows of it.
+7. `]u` and `[u` walk the rows the diff has with every fold open, as `]n` does (`pane::next_row`), and stop on the added lines of `MrCoverage` no test ran.
 
 Merging an MR:
 

@@ -12,6 +12,9 @@ Each entry says what changed, then where, then how to use it.
 - **See in the diff which lines no test ran: a red bar beside each, a thin green one beside those a test ran.**
   In the diff, on GitLab, with the count per file and for the MR: only when the newest pipeline passed on the head you review.
   Press `zu` to hide the bars, or to read why there are none; `:set coverage=off` turns them off for good.
+- **Go straight to the next line no test ran, whatever file it is in.**
+  In the diff, on GitLab; the file tree `t` counts them per file, and the cover page `i` for the MR.
+  Press `]u` for the next one and `[u` for the previous one.
 - **See all your tracks on one page, each step coloured by who moves it, and what waits on you.**
   In the queue and the diff, on GitLab and GitHub: a track is two or more stacked MRs of one author.
   Type `:tracks`, or press `-` until you are there; `enter` goes in, and `esc` goes back the way you came.

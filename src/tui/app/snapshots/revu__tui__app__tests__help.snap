@@ -18,31 +18,31 @@ expression: "render(&mut app, 160, 45)"
 │   infra: n│  tab S-tab  next, previous file                                           ⌥← ⌥→ ⌥⌫  in the box: word back, on, delete               │            │
 │   omar · !│      ]c [c  next, previous hunk                                        ^a ^e ^u ^k  in the box: line start, end, delete to them     │            │
 │           │      ]n [n  next, previous open conversation                                   esc  drop the selection, leave the box               │            │
-│   ── ▸ DON│        n N  the same, while no search is on                                      P  publish every draft                             │            │
-│           │      ]m [m  next, previous MR of the queue or track                              A  approve or unapprove                            │            │
-│           │                                                                                  M  merge mine                                      │            │
-│           │  QUEUE                                                                           H  mark mine draft or ready                        │            │
-│           │          /  filter: words @author !42 ~label                                     Y  share the MR, after a preview                   │            │
-│           │      ' 1-9  a saved view, by letter or rank                                                                                         │            │
-│           │          *  this repo, or every project                                THREAD PANE                                                  │            │
-│           │          s  hide quiet MRs, or show them                                       r c  reply, as a draft                               │            │
-│           │          b  pin on top of the queue, or unpin                                    R  resolve, unresolve                              │            │
-│           │        tab  back to the open diff                                                T  every thread; enter goes to it                  │            │
-│           │      zo zc  open, fold the section, project or stack                             m  every thread: only mine, or all                 │            │
-│           │          x  mark the mentions of the MR done                                   e d  edit, delete my draft or my comment             │            │
-│           │          e  change the title of your MR                                        S +  apply the suggestion, react                     │            │
-│           │                                                                                u U  open, copy the first link                       │            │
-│           │  TRACKS                                                                                                                             │            │
-│           │        j k  move                                                       SEARCH & APP                                                 │            │
-│           │        g G  first, last                                                       ^k ,  MRs · > commands                                │            │
-│           │      ^d ^u  scroll the story, or half a page; space too                          :  commands: :go !42, :set theme=nord              │            │
-│           │      enter  open the track or the MR, or add the MR to its step                o y  open in the browser, copy the link              │            │
-│           │          l  in: the track, or the MR, also one that may do a step                a  the agent session of the MR or branch           │            │
-│           │          x  on one track: this MR is not in it; again undoes it                  K  the agent reviews the MR first, as your drafts  │            │
-│           │        e E  your name, your description of the track                             r  refresh                                         │            │
-│           │          y  with no MR on the step, copy its brief                               ?  this help                                       │            │
+│   ── ▸ DON│      ]u [u  next, previous added line no test ran                                P  publish every draft                             │            │
+│           │        n N  the same, while no search is on                                      A  approve or unapprove                            │            │
+│           │      ]m [m  next, previous MR of the queue or track                              M  merge mine                                      │            │
+│           │                                                                                  H  mark mine draft or ready                        │            │
+│           │  QUEUE                                                                           Y  share the MR, after a preview                   │            │
+│           │          /  filter: words @author !42 ~label                                                                                        │            │
+│           │      ' 1-9  a saved view, by letter or rank                            THREAD PANE                                                  │            │
+│           │          *  this repo, or every project                                        r c  reply, as a draft                               │            │
+│           │          s  hide quiet MRs, or show them                                         R  resolve, unresolve                              │            │
+│           │          b  pin on top of the queue, or unpin                                    T  every thread; enter goes to it                  │            │
+│           │        tab  back to the open diff                                                m  every thread: only mine, or all                 │            │
+│           │      zo zc  open, fold the section, project or stack                           e d  edit, delete my draft or my comment             │            │
+│           │          x  mark the mentions of the MR done                                   S +  apply the suggestion, react                     │            │
+│           │          e  change the title of your MR                                        u U  open, copy the first link                       │            │
 │           │                                                                                                                                     │            │
-│           ╰──────────────────────────────────────────────────────────────────────────────────────────────── 1–35 of 61 · j k scroll · esc close ╯            │
+│           │  TRACKS                                                                SEARCH & APP                                                 │            │
+│           │        j k  move                                                              ^k ,  MRs · > commands                                │            │
+│           │        g G  first, last                                                          :  commands: :go !42, :set theme=nord              │            │
+│           │      ^d ^u  scroll the story, or half a page; space too                        o y  open in the browser, copy the link              │            │
+│           │      enter  open the track or the MR, or add the MR to its step                  a  the agent session of the MR or branch           │            │
+│           │          l  in: the track, or the MR, also one that may do a step                K  the agent reviews the MR first, as your drafts  │            │
+│           │          x  on one track: this MR is not in it; again undoes it                  r  refresh                                         │            │
+│           │        e E  your name, your description of the track                             ?  this help                                       │            │
+│           │                                                                                                                                     │            │
+│           ╰──────────────────────────────────────────────────────────────────────────────────────────────── 1–35 of 62 · j k scroll · esc close ╯            │
 │                                          ││                                                                                                                  │
 │                                          ││                                                                                                                  │
 ╰──────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

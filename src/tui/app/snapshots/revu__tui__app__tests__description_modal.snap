@@ -9,20 +9,20 @@ expression: "render(&mut app, 120, 40)"
 │ ▎ omar · !42 · +412 −38     2h ││                                                                                    │
 │                                ││ ▎▾ src/pay/charge.rs                                        +4 −2  ✓1 · 1 outdated │
 │   ── MINE · 1 ──────────────── ││     ▾ @@ -12,4 +12,5 @@ pub async fn charge                                        │
-│   ▾ acme/widgets · 1           ││      12   12  pub async fn charge(card: &Card, amount: Money) -> Result<Receipt> { │
-│   fi╭ !42 feat: charge cards at checkout ──────────────────────────────────────────────────────────────────────╮     │
-│   ni│                                                                                                          │     │
-│     │  omar  feat/checkout → main  2h                                                                          │     │
-│   ──│                                                                                                          │     │
-│   ▾ │  ▍ Why                                                                                                   │     │
-│   in│                                                                                                          │     │
-│   om│  Cards were charged twice.                                                                               │     │
+│   ▾ ╭ !42 feat: charge cards at checkout ──────────────────────────────────────────────────────────────────────╮t> { │
+│   fi│                                                                                                          │     │
+│   ni│  omar  feat/checkout → main  2h                                                                          │     │
 │     │                                                                                                          │     │
-│   ──│  • retry with  idempotency_key                                                                           │     │
-│     │  • log the attempt                                                                                       │     │
+│   ──│  ▍ Why                                                                                                   │     │
+│   ▾ │                                                                                                          │     │
+│   in│  Cards were charged twice.                                                                               │     │
+│   om│                                                                                                          │     │
+│     │  • retry with  idempotency_key                                                                           │     │
+│   ──│  • log the attempt                                                                                       │     │
 │     │                                                                                                          │     │
-│     │  CHECKS                                                                                                  │lded │
-│     │  ✓ success                                                                                               │     │
+│     │  CHECKS                                                                                                  │     │
+│     │  ✓ success                                                                                               │lded │
+│     │  reading the coverage…                                                                                   │     │
 │     │                                                                                                          │     │
 │     │  REVIEW                                                                                                  │     │
 │     │  1 of 2 approvals  ·  you are not a reviewer                                                             │     │

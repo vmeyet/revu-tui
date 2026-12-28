@@ -9,6 +9,8 @@ use std::sync::LazyLock;
 pub(crate) enum Act {
     NextThread,
     PrevThread,
+    NextNotCovered,
+    PrevNotCovered,
     NextHunk,
     PrevHunk,
     NextFile,
@@ -353,6 +355,8 @@ impl Row {
 pub(crate) const ROWS: &[Row] = &[
     bound(Act::NextThread, "next_thread", &["]n", "n"]).panes(&[Pane::Diff]).report(Group::Jump),
     bound(Act::PrevThread, "prev_thread", &["[n", "N"]).panes(&[Pane::Diff]).report(Group::Jump),
+    bound(Act::NextNotCovered, "next_not_covered", &["]u"]).report(Group::Jump).reach(Reach::Whole),
+    bound(Act::PrevNotCovered, "prev_not_covered", &["[u"]).report(Group::Jump).reach(Reach::Whole),
     bound(Act::NextHunk, "next_hunk", &["]c"]).report(Group::Jump),
     bound(Act::PrevHunk, "prev_hunk", &["[c"]).report(Group::Jump),
     bound(Act::NextFile, "next_file", &["tab"]).panes(&[Pane::Diff]).report(Group::Jump),
@@ -493,6 +497,7 @@ const HELP: &[Line] = &[
     line(Group::Move, "tab S-tab", "next, previous file"),
     line(Group::Move, "]c [c", "next, previous hunk"),
     line(Group::Move, "]n [n", "next, previous open conversation"),
+    line(Group::Move, "]u [u", "next, previous added line no test ran").reach(Reach::Whole),
     line(Group::Move, "n N", "the same, while no search is on"),
     line(Group::Move, "]m [m", "next, previous MR of the queue or track"),
     line(Group::Queue, "/", "filter: words @author !42 ~label"),

@@ -164,7 +164,7 @@ impl App {
         let is_read = matches!(c, 'z' | '[' | ']')
             && match self.focus {
                 Focus::Queue | Focus::Review => true,
-                Focus::Side => self.tree_open(),
+                Focus::Side => self.tree_open() || (c != 'z' && self.threads_open()),
                 Focus::Tracks => self.tracks.is_beside_the_diff(),
             };
         is_read.then_some(c)
@@ -472,9 +472,15 @@ impl App {
             Act::NextMr | Act::PrevMr => return self.step_mr(Toward::next_if(act == Act::NextMr)),
             Act::NextHunk | Act::PrevHunk => self.review_jump(Toward::next_if(act == Act::NextHunk), |r| matches!(r, Row::Hunk { .. })),
             Act::NextThread | Act::PrevThread => return self.jump_to_marked(Toward::next_if(act == Act::NextThread)),
+            Act::NextNotCovered | Act::PrevNotCovered => return self.jump_to_not_covered(Toward::next_if(act == Act::NextNotCovered)),
             _ => self.did_nothing(),
         }
         vec![]
+    }
+
+    /// The thread pane has the keys of the right side: what jumps in the diff jumps from there too, and the pane follows.
+    fn threads_open(&self) -> bool {
+        !self.pipeline_open() && !self.commits_open() && self.open.as_ref().is_some_and(|open| open.pane.is_some())
     }
 
     fn tree_open(&self) -> bool {
