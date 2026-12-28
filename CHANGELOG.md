@@ -71,10 +71,6 @@ Each entry says what changed, then where, then how to use it.
   In `revu list --cached` and the queue as revu starts: an MR of another host no longer shows as one of the host revu runs on.
 - **The queue shows again when you go back to it with the right pane open.**
   On a screen of 120 to 149 columns, with `h` from the diff: the keys went to a queue that was not on screen.
-- **A key pressed while a diff loads no longer acts on another MR.**
-  In the diff, with `K`, `Y`, `a`, `A`, `M`, `:title`, `:copy` or a comment: it says `!42 is still loading` instead.
-- **`:approve` and `:publish` no longer act on a diff that is not on screen.**
-  On the queue of a screen that shows one page at a time: they ask you to open the MR first.
 - **`:approve`, `:publish`, `:threads`, `:commits` and `:view` no longer act on the open MR from the row of another one.**
   In the queue beside a diff: they say which MR is open.
   Press `tab` to go back to it, or `l` to open the one under the cursor.
@@ -87,12 +83,6 @@ Each entry says what changed, then where, then how to use it.
   In the pane `p` opens, when you went on to the next MR before the answer.
 - **`K` and `a` no longer start work on an MR that merged or closed.**
   In the queue and in the diff: `K` says why, and `a` opens the session the MR has, if it has one.
-- **A comment the forge refused no longer comes back on another MR.**
-  In the diff, when the next MR was already loading: its text waits for the box to open again on its line.
-- **`enter` on the cover of an MR opens that MR, even when the queue moved under it.**
-  On the page `i` opens in the queue.
-- **`[m` right after `]m` shows the MR you came from again.**
-  In the diff: with the next MR still loading, revu went on to it.
 - **A typo no longer runs a command that only looks like it.**
   After `:`: `:rw` started a quick review; now it asks `did you mean :review?` and runs nothing.
   The start of a command still runs it, and so does a row of the list you move to.
@@ -100,6 +90,23 @@ Each entry says what changed, then where, then how to use it.
   In the cache of the other hosts you are logged in to: close revu first, as one left open can write them again.
 - **`revu.log` no longer holds what a program printed when a session or a quick review fails.**
   With `a`, `K` and `:send`: the message on the screen still says it.
+
+## 0.22.1 - 2026-12-28
+
+### Fixed
+
+- **A key pressed while a diff loads no longer acts on another MR.**
+  In the diff, with `K`, `Y`, `a`, `A`, `M`, `:title`, `:copy` or a comment: it says `!42 is still loading` instead.
+- **`:approve` and `:publish` no longer act on a diff that is not on screen.**
+  On the queue of a screen that shows one page at a time: they ask you to open the MR first.
+- **A comment the forge refused no longer comes back on another MR.**
+  In the diff, when the next MR was already loading: its text waits for the box to open again on its line.
+- **`enter` on the cover of an MR opens that MR, even when the queue moved under it.**
+  On the page `i` opens in the queue.
+- **`[m` right after `]m` shows the MR you came from again.**
+  In the diff: with the next MR still loading, revu went on to it.
+- **`esc` while the MR you started revu on still loads shows the queue again.**
+  On `revu 42`: the keys went to a row of a queue that was not on screen.
 
 ## 0.22.0 - 2026-12-23
 

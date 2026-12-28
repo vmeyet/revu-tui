@@ -309,6 +309,7 @@ impl App {
             if act::act_in(Pane::Diff, key) == Some(Act::Back) {
                 self.did(Act::Back);
                 self.leave_diff();
+                return self.leave_zen();
             }
             return vec![];
         }

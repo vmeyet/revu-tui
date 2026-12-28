@@ -61,10 +61,10 @@ impl App {
     }
 
     fn no_mr_to_act_on(&self, pane: Focus, act: Act) -> Option<String> {
-        let on_the_open_diff = reads_the_open_diff(act);
-        if on_the_open_diff && self.hides_the_diff(pane) {
+        if needs_the_diff_on_screen(pane, act) && self.hides_the_diff(pane) {
             return Some("open the MR first".to_owned());
         }
+        let on_the_open_diff = reads_the_open_diff(act);
         let on_the_shown_mr = matches!(pane, Focus::Review | Focus::Side) && act.row().reach.needs_the_mr();
         if (on_the_open_diff || on_the_shown_mr)
             && let Some(loading) = self.still_loading()
@@ -254,6 +254,19 @@ impl App {
         }
         vec![Action::ChangeLocal { key, change }]
     }
+}
+
+/// Whether `act` is refused while `pane` hides the open diff. From the queue, a command that only reads goes to the diff.
+fn needs_the_diff_on_screen(pane: Focus, act: Act) -> bool {
+    match pane {
+        Focus::Queue => writes_on_the_open_mr(act),
+        Focus::Tracks | Focus::Review | Focus::Side => reads_the_open_diff(act),
+    }
+}
+
+/// Whether the command `act` changes the open MR on its forge, wherever the keys are.
+fn writes_on_the_open_mr(act: Act) -> bool {
+    matches!(act, Act::ApproveCommand | Act::PublishCommand)
 }
 
 /// Whether `act` works on the diff on screen, which the tracks hide.
