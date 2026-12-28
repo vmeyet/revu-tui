@@ -66,6 +66,9 @@ Some code predates these rules: fix what you touch, and do not copy it.
 - A `New` entry needs all three lines; a `Fixed` or `Removed` entry may stop at where it applies.
 - A test parses the page and fails on any other shape.
 - Bumping the version in `Cargo.toml` renames `## Unreleased` to `## <version> - <date>` and starts an empty `## Unreleased` above it; a test fails when a bump leaves entries behind.
+- When the Release run gets no Apple Silicon runner, `scripts/release-local.sh v1.2.3` finishes the release from an Apple Silicon Mac: it builds that target there, takes the others from the run, cancels it and publishes.
+  `--dry-run` builds and assembles everything, then only prints what it would publish.
+  It needs the tag, which `tag.yml` pushes once CI passes on `main`.
 
 ## Adding a syntax language
 
