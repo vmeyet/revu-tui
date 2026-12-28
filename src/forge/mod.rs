@@ -2,6 +2,7 @@
 //! sends each call to the backend of the host.
 mod budget;
 pub(crate) mod checks;
+mod downloads;
 pub(crate) mod github;
 pub(crate) mod gitlab;
 mod http;
@@ -16,10 +17,11 @@ pub(crate) use budget::RateLimit;
 pub(crate) use identity::{Identities, Me, Renamed};
 pub(crate) use model::{
     Applicable, Approval, ApprovalChange, Approvals, AutoMerge, ClosingIssues, Commit, CommitMessage, Coverage, Deployment, DiffFile,
-    Discussion, Draft, Emoji, FileCoverage, FileKind, HeldDraftId, Host, Issue, LeftPrecision, LineCoverage, LineRef, Mention, MentionId,
-    MergeMethod, MergePlan, MergeVerdict, MergeableNow, Mr, MrKey, MrState, NewDraft, NoCoverage, Note, NoteId, NoteKind, NoteLines,
-    ONLY_MINE, Pipeline, PipelineStatus, Position, ProjectId, ProjectPath, Reaction, ReactionChange, Readiness, Refs, ReviewKind, Sha,
-    Side, Standing, Suggestion, SuggestionId, SuggestionSpan, ThreadId, Title, User, Where, approvals_in_words, tally, toggled,
+    Discussion, Draft, Emoji, FileCoverage, FileKind, HeldDraftId, Host, Issue, LeftOut, LeftPrecision, LineCoverage, LineRef, Mention,
+    MentionId, MergeMethod, MergePlan, MergeVerdict, MergeableNow, Mr, MrKey, MrState, NewDraft, NoCoverage, Note, NoteId, NoteKind,
+    NoteLines, ONLY_MINE, Pipeline, PipelineStatus, Position, ProjectId, ProjectPath, Reaction, ReactionChange, Readiness, Refs,
+    ReviewKind, Sha, Side, Standing, Suggestion, SuggestionId, SuggestionSpan, ThreadId, Title, User, Where, approvals_in_words, tally,
+    toggled,
 };
 pub(crate) use queue::{
     Fetched, FoundMr, MrHead, OpenMrs, Queue, QueueMr, ReviewState, ReviewerState, Sections, Size, SizeAt, WorktreeRow,

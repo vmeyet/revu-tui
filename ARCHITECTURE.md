@@ -23,6 +23,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `forge/gitlab/issues.rs`, `forge/github/graphql/issues.rs` | `Forge::closing_issues`: the issues merging an MR closes, which the quick review reads as its spec; what a review says of them lands on the MR, so one is left out unless every reader of the MR may read it: on GitLab only with `confidential: false` and a project whose access levels show its issues to at least as many people as its MRs (`Audience`), a missing field leaving it out; on both, never one of another project or an outside tracker; `ClosingIssues` says when the forge failed to give some |
 | `forge/http.rs`, `http.rs` | The shared transport: the token goes to one host (and GitHub's web host for attachments), no redirects, TLS on rustls and ring |
 | `sanitize.rs` | Forge text made safe to show: every string of a forge's JSON answer and error body, cleaned with mrk's `sanitize` as the transport decodes it; code shown for review keeps its hidden characters as markers (`code`, `markers`, `unmarked`), and a suggestion revu sends gets them back (`outgoing`) |
+| `forge/downloads.rs` | `Downloads`: the one redirect revu follows, to the signed link of a file a forge keeps on another host, with no token |
 | `forge/queue.rs`, `rules.rs`, `checks.rs`, `budget.rs`, `image.rs` | The queue and its sections, the "needs me" rules, CI runs, the rate limit, pictures in notes |
 | `forge/identity.rs` | `Me`, my username on one host, compared without case, and `Identities`, one per host of the queue |
 | `track/` | Tracks, pure and derived from the queue and the plans: `mod.rs` holds the model (`Track`, `Step`) and `Outline`, what a source says a track is made of; `id.rs` names a track by its base MR or its plan file; `plan/` reads a plan file (`lines.rs` cuts it, `step.rs` reads one step); `links.rs` reads which steps of a plan a description links, and `planned.rs` joins plans with the open MRs; `guess.rs` finds the MRs that probably do a step, as `prose.rs` reads it in their description, and `choice.rs` holds what the reader answered; `score.rs` finds the few MRs whose words are close to a step, for Jev to judge, and says what its answers make of them; `stack.rs` finds one author's stacked MRs, for the queue's stack rows and as the other source of tracks; `inputs.rs` goes from a queue to what to show, save and ask; `order.rs` puts steps after the ones they need; `graph.rs` lays them out in lanes, section by section; `turn.rs` says who moves an MR next and why, and `agents.rs` which agent sessions are on each step and what they change in it; `record/` holds the `Memory` of which MRs each track has, so a merged one stays in it, and says which record each track is (`matching.rs`) and where a plan whose file moved is now (`moved.rs`), `words.rs` the name and description the reader gives one, `about.rs` its one line of text and who wrote it, `check.rs` what the reader has to check in it, `overview.rs` what an AI is asked about it (`overview_prompt`), what it wrote and what it had read then (`Basis`), and `dates.rs` the days that say how long it is remembered; `title.rs` names an MR and a stack |
@@ -230,8 +231,10 @@ Reading the coverage of an MR, `revu coverage`:
 1. The command reads the diff, then the MR: a push between the two gives a head no pipeline has passed on yet, never the old coverage on the new lines.
 2. `Forge::coverage` answers a `Coverage`, or the `NoCoverage` that says why there is none; a failed request alone is an error.
    Inside `forge/gitlab/coverage.rs` a `NoCoverage` travels as an error, so any step ends the reading with its reason.
-3. The newest pipeline must have passed on the head of the MR; its jobs list which of them hold a `cobertura` report.
-4. Each report is downloaded, up to 10 MB, from the API host only: a host that redirects to its reports fails here.
+3. The newest pipeline must have passed on the head of the MR, or on a merge commit whose second parent is that head.
+   For a merge commit whose first parent is not where the diff starts, one compare call lists the files the target changed, which are left out (`LeftOut`); a list GitLab cut short gives nothing.
+   Its jobs list which of them hold a `cobertura` report; a part of a split job without one, a job run again, or a child pipeline gives nothing, as lines would show as not covered that a test ran.
+4. Each report is downloaded, up to 10 MB: gitlab.com redirects to a signed link on another host, which `Downloads::follow` asks without the token.
 5. `coverage::read_report` reads it on the blocking pool, up to 64 MB unpacked, and keeps only the files of the diff.
    It holds no text of the report: the paths it answers with are the diff's own.
    A report places a file by its one `<source>` folder, `/builds/<project>/…`, never by a relative folder or the end of a path, which may be those of another package's file.
@@ -361,6 +364,7 @@ Opening a merged or closed MR:
   What revu sends goes through `sanitize::outgoing`, which turns the markers of a suggestion block back into their characters, so a suggestion written over marked lines commits the code it shows.
   `revu local` cleans its branches, paths and repository name like forge text.
 - A `claude -p` revu runs (`claude::one_shot`) gets none of the tokens and keys revu reads from its environment; the sessions the reader starts keep them.
+- No request with the token follows a redirect; `forge::downloads` alone follows one, once, over `https`, with a client that has no token.
 - Secrets are sent only by `forge::http` (to the forge's API host, and its web host for GitHub attachments) and Jev's client.
 - A Claude Code session on someone else's MR starts and resumes with `claude::OTHERS_MR`: plan mode, the user's settings alone, no MCP server, so the author's hooks never run as me.
   The worktree revu adds for such an MR marks its branch with `branch.<name>.revuOthersMr` in git's config (`worktree::mark_as_others_mr`); any session started or resumed in a folder on a marked branch is guarded too, from `revu local` or a pick (`worktree::holds_others_mr`, which fails closed).
@@ -389,7 +393,7 @@ State shared between tasks, and why:
 | `Backend::session_lanes: Lanes` | Opening one MR's agent session runs one at a time, so a second open finds the session the first one started |
 | `forge::budget::Budget` (atomics) | Every clone of a client shares the rate limit, so the loop shows what the tasks saw |
 | GitLab `Client::me: Arc<OnceCell<String>>` | The reader's username is asked once and shared by every clone of the client |
-| GitHub `Client::downloads: Arc<Downloads>` | Read only: the picture client is shared so the forge client stays cheap to clone |
+| `Client::downloads: Arc<Downloads>`, on GitHub and GitLab | Read only: the client with no token is shared so the forge client stays cheap to clone |
 | `agent::Stop` (`Arc<AtomicBool>`) | The task that waits for an overview or for the listing of the agents stops the program when it is dropped, so quitting revu does not wait for it; `revu tracks` asks for the stop once its queue failed |
 | `OtherSpace::Forge::found: Arc<OnceCell<_>>` | Every clone of the backend reads the forge's cached queue from where the first palette found it, once a session |
 | `Files::pictures: Arc<Semaphore>` | At most 4 pictures are fetched and decoded at once, so a thread full of screenshots does not hold gigabytes while they decode |

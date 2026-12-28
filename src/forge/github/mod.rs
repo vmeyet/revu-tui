@@ -7,6 +7,7 @@ mod graphql;
 mod rest;
 mod wire;
 
+use super::downloads::Downloads;
 use super::http::{Flavor, Transport, scrub};
 use super::{Host, LineRef, Note, NoteKind, ProjectPath, Side};
 use crate::auth::Credentials;
@@ -32,7 +33,7 @@ pub(crate) struct Client {
     /// The GraphQL endpoint, relative to the REST base.
     graphql: &'static str,
     /// Where comment pictures come from; shared, so the client stays small to clone.
-    downloads: std::sync::Arc<attachment::Downloads>,
+    downloads: std::sync::Arc<Downloads>,
 }
 
 impl Client {
@@ -62,7 +63,7 @@ impl Client {
         headers.insert(ACCEPT, HeaderValue::from_static("application/vnd.github+json"));
         headers.insert("X-GitHub-Api-Version", HeaderValue::from_static(API_VERSION));
         let http = Transport::new(rest, headers, &FLAVOR)?.with_web(web)?;
-        let downloads = std::sync::Arc::new(attachment::Downloads::new()?);
+        let downloads = std::sync::Arc::new(Downloads::new(super::image::TIMEOUT, attachment::signed_host)?);
         Ok(Self { http, host: credentials.host.clone(), graphql, downloads })
     }
 

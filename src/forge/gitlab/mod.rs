@@ -18,6 +18,7 @@ pub(crate) use upload::{UPLOADS, upload_url};
 #[cfg(test)]
 pub(crate) use wire::fixture;
 
+use super::downloads::Downloads;
 use super::http::{Flavor, Transport};
 use super::{Host, LineRef, Note, User};
 use crate::auth::Credentials;
@@ -31,12 +32,14 @@ const GRAPHQL: &str = "../graphql";
 static FLAVOR: Flavor =
     Flavor { remaining: "ratelimit-remaining", reset: "ratelimit-reset", limits_with_403: false, error_message: wire::error_message };
 
-/// One GitLab host. The token is sent to that host and nowhere else: redirects are refused
+/// One GitLab host. The token is sent to that host and nowhere else: its client follows no redirect
 /// and every URL is checked against its origin before the header goes on.
 #[derive(Clone, Debug)]
 pub(crate) struct Client {
     http: Transport,
     host: Host,
+    /// Fetches the reports GitLab keeps on another host, without the token.
+    downloads: std::sync::Arc<Downloads>,
     /// My username here, asked once: an MR reads as mine by it.
     me: std::sync::Arc<tokio::sync::OnceCell<String>>,
 }
@@ -50,7 +53,8 @@ impl Client {
     #[cfg(test)]
     pub(crate) fn with_base(credentials: &Credentials, base: &str) -> Result<Self> {
         let host = Host::named(url::Url::parse(base)?.host_str().context("base url without a host")?)?;
-        Self::build(&Credentials { host, token: credentials.token.clone() }, base)
+        let client = Self::build(&Credentials { host, token: credentials.token.clone() }, base)?;
+        Ok(Self { downloads: std::sync::Arc::new(client.downloads.trusting()), ..client })
     }
 
     fn build(credentials: &Credentials, base: &str) -> Result<Self> {
@@ -58,7 +62,9 @@ impl Client {
         token.set_sensitive(true);
         let mut headers = HeaderMap::new();
         headers.insert(TOKEN_HEADER, token);
-        Ok(Self { http: Transport::new(base, headers, &FLAVOR)?, host: credentials.host.clone(), me: std::sync::Arc::default() })
+        let http = Transport::new(base, headers, &FLAVOR)?;
+        let downloads = std::sync::Arc::new(Downloads::new(coverage::DOWNLOAD_TIMEOUT, coverage::is_file_link)?);
+        Ok(Self { http, host: credentials.host.clone(), downloads, me: std::sync::Arc::default() })
     }
 
     pub(crate) fn host(&self) -> &str {

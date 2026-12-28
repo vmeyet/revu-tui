@@ -55,8 +55,8 @@ Each entry says what changed, then where, then how to use it.
   In the queue and on the pages of `:tracks`, also when no row is the one of the open MR.
   Press `tab`.
 - **List the lines an MR adds that no test ran.**
-  On a GitLab that sends its reports itself (gitlab.com does not), from the Cobertura reports of a pipeline that passed on the MR's head.
-  Run `revu coverage '!42'`; each line is a `path:line`.
+  On GitLab, from the Cobertura reports of the MR's newest pipeline: only when it passed on the head you review, else revu says why.
+  Run `revu coverage '!42'`; each line is a `path:line`, and `--json` gives them to a script.
 
 ### Fixed
 

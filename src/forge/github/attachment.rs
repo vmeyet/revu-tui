@@ -2,31 +2,9 @@
 //! files of the repo. Each goes where its token may go, or goes without one.
 use super::Client;
 use crate::forge::{http, image};
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use reqwest::StatusCode;
-use reqwest::header::LOCATION;
 use url::Url;
-
-/// What fetching a comment picture needs besides the API client.
-#[derive(Clone, Debug)]
-pub(super) struct Downloads {
-    /// Signed links an attachment redirects to are fetched with this client, which has no token.
-    client: reqwest::Client,
-    /// Which redirect targets `client` may follow: GitHub's user content in real use.
-    pub(super) follow: fn(&Url) -> bool,
-}
-
-impl Downloads {
-    /// For tests: any redirect is followed, since the mock server stands in for GitHub's user content.
-    #[cfg(test)]
-    pub(super) fn trusting(&self) -> Self {
-        Self { follow: |_| true, ..self.clone() }
-    }
-
-    pub(super) fn new() -> Result<Self> {
-        Ok(Self { client: image::bare_client()?, follow: signed_host })
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Link {
@@ -71,12 +49,7 @@ impl Client {
         if !response.status().is_redirection() {
             return image::read(response).await;
         }
-        let location = response.headers().get(LOCATION).and_then(|v| v.to_str().ok()).context("a redirect without a location")?;
-        let signed = Url::parse(location).context("a redirect to a bad link")?;
-        if !(self.downloads.follow)(&signed) {
-            bail!("refusing to follow a redirect to {}", signed.host_str().unwrap_or("?"));
-        }
-        image::read(self.downloads.client.get(signed).send().await.map_err(super::scrub)?).await
+        image::read(self.downloads.follow(&response).await?).await
     }
 }
 
@@ -119,7 +92,7 @@ fn file(owner: &str, repo: &str, rest: &[&str]) -> Option<Link> {
 }
 
 /// Where GitHub sends an attachment link: its user-content hosts and the S3 bucket behind them.
-fn signed_host(url: &Url) -> bool {
+pub(super) fn signed_host(url: &Url) -> bool {
     let Some(host) = url.host_str() else { return false };
     url.scheme() == "https"
         && (host.ends_with(".githubusercontent.com")
@@ -130,6 +103,7 @@ fn signed_host(url: &Url) -> bool {
 mod tests {
     use super::*;
     use crate::auth::Credentials;
+    use crate::forge::downloads::Downloads;
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
@@ -212,7 +186,7 @@ mod tests {
             .mount(&server)
             .await;
         let client = Client::with_base(&Credentials { host: "github.com".into(), token: "ghp_xxxx".into() }, &server.uri()).unwrap();
-        let downloads = Downloads { follow: signed_host, ..(*client.downloads).clone() };
+        let downloads = Downloads::new(image::TIMEOUT, signed_host).unwrap();
         let client = Client { downloads: std::sync::Arc::new(downloads), ..client };
         let err = client.image("https://github.com/user-attachments/assets/1f2e").await.unwrap_err().to_string();
         assert!(err.contains("evil.example"), "{err}");

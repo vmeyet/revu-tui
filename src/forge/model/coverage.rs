@@ -1,6 +1,8 @@
 //! Which lines of an MR's files its CI ran, and why that is not known.
 use super::super::Kind;
 use super::PipelineStatus;
+use chrono::{DateTime, Utc};
+use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -9,6 +11,41 @@ use std::fmt;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Coverage {
     pub(crate) files: BTreeMap<String, FileCoverage>,
+    /// The changed files a report names that are kept out of `files`: which lines they speak of is not sure.
+    pub(crate) left_out: BTreeMap<String, LeftOut>,
+    /// The jobs that failed, as they may, and sent no report: a line only they run is not covered in `files`.
+    pub(crate) failed_jobs: Vec<String>,
+}
+
+impl Coverage {
+    /// The same coverage with those of `paths` it has left out for `reason`.
+    pub(crate) fn leaving_out(mut self, paths: impl IntoIterator<Item = String>, reason: LeftOut) -> Self {
+        for path in paths {
+            if self.files.remove(&path).is_some() {
+                self.left_out.insert(path, reason);
+            }
+        }
+        self
+    }
+}
+
+/// Why a changed file has no coverage though its pipeline has some.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum LeftOut {
+    /// The pipeline tested the file merged with changes of the target branch, which may have moved its lines.
+    ChangedOnTarget,
+    /// The forge withheld its diff, so which lines the MR adds is not known.
+    DiffWithheld,
+}
+
+impl fmt::Display for LeftOut {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            LeftOut::ChangedOnTarget => "the target branch changed the file too, so the lines tested may not be these",
+            LeftOut::DiffWithheld => "its diff is too large for the forge to send",
+        })
+    }
 }
 
 /// What the reports say of the lines of one file, by line number on the new side.
@@ -52,8 +89,14 @@ pub(crate) enum NoCoverage {
     OtherCommit,
     /// No job of the pipeline holds a coverage report.
     NoReport,
-    /// The host answers a report with a link to another one, which revu does not follow yet.
-    KeptElsewhere,
+    /// No job holds a report any more, if one did: files its jobs kept expired on that day.
+    Expired(DateTime<Utc>),
+    /// A job split in parts, as `test 1/4`, has a part with no report.
+    MissingPart,
+    /// The pipeline started others, whose reports may cover what its own do not.
+    ChildPipelines,
+    /// The target branch moved too far from the head for the forge to list what it changed.
+    TargetTooFar,
     /// The reports are larger, or more, than revu reads.
     TooBig,
     /// A report is damaged, or is not in the format it says.
@@ -73,7 +116,12 @@ impl fmt::Display for NoCoverage {
             }
             NoCoverage::OtherCommit => f.write_str("its newest pipeline ran on another commit than its head"),
             NoCoverage::NoReport => f.write_str("its newest pipeline has no coverage report"),
-            NoCoverage::KeptElsewhere => f.write_str("its coverage reports are kept on another host, which revu does not read yet"),
+            NoCoverage::Expired(day) => {
+                write!(f, "its newest pipeline has no coverage report, and files of its jobs expired on {}", day.format("%-d %b %Y"))
+            }
+            NoCoverage::MissingPart => f.write_str("a job split in parts has a coverage report for some of them only"),
+            NoCoverage::ChildPipelines => f.write_str("its newest pipeline started child pipelines, whose reports revu does not read yet"),
+            NoCoverage::TargetTooFar => f.write_str("its target branch moved too far to tell which files it changed"),
             NoCoverage::TooBig => f.write_str("its coverage reports are too big"),
             NoCoverage::Unreadable => f.write_str("a coverage report cannot be read"),
             NoCoverage::UnknownPaths => f.write_str("a coverage report does not say where its files are in the project"),
@@ -84,3 +132,24 @@ impl fmt::Display for NoCoverage {
 }
 
 impl std::error::Error for NoCoverage {}
+
+impl NoCoverage {
+    /// The reason in one word, for scripts.
+    pub(crate) fn code(self) -> String {
+        let code = match self {
+            NoCoverage::NoPipeline => "no_pipeline",
+            NoCoverage::PipelineIs(status) => return format!("pipeline_{}", status.word()),
+            NoCoverage::OtherCommit => "other_commit",
+            NoCoverage::NoReport => "no_report",
+            NoCoverage::Expired(_) => "expired",
+            NoCoverage::MissingPart => "missing_part",
+            NoCoverage::ChildPipelines => "child_pipelines",
+            NoCoverage::TargetTooFar => "target_too_far",
+            NoCoverage::TooBig => "too_big",
+            NoCoverage::Unreadable => "unreadable",
+            NoCoverage::UnknownPaths => "unknown_paths",
+            NoCoverage::Unsupported(_) => "unsupported",
+        };
+        code.to_owned()
+    }
+}
