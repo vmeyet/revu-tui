@@ -3,7 +3,7 @@ use crate::cli::RefArgs;
 use crate::coverage::{self, AddedLines};
 use crate::ctx::Ctx;
 use crate::diff;
-use crate::forge::{Coverage, DiffFile, Kind, LeftOut, Mr, NoCoverage, ProjectPath, Sha};
+use crate::forge::{Coverage, DiffFile, JobReports, Kind, LeftOut, Mr, NoCoverage, ProjectPath, Sha};
 use crate::render::{Style, Theme};
 use anyhow::Result;
 use serde::Serialize;
@@ -15,7 +15,8 @@ pub async fn run(ctx: &Ctx, args: RefArgs) -> Result<()> {
     // while the other order could put the coverage of the old head on the lines of the new diff.
     let files = ctx.forge.diffs(&key).await?;
     let mr = ctx.forge.mr(&key).await?;
-    let coverage = ctx.forge.coverage(&key, &mr.refs, &files).await?.map(|coverage| Tested::new(&files, coverage));
+    let answer = ctx.forge.coverage(&key, &mr.refs, &files, &JobReports::default()).await?;
+    let coverage = answer.map(|merged| Tested::new(&files, merged.coverage));
     if ctx.json {
         return crate::ctx::emit(&CoverageJson::new(&mr, &coverage));
     }

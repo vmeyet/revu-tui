@@ -17,14 +17,13 @@ pub(crate) enum CoverageRead {
     Ready(MrCoverage),
 }
 
-/// Whether a request for the coverage of the head on screen is on its way.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum CoverageRequest {
-    #[default]
-    Idle,
-    Sent,
+/// A request for the coverage of the open MR that is on its way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CoverageRequest {
+    /// The diff it asks for, which tells its answer from the one of a request sent before a push.
+    refs: Refs,
     /// Something changed since it was sent, so its answer may be old by the time it lands.
-    AskedAgain,
+    is_asked_again: bool,
 }
 
 /// The coverage of an MR beside its diff, counted once as it arrives so no frame counts it again.
@@ -162,13 +161,15 @@ impl App {
             self.update_open(|open| Open { coverage: reason.into(), ..open });
             return None;
         }
-        let ask = Action::LoadCoverage { key: open.key.clone(), refs: open.review.mr.refs.clone() };
-        let (request, ask) = match open.coverage_request {
-            CoverageRequest::Idle => (CoverageRequest::Sent, Some(ask)),
-            CoverageRequest::Sent | CoverageRequest::AskedAgain => (CoverageRequest::AskedAgain, None),
-        };
-        self.update_open(|open| Open { coverage_request: request, ..open });
-        ask
+        if let Some(sent) = open.coverage_request.as_deref() {
+            let request = CoverageRequest { is_asked_again: true, ..sent.clone() };
+            self.update_open(|open| Open { coverage_request: Some(request.into()), ..open });
+            return None;
+        }
+        let (key, refs) = (open.key.clone(), open.review.mr.refs.clone());
+        let request = CoverageRequest { refs: refs.clone(), is_asked_again: false };
+        self.update_open(|open| Open { coverage_request: Some(request.into()), ..open });
+        Some(Action::LoadCoverage { key, refs })
     }
 
     /// The forge answered for the diff of `refs`: nothing changes when another one shows by now.
@@ -187,11 +188,20 @@ impl App {
         });
     }
 
+    /// The request for `refs` is over, and `change` applies only while they are still those on screen. When they are not,
+    /// whatever moved them, the coverage of the new ones is asked for here.
     fn coverage_answered(&mut self, key: &MrKey, refs: &Refs, change: impl FnOnce(Open) -> Open) {
-        let Some(open) = self.open.as_ref().filter(|open| open.key == *key && open.review.mr.refs == *refs) else { return };
-        let is_asked_again = open.coverage_request == CoverageRequest::AskedAgain;
-        self.update_open(|open| Open { coverage_request: CoverageRequest::Idle, ..change(open) });
-        if is_asked_again {
+        let Some(open) = self.open.as_ref().filter(|open| open.key == *key) else { return };
+        let is_on_screen = open.review.mr.refs == *refs;
+        let request = open.coverage_request.as_deref().filter(|request| request.refs == *refs);
+        let asks_again = request.is_some_and(|request| request.is_asked_again || !is_on_screen);
+        if request.is_some() {
+            self.update_open(|open| Open { coverage_request: None, ..open });
+        }
+        if is_on_screen {
+            self.update_open(change);
+        }
+        if asks_again {
             let ask = self.ask_coverage();
             self.composed.extend(ask);
         }
@@ -233,7 +243,7 @@ impl App {
     /// reads none from.
     pub(crate) fn coverage_on_the_cover(&self) -> Option<String> {
         let open = self.open.as_ref()?.mr_layer();
-        let is_asked = *open.coverage != CoverageRead::NotRead || open.coverage_request != CoverageRequest::Idle;
+        let is_asked = *open.coverage != CoverageRead::NotRead || open.coverage_request.is_some();
         let is_read = self.shows_coverage && is_asked && self.hosts.kind_of(&open.key) == Kind::GitLab;
         is_read.then(|| match open.coverage.shown(true) {
             Some(coverage) => coverage.summary_in_short(),
@@ -404,6 +414,57 @@ mod tests {
         app.apply(answered("bbbb", Ok(coverage_of_charge())));
         assert!(!asks(&app.take_actions()));
         assert!(app.coverage_on_screen().is_some());
+    }
+
+    fn retargeted() -> Mr {
+        Mr { refs: Refs { base: "9999".into(), ..mr().refs }, ..mr() }
+    }
+
+    fn asks_for_the_new_base(actions: &[Action]) -> bool {
+        matches!(actions, [Action::LoadCoverage { refs, .. }] if *refs == retargeted().refs)
+    }
+
+    /// The MR gets another base by `moved` while its coverage is read: that answer is dropped, then the new one is asked
+    /// for and shown.
+    fn assert_the_new_base_gets_its_coverage(moved: Incoming, old_answer: Incoming) {
+        let mut app = with_review();
+        app.apply(fresh(review()));
+        app.apply(moved);
+        assert!(!asks(&app.take_actions()), "one request at a time");
+        app.apply(old_answer);
+        assert_eq!(*app.open.as_ref().unwrap().coverage, CoverageRead::NotRead, "it is of the old base");
+        assert!(asks_for_the_new_base(&app.take_actions()));
+        app.apply(Incoming::Coverage { key: mr_key(), refs: retargeted().refs, coverage: Ok(coverage_of_charge()) });
+        assert!(app.coverage_on_screen().is_some());
+        assert!(!asks(&app.take_actions()));
+    }
+
+    fn failed_at_the_old_base() -> Incoming {
+        Incoming::Failed { what: Failure::Coverage { key: mr_key(), refs: refs_at("bbbb") }, message: "timed out".into() }
+    }
+
+    #[test]
+    fn a_poll_that_finds_another_base_asks_for_its_coverage() {
+        let moved = || Incoming::Mr { key: mr_key(), mr: Box::new(retargeted()) };
+        assert_the_new_base_gets_its_coverage(moved(), answered("bbbb", Ok(coverage_of_charge())));
+        assert_the_new_base_gets_its_coverage(moved(), failed_at_the_old_base());
+    }
+
+    #[test]
+    fn a_refresh_that_finds_another_base_asks_for_its_coverage() {
+        let moved = || fresh(Review::new(retargeted(), &diffs(), discussions(), &[]));
+        assert_the_new_base_gets_its_coverage(moved(), answered("bbbb", Ok(coverage_of_charge())));
+        assert_the_new_base_gets_its_coverage(moved(), failed_at_the_old_base());
+    }
+
+    #[test]
+    fn an_answer_from_before_a_push_leaves_the_request_for_the_new_head_alone() {
+        let mut app = with_review();
+        app.apply(fresh(pushed()));
+        assert!(asks(&app.take_actions()), "a push waits for no older answer");
+        app.apply(answered("bbbb", Ok(coverage_of_charge())));
+        app.apply(fresh(pushed()));
+        assert!(!asks(&app.take_actions()), "the new one is still on its way");
     }
 
     #[test]

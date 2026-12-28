@@ -1,9 +1,12 @@
 //! The coverage of an MR: the Cobertura reports its newest pipeline keeps, once it is proved they are of its head.
 use super::Client;
 use super::rest::mr_path;
-use crate::coverage::{self, Report};
+use crate::coverage;
 use crate::forge::http::{self, body_within};
-use crate::forge::{Coverage, DiffFile, FileKind, LeftOut, MrKey, NoCoverage, PipelineStatus, ProjectId, ProjectPath, Refs, Sha};
+use crate::forge::{
+    Coverage, DiffFile, FileKind, JobId, JobReport, JobReports, LeftOut, MergedCoverage, MrKey, NoCoverage, PipelineStatus, ProjectId,
+    ProjectPath, Refs, Sha,
+};
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt as _, TryStreamExt as _};
@@ -35,7 +38,7 @@ struct Pipeline {
 
 #[derive(Deserialize)]
 struct Job {
-    id: u64,
+    id: JobId,
     name: String,
     status: PipelineStatus,
     #[serde(default)]
@@ -136,7 +139,8 @@ fn with_every_report(jobs: Vec<Job>) -> Result<ReportJobs, NoCoverage> {
 
 impl Client {
     /// What the reports of the MR's newest pipeline say of `files`; a `NoCoverage` when they cannot be trusted on it.
-    pub(crate) async fn coverage(&self, key: &MrKey, refs: &Refs, files: &[DiffFile]) -> Result<Coverage> {
+    /// Everything but the reports `known` is read again: whether they are of the head, and which files the target changed.
+    pub(crate) async fn coverage(&self, key: &MrKey, refs: &Refs, files: &[DiffFile], known: &JobReports) -> Result<MergedCoverage> {
         let pipeline = self.passed_pipeline(key).await?;
         let (changed_on_target, jobs, no_child, checkout) = tokio::join!(
             self.changed_on_target(&pipeline, refs),
@@ -149,9 +153,10 @@ impl Client {
         no_child?;
         let wanted: BTreeSet<String> = files.iter().filter(|f| f.change != FileKind::Deleted).map(|f| f.new_path.clone()).collect();
         let withheld: Vec<String> = files.iter().filter(|file| file.too_large).map(|file| file.new_path.clone()).collect();
-        let reports = self.reports(&pipeline, &jobs.with_report, &checkout?, Arc::new(wanted)).await?;
-        let coverage = Coverage { failed_jobs: jobs.failed, ..coverage::merge(reports) };
-        Ok(coverage.leaving_out(changed_on_target, LeftOut::ChangedOnTarget).leaving_out(withheld, LeftOut::DiffWithheld))
+        let reports = self.reports(&pipeline, &jobs.with_report, &checkout?, Arc::new(wanted), known).await?;
+        let merged = Coverage { failed_jobs: jobs.failed, ..coverage::merge(reports.0.values()) };
+        let coverage = merged.leaving_out(changed_on_target, LeftOut::ChangedOnTarget).leaving_out(withheld, LeftOut::DiffWithheld);
+        Ok(MergedCoverage { coverage, reports })
     }
 
     /// The files that differ between the head of the MR and what `pipeline` tested, so their lines may have moved.
@@ -204,18 +209,27 @@ impl Client {
         jobs: &[Job],
         checkout: &ProjectPath,
         wanted: Arc<BTreeSet<String>>,
-    ) -> Result<Vec<Report>> {
+        known: &JobReports,
+    ) -> Result<JobReports> {
         let reports = jobs.iter().map(|job| async {
-            let gzip = self.report(pipeline.project_id, job.id).await?;
-            let (checkout, wanted) = (checkout.clone(), Arc::clone(&wanted));
-            crate::blocking::run(move || Ok(coverage::read_report(&gzip, &checkout, &wanted)?)).await
+            let report = match known.0.get(&job.id) {
+                Some(report) => report.clone(),
+                None => self.download(pipeline.project_id, job.id, checkout.clone(), Arc::clone(&wanted)).await?,
+            };
+            anyhow::Ok((job.id, report))
         });
         // Collected: a stream over the borrowed iterator is not `Send`, and the TUI asks from a task of its own.
-        futures_util::stream::iter(reports.collect::<Vec<_>>()).buffer_unordered(AT_ONCE).try_collect().await
+        futures_util::stream::iter(reports.collect::<Vec<_>>()).buffer_unordered(AT_ONCE).try_collect().await.map(JobReports)
+    }
+
+    /// What the report of one job says of the files `wanted`.
+    async fn download(&self, project: ProjectId, job: JobId, checkout: ProjectPath, wanted: Arc<BTreeSet<String>>) -> Result<JobReport> {
+        let gzip = self.report(project, job).await?;
+        crate::blocking::run(move || Ok(coverage::read_report(&gzip, &checkout, &wanted)?)).await
     }
 
     /// The report of one job, gzipped. gitlab.com redirects to the host that keeps it, others may send it themselves.
-    async fn report(&self, project: ProjectId, job: u64) -> Result<Vec<u8>> {
+    async fn report(&self, project: ProjectId, job: JobId) -> Result<Vec<u8>> {
         let path = format!("projects/{project}/jobs/{job}/artifacts?file_type={COBERTURA}");
         let answer = self.http.get_or_redirect(&path).await?;
         let file = if answer.status().is_redirection() { self.downloads.follow(&answer).await? } else { answer };
@@ -285,11 +299,15 @@ mod tests {
             Client::with_base(&credentials, &format!("{}/api/v4/", self.0.uri())).unwrap()
         }
 
-        /// The coverage of the MR as the app asks for it.
+        /// The coverage of the MR as the app asks for it the first time.
         async fn coverage(&self) -> Result<Coverage, NoCoverage> {
+            self.coverage_knowing(&JobReports::default()).await.map(|merged| merged.coverage)
+        }
+
+        async fn coverage_knowing(&self, known: &JobReports) -> Result<MergedCoverage, NoCoverage> {
             let refs = Refs { base: "aaaa".into(), start: "aaaa".into(), head: "bbbb".into() };
             let file = DiffFile { old_path: CHARGE.into(), new_path: CHARGE.into(), ..DiffFile::default() };
-            Forge::GitLab(self.client()).coverage(&fixture::key(), &refs, &[file]).await.unwrap()
+            Forge::GitLab(self.client()).coverage(&fixture::key(), &refs, &[file], known).await.unwrap()
         }
     }
 
@@ -348,6 +366,19 @@ mod tests {
         gitlab.answers(compare, changed(CHARGE)).await;
         let coverage = gitlab.coverage().await.unwrap();
         assert_eq!(coverage, Coverage { left_out: [(CHARGE.to_owned(), LeftOut::ChangedOnTarget)].into(), ..Coverage::default() });
+    }
+
+    #[tokio::test]
+    async fn a_known_report_is_not_downloaded_and_whether_it_fits_the_head_is_read_again() {
+        let known = merged("aaaa", "bbbb").await.coverage_knowing(&JobReports::default()).await.unwrap().reports;
+        let gitlab = merged("eeee", "bbbb").await;
+        let changed = json!({"compare_timeout": false, "diffs": [{"old_path": CHARGE, "new_path": CHARGE}]});
+        gitlab.answers("projects/7/repository/compare", changed).await;
+        let merged_again = gitlab.coverage_knowing(&known).await.unwrap();
+        assert_eq!(merged_again.coverage.left_out[CHARGE], LeftOut::ChangedOnTarget);
+        assert_eq!(merged_again.reports, known);
+        assert!(!gitlab.asked().await.iter().any(|path| path.ends_with("/artifacts")));
+        assert_eq!(merged("aaaa", "cccc").await.coverage_knowing(&known).await, Err(NoCoverage::OtherCommit));
     }
 
     #[tokio::test]
@@ -410,7 +441,7 @@ mod tests {
         let gitlab = FakeGitLab::with(passed_on("bbbb"), &[gzip(PAY)]).await;
         let refs = Refs { base: "aaaa".into(), start: "aaaa".into(), head: "bbbb".into() };
         let file = DiffFile { new_path: CHARGE.into(), too_large: true, ..DiffFile::default() };
-        let coverage = gitlab.client().coverage(&fixture::key(), &refs, &[file]).await.unwrap();
+        let coverage = gitlab.client().coverage(&fixture::key(), &refs, &[file], &JobReports::default()).await.unwrap().coverage;
         assert_eq!(coverage.left_out[CHARGE], LeftOut::DiffWithheld);
     }
 
@@ -448,7 +479,7 @@ mod tests {
     #[tokio::test]
     async fn the_host_that_keeps_a_report_gets_no_token_and_no_other_credential() {
         let (gitlab, elsewhere) = with_report_elsewhere(ResponseTemplate::new(200).set_body_bytes(gzip(PAY))).await;
-        assert_eq!(gitlab.client().report(ProjectId(7), 3).await.unwrap(), gzip(PAY));
+        assert_eq!(gitlab.client().report(ProjectId(7), JobId(3)).await.unwrap(), gzip(PAY));
         let asked = gitlab.0.received_requests().await.unwrap();
         assert!(asked.iter().all(|request| request.headers.contains_key(TOKEN_HEADER)), "GitLab itself does");
         let fetched = elsewhere.received_requests().await.unwrap();
@@ -462,7 +493,7 @@ mod tests {
     async fn the_signed_link_of_a_report_reaches_neither_the_log_nor_an_error() {
         let (gitlab, _elsewhere) = with_report_elsewhere(ResponseTemplate::new(403).set_body_string("s3cr3t")).await;
         crate::log::capture::start();
-        let refused = format!("{:#}", gitlab.client().report(ProjectId(7), 3).await.unwrap_err());
+        let refused = format!("{:#}", gitlab.client().report(ProjectId(7), JobId(3)).await.unwrap_err());
         assert_eq!(refused, "127.0.0.1 answered HTTP 403");
         let logged = crate::log::capture::text();
         assert!(logged.contains("/api/v4/projects/7/jobs/3/artifacts 302") && !logged.contains(".gz"), "{logged}");

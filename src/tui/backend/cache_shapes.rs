@@ -2,7 +2,7 @@
 //! and with it the reader's pins, viewed files and drafts.
 use super::MrState;
 use crate::cache::Entry;
-use crate::forge::{Coverage, DiffFile, Discussion, Draft as HeldDraft, FoundMr, MergeVerdict, Mr, MrKey, Queue, Size};
+use crate::forge::{Coverage, DiffFile, Discussion, Draft as HeldDraft, FoundMr, JobReports, MergeVerdict, Mr, MrKey, Queue, Size};
 use crate::tui::app::QueueView;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -128,4 +128,9 @@ fn a_cached_size_reads_back_unchanged() {
 #[test]
 fn the_coverage_of_an_mr_reads_back_unchanged() {
     reads_back::<Coverage>(include_str!("fixtures/coverage.json"));
+}
+
+#[test]
+fn the_reports_of_the_jobs_of_an_mr_read_back_unchanged() {
+    reads_back::<JobReports>(include_str!("fixtures/job_reports.json"));
 }

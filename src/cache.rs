@@ -533,6 +533,11 @@ pub(crate) mod keys {
         format!("{}/{}.{head}.{diff_digest}.json", dir(key), forge_text("coverage"))
     }
 
+    /// What each job's coverage report says of those same files.
+    pub(crate) fn job_reports(key: &MrKey, head: &Sha, diff_digest: &str) -> String {
+        format!("{}/{}.{head}.{diff_digest}.json", dir(key), forge_text("job_reports"))
+    }
+
     pub(crate) fn discussions(key: &MrKey) -> String {
         format!("{}/{}.json", dir(key), forge_text("discussions"))
     }

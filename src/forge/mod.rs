@@ -17,11 +17,11 @@ pub(crate) use budget::RateLimit;
 pub(crate) use identity::{Identities, Me, Renamed};
 pub(crate) use model::{
     Applicable, Approval, ApprovalChange, Approvals, AutoMerge, ClosingIssues, Commit, CommitMessage, Coverage, Deployment, DiffFile,
-    Discussion, Draft, Emoji, FileCoverage, FileKind, HeldDraftId, Host, Issue, LeftOut, LeftPrecision, LineCoverage, LineRef, Mention,
-    MentionId, MergeMethod, MergePlan, MergeVerdict, MergeableNow, Mr, MrKey, MrState, NewDraft, NoCoverage, Note, NoteId, NoteKind,
-    NoteLines, ONLY_MINE, Pipeline, PipelineStatus, Position, ProjectId, ProjectPath, Reaction, ReactionChange, Readiness, Refs,
-    ReviewKind, Sha, Side, Standing, Suggestion, SuggestionId, SuggestionSpan, ThreadId, Title, User, Where, approvals_in_words, tally,
-    toggled,
+    Discussion, Draft, Emoji, FileCoverage, FileKind, HeldDraftId, Host, Issue, JobId, JobReport, JobReports, LeftOut, LeftPrecision,
+    LineCoverage, LineRef, Mention, MentionId, MergeMethod, MergePlan, MergeVerdict, MergeableNow, MergedCoverage, Mr, MrKey, MrState,
+    NewDraft, NoCoverage, Note, NoteId, NoteKind, NoteLines, ONLY_MINE, Pipeline, PipelineStatus, Position, ProjectId, ProjectPath,
+    Reaction, ReactionChange, Readiness, Refs, ReviewKind, Sha, Side, Standing, Suggestion, SuggestionId, SuggestionSpan, ThreadId, Title,
+    User, Where, approvals_in_words, tally, toggled,
 };
 pub(crate) use queue::{
     Fetched, FoundMr, MrHead, OpenMrs, Queue, QueueMr, ReviewState, ReviewerState, Sections, Size, SizeAt, WorktreeRow,
@@ -400,9 +400,16 @@ impl Forge {
 
     /// What the tests of the MR's newest pipeline ran of its changed `files`, read at `refs`; else why that is not known.
     /// Never a guess: nothing is given unless that pipeline ran on this head and passed.
-    pub(crate) async fn coverage(&self, key: &MrKey, refs: &Refs, files: &[DiffFile]) -> Result<Result<Coverage, NoCoverage>> {
+    /// `known` are reports read before for the same files, which are not downloaded again.
+    pub(crate) async fn coverage(
+        &self,
+        key: &MrKey,
+        refs: &Refs,
+        files: &[DiffFile],
+        known: &JobReports,
+    ) -> Result<Result<MergedCoverage, NoCoverage>> {
         let read = match self {
-            Forge::GitLab(client) => tokio::time::timeout(COVERAGE_TIMEOUT, client.coverage(key, refs, files)).await,
+            Forge::GitLab(client) => tokio::time::timeout(COVERAGE_TIMEOUT, client.coverage(key, refs, files, known)).await,
             Forge::GitHub(_) | Forge::Local(_) => Ok(Err(NoCoverage::Unsupported(self.kind()).into())),
         };
         match read.context("reading the coverage reports took too long")? {

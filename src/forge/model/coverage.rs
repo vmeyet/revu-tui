@@ -1,6 +1,6 @@
 //! Which lines of an MR's files its CI ran, and why that is not known.
 use super::super::Kind;
-use super::PipelineStatus;
+use super::{JobId, PipelineStatus};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -76,11 +76,26 @@ impl FileCoverage {
         self.0.entry(number).and_modify(|known| *known = says.max(*known)).or_insert(says);
     }
 
-    pub(crate) fn record_all(&mut self, other: Self) {
-        for (number, says) in other.0 {
+    pub(crate) fn record_all(&mut self, other: &Self) {
+        for (&number, &says) in &other.0 {
             self.record(number, says);
         }
     }
+}
+
+/// What one report says of the files of a diff, by path in the repository, before the others join it.
+pub(crate) type JobReport = BTreeMap<String, FileCoverage>;
+
+/// The reports of a pipeline by the job that sent them. That of a job never changes, as a job run again gets a new id:
+/// one read for a diff holds as long as that diff does.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct JobReports(pub(crate) BTreeMap<JobId, JobReport>);
+
+/// A coverage and the reports it is merged from, for a later reading to download only the others.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MergedCoverage {
+    pub(crate) coverage: Coverage,
+    pub(crate) reports: JobReports,
 }
 
 /// Why an MR has no coverage to show: every case where a mark could be wrong ends in one of these.

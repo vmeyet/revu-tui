@@ -256,6 +256,11 @@ macro_rules! forge_number {
 }
 
 forge_number!(
+    /// One run of a CI job: run again, the job gets a new number.
+    JobId
+);
+
+forge_number!(
     /// A project's numeric id on its forge, which a user may type in place of its path (`123!42`).
     ProjectId
 );

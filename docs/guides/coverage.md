@@ -104,6 +104,8 @@ Both ways end with success: no coverage is an answer.
   In `--json` it is in `failed_jobs`.
   A line only that job runs shows as not covered, or has no data.
 - Bars read once are kept with the MR: they stay those of that pipeline until the diff changes, even if you run it again.
+  While a failed job sent no report, a refresh does look at the pipeline again.
+  It then downloads only the reports the bars do not come from yet.
 - A job whose report expired before the others is not noticed.
 
 ## See also

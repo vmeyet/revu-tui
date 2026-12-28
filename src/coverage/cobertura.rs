@@ -1,7 +1,6 @@
 //! Reads Cobertura XML as a stream, keeping only the lines of the files asked for.
-use super::Report;
 use super::paths::place;
-use crate::forge::{LineCoverage, NoCoverage, ProjectPath};
+use crate::forge::{JobReport, LineCoverage, NoCoverage, ProjectPath};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use std::collections::BTreeSet;
@@ -38,13 +37,13 @@ impl Element {
 
 /// Reads the reports in `xml`, one after the other: a job whose report path matches several files uploads them as one.
 /// Anything out of place fails the whole of it, since a report read in part shows lines as not covered that a test ran.
-pub(super) fn read(xml: impl BufRead, checkout: &ProjectPath, wanted: &BTreeSet<String>) -> Result<Report, NoCoverage> {
+pub(super) fn read(xml: impl BufRead, checkout: &ProjectPath, wanted: &BTreeSet<String>) -> Result<JobReport, NoCoverage> {
     let mut xml = Reader::from_reader(xml);
     xml.config_mut().expand_empty_elements = true;
     let mut walk = Walk {
         checkout,
         wanted,
-        report: Report::default(),
+        report: JobReport::default(),
         open: vec![],
         sources: vec![],
         class: None,
@@ -70,7 +69,7 @@ pub(super) fn read(xml: impl BufRead, checkout: &ProjectPath, wanted: &BTreeSet<
 struct Walk<'a> {
     checkout: &'a ProjectPath,
     wanted: &'a BTreeSet<String>,
-    report: Report,
+    report: JobReport,
     /// The elements around the next one, outermost first.
     open: Vec<Element>,
     /// The `<source>` folders of the report being read.
@@ -152,7 +151,7 @@ impl Walk<'_> {
     }
 
     /// The end of the text: a report cut short leaves an element open, and an empty file holds none.
-    fn finish(self) -> Result<Report, NoCoverage> {
+    fn finish(self) -> Result<JobReport, NoCoverage> {
         if self.open.is_empty() && self.has_report { Ok(self.report) } else { Err(NoCoverage::Unreadable) }
     }
 }
@@ -170,7 +169,7 @@ mod tests {
 
     const CHARGE: &str = "packages/pay/src/charge.ts";
 
-    fn read_text(xml: &str) -> Result<Report, NoCoverage> {
+    fn read_text(xml: &str) -> Result<JobReport, NoCoverage> {
         read(xml.as_bytes(), &"acme/widgets".into(), &[CHARGE.to_owned()].into())
     }
 
@@ -182,7 +181,7 @@ mod tests {
         )
     }
 
-    fn says(report: &Report, numbers: impl IntoIterator<Item = u32>) -> Vec<Option<LineCoverage>> {
+    fn says(report: &JobReport, numbers: impl IntoIterator<Item = u32>) -> Vec<Option<LineCoverage>> {
         numbers.into_iter().map(|number| report.get(CHARGE).and_then(|file| file.line(number))).collect()
     }
 
