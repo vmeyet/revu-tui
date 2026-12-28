@@ -1,6 +1,6 @@
 use super::target;
 use crate::cli::RefArgs;
-use crate::coverage::AddedLines;
+use crate::coverage::{self, AddedLines};
 use crate::ctx::Ctx;
 use crate::diff;
 use crate::forge::{Coverage, DiffFile, Kind, LeftOut, Mr, NoCoverage, ProjectPath, Sha};
@@ -96,19 +96,22 @@ fn text(kind: Kind, number: u64, coverage: &Result<Tested, NoCoverage>, theme: T
         .collect();
     let left_out: String =
         tested.left_out.iter().map(|file| theme.paint(&format!("{} left out: {}", file.path, file.reason), Style::Dim) + "\n").collect();
+    let has_missed = tested.count(|added| &added.not_covered) > 0;
+    let effect = if has_missed { "a line only it runs shows as not covered" } else { "it may have data on more lines" };
     let failed: String = tested
         .failed_jobs
         .iter()
-        .map(|job| theme.paint(&format!("job `{job}` failed with no report: a line only it runs shows as not covered"), Style::Dim) + "\n")
+        .map(|job| theme.paint(&format!("job `{job}` failed with no report: {effect}"), Style::Dim) + "\n")
         .collect();
     format!("{name} {}\n{missed}{left_out}{failed}", summary(tested))
 }
 
 fn summary(tested: &Tested) -> String {
     let missed = tested.count(|added| &added.not_covered);
-    match missed + tested.count(|added| &added.covered) {
-        0 => "no report names a line it adds".to_owned(),
-        named => format!("{missed} of the {named} added lines a report names are not covered"),
+    let covered = tested.count(|added| &added.covered);
+    match missed {
+        0 => coverage::none_missed(covered),
+        _ => format!("{missed} of the {} added lines a report names are not covered", missed + covered),
     }
 }
 
@@ -152,7 +155,16 @@ mod tests {
     #[test]
     fn no_line_named_never_reads_as_all_covered() {
         let out = printed(&Ok(tested(&[(10, LineCoverage::Covered)])));
-        assert!(out.starts_with("!42 no report names a line it adds\n"), "{out}");
+        assert!(out.starts_with("!42 no added line has coverage data\n"), "{out}");
+    }
+
+    #[test]
+    fn a_covered_mr_says_so_of_the_lines_with_data_alone() {
+        let out = printed(&Ok(tested(&[(11, LineCoverage::Covered), (12, LineCoverage::Covered)])));
+        assert!(out.ends_with("job `e2e` failed with no report: it may have data on more lines\n"), "{out}");
+        assert!(out.starts_with("!42 all 2 added lines with coverage data are covered\n"), "{out}");
+        let out = printed(&Ok(tested(&[(11, LineCoverage::Covered)])));
+        assert!(out.starts_with("!42 the only added line with coverage data is covered\n"), "{out}");
     }
 
     #[test]

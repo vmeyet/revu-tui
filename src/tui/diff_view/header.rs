@@ -148,12 +148,14 @@ pub(super) fn header_lines<'a>(
     [first, Line::from(second)].into_iter().chain(below).collect()
 }
 
-/// The added lines no test ran, then the jobs that failed; nothing when no report names an added line.
+/// The added lines no test ran, then the jobs that failed as those may have run them; nothing when no report names one.
 fn coverage_spans<'a>(coverage: &MrCoverage, theme: Theme) -> Vec<Span<'a>> {
     let Some(count) = coverage.count() else { return vec![] };
+    if coverage.not_covered() == 0 {
+        return vec![Span::styled(count, Style::default().fg(theme.muted))];
+    }
     let failed = coverage.failed_jobs().map(|jobs| format!(", {jobs}")).unwrap_or_default();
-    let colour = if coverage.not_covered() > 0 { theme.danger } else { theme.muted };
-    vec![Span::styled(count, Style::default().fg(colour)), Span::styled(failed, Style::default().fg(theme.warn))]
+    vec![Span::styled(count, Style::default().fg(theme.danger)), Span::styled(failed, Style::default().fg(theme.warn))]
 }
 
 /// `merged` or `closed`; an open MR shows no word.

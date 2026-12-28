@@ -1,7 +1,7 @@
 //! The coverage of the open MR: asked once the MR is on screen, true for the head it was asked at and dropped with it.
 use super::pane::next_row;
 use super::{Action, App, MrKey, Open};
-use crate::coverage::AddedLines;
+use crate::coverage::{self, AddedLines};
 use crate::forge::{Coverage, Kind, LineCoverage, NoCoverage, Refs};
 use crate::review::{File, Place, Row, Side};
 use std::collections::BTreeMap;
@@ -75,8 +75,11 @@ impl MrCoverage {
 
     /// The count of the MR; `None` when no report names an added line.
     pub(crate) fn count(&self) -> Option<String> {
-        let named = self.covered + self.not_covered;
-        (named > 0).then(|| format!("{} of {named} added lines not covered", self.not_covered))
+        match (self.covered, self.not_covered) {
+            (0, 0) => None,
+            (covered, 0) => Some(coverage::none_missed(covered)),
+            (covered, missed) => Some(format!("{missed} of {} added lines not covered", covered + missed)),
+        }
     }
 
     /// The jobs that failed and sent no report, so the count may hold lines they ran.
@@ -105,8 +108,9 @@ impl MrCoverage {
     }
 
     fn count_and_failed_jobs(&self) -> Vec<String> {
-        let count = self.count().unwrap_or_else(|| "no coverage report names an added line".to_owned());
-        let failed = self.failed_jobs().map(|jobs| format!("{jobs} and sent no report: lines run nowhere else show as not covered"));
+        let count = self.count().unwrap_or_else(|| coverage::none_missed(0));
+        let effect = if self.not_covered > 0 { "lines run nowhere else show as not covered" } else { "more lines may have data" };
+        let failed = self.failed_jobs().map(|jobs| format!("{jobs} and sent no report: {effect}"));
         std::iter::once(count).chain(failed).collect()
     }
 }
@@ -441,8 +445,23 @@ mod tests {
     fn zu_says_so_when_no_report_names_a_file_of_the_mr() {
         let mut app = with_coverage(Coverage::default());
         press(&mut app, "zu");
-        assert_eq!(toast(&app), "no coverage report names an added line");
+        assert_eq!(toast(&app), "no added line has coverage data");
         assert!(app.shows_coverage);
+    }
+
+    #[test]
+    fn an_mr_with_no_line_missed_reads_as_covered_for_the_lines_with_data() {
+        let mut ran = crate::forge::FileCoverage::default();
+        ran.record(13, LineCoverage::Covered);
+        ran.record(14, LineCoverage::Covered);
+        let files = [("src/pay/charge.rs".to_owned(), ran)].into();
+        let mut app = with_coverage(Coverage { files, ..missing_a_job() });
+        assert_eq!(
+            app.coverage_on_the_cover().unwrap(),
+            "all 2 added lines with coverage data are covered · `e2e` failed and sent no report: more lines may have data"
+        );
+        let narrow = render(&mut app, 60, 22);
+        assert!(narrow.contains("  all 2 added lines with coverage data are covered  "), "{narrow}");
     }
 
     #[test]
@@ -548,7 +567,7 @@ mod tests {
         assert_eq!(toast(&app), "no coverage: no pipeline ran for it");
         app.apply(answered("bbbb", Ok(Coverage::default())));
         press(&mut app, "]u");
-        assert_eq!(toast(&app), "no coverage report names an added line");
+        assert_eq!(toast(&app), "no added line has coverage data");
         press(&mut app, ":set coverage=off");
         app.handle_key(code(KeyCode::Enter));
         press(&mut app, "]u");

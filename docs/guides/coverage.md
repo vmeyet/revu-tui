@@ -33,6 +33,7 @@ The bars come a moment after the diff, between the line number and the sign.
 | None | No report names the line, or it is a removed one |
 
 - The file's row counts the added lines no test ran, and the header counts them for the MR: `2 of 18 added lines not covered`.
+  With none, it says `all 18 added lines with coverage data are covered`: whether a test ran the others is not known.
 - Lines the MR did not change have bars too, but are never counted.
 - `]u` and `[u` go to the next and previous added line no test ran, across files; a folded file or hunk on the way opens.
 - The file tree, `t`, has the count of each file, as `▌2`.
@@ -58,6 +59,8 @@ revu coverage '!42'   # nothing after it: the MR of the current branch
 src/pay/charge.rs:12
 src/pay/charge.rs:13
 ```
+
+With no line to list, it says `all 18 added lines with coverage data are covered`, or `no added line has coverage data`.
 
 ## What counts
 
@@ -99,7 +102,7 @@ Both ways end with success: no coverage is an answer.
 - GitLab only, and Cobertura only.
 - A job that failed while allowed to and sent no report is named beside the count and under the list.
   In `--json` it is in `failed_jobs`.
-  A line only that job runs shows as not covered.
+  A line only that job runs shows as not covered, or has no data.
 - Bars read once are kept with the MR: they stay those of that pipeline until the diff changes, even if you run it again.
 - A job whose report expired before the others is not noticed.
 
