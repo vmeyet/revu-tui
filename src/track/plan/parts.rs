@@ -8,8 +8,6 @@ use std::collections::HashSet;
 /// A box inside a step, at any depth.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::track) struct Part {
-    /// `L1`; `None` for a box that names none.
-    pub(super) id: Option<String>,
     pub(super) is_ticked: bool,
     /// The box it is inside of, by its place among the parts of the step: always an earlier one.
     pub(super) within: Option<usize>,
@@ -24,10 +22,19 @@ pub(super) struct Needs {
     pub(super) parts: Vec<PartPlace>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct PartPlace {
-    pub(super) step: usize,
-    pub(super) part: usize,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in crate::track) struct PartPlace {
+    pub(in crate::track) step: usize,
+    pub(in crate::track) part: usize,
+}
+
+/// The parts of a plan that have MRs of their own.
+#[derive(Default)]
+pub(in crate::track) struct PartWork {
+    /// All that merged are on `main`.
+    pub(in crate::track) merged: HashSet<PartPlace>,
+    /// An MR is still open, whatever else merged.
+    pub(in crate::track) open: HashSet<PartPlace>,
 }
 
 /// How many of the boxes right inside a step are done; each speaks for the ones inside it.
@@ -62,9 +69,8 @@ pub(in crate::track) struct PartsDone<'p> {
 }
 
 impl<'p> PartsDone<'p> {
-    /// `is_merged` says whether an MR did the part of this id in the step at this place.
-    pub(in crate::track) fn new(plan: &'p Plan, is_merged: impl Fn(usize, &str) -> bool) -> Self {
-        let done = plan.steps.iter().enumerate().map(|(at, step)| which_are_done(&step.parts, |id| is_merged(at, id)));
+    pub(in crate::track) fn new(plan: &'p Plan, work: &PartWork) -> Self {
+        let done = plan.steps.iter().enumerate().map(|(at, step)| which_are_done(at, &step.parts, work));
         Self { steps: &plan.steps, done: done.collect() }
     }
 
@@ -117,13 +123,19 @@ fn with_outer(parts: &[Part], at: usize) -> impl Iterator<Item = &Part> {
     std::iter::successors(Some(&parts[at]), |part| part.within.map(|outer| &parts[outer]))
 }
 
-/// A part is done when it is ticked, when an MR of it is merged, when all inside it is, or when the one it is inside of is.
-pub(super) fn which_are_done(parts: &[Part], is_merged: impl Fn(&str) -> bool) -> Vec<bool> {
+/// Which `parts` of the step at `step` are done: ticked, with an MR merged, with all inside done, or inside one that is. A part with an
+/// MR still open, on it or on one inside it, is not.
+fn which_are_done(step: usize, parts: &[Part], work: &PartWork) -> Vec<bool> {
     let mut done = vec![false; parts.len()];
+    let mut has_open_mr = vec![false; parts.len()];
     let mut is_all_inside_done: Vec<Option<bool>> = vec![None; parts.len()];
     for (at, part) in parts.iter().enumerate().rev() {
-        done[at] = part.is_ticked || part.id.as_deref().is_some_and(&is_merged) || is_all_inside_done[at] == Some(true);
+        let place = PartPlace { step, part: at };
+        has_open_mr[at] |= work.open.contains(&place);
+        let is_finished = part.is_ticked || work.merged.contains(&place) || is_all_inside_done[at] == Some(true);
+        done[at] = is_finished && !has_open_mr[at];
         if let Some(outer) = part.within {
+            has_open_mr[outer] |= has_open_mr[at];
             is_all_inside_done[outer] = Some(done[at] && is_all_inside_done[outer] != Some(false));
         }
     }
@@ -258,12 +270,52 @@ mod tests {
     }
 
     #[test]
+    fn a_box_that_names_a_step_or_a_decision_is_no_part() {
+        let steps =
+            "- [ ] **A. a.**\n- [ ] **B. b.**\n- [ ] **C. c.**\n  - [x] A. the table\n  - [x] D1 the format\n- [ ] **D. d.** Needs C.\n";
+        let track = track(&format!("{steps}\n## Decisions\n- **D1. CSV only.** Why.\n"));
+        assert_eq!((stage(&track, "C"), step(&track, "C").parts, stage(&track, "D")), (CanStart, None, Waits));
+    }
+
+    #[test]
+    fn two_capitals_label_a_note_and_name_no_part() {
+        let track = track("- [ ] **A. a.**\n  - [x] QA: open the page.\n  - [x] CI: green.\n- [ ] **B. b.** Needs A.\n");
+        assert_eq!((stage(&track, "A"), step(&track, "A").parts, stage(&track, "B")), (CanStart, None, Waits));
+    }
+
+    #[test]
+    fn a_part_needs_the_one_of_its_own_step_when_two_steps_have_that_name() {
+        let first = "- [ ] **A. a.**\n  - [ ] T1. x.\n";
+        let track = track(&format!("{first}- [ ] **B. b.**\n  - [x] T1. y.\n  - [ ] T2. z. Needs T1.\n- [ ] **C. c.** Needs T1.\n"));
+        assert_eq!((stage(&track, "B"), stage(&track, "C"), needs(&track, "C")), (CanStart, Waits, vec!["A".to_owned()]));
+    }
+
+    #[test]
+    fn what_stands_under_a_note_is_about_its_step() {
+        let of =
+            |under: &str| track(&format!("- [ ] **A. a.**\n- [ ] **B. b.**\n  - [ ] Write it.\n    {under}\n- [ ] **C. c.** Needs A.\n"));
+        for (under, expected) in [("Needs A.", Waits), ("- Needs A.", Waits), ("Blocked by the quota.", Blocked)] {
+            assert_eq!(stage(&of(under), "B"), expected, "{under}");
+        }
+        let done_when = of("Done when: it reads.").steps.remove(1).notes.unwrap().done_when;
+        assert_eq!(done_when.as_deref(), Some("it reads"));
+    }
+
+    #[test]
     fn an_open_mr_on_a_part_keeps_its_step_in_review() {
         let steps = "- [ ] **A. a.**\n  - [x] A1. x.\n  - [ ] Q2. y.\n- [ ] **B. b.** Needs Q2.\n";
         let track = with_mrs(steps, vec![QueueMr { merge_verdict: MergeVerdict::NotAllowed, ..doing("Q2") }]);
         assert_eq!((stage(&track, "A"), stage(&track, "B")), (InReview, Waits), "whatever its id starts with");
         assert_eq!(step(&track, "A").parts_words(), None);
         assert_eq!(can_start(&[track]), []);
+    }
+
+    #[test]
+    fn a_ticked_part_with_an_open_mr_is_not_done() {
+        for part in ["K1", "K1a"] {
+            let steps = "- [ ] **K. a.**\n  - [x] K1. x.\n    - [x] K1a. y.\n  - [ ] K2. z.\n- [ ] **M. b.** Needs K1.\n";
+            assert_eq!(stage(&with_mrs(steps, vec![doing(part)]), "M"), Waits, "{part}");
+        }
     }
 
     #[test]

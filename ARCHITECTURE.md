@@ -143,7 +143,7 @@ Building the tracks: `revu tracks` and the page both fill `track::Inputs`, and `
    `Track::is_mine` is one whose plan I wrote first, or with an MR of mine on a step the plan lists, merged or not; a stack is mine by any of its MRs.
    READY and TO REVIEW decide which MRs wait for my review, so the "needs me" rules apply to tracks too; one in READY with another person as reviewer waits on them (`turn::waits_for_my_review`).
    A step is merged when no MR of it is open and one merged, or the plan ticks it; the merged MRs come from the `Memory`.
-   One that does a part of a step, `#A1` where the plan lists `A` or a number on a box inside it, does not end it: it does that part (`Share::Parts`).
+   One that does a part of a step, `#A1` where the plan lists `A` or a number on a box inside it, does not end it: it does that part (`Share::Parts`), which is not done while another MR of it is open.
    A step whose boxes inside are all done is merged too (`PartsDone`, one loop over the parts and never a recursion, as a plan is anybody's text); with some left it waits for what the next open one needs.
    A merged MR of a part the plan has no box for keeps the step in review until the plan ticks it or an MR of the whole step merges.
    One merged into the branch of an MR still open is not on `main` yet: its step stays in review and frees nothing (`merged_steps`), whatever track that MR is in, or none (`record::Branches`).

@@ -78,8 +78,8 @@ pub(super) struct UnresolvedPart {
 /// An MR that does a part of a step.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::track) struct PartMr {
-    /// `None` for a box with no id.
-    pub(in crate::track) part: Option<String>,
+    /// The place of its box among those inside the step.
+    pub(in crate::track) part: usize,
     pub(in crate::track) mr: WrittenMr,
 }
 
@@ -108,11 +108,13 @@ impl<'a> Titled<'a> {
         Self { id, title, body: body.trim_start_matches([',', '.', ':', ' ']) }
     }
 
-    /// Its id as a part of `step`, where a first word that starts with the one of the step is enough: `L1 the reader`.
-    fn id_in(&self, step: &str) -> Option<&'a str> {
+    /// Its id as a part of `step`, where a first word that starts with the one of the step is enough: `L1 the reader`. A box that
+    /// opens on a `reserved` id is about that step or that decision, and one on two capitals has a label: `QA: open the page`.
+    fn id_in(&self, step: &str, reserved: &HashSet<&str>) -> Option<&'a str> {
         let is_number = |id: &str| id.bytes().all(|digit| digit.is_ascii_digit());
+        let is_label = |id: &str| id.len() == 2 && id.bytes().all(|letter| letter.is_ascii_uppercase());
         let first_word = || self.title.split_whitespace().next().filter(|word| is_part_name(word, step));
-        self.id.or_else(first_word).filter(|id| !is_number(id))
+        self.id.or_else(first_word).filter(|id| !is_number(id) && !is_label(id) && !reserved.contains(id))
     }
 }
 
@@ -142,15 +144,18 @@ impl UnresolvedStep {
         ItemKind::Step(head)
     }
 
-    /// The ids of the boxes inside the step, which goes by `id`, each with its place among them.
-    pub(super) fn part_ids(&self, id: &str) -> impl Iterator<Item = (usize, &str)> {
+    /// The ids of the boxes inside the step, which goes by `id`, each with its place among them. `reserved` are the ids of the steps
+    /// and the decisions of the plan.
+    pub(super) fn part_ids(&self, id: &str, reserved: &HashSet<&str>) -> impl Iterator<Item = (usize, &str)> {
         let boxes = self.blocks.iter().filter_map(PartBox::read).enumerate();
-        boxes.filter_map(move |(at, part)| Some((at, part.titled.id_in(id)?)))
+        boxes.filter_map(move |(at, part)| Some((at, part.titled.id_in(id, reserved)?)))
     }
 
     /// `names` are the steps of the plan and their parts; the step itself goes by `id`. What a box inside the step says is about
-    /// that part alone, and stays in the text of the step.
-    pub(super) fn details(&self, id: &str, names: &HashSet<&str>) -> StepDetails {
+    /// that part alone, and stays in the text of the step. When no box has an id they are notes: what stands under one is about
+    /// the step.
+    pub(super) fn details(&self, id: &str, names: &HashSet<&str>, reserved: &HashSet<&str>) -> StepDetails {
+        let has_parts = self.part_ids(id, reserved).next().is_some();
         let mut details = StepDetails::default();
         let mut kept: Vec<String> = vec![];
         let mut innermost: Option<usize> = None;
@@ -160,19 +165,19 @@ impl UnresolvedStep {
                 innermost = part.within;
             }
             if let Some(part) = PartBox::read(block) {
-                details.open_part(&part, block.indent, innermost, id, names);
+                details.open_part(&part, part.titled.id_in(id, reserved), block.indent, innermost, names);
                 innermost = Some(details.parts.len() - 1);
                 kept.push(block.text.clone());
             } else if block.is_code {
                 kept.push(block.text.clone());
-            } else if let Some(at) = innermost {
+            } else if let Some(at) = innermost.filter(|_| has_parts) {
                 details.take_under_part(at, block, names);
                 kept.push(block.text.clone());
             } else {
-                kept.extend(details.take(block, names));
+                kept.extend(details.take(block, innermost, names));
             }
         }
-        if details.parts.iter().all(|part| part.id.is_none()) {
+        if !has_parts {
             details.parts.clear();
         }
         details.text = kept.join("\n");
@@ -196,9 +201,9 @@ impl<'a> PartBox<'a> {
 }
 
 impl StepDetails {
-    fn open_part(&mut self, part: &PartBox<'_>, indent: usize, within: Option<usize>, step: &str, names: &HashSet<&str>) {
+    fn open_part(&mut self, part: &PartBox<'_>, id: Option<&str>, indent: usize, within: Option<usize>, names: &HashSet<&str>) {
         let PartBox { is_ticked, titled } = part;
-        let id = titled.id_in(step).map(str::to_owned);
+        let id = id.map(str::to_owned);
         self.parts.push(UnresolvedPart { id, is_ticked: *is_ticked, within, indent, waits: Waits::default() });
         for text in [titled.title, titled.body] {
             self.take_in_part(self.parts.len() - 1, text, false, names);
@@ -211,13 +216,13 @@ impl StepDetails {
     }
 
     fn take_in_part(&mut self, part: usize, text: &str, is_bullet: bool, names: &HashSet<&str>) {
-        let UnresolvedPart { id, waits, .. } = &mut self.parts[part];
-        let mrs = waits.take(text, is_bullet, names).into_iter().flat_map(|prose| prose.mrs);
-        self.part_mrs.extend(mrs.map(|mr| PartMr { part: id.clone(), mr }));
+        let mrs = self.parts[part].waits.take(text, is_bullet, names).into_iter().flat_map(|prose| prose.mrs);
+        self.part_mrs.extend(mrs.map(|mr| PartMr { part, mr }));
     }
 
-    /// Takes in a block of the step itself, and gives what is left of it for the text.
-    fn take(&mut self, block: &Block, names: &HashSet<&str>) -> Option<String> {
+    /// Takes in a block about the step itself, and gives what is left of it for the text. An MR it writes under the box at `note`
+    /// does that box only.
+    fn take(&mut self, block: &Block, note: Option<usize>, names: &HashSet<&str>) -> Option<String> {
         let text = without_bullet(&block.text).unwrap_or(&block.text);
         let bullet = &block.text[..block.text.len() - text.len()];
         let mut left: Vec<&str> = vec![];
@@ -227,7 +232,10 @@ impl StepDetails {
                 continue;
             }
             left.push(sentence);
-            self.mrs.extend(mrs);
+            match note {
+                Some(part) => self.part_mrs.extend(mrs.into_iter().map(|mr| PartMr { part, mr })),
+                None => self.mrs.extend(mrs),
+            }
         }
         (!left.is_empty()).then(|| format!("{bullet}{}", left.join(" ")))
     }

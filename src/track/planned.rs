@@ -2,7 +2,7 @@
 use super::guess::{self, Authors, Guess, Unplaced};
 use super::links::{Claim, LinkedPlan, PlanLinks, Share, once_each};
 use super::order::StepNeed;
-use super::plan::{PartMr, PartsDone, Plan, PlanSignature, StepNotes, WrittenMr};
+use super::plan::{PartMr, PartPlace, PartWork, PartsDone, Plan, PlanSignature, StepNotes, WrittenMr};
 use super::record::{Branches, History};
 use super::{MatchedBy, Member, Outline, OutlineStep, Role, StepId, TrackId, order, stack};
 use crate::forge::{Hosts, MrKey, MrState, ProjectPath, QueueMr};
@@ -183,8 +183,7 @@ fn merged_into<'b>(rows: &'b [&QueueMr], places: &[Option<Place>], history: &His
 impl PlacedMrs<'_, '_> {
     /// `plan` with the MRs at `members`: its own steps, then the ones it does not list.
     fn outline(&self, plans: &Plans, plan: &Plan, members: &[usize], guesses: Vec<Guess>) -> Outline {
-        let merged_parts = self.merged_parts(members);
-        let parts = PartsDone::new(plan, |step, part| merged_parts.contains(&(step, part)));
+        let parts = PartsDone::new(plan, &self.part_work(members));
         let mut steps: Vec<OutlineStep> = (0..plan.steps.len()).map(|at| listed(plan, &parts, at)).collect();
         for &row in members {
             let Some(place) = &self.places[row] else { continue };
@@ -220,12 +219,20 @@ impl PlacedMrs<'_, '_> {
         }
     }
 
-    /// The parts that an MR among `members` did, by the place of their step: one still off `main` is not done.
-    fn merged_parts(&self, members: &[usize]) -> HashSet<(usize, &str)> {
-        let is_on_main = |mr: &QueueMr| self.history.is_merged(mr) && !self.branches.is_below_an_open_one(mr);
-        let places = members.iter().filter(|&&row| is_on_main(self.rows[row])).filter_map(|&row| self.places[row].as_ref());
+    fn part_work(&self, members: &[usize]) -> PartWork {
+        let has_merged = |mr: &QueueMr| self.history.is_merged(mr);
+        let is_off_main = |mr: &QueueMr| self.branches.is_below_an_open_one(mr);
+        let on_main = self.parts_claimed(members, |mr| has_merged(mr) && !is_off_main(mr));
+        let off_main = self.parts_claimed(members, |mr| has_merged(mr) && is_off_main(mr));
+        let open = self.parts_claimed(members, |mr| self.history.state_of(mr) == MrState::Open);
+        PartWork { merged: &on_main - &off_main, open }
+    }
+
+    /// The parts done by the MRs at `members` that are `wanted`.
+    fn parts_claimed(&self, members: &[usize], wanted: impl Fn(&QueueMr) -> bool) -> HashSet<PartPlace> {
+        let places = members.iter().filter(|&&row| wanted(self.rows[row])).filter_map(|&row| self.places[row].as_ref());
         let claims = places.flat_map(|place| if let Work::Steps(claims) = &place.work { claims.as_slice() } else { &[] });
-        claims.flat_map(|claim| claim.share.parts().into_iter().flatten().map(|part| (claim.step, part.as_str()))).collect()
+        claims.flat_map(|claim| claim.share.parts().into_iter().flatten().map(|&part| PartPlace { step: claim.step, part })).collect()
     }
 
     /// What must merge before the MR at `row`.
@@ -313,7 +320,7 @@ impl<'p> Index<'p> {
             }
             for (step, listed) in read.steps.iter().enumerate() {
                 let claim = |share: Share| ClaimIn { plan, claim: Claim { step, share } };
-                let of_part = |PartMr { part, mr }: &'p PartMr| (mr, claim(Share::Parts(part.iter().cloned().collect())));
+                let of_part = |PartMr { part, mr }: &'p PartMr| (mr, claim(Share::Parts(vec![*part])));
                 let written = listed.mrs.iter().map(|mr| (mr, claim(Share::Whole))).chain(listed.part_mrs.iter().map(of_part));
                 for (reference, claim) in written.filter_map(|(mr, claim)| Some((reference(mr, &plans.project, hosts)?, claim))) {
                     index.by_reference.entry(reference).or_default().push(claim);

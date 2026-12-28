@@ -24,13 +24,13 @@ pub(super) struct Claim {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Share {
     Whole,
-    /// The ones of these ids, `A1` where the plan has `A`. A box with no id gives none.
-    Parts(Vec<String>),
+    /// The ones at these places in the step: none for `A1` where the plan has `A` and no box `A1`.
+    Parts(Vec<usize>),
 }
 
 impl Share {
     /// `None` for the whole step.
-    pub(super) fn parts(&self) -> Option<&[String]> {
+    pub(super) fn parts(&self) -> Option<&[usize]> {
         if let Self::Parts(parts) = self { Some(parts) } else { None }
     }
 
@@ -177,13 +177,13 @@ pub(super) fn once_each(claims: impl Iterator<Item = Claim>) -> Vec<Claim> {
 /// counts, since a word may read as a step.
 pub(super) fn claims_in(plan: &Plan, said: &str) -> Vec<Claim> {
     let first = first_id(said);
-    if is_line(first) && !plan.has_step(first) {
+    if is_line(first) && !plan.lists(first) {
         return vec![];
     }
     let list = list_in(said);
     let is_list = list.is_whole && list.ids.first().is_some_and(|id| id == first);
     let ids = if is_list { list.ids } else { vec![first.to_owned()] };
-    let share = |id: &str| plan.part_id(id).map_or(Share::Whole, |part| Share::Parts(vec![part]));
+    let share = |id: &str| plan.parts_named(id).map_or(Share::Whole, Share::Parts);
     once_each(ids.iter().filter_map(|id| Some(Claim { step: plan.step_named(id)?, share: share(id) })))
 }
 
@@ -382,6 +382,14 @@ mod tests {
     }
 
     #[test]
+    fn a_part_the_plan_lists_is_linked_even_when_it_reads_as_a_line() {
+        let plans = [plan(PATH, "- [ ] **K. Rows.**\n- [ ] **L. Links.**\n  - [ ] L1. The reader.\n")];
+        for (part, step) in [("L1", "L"), ("L2", ""), ("L1-L9", "")] {
+            assert_eq!(linked(&plans, &format!("Plan: {PATH}#{part}")), step, "{part}");
+        }
+    }
+
+    #[test]
     fn a_step_with_no_letter_goes_by_its_number_and_a_range_names_none() {
         let plans = [plan(PATH, "- [ ] One\n- [ ] Two\n- [ ] Three\n\n## Follow-ups\n\n- [ ] Later\n")];
         for (said, step) in [
@@ -422,7 +430,7 @@ mod tests {
     #[test]
     fn a_part_claims_no_more_of_its_step_unless_the_whole_step_is_linked_too() {
         let claims = |said: &str| PlanLinks::new(&lettered(), std::iter::empty()).read(&said.replace("PATH", PATH), MR).unwrap().claims;
-        assert_eq!(claims("Plan: PATH#A1"), [Claim { step: 0, share: Share::Parts(vec!["A1".into()]) }]);
+        assert_eq!(claims("Plan: PATH#A1"), [Claim { step: 0, share: Share::Parts(vec![]) }]);
         assert_eq!(claims("Plan: PATH#A1, A"), [Claim { step: 0, share: Share::Whole }]);
     }
 

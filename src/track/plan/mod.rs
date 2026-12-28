@@ -6,14 +6,14 @@ mod questions;
 mod step;
 
 pub(crate) use parts::PartCount;
-pub(super) use parts::PartsDone;
+pub(super) use parts::{PartPlace, PartWork, PartsDone};
 pub(crate) use questions::{Blocker, OpenQuestion};
 pub(super) use step::{LeadingIds, PartMr, WrittenMr};
 
 use super::order::{self, Need};
 use super::{Role, StepId, hash_of};
 use lines::{Block, Line};
-use parts::{Needs, Part, PartPlace, which_are_done};
+use parts::{Needs, Part};
 use questions::OpenQuestions;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -146,7 +146,7 @@ impl Plan {
         let after = steps_in(&read("Follow-ups"), Role::After, &mut problems);
         let decisions: Vec<Decision> = lines::blocks(&read("Decisions")).iter().filter_map(decision).take(MOST_DECISIONS).collect();
         let listed = with_unique_ids([before, steps, after].into_iter().flatten(), &mut problems);
-        let names = Names::new(&listed);
+        let names = Names::new(&listed, &decisions);
         let said = Said { decisions: &decisions, questions: &OpenQuestions::read(&read("Open questions")) };
         let (steps, has_needs) = with_needs(&listed, &names, &said, &mut problems);
         let parts = names.parts_in_lower_case();
@@ -201,28 +201,28 @@ impl Plan {
         itself.or_else(by_its_name).or_else(|| steps.find(|&at| self.steps[at].id.0.eq_ignore_ascii_case(id)))
     }
 
-    /// The part `id` names rather than a step, as the plan writes it when it has a box for it: `A1` where the plan lists `A`.
-    pub(super) fn part_id(&self, id: &str) -> Option<String> {
+    /// The places in its step of what `id` names there, `None` when it names the step itself. For `A1` where the plan lists `A` and has
+    /// no box `A1`, no place at all.
+    pub(super) fn parts_named(&self, id: &str) -> Option<Vec<usize>> {
         let step = &self.steps[self.step_named(id)?];
-        let written = self.part_named(id).and_then(|place| self.steps[place.step].parts[place.part].id.as_deref());
-        (!step.id.0.eq_ignore_ascii_case(id)).then(|| written.unwrap_or(id).to_owned())
+        let listed = self.part_named(id).map(|place| place.part);
+        (!step.id.0.eq_ignore_ascii_case(id)).then(|| listed.into_iter().collect())
     }
 
     fn part_named(&self, id: &str) -> Option<PartPlace> {
         self.parts.get(&id.to_ascii_lowercase()).copied()
     }
 
-    pub(super) fn has_step(&self, id: &str) -> bool {
-        self.steps.iter().any(|step| step.id.0 == id)
+    /// Whether the plan writes `id` itself, on a step or on a part of one.
+    pub(super) fn lists(&self, id: &str) -> bool {
+        self.steps.iter().any(|step| step.id.0 == id) || self.part_named(id).is_some()
     }
 
     /// Follow-ups do not count: a track is done without them.
     pub(super) fn has_work_left(&self) -> bool {
-        let is_done = |step: &PlanStep| {
-            let parts = which_are_done(&step.parts, |_| false);
-            step.notes.is_ticked || (!parts.is_empty() && parts.into_iter().all(|is_done| is_done))
-        };
-        self.steps.iter().any(|step| step.role != Role::After && !is_done(step))
+        let parts = PartsDone::new(self, &PartWork::default());
+        let is_done = |at: usize| self.steps[at].notes.is_ticked || parts.count_of(at).is_some_and(PartCount::is_all);
+        self.steps.iter().enumerate().any(|(at, step)| step.role != Role::After && !is_done(at))
     }
 }
 
@@ -297,30 +297,48 @@ fn with_unique_ids(listed: impl Iterator<Item = LetteredStep>, problems: &mut Ve
 struct Names<'a> {
     steps: HashMap<&'a str, usize>,
     parts: HashMap<&'a str, PartPlace>,
+    /// By the place of their step too, as two steps may have a part of the same name.
+    parts_by_step: HashMap<(usize, &'a str), PartPlace>,
+    /// The ids no part goes by: those of the steps and of the decisions.
+    reserved: HashSet<&'a str>,
 }
 
 impl<'a> Names<'a> {
-    fn new(listed: &'a [LetteredStep]) -> Self {
-        let mut parts = HashMap::new();
+    fn new(listed: &'a [LetteredStep], decisions: &'a [Decision]) -> Self {
+        let steps: HashMap<&str, usize> = listed.iter().enumerate().map(|(at, step)| (step.id.as_str(), at)).collect();
+        let reserved = steps.keys().copied().chain(decisions.iter().map(|decision| decision.id.as_str())).collect();
+        let (mut parts, mut parts_by_step) = (HashMap::new(), HashMap::new());
         for (step, listed) in listed.iter().enumerate() {
-            for (part, id) in listed.head.part_ids(&listed.id) {
-                parts.entry(id).or_insert(PartPlace { step, part });
+            for (part, id) in listed.head.part_ids(&listed.id, &reserved) {
+                let place = PartPlace { step, part };
+                parts.entry(id).or_insert(place);
+                parts_by_step.entry((step, id)).or_insert(place);
             }
         }
-        Self { steps: listed.iter().enumerate().map(|(at, step)| (step.id.as_str(), at)).collect(), parts }
+        Self { steps, parts, parts_by_step, reserved }
     }
 
     fn all(&self) -> HashSet<&'a str> {
         self.steps.keys().chain(self.parts.keys()).copied().collect()
     }
 
-    fn places_of(&self, needs: &[String]) -> Needs {
+    /// What a step needs.
+    fn needs_of_step(&self, needs: &[String]) -> Needs {
+        self.places_of(needs, |need| self.parts.get(need))
+    }
+
+    /// What a part of the step at `step` needs: of two parts of one name, the one of its own step.
+    fn needs_of_part(&self, step: usize, needs: &[String]) -> Needs {
+        self.places_of(needs, |need| self.parts_by_step.get(&(step, need)).or_else(|| self.parts.get(need)))
+    }
+
+    fn places_of<'n>(&self, needs: &'n [String], part_named: impl Fn(&'n str) -> Option<&PartPlace>) -> Needs {
         let mut seen = HashSet::new();
         let needs: Vec<&str> = needs.iter().map(String::as_str).filter(|need| seen.insert(*need)).collect();
         let is_step = |need: &&&str| self.steps.contains_key(**need);
         Needs {
             steps: needs.iter().filter_map(|need| self.steps.get(need).copied()).collect(),
-            parts: needs.iter().filter(|need| !is_step(need)).filter_map(|need| self.parts.get(need).copied()).collect(),
+            parts: needs.iter().filter(|need| !is_step(need)).filter_map(|need| part_named(need).copied()).collect(),
         }
     }
 
@@ -338,8 +356,8 @@ struct Said<'a> {
 /// The steps with their needs looked up, and whether any of them says what it needs.
 fn with_needs(listed: &[LetteredStep], names: &Names<'_>, said: &Said<'_>, problems: &mut Vec<Problem>) -> (Vec<PlanStep>, bool) {
     let all_names = names.all();
-    let details: Vec<StepDetails> = listed.iter().map(|step| step.head.details(&step.id, &all_names)).collect();
-    let needs: Vec<Needs> = details.iter().map(|details| names.places_of(&details.waits.needs)).collect();
+    let details: Vec<StepDetails> = listed.iter().map(|step| step.head.details(&step.id, &all_names, &names.reserved)).collect();
+    let needs: Vec<Needs> = details.iter().map(|details| names.needs_of_step(&details.waits.needs)).collect();
     let has_needs = needs.iter().any(|needs| !needs.steps.is_empty() || !needs.parts.is_empty());
     let (steps_needed, parts_needed): (Vec<_>, Vec<_>) = needs.into_iter().map(|needs| (needs.steps, needs.parts)).unzip();
     let steps_needed = without_circles(steps_needed, listed, problems);
@@ -378,7 +396,7 @@ fn part_of(step: &LetteredStep, part: UnresolvedPart, names: &Names<'_>, questio
     let is_open = !is_ticked && !step.head.is_ticked;
     let named = id.as_deref().unwrap_or(&step.id);
     let blocker = if is_open { blocker(named, &waits, questions, step.head.line, problems) } else { None };
-    Part { needs: names.places_of(&waits.needs), blocker, id, is_ticked, within }
+    Part { needs: names.needs_of_part(names.steps[step.id.as_str()], &waits.needs), blocker, is_ticked, within }
 }
 
 fn without_circles(mut needs: Vec<Vec<usize>>, listed: &[LetteredStep], problems: &mut Vec<Problem>) -> Vec<Vec<usize>> {

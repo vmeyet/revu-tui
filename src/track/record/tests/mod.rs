@@ -584,6 +584,34 @@ fn an_mr_the_plan_writes_on_a_part_does_not_end_the_step() {
     assert_eq!(stages(&tracks(&memory, &open([]), Some(&plans))), [step("A", Stage::CanStart), step("B", Stage::Waits)]);
 }
 
+#[test]
+fn a_merged_mr_does_the_box_it_is_written_on_even_with_no_id() {
+    let text = "## Steps\n- [ ] **K. Job.**\n  - [x] K1 the table\n  - [ ] The docs. !7\n- [ ] **M. Rows.** Needs K.\n";
+    let plans = Plans { project: "acme/widgets".into(), plans: vec![Plan::parse(PATH, text).unwrap()] };
+    let docs = mr(7, "nina", "x", "main");
+    let memory = landed(Memory::default(), &open([docs.clone()]), Some(&plans)).with_found(vec![found(&docs, MrState::Merged)]);
+    assert_eq!(stages(&tracks(&memory, &open([]), Some(&plans))), [step("K", Stage::Merged), step("M", Stage::CanStart)]);
+}
+
+#[test]
+fn a_part_with_a_merged_mr_and_one_not_on_main_yet_is_not_done() {
+    let text = "## Steps\n- [ ] **K. Job.**\n  - [ ] K1 the table\n  - [ ] K2 the worker\n- [ ] **M. Rows.** Needs K1.\n";
+    let plans = Plans { project: "acme/widgets".into(), plans: vec![Plan::parse(PATH, text).unwrap()] };
+    let doing =
+        |number, source: &str, target: &str| QueueMr { description: format!("Plan: {PATH}#K1"), ..mr(number, "nina", source, target) };
+    let (merged, base) = (doing(1, "x", "main"), mr(3, "nina", "base", "main"));
+    let (still_open, into_base) = (doing(2, "y", "main"), doing(2, "y", "base"));
+    let is_met = |left: &[QueueMr], also_merged: Option<&QueueMr>| {
+        let all: Vec<QueueMr> = [&merged].into_iter().chain(also_merged).chain(left).cloned().collect();
+        let gone = [&merged].into_iter().chain(also_merged).map(|mr| found(mr, MrState::Merged)).collect();
+        let memory = landed(Memory::default(), &open(all), Some(&plans)).with_found(gone);
+        stages(&tracks(&memory, &open(left), Some(&plans))).contains(&step("M", Stage::CanStart))
+    };
+    assert!(is_met(&[], None));
+    assert!(!is_met(&[still_open], None), "the other one is open");
+    assert!(!is_met(&[base], Some(&into_base)), "the other one merged into the branch of an open one");
+}
+
 /// `mr` merged, saying it does `part` of the plan.
 fn merged_doing(part: &str, plans: &Plans) -> Track {
     let mr = QueueMr { description: format!("Plan: {PATH}#{part}"), ..mr(1, "nina", "x", "main") };

@@ -257,12 +257,20 @@ A box inside a step is a part of it, at any depth, as soon as one box of the ste
 ```
 
 A part is done when it is ticked, when its MR merged, or when every box inside it is done.
+It is not done while an MR of it, or of a box inside it, is open.
 
 - `D` waits for `B1` only, so it can start here, before `B` is merged.
 - `B` shows `1 of 2 parts done`, and waits for what its next open part needs: `C`.
 - With all its parts done, a step is merged even when its own box is not ticked, and `TO CHECK` says so.
 
 A part has no row and never counts in `2 of 6 merged`.
+
+A box that starts with the id of a step or a decision, such as `D1`, has no id of its own.
+Nor has one that starts with a number, or with two capitals such as `QA:`.
+When no box of a step has an id, they are notes, and ticking them does not merge the step.
+`Needs A` on a line under a note is about the step.
+When two steps have a part `T1`, `Needs T1` on a part means the one of its own step first.
+On a step, it means the first `T1` of the plan.
 
 ## Link an MR to its step
 
