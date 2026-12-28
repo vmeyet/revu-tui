@@ -360,7 +360,10 @@ fn waiting_line(app: &App, waiting: &Waiting<'_>, columns: &Columns, selected: b
     let size = mr.filter(|_| is_very_wide).and_then(size_words);
     let author = mr.filter(|_| is_very_wide || (columns.names_author && !track.is_mine)).map(|mr| author_of(app, mr));
     let age = turn.since.map(|since| age(app, since));
-    let meta = truncate(&joined([size, author, age]), columns.meta.saturating_sub(3));
+    let meta_w = columns.meta.saturating_sub(3);
+    let overflow = joined([size.clone(), author.clone(), age.clone()]).width().saturating_sub(meta_w);
+    let short_author = author.map(|author| truncate(&author, author.width().saturating_sub(overflow)));
+    let meta = truncate(&joined([size, short_author, age]), meta_w);
     spread(left, vec![Span::styled(format!("{meta} "), Style::default().fg(theme.faded)), badge], width)
 }
 

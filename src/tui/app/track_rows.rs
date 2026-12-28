@@ -258,6 +258,20 @@ mod tests {
     }
 
     #[test]
+    fn a_long_author_name_is_cut_before_the_age_of_a_waiting_step() {
+        let mut sections = three_tracks();
+        for mr in sections.to_review.iter_mut().chain(&mut sections.open).filter(|mr| mr.author == "omar") {
+            mr.author_name = "Bartholomew Featherstonehaugh the Third".into();
+        }
+        let mut app = on_tracks(sections);
+        app.people = People::Name;
+        for (width, shown) in [(110, "Bartholomew… · 1d"), (170, "+180 −31 · Bartholomew Fe… · 1d")] {
+            let screen = render(&mut app, width, 40);
+            assert!(screen.contains(shown), "{width}:\n{screen}");
+        }
+    }
+
+    #[test]
     fn a_finished_track_says_how_long_it_still_shows_in_each_section() {
         for author in ["nina", "lea"] {
             let mut app = scoped_app();
