@@ -20,6 +20,7 @@ A key like `]n` is two keys in a row: `]`, then `n`.
 | `tab` `S-tab` | next, previous file |
 | `]c` `[c` | next, previous hunk |
 | `]n` `[n` | next, previous open conversation |
+| `]u` `[u` | next, previous added line no test ran |
 | `n` `N` | the same, while no search is on |
 | `]m` `[m` | next, previous MR of the queue or track |
 
@@ -138,6 +139,7 @@ The old ones keep working.
 |---|---|
 | `]c` `[c` | `)c` `(c` |
 | `]n` `[n` | `)n` `(n` |
+| `]u` `[u` | `)u` `(u` |
 | `]m` `[m` | `)m` `(m` |
 
 ## Actions you can bind
@@ -149,6 +151,8 @@ A bound key adds to the default key, it does not replace it.
 |---|---|
 | `next_thread` | `]n` |
 | `prev_thread` | `[n` |
+| `next_not_covered` | `]u` |
+| `prev_not_covered` | `[u` |
 | `next_hunk` | `]c` |
 | `prev_hunk` | `[c` |
 | `next_file` | `tab` |

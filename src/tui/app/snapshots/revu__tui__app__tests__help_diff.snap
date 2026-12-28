@@ -17,18 +17,18 @@ expression: "render(&mut app, 100, 30)"
 │      15     │    tab S-tab  next, previous file                                   │              │
 │      16     │        ]c [c  next, previous hunk                                   │              │
 │     ▾ @@ -40│        ]n [n  next, previous open conversation                      │              │
-│      41  fn │          n N  the same, while no search is on                       │              │
-│      42 ~   │        ]m [m  next, previous MR of the queue or track               │              │
-│      43 +   │                                                                     │              │
-│      44  }  │  VIEW                                                               │              │
-│             │        / n N  find text in the MR, next, previous                   │              │
-│  ▸ Cargo.loc│            i  the MR cover page                                     │+1 −1  folded │
+│      41  fn │        ]u [u  next, previous added line no test ran                 │              │
+│      42 ~   │          n N  the same, while no search is on                       │              │
+│      43 +   │        ]m [m  next, previous MR of the queue or track               │              │
+│      44  }  │                                                                     │              │
+│             │  VIEW                                                               │              │
+│  ▸ Cargo.loc│        / n N  find text in the MR, next, previous                   │+1 −1  folded │
+│             │            i  the MR cover page                                     │              │
 │             │            D  inline or side by side, diff and prose                │              │
 │             │          > <  the code after, before, alone                         │              │
 │             │            t  file tree                                             │              │
-│             │            T  every thread of the MR                                │              │
 │             │                                                                     │              │
-│             ╰────────────────── 1–22 of 63 · j k scroll · ? every key · esc close ╯              │
+│             ╰────────────────── 1–22 of 64 · j k scroll · ? every key · esc close ╯              │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
  gitlab.com · nina · 1 unresolved                                                            ? help

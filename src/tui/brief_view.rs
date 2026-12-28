@@ -38,13 +38,14 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     let people = app.people;
     let today = app.today;
     let from_review = app.open.as_ref().is_some_and(|o| app.brief.as_ref().is_some_and(|b| b.key == o.key));
+    let coverage = from_review.then(|| app.coverage_on_the_cover()).flatten();
     let Some(brief) = app.brief.as_mut() else { return };
     let width = (area.width * SIZE_PCT / 100).clamp(area.width.min(40), MAX_WIDTH).min(area.width);
     let text_w = width.saturating_sub(2 + 2 * PAD_X);
     let me = app.me.on(&brief.key).clone();
     let description = DescriptionLayout::kept_or_new(app.description_layout.take(), &brief.description, me, usize::from(text_w), theme);
     let description = &app.description_layout.insert(description).lines.rows;
-    let (lines, target_lines, app_lines) = lines(brief, description, Look { theme, people }, today, usize::from(text_w));
+    let (lines, target_lines, app_lines) = lines(brief, coverage, description, Look { theme, people }, today, usize::from(text_w));
     let rows = wrapped_rows(&lines, text_w);
     let frame_y = 2 + 2 * PAD_Y;
     let height = (rows as u16).saturating_add(frame_y).min(area.height * SIZE_PCT / 100).max(area.height.min(10));
@@ -135,6 +136,7 @@ impl DescriptionLayout {
 /// and the line each review app sits on.
 fn lines<'a>(
     brief: &Brief,
+    coverage: Option<String>,
     description: &[Line<'a>],
     look: Look,
     today: DateTime<Utc>,
@@ -146,6 +148,7 @@ fn lines<'a>(
     lines.extend_from_slice(description);
     section(&mut lines, "checks", "", theme);
     lines.push(checks_line(brief, theme, width));
+    lines.extend(coverage.map(|words| Line::from(Span::styled(words, Style::default().fg(theme.muted)))));
     if !brief.deployments.is_empty() {
         section(&mut lines, "review apps", "", theme);
     }

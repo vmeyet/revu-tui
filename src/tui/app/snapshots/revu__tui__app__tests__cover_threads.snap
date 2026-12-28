@@ -19,10 +19,11 @@ expression: screen
 │    │                                                                                        │    │
 │    │  CHECKS                                                                                │    │
 │    │  ✓ success                                                                             │    │
+│    │  reading the coverage…                                                                 │    │
 │    │                                                                                        │    │
 │    │  REVIEW                                                                                │    │
-│    │  1 of 2 approvals  ·  you are not a reviewer                                           │    │
-│  ▸ │  lea ✓                                                                                 │ded │
+│  ▸ │  1 of 2 approvals  ·  you are not a reviewer                                           │ded │
+│    │  lea ✓                                                                                 │    │
 │    │                                                                                        │    │
 │    │  THREADS  2 open                                                                       │    │
 │    │  ▎ nina · should this retry on timeout, the provider says keys are safe to reuse       │    │
@@ -31,7 +32,6 @@ expression: screen
 │    │    syncSlackUsers.ts:11 · 1 reply                                                      │    │
 │    │                                                                                        │    │
 │    ╰ …in/integration/slack/useCases/sync/syncSlackUsers.ts:10 · enter go there · esc close ─╯    │
-│                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │

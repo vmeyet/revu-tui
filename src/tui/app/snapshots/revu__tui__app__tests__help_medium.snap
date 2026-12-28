@@ -17,18 +17,18 @@ expression: "render(&mut app, 100, 30)"
 │      15     │    tab S-tab  next, previous file                                    │             │
 │      16     │        ]c [c  next, previous hunk                                    │             │
 │     ▾ @@ -40│        ]n [n  next, previous open conversation                       │             │
-│      41  fn │          n N  the same, while no search is on                        │             │
-│      42 ~   │        ]m [m  next, previous MR of the queue or track                │             │
-│      43 +   │                                                                      │             │
-│      44  }  │  QUEUE                                                               │             │
-│             │            /  filter: words @author !42 ~label                       │             │
-│  ▸ Cargo.loc│        ' 1-9  a saved view, by letter or rank                        │1 −1  folded │
+│      41  fn │        ]u [u  next, previous added line no test ran                  │             │
+│      42 ~   │          n N  the same, while no search is on                        │             │
+│      43 +   │        ]m [m  next, previous MR of the queue or track                │             │
+│      44  }  │                                                                      │             │
+│             │  QUEUE                                                               │             │
+│  ▸ Cargo.loc│            /  filter: words @author !42 ~label                       │1 −1  folded │
+│             │        ' 1-9  a saved view, by letter or rank                        │             │
 │             │            *  this repo, or every project                            │             │
 │             │            s  hide quiet MRs, or show them                           │             │
 │             │            b  pin on top of the queue, or unpin                      │             │
-│             │          tab  back to the open diff                                  │             │
 │             │                                                                      │             │
-│             ╰───────────────────────────────── 1–22 of 97 · j k scroll · esc close ╯             │
+│             ╰───────────────────────────────── 1–22 of 98 · j k scroll · esc close ╯             │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
  gitlab.com · nina · 1 unresolved                                                            ? help

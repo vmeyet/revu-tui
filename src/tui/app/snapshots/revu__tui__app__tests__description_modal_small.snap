@@ -16,11 +16,11 @@ expression: "render(&mut app, 80, 24)"
 │   │                                                                      │   │
 │   │  CHECKS                                                              │   │
 │   │  ✓ success                                                           │   │
+│   │  reading the coverage…                                               │   │
 │   │                                                                      │   │
 │   │  REVIEW                                                              │   │
 │   │  1 of 2 approvals  ·  you are not a reviewer                         │   │
 │   │  lea ✓                                                               │   │
-│   │                                                                      │   │
 │   │                                                                      │   │
 │  ▸╰ src/pay/charge.rs (outdated) · enter go there · esc close ───────────╯ed │
 │                                                                              │

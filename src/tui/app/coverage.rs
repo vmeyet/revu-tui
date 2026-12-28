@@ -1,9 +1,11 @@
 //! The coverage of the open MR: asked once the MR is on screen, true for the head it was asked at and dropped with it.
+use super::pane::next_row;
 use super::{Action, App, MrKey, Open};
 use crate::coverage::AddedLines;
 use crate::forge::{Coverage, Kind, LineCoverage, NoCoverage, Refs};
-use crate::review::File;
+use crate::review::{File, Place, Row, Side};
 use std::collections::BTreeMap;
+use vtui::toward::Toward;
 
 /// What revu knows of the coverage of the MR at the head on screen.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -67,6 +69,10 @@ impl MrCoverage {
         self.not_covered
     }
 
+    fn is_not_covered(&self, path: &str, number: u32) -> bool {
+        self.added.get(path).is_some_and(|lines| lines.not_covered.contains(&number))
+    }
+
     /// The count of the MR; `None` when no report names an added line.
     pub(crate) fn count(&self) -> Option<String> {
         let named = self.covered + self.not_covered;
@@ -84,10 +90,24 @@ impl MrCoverage {
 
     /// The count, then all that makes it less than the whole truth.
     fn summary(&self) -> String {
+        let left_out = self.coverage.left_out.iter().map(|(path, reason)| format!("{path} left out: {reason}"));
+        self.count_and_failed_jobs().into_iter().chain(left_out).collect::<Vec<_>>().join(" · ")
+    }
+
+    /// The same with the files left out only counted, as an MR may have many.
+    fn summary_in_short(&self) -> String {
+        let left_out = match self.coverage.left_out.len() {
+            0 => None,
+            1 => Some("1 file left out".to_owned()),
+            files => Some(format!("{files} files left out")),
+        };
+        self.count_and_failed_jobs().into_iter().chain(left_out).collect::<Vec<_>>().join(" · ")
+    }
+
+    fn count_and_failed_jobs(&self) -> Vec<String> {
         let count = self.count().unwrap_or_else(|| "no coverage report names an added line".to_owned());
         let failed = self.failed_jobs().map(|jobs| format!("{jobs} and sent no report: lines run nowhere else show as not covered"));
-        let left_out = self.coverage.left_out.iter().map(|(path, reason)| format!("{path} left out: {reason}"));
-        std::iter::once(count).chain(failed).chain(left_out).collect::<Vec<_>>().join(" · ")
+        std::iter::once(count).chain(failed).collect()
     }
 }
 
@@ -186,6 +206,37 @@ impl App {
         ask.into_iter().collect()
     }
 
+    /// `]u` `[u`: the next added line no test ran, across files, a fold on the way opening; with none, why.
+    pub(super) fn jump_to_not_covered(&mut self, toward: Toward) -> Vec<Action> {
+        let Some(open) = &self.open else { return vec![] };
+        if !self.shows_coverage {
+            self.toast(format!("coverage is hidden · {} shows it", self.keymap.label("zu")));
+            return vec![];
+        }
+        if open.review.peek == Some(Side::Old) {
+            self.toast("the code before has no added line");
+            return vec![];
+        }
+        if let Some(target) = self.coverage_on_screen().and_then(|coverage| next_not_covered(open, coverage, toward)) {
+            return self.jump_to_row(&target);
+        }
+        let ask = if *open.coverage == CoverageRead::NotRead { self.ask_coverage() } else { None };
+        self.say_coverage();
+        ask.into_iter().collect()
+    }
+
+    /// What the cover page says of the coverage; nothing while it is off or nobody asked for it, nor on a forge revu
+    /// reads none from.
+    pub(crate) fn coverage_on_the_cover(&self) -> Option<String> {
+        let open = self.open.as_ref()?.mr_layer();
+        let is_asked = *open.coverage != CoverageRead::NotRead || open.coverage_request != CoverageRequest::Idle;
+        let is_read = self.shows_coverage && is_asked && self.hosts.kind_of(&open.key) == Kind::GitLab;
+        is_read.then(|| match open.coverage.shown(true) {
+            Some(coverage) => coverage.summary_in_short(),
+            None => open.coverage.words(),
+        })
+    }
+
     fn say_coverage(&mut self) {
         if let Some(words) = self.open.as_ref().map(|open| open.coverage.words()) {
             self.toast(words);
@@ -206,6 +257,13 @@ impl App {
         self.toast(format!("coverage {}, saved", if shows { "on" } else { "off" }));
         std::iter::once(Action::SaveCoverage(shows)).chain(self.on_the_mr(Self::ask_coverage)).collect()
     }
+}
+
+fn next_not_covered(open: &Open, coverage: &MrCoverage, toward: Toward) -> Option<Row> {
+    next_row(open, toward, |row| match open.review.place_of(row) {
+        Some(Place::Line { file, new: Some(number), .. }) => coverage.is_not_covered(&open.review.files[file].new_path, number),
+        _ => false,
+    })
 }
 
 fn missing(reason: NoCoverage) -> CoverageRead {
@@ -439,5 +497,105 @@ mod tests {
         assert!(explains(&app));
         press(&mut app, "zu");
         assert!(!explains(&app));
+    }
+
+    /// The fixture reports, and one that says the added line of the folded `Cargo.lock` never ran.
+    fn across_files() -> Coverage {
+        let mut lock = crate::forge::FileCoverage::default();
+        lock.record(1, LineCoverage::NotCovered);
+        let mut coverage = coverage_of_charge();
+        coverage.files.insert("Cargo.lock".into(), lock);
+        coverage
+    }
+
+    /// The path and the new number of the line under the cursor.
+    fn line_here(app: &App) -> (String, Option<u32>) {
+        let open = app.open.as_ref().unwrap();
+        let Some(Place::Line { file, new, .. }) = open.review.place_of(open.row().unwrap()) else { panic!("not on a line") };
+        (open.review.files[file].new_path.clone(), new)
+    }
+
+    #[test]
+    fn next_not_covered_walks_every_added_line_across_files_opening_folds_and_wraps() {
+        let mut app = with_coverage(across_files());
+        let charge = |number| ("src/pay/charge.rs".to_owned(), Some(number));
+        let lock = ("Cargo.lock".to_owned(), Some(1));
+        let mut walk = |keys: &str| {
+            press(&mut app, keys);
+            line_here(&app)
+        };
+        assert_eq!([walk("]u"), walk("]u"), walk("]u"), walk("]u")], [charge(14), charge(42), lock.clone(), charge(14)]);
+        assert_eq!([walk("[u"), walk("[u")], [lock, charge(42)]);
+    }
+
+    #[test]
+    fn next_not_covered_works_on_azerty() {
+        let mut app = with_coverage(coverage_of_charge());
+        app.keymap = keymap("layout = \"azerty\"");
+        press(&mut app, ")u");
+        assert_eq!(line_here(&app).1, Some(14));
+        press(&mut app, "(u");
+        assert_eq!(line_here(&app).1, Some(42));
+    }
+
+    #[test]
+    fn next_not_covered_says_why_when_there_is_none() {
+        let mut app = with_review();
+        press(&mut app, "]u");
+        assert_eq!(toast(&app), "reading the coverage…");
+        app.apply(answered("bbbb", Err(NoCoverage::NoPipeline)));
+        press(&mut app, "]u");
+        assert_eq!(toast(&app), "no coverage: no pipeline ran for it");
+        app.apply(answered("bbbb", Ok(Coverage::default())));
+        press(&mut app, "]u");
+        assert_eq!(toast(&app), "no coverage report names an added line");
+        press(&mut app, ":set coverage=off");
+        app.handle_key(code(KeyCode::Enter));
+        press(&mut app, "]u");
+        assert_eq!(toast(&app), "coverage is hidden · zu shows it");
+    }
+
+    #[test]
+    fn snapshot_the_tree_and_the_cover_say_what_is_not_covered() {
+        let mut app = with_coverage(missing_a_job());
+        press(&mut app, "t");
+        insta::assert_snapshot!("coverage_tree", render(&mut app, 150, 10));
+        press(&mut app, "ti");
+        insta::assert_snapshot!("coverage_cover", render(&mut app, 90, 30));
+    }
+
+    #[test]
+    fn next_not_covered_goes_from_the_thread_pane_too() {
+        let mut app = with_coverage(coverage_of_charge());
+        press(&mut app, "Tl");
+        assert_eq!(app.focus, Focus::Side);
+        assert_eq!(press(&mut app, "]u"), []);
+        assert_eq!(line_here(&app).1, Some(14));
+    }
+
+    #[test]
+    fn next_not_covered_asks_when_the_mr_only_came_from_the_cache() {
+        let mut app = with_queue();
+        app.open = Some(Open::new(mr_key(), review(), None));
+        app.focus = Focus::Review;
+        assert_eq!(app.coverage_on_the_cover(), None);
+        assert!(asks(&press(&mut app, "]u")));
+        assert_eq!(app.coverage_on_the_cover().unwrap(), "reading the coverage…");
+    }
+
+    #[test]
+    fn next_not_covered_says_the_code_before_has_no_added_line() {
+        let mut app = with_coverage(coverage_of_charge());
+        press(&mut app, "<]u");
+        assert_eq!(toast(&app), "the code before has no added line");
+    }
+
+    #[test]
+    fn the_cover_counts_the_files_left_out_and_zu_names_them() {
+        let reason = crate::forge::LeftOut::ChangedOnTarget;
+        let left_out = [("a.rs".to_owned(), reason), ("b.rs".to_owned(), reason)].into();
+        let app = with_coverage(Coverage { left_out, ..coverage_of_charge() });
+        assert_eq!(app.coverage_on_the_cover().unwrap(), "2 of 3 added lines not covered · 2 files left out");
+        assert!(app.open.unwrap().coverage.words().contains("b.rs left out: the target branch"));
     }
 }
