@@ -34,7 +34,7 @@ pub(crate) use guess::Guess;
 pub(crate) use id::TrackId;
 pub(crate) use inputs::{Inputs, Origin, Outcome};
 pub(crate) use overview::{AI_MARK, Basis, Overview, OverviewKey, Overviews, overview_prompt};
-pub(crate) use plan::{MyPart, Plan, PlanNotes, StepNotes};
+pub(crate) use plan::{MyPart, OpenQuestion, PartCount, Plan, PlanNotes, StepNotes};
 pub(crate) use planned::Plans;
 pub(crate) use record::{Memory, Records, Sighting, Unlisted, with_answers};
 #[cfg(test)]
@@ -47,6 +47,7 @@ use crate::agent::{SessionState, Watched};
 use crate::forge::{Hosts, Identities, MrKey, MrState, ProjectPath, QueueMr, Sections};
 use agents::StepAt;
 use chrono::{DateTime, Utc};
+use links::Share;
 use order::StepIndexes;
 use plan::PlanSignature;
 use planned::Planned;
@@ -110,17 +111,17 @@ impl Role {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Stage {
-    /// No MR of it is open, and one is merged or the plan ticks it.
+    /// No MR of it is open, and one is merged, or the plan ticks it or all its parts are done.
     Merged,
-    /// An MR of it is open and not a draft, or what merged is not all of it on `main`: a slice, or an MR that merged into the
-    /// branch of one still open.
+    /// An MR of it is open and not a draft, or what merged is not all of it on `main`: an MR that did a part the plan lists no box
+    /// for, or that merged into the branch of one still open.
     InReview,
     Draft,
-    /// Nobody opened an MR, and every step it needs is merged.
+    /// Nobody is on it, nor on its next part, and every step that one needs is merged.
     CanStart,
     /// For a step it needs, or, in a plan that writes no needs, for the steps above it.
     Waits,
-    /// By something no step holds: `StepNotes::blocked_by`.
+    /// By something no step holds: `StepNotes::blocker`.
     Blocked,
 }
 
@@ -172,9 +173,9 @@ pub(crate) struct Member {
     pub(crate) mr: QueueMr,
     pub(crate) state: MrState,
     pub(crate) matched_by: MatchedBy,
-    /// It does a part of its step only, so merging it does not end the step.
+    /// Merging one that does parts only does not end the step.
     #[serde(skip)]
-    is_slice: bool,
+    share: Share,
     /// The MR of the track it builds on, which stays known once that one merged.
     #[serde(skip)]
     builds_on: Option<MrKey>,
@@ -210,6 +211,7 @@ struct OutlineStep {
     role: Role,
     needs: Vec<StepId>,
     mrs: Vec<Member>,
+    parts: Option<PartCount>,
     notes: Option<StepNotes>,
 }
 
@@ -217,12 +219,24 @@ impl OutlineStep {
     /// A step no plan lists, named by its MR.
     fn of_mr(id: StepId, member: Member, below: Option<StepId>) -> Self {
         let name = title::conventional(&member.mr.title).text.to_owned();
-        Self { id, name, role: Role::Main, needs: below.into_iter().collect(), mrs: vec![member], notes: None }
+        Self { id, name, role: Role::Main, needs: below.into_iter().collect(), mrs: vec![member], parts: None, notes: None }
     }
 
-    /// It is ticked or has merged MRs, and no open one.
+    /// It is done or has merged MRs, and no open one.
     fn has_no_open_work(&self) -> bool {
-        !self.mrs.iter().any(Member::is_open) && (!self.mrs.is_empty() || self.is_ticked())
+        !self.mrs.iter().any(Member::is_open) && (!self.mrs.is_empty() || self.is_done_in_plan())
+    }
+
+    /// Its own box is ticked, or all its parts are done.
+    fn is_done_in_plan(&self) -> bool {
+        self.is_ticked() || self.parts.is_some_and(PartCount::is_all)
+    }
+
+    /// Nobody opened an MR of it, or all that did are on `main` and left a part of it to do.
+    fn is_to_start(&self, branches: &Branches<'_>) -> bool {
+        let is_over = |member: &Member| !member.is_open() && !branches.is_below_an_open_one(&member.mr);
+        let has_parts_left = self.parts.is_some_and(|parts| !parts.is_all()) && has_only_parts(&self.mrs);
+        self.mrs.is_empty() || (has_parts_left && self.mrs.iter().all(is_over))
     }
 
     fn open_mrs(&self) -> impl Iterator<Item = &QueueMr> {
@@ -236,6 +250,7 @@ impl OutlineStep {
     fn drift(&self, stage: Stage) -> Option<Drift> {
         match self.is_ticked() {
             true if self.mrs.iter().any(Member::is_open) => Some(Drift::TickedWithOpenMr),
+            false if stage == Stage::Merged && self.parts.is_some_and(PartCount::is_all) => Some(Drift::PartsDoneNotTicked),
             false if self.notes.is_some() && stage == Stage::Merged => Some(Drift::MergedNotTicked),
             _ => None,
         }
@@ -287,6 +302,9 @@ pub(crate) struct Step {
     /// The coding agents on it, the most pressing first.
     pub(crate) agents: Vec<StepAgent>,
     pub(crate) drift: Option<Drift>,
+    /// `None` when the plan writes no part of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) parts: Option<PartCount>,
     /// `None` for a step no plan lists.
     pub(crate) notes: Option<StepNotes>,
     /// What an AI wrote of it, while it still stands.
@@ -295,10 +313,13 @@ pub(crate) struct Step {
     pub(crate) mrs: Vec<Member>,
 }
 
-/// Who I am, and the MRs that wait for my review.
+/// Who I am, and the MRs that may wait for my review.
 struct Reader<'a> {
     me: &'a Identities,
-    to_review: HashSet<MrKey>,
+    /// Someone asked me, or a team I am in.
+    asks_me: HashSet<MrKey>,
+    /// In READY: for whoever takes it.
+    ready: HashSet<MrKey>,
     /// The queue lists every open MR; else nobody can say that a step is not started.
     knows_open: bool,
     branches: Branches<'a>,
@@ -342,12 +363,13 @@ fn from_queue(sources: Sources<'_>, memory: &Memory) -> Vec<Track> {
     let Sources { sections, hosts, me, plans, sessions, last_read, looks_for_guesses } = sources;
     let memory = &*memory.with_plans_moved(plans);
     let Pool { rows, history } = Pool::new(sections, memory);
-    let to_review = sections.ready.iter().chain(&sections.to_review).map(QueueMr::key).collect();
+    let asks_me = sections.to_review.iter().map(QueueMr::key).chain(sections.ready_asked.iter().cloned()).collect();
+    let ready = sections.ready.iter().map(QueueMr::key).collect();
     let (knows_open, branches) = (sections.has_every_open_mr(), Branches::new(&rows, &history));
-    let reader = Reader { me, to_review, knows_open, branches, last_read };
     let planned = plans
-        .map(|plans| planned::outlines(plans, &rows, &history, hosts, looks_for_guesses))
+        .map(|plans| planned::outlines(plans, &rows, &history, &branches, hosts, looks_for_guesses))
         .unwrap_or(Planned { outlines: vec![], others: rows });
+    let reader = Reader { me, asks_me, ready, knows_open, branches, last_read };
     let stacks = stack::outlines(&planned.others, &history, hosts);
     let outlines: Vec<Outline> = planned.outlines.into_iter().chain(stacks).collect();
     let mut agents_on = agents::agents_on(&outlines, plans, me, sessions, last_read);
@@ -388,9 +410,12 @@ impl Track {
     fn new(outline: Outline, reader: &Reader<'_>, mut agents_on: impl FnMut(usize) -> Vec<StepAgent>) -> Self {
         let Outline { id, name, project, steps, plan, has_needs, is_plan_by_me, guesses } = outline;
         let merged: HashSet<StepId> = merged_steps(&steps, &reader.branches);
-        let is_unstarted = |step: &&OutlineStep| step.role != Role::After && step.mrs.is_empty() && !merged.contains(&step.id);
+        let to_start: HashSet<StepId> =
+            steps.iter().filter(|step| step.is_to_start(&reader.branches)).map(|step| step.id.clone()).collect();
+        let is_unstarted = |step: &&OutlineStep| step.role != Role::After && to_start.contains(&step.id) && !merged.contains(&step.id);
         let progress = Progress {
             first_unstarted: steps.iter().find(is_unstarted).map(|step| step.id.clone()),
+            to_start: &to_start,
             has_needs,
             merged: &merged,
             knows_open: reader.knows_open,
@@ -483,16 +508,23 @@ impl Track {
         if let Some(turn) = &step.turn {
             return turn.why.clone();
         }
+        let why = self.why_it_stands(step);
+        step.parts_words().map_or(why.clone(), |parts| format!("{parts} · {why}"))
+    }
+
+    fn why_it_stands(&self, step: &Step) -> String {
         match (step.stage, self.open_needs(step).as_slice()) {
+            (Stage::Merged, _) if step.drift == Some(Drift::PartsDoneNotTicked) => "all its parts are done".to_owned(),
             (Stage::Merged, _) if step.mrs.is_empty() => "the plan ticks it".to_owned(),
             (Stage::Merged, _) => "nothing is left to do on it".to_owned(),
             (Stage::CanStart, _) if self.joined_guess(step).is_some() => "no MR links it, but one may do it".to_owned(),
+            (Stage::CanStart, _) if step.parts_words().is_some() => "nobody started the next one".to_owned(),
             (Stage::CanStart, _) => "nobody started it".to_owned(),
-            (Stage::InReview, _) if has_only_slices(&step.mrs) && step.open_mrs().next().is_none() => {
+            (Stage::InReview, _) if has_only_parts(&step.mrs) && step.open_mrs().next().is_none() => {
                 "a part of it merged, and the plan does not tick it yet".to_owned()
             }
             (Stage::InReview, _) if step.open_mrs().next().is_none() => "it merged into a branch whose MR is still open".to_owned(),
-            (Stage::Blocked, _) => step.blocked_by().unwrap_or_default().to_owned(),
+            (Stage::Blocked, _) => step.blocked_by().unwrap_or_default(),
             (_, []) if step.role == Role::After => "a follow-up, for when the track is done".to_owned(),
             (_, []) if !self.knows_open => "revu did not read every open MR, so somebody may have started it".to_owned(),
             (_, []) => "the steps above it come first".to_owned(),
@@ -575,15 +607,24 @@ impl Step {
     ) -> Self {
         let stage = progress.stage_of(&outline);
         let drift = outline.drift(stage);
-        let OutlineStep { id, name, role, needs, mrs, notes } = outline;
+        let OutlineStep { id, name, role, needs, mrs, parts, notes } = outline;
         let beside = agents::turn_with_no_open_mr(&agents, &mrs, stage);
         let turn = turn_on(&mrs, &agents, progress, reader, is_elsewhere, beside);
-        Self { id, name, role, stage, needs, frees, turn, agents, drift, notes, overview: None, mrs }
+        Self { id, name, role, stage, needs, frees, turn, agents, drift, parts, notes, overview: None, mrs }
     }
 
-    /// What holds it, in the words of its plan, when no step does.
-    pub(crate) fn blocked_by(&self) -> Option<&str> {
-        self.notes.as_ref()?.blocked_by.as_deref()
+    /// What holds it when no step does: the title of an open question, else the words of its plan.
+    pub(crate) fn blocked_by(&self) -> Option<String> {
+        Some(self.notes.as_ref()?.blocker.as_ref()?.title())
+    }
+
+    pub(crate) fn open_questions(&self) -> &[OpenQuestion] {
+        self.notes.as_ref().and_then(|notes| notes.blocker.as_ref()).map_or(&[], |blocker| &blocker.open_questions)
+    }
+
+    /// `1 of 2 parts done`, while nobody is on the parts left.
+    pub(crate) fn parts_words(&self) -> Option<String> {
+        self.parts.filter(|_| self.open_mrs().next().is_none())?.words()
     }
 
     pub(crate) fn open_mrs(&self) -> impl Iterator<Item = &QueueMr> {
@@ -595,7 +636,7 @@ impl Step {
         self.mrs.iter().map(|member| &member.mr)
     }
 
-    /// Nobody opened an MR, all it needs is merged, and no agent took it: one that stopped left it to take.
+    /// Nobody is on it, all it needs is merged, and no agent took it: one that stopped left it to take.
     pub(crate) fn can_start(&self) -> bool {
         self.stage == Stage::CanStart && self.turn.is_none()
     }
@@ -682,8 +723,10 @@ pub(crate) fn join_ids<'a>(ids: impl IntoIterator<Item = &'a StepId>) -> String 
 /// How far the whole track went: what a step's own stage rests on.
 struct Progress<'a> {
     merged: &'a HashSet<StepId>,
+    /// `OutlineStep::is_to_start`, those merged too.
+    to_start: &'a HashSet<StepId>,
     has_needs: bool,
-    /// The first step with no MR that is not merged, follow-ups left out.
+    /// The first step to start that is not merged, follow-ups left out.
     first_unstarted: Option<StepId>,
     knows_open: bool,
 }
@@ -691,11 +734,13 @@ struct Progress<'a> {
 impl Progress<'_> {
     fn stage_of(&self, step: &OutlineStep) -> Stage {
         let is_next = self.has_needs || self.first_unstarted.as_ref() == Some(&step.id);
+        let is_under_way = !self.to_start.contains(&step.id);
         match () {
             () if self.merged.contains(&step.id) => Stage::Merged,
-            () if step.has_no_open_work() || step.mrs.iter().any(|member| member.is_open() && !member.mr.draft) => Stage::InReview,
-            () if !step.mrs.is_empty() => Stage::Draft,
-            () if step.notes.as_ref().is_some_and(|notes| notes.blocked_by.is_some()) => Stage::Blocked,
+            () if is_under_way && step.has_no_open_work() => Stage::InReview,
+            () if step.mrs.iter().any(|member| member.is_open() && !member.mr.draft) => Stage::InReview,
+            () if is_under_way => Stage::Draft,
+            () if step.notes.as_ref().is_some_and(|notes| notes.blocker.is_some()) => Stage::Blocked,
             () if self.knows_open && step.role != Role::After && is_next && step.needs.iter().all(|need| self.merged.contains(need)) => {
                 Stage::CanStart
             }
@@ -704,16 +749,17 @@ impl Progress<'_> {
     }
 }
 
-/// Every MR of a step does a part of it only.
-fn has_only_slices(mrs: &[Member]) -> bool {
-    mrs.iter().all(|member| member.is_slice)
+/// No MR of a step does the whole of it.
+fn has_only_parts(mrs: &[Member]) -> bool {
+    mrs.iter().all(|member| member.share != Share::Whole)
 }
 
-/// The steps that are done. One merged in part, or into the branch of an MR still open, is not, unless the plan ticks it.
+/// The steps that are done. One merged in part, or into the branch of an MR still open, is not, unless the plan says it is.
 fn merged_steps(steps: &[OutlineStep], branches: &Branches<'_>) -> HashSet<StepId> {
     let is_in_an_open_one = |step: &OutlineStep| step.mrs.iter().any(|member| branches.is_below_an_open_one(&member.mr));
-    let is_done =
-        |step: &&OutlineStep| step.has_no_open_work() && (step.is_ticked() || !(has_only_slices(&step.mrs) || is_in_an_open_one(step)));
+    let is_done = |step: &&OutlineStep| {
+        step.has_no_open_work() && (step.is_done_in_plan() || !(has_only_parts(&step.mrs) || is_in_an_open_one(step)))
+    };
     steps.iter().filter(is_done).map(|step| step.id.clone()).collect()
 }
 

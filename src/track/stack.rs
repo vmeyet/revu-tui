@@ -1,5 +1,6 @@
 //! Stacked MRs: one author's MRs that build on each other, each targeting the branch of the one
 //! below. The queue shows such a chain as one row that unfolds, base first, and it is a track of its own.
+use super::links::Share;
 use super::record::History;
 use super::{MatchedBy, Member, Outline, OutlineStep, StepId, TrackId, title};
 use crate::forge::{Hosts, MrKey, QueueMr};
@@ -62,7 +63,7 @@ fn outline(stack: &Stack<'_>, parents_by_key: &HashMap<MrKey, MrKey>, history: &
             mr: (*mr).clone(),
             state: history.state_of(mr),
             matched_by: MatchedBy::Stack,
-            is_slice: false,
+            share: Share::Whole,
             builds_on: below.map(|low| low.key()),
             waits_for: needed.iter().cloned().collect(),
         };

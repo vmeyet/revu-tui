@@ -89,7 +89,7 @@ fn step_text(step: &Step) -> String {
         format!("MR {} ({state}): {}", member.mr.number, shortened(&one_line(&member.mr.title), TITLE_CHARS))
     });
     let said = step.notes.iter().flat_map(|notes| {
-        let (done_when, blocked_by) = (notes.done_when.as_deref(), notes.blocked_by.as_deref());
+        let (done_when, blocked_by) = (notes.done_when.as_deref(), notes.blocker.as_ref().map(|blocker| blocker.words.as_str()));
         [("Text", Some(notes.text.as_str())), ("Done when", done_when), ("Blocked by", blocked_by)]
     });
     let said = said.filter_map(|(label, text)| named(label, text?));

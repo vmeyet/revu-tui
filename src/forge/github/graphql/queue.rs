@@ -16,7 +16,7 @@ fragment pr on PullRequest {
   repository { nameWithOwner }
   author { login ... on User { name databaseId } }
   reviewDecision
-  latestReviews(first: 20) { nodes { state author { login } } }
+  latestReviews(first: 20) { nodes { state author { __typename login } } }
   reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
   additions deletions changedFiles

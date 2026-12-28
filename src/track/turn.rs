@@ -227,10 +227,13 @@ fn merged_target(mr: &QueueMr, reader: &Reader<'_>) -> Option<String> {
     reader.branches.has_merged_target(mr).then(|| format!("its target merged already: {}", mr.target_branch))
 }
 
-/// In READY or TO REVIEW, until I answer; asked again, it waits again whatever I answered before.
+/// In TO REVIEW, or in READY and asked of nobody else, until I answer; asked again, it waits again whatever I answered before.
 fn waits_for_my_review(mr: &QueueMr, me: &Me, reader: &Reader<'_>) -> bool {
-    let unanswered = mr.my_state(me).map_or_else(|| !mr.approved_by_me(me), is_unanswered);
-    unanswered && reader.to_review.contains(&mr.key())
+    let my_state = mr.my_state(me);
+    let is_unanswered = my_state.map_or_else(|| !mr.approved_by_me(me), is_unanswered);
+    let is_for_me = my_state.is_some() || !other_reviewers(mr, me).any(|reviewer| !reviewer.is_bot);
+    let is_mine = reader.asks_me.contains(&mr.key()) || (reader.ready.contains(&mr.key()) && is_for_me);
+    is_unanswered && is_mine
 }
 
 fn is_unanswered(state: ReviewState) -> bool {
@@ -294,15 +297,19 @@ mod tests {
     }
 
     fn asked(username: &str, state: ReviewState) -> Vec<ReviewerState> {
-        vec![ReviewerState { username: username.into(), state }]
+        vec![ReviewerState { username: username.into(), state, is_bot: false }]
     }
 
-    fn turn(mr: &QueueMr, to_review: &[MrKey], below: Option<&StepId>) -> (Who, String) {
+    fn turn(mr: &QueueMr, asks_me: &[MrKey], below: Option<&StepId>) -> (Who, String) {
+        turn_in(mr, asks_me, &[], below)
+    }
+
+    fn turn_in(mr: &QueueMr, asks_me: &[MrKey], ready: &[MrKey], below: Option<&StepId>) -> (Who, String) {
         let me = Identities::from("nina");
         let history = History::default();
-        let to_review = to_review.iter().cloned().collect::<HashSet<_>>();
+        let [asks_me, ready] = [asks_me, ready].map(|keys| keys.iter().cloned().collect::<HashSet<_>>());
         let branches = Branches::new(&[], &history);
-        let reader = Reader { me: &me, to_review, knows_open: true, branches, last_read: &std::collections::HashMap::new() };
+        let reader = Reader { me: &me, asks_me, ready, knows_open: true, branches, last_read: &std::collections::HashMap::new() };
         let turn = Turn::next(mr, &reader, below);
         (turn.who, turn.why)
     }
@@ -378,7 +385,7 @@ mod tests {
     fn someone_elses_mr_the_queue_set_aside_says_why() {
         let stale = QueueMr { reviewers: asked("nina", ReviewState::Unreviewed), reason: Some(Reason::Stale { days: 40 }), ..omars() };
         assert_eq!(turn(&stale, &[], None), (people(&["omar"]), "stale 40d".to_owned()));
-        assert_eq!(turn(&stale, &[stale.key()], None).0, Who::Me { next_move: Move::Review }, "in READY it still waits for me");
+        assert_eq!(turn(&stale, &[stale.key()], None).0, Who::Me { next_move: Move::Review }, "once I am asked it still waits for me");
     }
 
     #[test]
@@ -420,6 +427,24 @@ mod tests {
         assert!(on_me(&omars()));
         assert!(!on_me(&QueueMr { approved_by: vec!["nina".into()], ..omars() }));
         assert!(!on_me(&QueueMr { reviewers: asked("nina", ReviewState::RequestedChanges), ..omars() }));
+    }
+
+    #[test]
+    fn an_mr_only_in_ready_is_mine_until_another_person_is_its_reviewer() {
+        let bot = ReviewerState { is_bot: true, ..asked("lint-bot", ReviewState::Unreviewed).remove(0) };
+        let person = |state| asked("lea", state).remove(0);
+        let waits_on = |reviewers: Vec<ReviewerState>| {
+            let mr = QueueMr { reviewers, ..omars() };
+            turn_in(&mr, &[], &[mr.key()], None).0
+        };
+        let review = Who::Me { next_move: Move::Review };
+        for mine in [vec![], vec![bot.clone()], asked("omar", ReviewState::Reviewed), asked("nina", ReviewState::Unreviewed)] {
+            assert_eq!(waits_on(mine.clone()), review, "{mine:?}");
+        }
+        assert_eq!(waits_on(vec![person(ReviewState::Unreviewed), bot]), people(&["lea", "lint-bot"]));
+        assert_eq!(waits_on(vec![person(ReviewState::RequestedChanges)]), people(&["omar"]));
+        let both = QueueMr { reviewers: vec![person(ReviewState::Unreviewed)], ..omars() };
+        assert_eq!(turn_in(&both, &[both.key()], &[both.key()], None).0, review, "somebody asked me, or my team");
     }
 
     #[test]

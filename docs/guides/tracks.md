@@ -231,9 +231,10 @@ Only `## Steps` is required, and a box with no letter goes by its place in the l
 
 | You write | revu reads |
 |---|---|
-| `- [x]` | The step is merged, unless an MR of it is still open; so is one not ticked whose MR merged |
-| `Needs A, B` or `Depends on A` | The steps to merge first; `Needs #1` too when the plan has a step 1 |
+| `- [x]` | The step is merged, unless an MR of it is still open; so is one not ticked whose MR merged, or whose [parts](#the-parts-of-a-step) are all done |
+| `Needs A, B` or `Depends on A` | The steps to merge first; `Needs #1` too when the plan has a step 1, and `Needs B1` for one part of `B` |
 | `Blocked by ...`, `Needs !99` | Steps to merge first, or something no step holds, such as another MR |
+| `Blocked by open question 1` | What item 1 of `## Open questions` asks: its title shows on the row, all of it in the story |
 | `Done when: ...`, `(D1)` | What ends the step, and the decision it follows |
 | `## Prerequisites` | Boxes to do before the steps, marked `before` |
 | `## Follow-ups` | Boxes to do after them, marked `after` |
@@ -243,6 +244,25 @@ A plan with no `Needs` says no order, so only the first step nobody started can 
 A step is there when it is ticked with an MR still open, or not ticked though its MR merged.
 revu reads the plan as you last fetched it, so a box ticked since shows after a fetch.
 `TO CHECK` ends the page of the track, and `revu tracks`.
+
+### The parts of a step
+
+A box inside a step is a part of it, at any depth, as soon as one box of the step has an id:
+
+```markdown
+- [ ] **B. Stream the rows.** Needs A.
+  - [x] B1. Read them by thousands.
+  - [ ] B2. Write them as they come. Needs C.
+- [ ] **D. Warn on big exports.** Needs B1.
+```
+
+A part is done when it is ticked, when its MR merged, or when every box inside it is done.
+
+- `D` waits for `B1` only, so it can start here, before `B` is merged.
+- `B` shows `1 of 2 parts done`, and waits for what its next open part needs: `C`.
+- With all its parts done, a step is merged even when its own box is not ticked, and `TO CHECK` says so.
+
+A part has no row and never counts in `2 of 6 merged`.
 
 ## Link an MR to its step
 
@@ -263,7 +283,7 @@ Prefer the `Plan:` line: it works anywhere in the description.
 After several steps, put `:` or `;` before any other word, else only the first one counts.
 `#C2` is a part of step `C` when the plan has no step `C2`.
 An MR written on a box inside the step does a part of it too.
-Such a step is merged once the plan ticks it, or once an MR of the whole step merges.
+Such a step is merged once the plan ticks it, or its last part is done, or an MR of the whole step merges.
 An MR that names the plan and no step is marked `beside`, and so is one stacked on an MR of the track.
 An MR below one of the track is marked `before`.
 Neither counts in `2 of 6 merged`.
@@ -340,7 +360,7 @@ Set `guesses = false` under `[tracks]` in the [config](../reference/config.md) t
 |---|---|
 | `answer agent` | The [agent](#the-agents-on-the-steps) on the step waits for your answer |
 | `merge` | The forge would merge your MR, nothing below it is open, and no fix, answer, first review or running pipeline is left |
-| `review` | The MR is in READY or TO REVIEW, and you did not answer since you were asked |
+| `review` | The MR is in TO REVIEW, or in READY with no reviewer but you and bots, and you did not answer since you were asked |
 | `fix pipeline` | The pipeline of your MR failed, or must pass first |
 | `check its target` | The branch your MR targets merged already: give the MR another target, unless that branch is still in use |
 | `fix conflicts`, `rebase` | Your MR conflicts with its target or is behind it, and nothing below it is open |
@@ -361,6 +381,7 @@ A stack holds one author's MRs: revu does not see that yours builds on someone e
 
 `CAN START` lists the steps of [your tracks](#which-tracks-are-yours) nobody started whose needs are all merged, the one that frees the most first.
 The page of a track of somebody else still says which of its steps can start.
+A step with some parts done is there again when its next part can start.
 A step whose MR revu never saw reads as not started until its box is ticked and you fetch.
 A step whose [agent](#the-agents-on-the-steps) works, asks or finished is not there; one whose agent stopped is.
 It stays empty when revu cannot see every open MR of the project: some did not load, or there are more than 300.
@@ -376,7 +397,7 @@ Each track lists its steps with who moves next and why.
 | `pipeline` | A pipeline that still runs |
 | `its agent` | The coding agent on the step |
 | `waits` | A step it needs, or in a plan with no needs, its place in the list |
-| `blocked` | What the plan says after `Blocked by` |
+| `blocked` | What the plan says after `Blocked by`, or the open question it names |
 | `nobody` | Nobody revu can name, for example an MR that needs an approval with no reviewer left: the reason says more |
 
 ## The agents on the steps
@@ -448,6 +469,7 @@ The `guesses` of a track are the MRs that may do a step, and none of them is in 
 Each has the `step`, what its description `said`, and how `sure` Jev is, out of 100.
 `joined` is true for one that shows on the row of its step.
 An MR you put in a step yourself has `"matched_by": "reader"`.
+A step with parts has `parts`, with how many are `done` `of` them all, and one that open questions block lists them in `open_questions`.
 Each step that can start comes with its `brief`: the goal, the step, its decisions and the line that links the MR back.
 
 ```sh

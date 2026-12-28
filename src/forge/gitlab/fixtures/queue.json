@@ -23,7 +23,8 @@
             "reviewers": {
               "nodes": [
                 { "username": "nina", "mergeRequestInteraction": { "reviewState": "UNREVIEWED" } },
-                { "username": "lea", "mergeRequestInteraction": { "reviewState": "APPROVED" } }
+                { "username": "lea", "mergeRequestInteraction": { "reviewState": "APPROVED" } },
+                { "username": "lint", "bot": true, "mergeRequestInteraction": { "reviewState": "REVIEWED" } }
               ]
             },
             "headPipeline": { "status": "SUCCESS", "detailedStatus": { "label": "passed" } },

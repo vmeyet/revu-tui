@@ -31,7 +31,7 @@ const FIELDS: &str = "id iid diffHeadSha title description draft webUrl updatedA
     project { id fullPath }
     author { username name avatarUrl }
     approved approvedBy { nodes { username } }
-    reviewers { nodes { username mergeRequestInteraction { reviewState } } }
+    reviewers { nodes { username bot mergeRequestInteraction { reviewState } } }
     headPipeline { status detailedStatus { label } }
     resolvableDiscussionsCount resolvedDiscussionsCount
     labels { nodes { title } }
@@ -301,7 +301,7 @@ impl TryFrom<WireMr> for QueueMr {
                 .reviewers
                 .nodes
                 .into_iter()
-                .map(|r| ReviewerState { username: r.username, state: r.merge_request_interaction.review_state })
+                .map(|r| ReviewerState { username: r.username, state: r.merge_request_interaction.review_state, is_bot: r.bot })
                 .collect(),
             merge_verdict: MergeVerdict::Unknown,
             pipeline: w.head_pipeline.map(|p| p.status),
@@ -518,6 +518,8 @@ struct WireUsername {
 #[serde(rename_all = "camelCase")]
 struct WireReviewer {
     username: String,
+    #[serde(default)]
+    bot: bool,
     merge_request_interaction: WireInteraction,
 }
 
@@ -728,6 +730,7 @@ mod tests {
     fn sections_follow_the_spec_table() {
         let sections = queue().sections(&[]);
         assert_eq!(iids(&sections.to_review), [42], "unreviewed request");
+        assert_eq!(sections.to_review[0].reviewers.iter().map(|r| r.is_bot).collect::<Vec<_>>(), [false, false, true]);
         assert_eq!(iids(&sections.done), [40], "already approved by me");
         assert_eq!(iids(&sections.mine), [41]);
         assert_eq!(iids(&sections.watching), [35], "assigned, and my own MR is not repeated");

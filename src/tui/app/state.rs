@@ -235,7 +235,7 @@ pub(crate) struct App {
     /// What frames read from the open review, kept until it changes.
     pub(crate) kept: super::Kept,
     /// The right pane as the last frame laid it out.
-    pub(crate) pane_layout: Option<crate::tui::thread_view::PaneLayout>,
+    pub(crate) pane_layout: Option<Box<crate::tui::thread_view::PaneLayout>>,
     /// The conversations the diff draws under their lines, as the last frame laid them out.
     pub(crate) thread_rows: crate::tui::thread_view::InlineLayout,
     /// A file ready for the reader's program; the loop takes it and hands over the terminal.

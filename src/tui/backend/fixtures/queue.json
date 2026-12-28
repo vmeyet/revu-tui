@@ -26,6 +26,11 @@
           {
             "username": "nina",
             "state": "UNREVIEWED"
+          },
+          {
+            "username": "lint",
+            "state": "REVIEWED",
+            "is_bot": true
           }
         ],
         "merge_verdict": "unknown",

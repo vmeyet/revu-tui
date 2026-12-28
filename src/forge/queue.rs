@@ -247,6 +247,9 @@ impl OpenMrs {
 pub(crate) struct ReviewerState {
     pub(crate) username: String,
     pub(crate) state: ReviewState,
+    /// As the forge says; one it gives as a plain account reads as a person.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) is_bot: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -270,6 +273,9 @@ pub(crate) struct Sections {
     pub(crate) mine: Vec<QueueMr>,
     /// Others' MRs the ready command named, still needing me: taken out of the sections below.
     pub(crate) ready: Vec<QueueMr>,
+    /// Those of READY that come from To review.
+    #[serde(skip)]
+    pub(crate) ready_asked: Vec<MrKey>,
     pub(crate) watching: Vec<QueueMr>,
     /// The rest of the project's open MRs, only when the queue is scoped to one.
     pub(crate) open: Vec<QueueMr>,
@@ -300,6 +306,7 @@ impl Sections {
             merged.to_review.extend(part.to_review);
             merged.mine.extend(part.mine);
             merged.ready.extend(part.ready);
+            merged.ready_asked.extend(part.ready_asked);
             merged.watching.extend(part.watching);
             merged.open.extend(part.open);
             merged.drafts.extend(part.drafts);
@@ -342,6 +349,7 @@ impl Sections {
     /// queue did not list (outside my lists, fetched one by one), judged by the same rules.
     pub(crate) fn with_ready(self, named: &[MrKey], extra: Vec<QueueMr>, me: &Identities, rules: &Rules, now: DateTime<Utc>) -> Sections {
         let wanted = |mr: &QueueMr| named.contains(&mr.key());
+        let ready_asked = self.to_review.iter().map(QueueMr::key).filter(|mr| named.contains(mr)).collect();
         let mut ready = Vec::new();
         let mut take = |rows: Vec<QueueMr>| -> Vec<QueueMr> {
             let (picked, kept): (Vec<_>, Vec<_>) = rows.into_iter().partition(|mr| wanted(mr));
@@ -368,7 +376,7 @@ impl Sections {
         let judged = fresh.map(|mr| QueueMr { reason: rules::judge(&mr, me.on_row(&mr), now, rules), ..mr });
         ready.extend(judged.filter(|mr| mr.reason.as_ref().is_none_or(|r| !r.moves_out())));
         ready.sort_by_key(|mr| std::cmp::Reverse(mr.updated_at));
-        Sections { to_review, ready, watching, open, ..self }
+        Sections { to_review, ready, ready_asked, watching, open, ..self }
     }
 
     /// `mentions` as the queue shows them: those on an MR merged or closed more than two weeks ago are dropped.
@@ -397,6 +405,7 @@ impl Sections {
             to_review: each(self.to_review),
             mine: each(self.mine),
             ready: each(self.ready),
+            ready_asked: self.ready_asked,
             watching: each(self.watching),
             open: each(self.open),
             drafts: each(self.drafts),
@@ -724,6 +733,16 @@ mod tests {
         assert!(!numbers(&ready.open).contains(&51), "never listed twice");
         assert_eq!(numbers(&ready.mine), [41], "mine stays mine");
         assert_eq!(numbers(&ready.done), [40], "already reviewed by me stays done");
+    }
+
+    #[test]
+    fn ready_remembers_which_of_its_mrs_i_was_asked_to_review() {
+        let sections = scoped().sections_with(&[], &Rules::default(), day(23));
+        let asked = MrKey::new("acme/widgets", 42);
+        assert!(sections.to_review.iter().any(|mr| mr.key() == asked));
+        let named = [asked.clone(), MrKey::new("acme/widgets", 51)];
+        let ready = sections.with_ready(&named, vec![], &"nina".into(), &Rules::default(), day(23));
+        assert_eq!((ready.ready.len(), ready.ready_asked), (2, vec![asked]));
     }
 
     #[test]

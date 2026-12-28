@@ -8,6 +8,7 @@ use serde::Serialize;
 pub(crate) enum Drift {
     TickedWithOpenMr,
     MergedNotTicked,
+    PartsDoneNotTicked,
 }
 
 impl Drift {
@@ -15,6 +16,7 @@ impl Drift {
         match self {
             Drift::TickedWithOpenMr => "ticked in the plan, its MR is still open",
             Drift::MergedNotTicked => "its MR is merged, the plan does not tick it yet",
+            Drift::PartsDoneNotTicked => "all its parts are done, its own box is not ticked",
         }
     }
 }

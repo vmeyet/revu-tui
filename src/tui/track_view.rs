@@ -307,18 +307,19 @@ impl<'a> Steps<'a> {
     fn facts(&self, step: &Step) -> String {
         let Some(mr) = step.next_mr() else {
             if let Some(guess) = self.track.joined_guess(step) {
-                let facts = step.blocked_by().map_or_else(|| mr_facts(self.app, &guess.mr), str::to_owned);
+                let facts = step.blocked_by().unwrap_or_else(|| mr_facts(self.app, &guess.mr));
                 return format!("{}? may do it · {facts}", self.app.hosts.reference(&guess.mr.key()));
             }
+            let done = step.parts_words().unwrap_or_else(|| "no MR yet".to_owned());
             return match step.stage {
                 Stage::Merged | Stage::Blocked => self.track.reason(step),
-                _ if step.frees == 0 => "no MR yet".to_owned(),
-                _ => format!("no MR yet · {}", self.track.frees_words(step)),
+                _ if step.frees == 0 => done,
+                _ => format!("{done} · {}", self.track.frees_words(step)),
             };
         };
         let number = number_beside_id(self.app, step);
         let more = step.mrs.len().checked_sub(2).map(|more| format!("+{} more", more + 1));
-        [number, Some(mr_facts(self.app, mr)), more].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+        [step.parts_words(), number, Some(mr_facts(self.app, mr)), more].into_iter().flatten().collect::<Vec<_>>().join(" · ")
     }
 
     /// Where the plan and the forge disagree, then the lines of the plan revu could not use, in `height` lines: what has no room
@@ -405,6 +406,11 @@ fn story(app: &App, track: &Track, step: &Step, width: usize) -> Vec<Line<'stati
         let why = Span::styled(short(&decision.why), Style::default().fg(theme.muted));
         wrap(Line::from(vec![id, Span::raw(format!("{}. ", short(&decision.text))), why]), width)
     });
+    let asked = step.open_questions().iter().flat_map(|question| {
+        let number = Span::styled(format!("{} ", question.number), Style::default().fg(theme.accent));
+        let text = question.text.replace('\n', " ");
+        wrap(Line::from(vec![number, Span::raw(text)]), width)
+    });
     let next = Line::from(vec![
         next_label(theme, track, step),
         Span::styled(format!(" · {}", track.reason(step)), Style::default().fg(theme.muted)),
@@ -416,6 +422,7 @@ fn story(app: &App, track: &Track, step: &Step, width: usize) -> Vec<Line<'stati
         ("", notes.map(|notes| plain(&notes.text)).unwrap_or_default()),
         ("DONE WHEN", notes.and_then(|notes| notes.done_when.as_deref()).map(plain).unwrap_or_default()),
         ("DECIDED", decided.collect()),
+        (if step.open_questions().len() == 1 { "OPEN QUESTION" } else { "OPEN QUESTIONS" }, asked.collect()),
         ("NEXT", [Some(next), drift].into_iter().flatten().flat_map(|line| wrap(line, width)).collect()),
         ("NEEDS", neighbours(theme, track, &step.needs, width)),
         ("FREES", neighbours(theme, track, track.freed_by(step), width)),

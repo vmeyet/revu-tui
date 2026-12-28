@@ -154,9 +154,9 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, seat: Seat) -> 
     let inner = block("").inner(area);
     let width = inner.width.saturating_sub(1) as usize;
     if cached(app, width).is_none() {
-        app.pane_layout = fresh_layout(app, width);
+        app.pane_layout = fresh_layout(app, width).map(Box::new);
     }
-    let Some(PaneLayout { laid: Laid { title, rows, marks, .. }, .. }) = &app.pane_layout else { return vec![] };
+    let Some(PaneLayout { laid: Laid { title, rows, marks, .. }, .. }) = app.pane_layout.as_deref() else { return vec![] };
     f.render_widget(block(&with_reference(reference, title)), area);
     let compose = app
         .composes_outside_the_diff()

@@ -30,6 +30,12 @@ Each entry says what changed, then where, then how to use it.
 - **`revu tracks` reads your plan files: which steps are merged, which can start, and what each one waits for.**
   In a checkout: every Markdown file of `docs/plans` with checkboxes under `## Steps`, on the default branch.
   Write `Plan: docs/plans/export.md#C` in an MR's description to join its step, and set `[tracks] plans` for another folder.
+- **A step of a plan shows how far its parts went, and one that needs a single part of another waits for that part only.**
+  On the pages of `:tracks` and in `revu tracks`: with every part done the step is merged, and `TO CHECK` says its own box is not ticked.
+  Put boxes with an id inside a step, such as `- [ ] B1. Read the rows.`, and write `Needs B1` in another one.
+- **A step an open question blocks shows that question.**
+  On the pages of `:tracks` and in `revu tracks`: its title on the row, and all of it in the story.
+  Write `Blocked by open question 1.` in the step, and number the items under `## Open questions`.
 - **All tracks shows your plans too: how far each went, what it is for, and what can start.**
   On the page `:tracks` opens, in the project of your checkout: a green block is merged, a blue one can start.
   Press `y` on a step under `CAN START` to copy its brief for whoever builds it.

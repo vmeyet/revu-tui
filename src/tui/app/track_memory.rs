@@ -87,7 +87,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use crate::forge::{FoundMr, MrState, Sections};
-    use crate::track::Memory;
+    use crate::track::{Memory, Plan, Plans};
     use crate::tui::app::test_support::*;
     use crate::tui::app::track_fixtures::*;
 
@@ -140,6 +140,20 @@ mod tests {
         let mut app = remembering([before, plan_lands(), queue_lands(sections), answered(rows, MrState::Merged)]);
         press_keys(&mut app, &[code(KeyCode::Enter)]);
         app
+    }
+
+    #[test]
+    fn y_copies_the_brief_of_a_step_whose_merged_mr_did_a_part_of_it() {
+        let text = "## Steps\n- [ ] **A. Mail.**\n  - [ ] A1. Read.\n  - [ ] A2. Sort.\n";
+        let plans = Plans { project: "acme/widgets".into(), plans: vec![Plan::parse("docs/plans/digest.md", text).unwrap()] };
+        let description = "Plan: docs/plans/digest.md#A1".into();
+        let part = QueueMr { description, ..three_tracks().mine.remove(0) };
+        let before = queue_lands(Sections { mine: vec![part.clone()], ..Sections::default() });
+        let gone = queue_lands(Sections::default());
+        let mut app = remembering([before, Incoming::Plans(Box::new(plans)), gone, answered(part, MrState::Merged)]);
+        press(&mut app, "G");
+        let copied = press(&mut app, "y");
+        assert!(matches!(copied.as_slice(), [Action::Copy { done, .. }] if done == "copied the brief of A"), "{copied:?}");
     }
 
     #[test]

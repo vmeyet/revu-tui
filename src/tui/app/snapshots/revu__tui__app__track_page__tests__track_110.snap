@@ -4,7 +4,7 @@ expression: "render(&mut on_step(\"B\"), 110, 40)"
 ---
 ╭ Tracks › Bulk export ──────────────────────────────────────╮╭ B stream the rows ───────────────────────────╮
 │   Anyone can export a report of any size, with no timeout. ││ Read 1,000 rows at a time (D1).              │
-│                                                            ││ - [ ] B1 the reader. Needs Z.                │
+│                                                            ││ - [ ] B1 the reader. Needs A.                │
 │   ▪ ███ ▒▒▒ ░░░ ░░░ ░░░ ░░░ +2               1 of 6 merged ││   ```sh                                      │
 │   p  A   B   C   D   E   F                                 ││   # Needs C.                                 │
 │                                                            ││   export --all                               │

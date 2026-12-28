@@ -81,6 +81,15 @@ pub(super) struct Actor {
     pub(crate) name: Option<String>,
     #[serde(default)]
     pub(crate) database_id: Option<u64>,
+    /// `User`, `Bot`; asked of those who reviewed a PR of the queue.
+    #[serde(default, rename = "__typename")]
+    kind: Option<String>,
+}
+
+impl Actor {
+    fn is_bot(&self) -> bool {
+        self.kind.as_deref() == Some("Bot")
+    }
 }
 
 pub(super) fn user_of(actor: Option<Actor>) -> forge::User {
@@ -135,7 +144,7 @@ fn user_or_team<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Opt
         database_id: Option<u64>,
     }
     let asked = Option::<Asked>::deserialize(deserializer)?;
-    Ok(asked.and_then(|asked| Some(Actor { login: asked.login?, name: asked.name, database_id: asked.database_id })))
+    Ok(asked.and_then(|asked| Some(Actor { login: asked.login?, name: asked.name, database_id: asked.database_id, kind: None })))
 }
 
 #[derive(Deserialize)]
@@ -234,12 +243,13 @@ pub(crate) fn review_state(state: &str) -> ReviewState {
 
 /// Every reviewer once: whoever is asked again reads as unreviewed, whatever they said before.
 pub(crate) fn reviewers(requests: &Nodes<ReviewRequest>, reviews: &Nodes<Review>) -> Vec<ReviewerState> {
-    let asked = requests.nodes.iter().filter_map(|r| r.requested_reviewer.as_ref()).map(|a| (a.login.clone(), ReviewState::Unreviewed));
-    let answered = reviews.nodes.iter().filter_map(|r| r.author.as_ref().map(|a| (a.login.clone(), review_state(&r.state))));
+    let reviewer = |actor: &Actor, state| ReviewerState { username: actor.login.clone(), state, is_bot: actor.is_bot() };
+    let asked = requests.nodes.iter().filter_map(|r| r.requested_reviewer.as_ref()).map(|a| reviewer(a, ReviewState::Unreviewed));
+    let answered = reviews.nodes.iter().filter_map(|r| r.author.as_ref().map(|a| reviewer(a, review_state(&r.state))));
     let mut states: Vec<ReviewerState> = vec![];
-    for (username, state) in asked.chain(answered) {
-        if !states.iter().any(|s| s.username == username) {
-            states.push(ReviewerState { username, state });
+    for reviewer in asked.chain(answered) {
+        if !states.iter().any(|s| s.username == reviewer.username) {
+            states.push(reviewer);
         }
     }
     states
@@ -552,16 +562,20 @@ mod tests {
         let reviews: Nodes<Review> = serde_json::from_value(serde_json::json!({"nodes": [
             {"author": {"login": "nina"}, "state": "APPROVED"},
             {"author": {"login": "lea"}, "state": "CHANGES_REQUESTED"},
-            {"author": {"login": "omar"}, "state": "COMMENTED"}
+            {"author": {"login": "omar"}, "state": "COMMENTED"},
+            {"author": {"__typename": "Bot", "login": "lint"}, "state": "COMMENTED"}
         ]}))
         .unwrap();
+        let bots: Vec<bool> = reviewers(&requests, &reviews).iter().map(|r| r.is_bot).collect();
+        assert_eq!(bots, [false, false, false, true]);
         let states: Vec<(String, ReviewState)> = reviewers(&requests, &reviews).into_iter().map(|r| (r.username, r.state)).collect();
         assert_eq!(
             states,
             [
                 ("nina".into(), ReviewState::Unreviewed),
                 ("lea".into(), ReviewState::RequestedChanges),
-                ("omar".into(), ReviewState::Reviewed)
+                ("omar".into(), ReviewState::Reviewed),
+                ("lint".into(), ReviewState::Reviewed)
             ]
         );
     }

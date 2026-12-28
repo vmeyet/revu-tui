@@ -160,7 +160,7 @@ fn step_to_look_at(track: &Track) -> StepId {
 
 #[cfg(test)]
 mod tests {
-    use crate::forge::{FoundMr, MrState, Size, SizeAt};
+    use crate::forge::{FoundMr, MrState, Sections, Size, SizeAt};
     use crate::track::{Plan, Plans};
     use crate::tui::app::test_support::*;
     use crate::tui::app::track_fixtures::*;
@@ -184,6 +184,19 @@ mod tests {
         insta::assert_snapshot!("track_60", render(&mut on_step("B"), 60, 40));
         insta::assert_snapshot!("track_110", render(&mut on_step("B"), 110, 40));
         insta::assert_snapshot!("track_170", render(&mut on_step("D"), 170, 46));
+    }
+
+    #[test]
+    fn a_step_shows_how_far_its_parts_went_and_the_question_that_blocks_it() {
+        let steps = "- [ ] **A. Mail.**\n  - [x] A1. Read.\n  - [ ] A2. Sort.\n- [ ] **B. Send.** Needs A2. Blocked by open question 1.\n";
+        let text = format!("# Digest\n\n## Steps\n{steps}\n## Open questions\n\n1. **Who pays.** Finance, or us?\n");
+        let plan = Plan::parse("docs/plans/digest.md", &text).unwrap().of_mine();
+        let mut app = on_tracks(Sections::default());
+        app.apply(Incoming::Plans(Box::new(Plans { project: "acme/widgets".into(), plans: vec![plan] })));
+        press(&mut app, "g");
+        app.handle_key(code(KeyCode::Enter));
+        select_step(&mut app, "B");
+        insta::assert_snapshot!("parts_110", render(&mut app, 110, 26));
     }
 
     #[test]

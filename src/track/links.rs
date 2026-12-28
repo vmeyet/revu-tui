@@ -13,12 +13,33 @@ const MOST_LIST_CHARS: usize = 120;
 const MARKS: [char; 6] = ['*', '_', '`', '<', '(', ' '];
 
 /// A step an MR says it does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Claim {
     /// Its place in the plan.
     pub(super) step: usize,
-    /// It does a part of the step only: it says `A1` where the plan has `A`.
-    pub(super) is_slice: bool,
+    pub(super) share: Share,
+}
+
+/// How much of a step an MR does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Share {
+    Whole,
+    /// The ones of these ids, `A1` where the plan has `A`. A box with no id gives none.
+    Parts(Vec<String>),
+}
+
+impl Share {
+    /// `None` for the whole step.
+    pub(super) fn parts(&self) -> Option<&[String]> {
+        if let Self::Parts(parts) = self { Some(parts) } else { None }
+    }
+
+    fn add(&mut self, other: Self) {
+        match (&mut *self, other) {
+            (Self::Parts(parts), Self::Parts(more)) => parts.extend(more),
+            _ => *self = Self::Whole,
+        }
+    }
 }
 
 /// What a description links: a plan, and its steps when it says which.
@@ -145,7 +166,7 @@ pub(super) fn once_each(claims: impl Iterator<Item = Claim>) -> Vec<Claim> {
     let mut found: Vec<Claim> = vec![];
     for claim in claims {
         match found.iter_mut().find(|known| known.step == claim.step) {
-            Some(known) => known.is_slice &= claim.is_slice,
+            Some(known) => known.share.add(claim.share),
             None => found.push(claim),
         }
     }
@@ -162,7 +183,8 @@ pub(super) fn claims_in(plan: &Plan, said: &str) -> Vec<Claim> {
     let list = list_in(said);
     let is_list = list.is_whole && list.ids.first().is_some_and(|id| id == first);
     let ids = if is_list { list.ids } else { vec![first.to_owned()] };
-    once_each(ids.iter().filter_map(|id| Some(Claim { step: plan.step_named(id)?, is_slice: plan.is_slice(id) })))
+    let share = |id: &str| plan.part_id(id).map_or(Share::Whole, |part| Share::Parts(vec![part]));
+    once_each(ids.iter().filter_map(|id| Some(Claim { step: plan.step_named(id)?, share: share(id) })))
 }
 
 /// The list of steps `said` starts with, `#B and #C` or `B/C`. A sentence, a `:`, a dash, a remark in brackets and the
@@ -229,8 +251,8 @@ mod tests {
 
     /// What `description` links in `plans`: the steps with a space between them, `` for the plan alone and `-` for nothing.
     fn linked(plans: &[Plan], description: &str) -> String {
-        let id = |plan: usize, claim: Claim| plans[plan].steps[claim.step].id.to_string();
-        let steps = |link: LinkedPlan| link.claims.iter().map(|&claim| id(link.plan, claim)).collect::<Vec<_>>().join(" ");
+        let id = |plan: usize, claim: &Claim| plans[plan].steps[claim.step].id.to_string();
+        let steps = |link: LinkedPlan| link.claims.iter().map(|claim| id(link.plan, claim)).collect::<Vec<_>>().join(" ");
         PlanLinks::new(plans, std::iter::empty()).read(description, MR).map_or("-".to_owned(), steps)
     }
 
@@ -398,10 +420,10 @@ mod tests {
     }
 
     #[test]
-    fn a_slice_claims_a_part_of_its_step_unless_the_whole_step_is_linked_too() {
+    fn a_part_claims_no_more_of_its_step_unless_the_whole_step_is_linked_too() {
         let claims = |said: &str| PlanLinks::new(&lettered(), std::iter::empty()).read(&said.replace("PATH", PATH), MR).unwrap().claims;
-        assert_eq!(claims("Plan: PATH#A1"), [Claim { step: 0, is_slice: true }]);
-        assert_eq!(claims("Plan: PATH#A1, A"), [Claim { step: 0, is_slice: false }]);
+        assert_eq!(claims("Plan: PATH#A1"), [Claim { step: 0, share: Share::Parts(vec!["A1".into()]) }]);
+        assert_eq!(claims("Plan: PATH#A1, A"), [Claim { step: 0, share: Share::Whole }]);
     }
 
     #[test]

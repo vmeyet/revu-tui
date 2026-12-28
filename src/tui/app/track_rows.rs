@@ -117,13 +117,13 @@ impl<'a> TrackRow<'a> {
 }
 
 impl TrackStep<'_> {
-    /// What to tell whoever builds the step, while it has no MR and none merged.
+    /// What to tell whoever builds the step, while it has no MR, or parts left that nobody started.
     pub(super) fn brief(self) -> Option<String> {
         self.has_brief().then(|| self.track.brief(self.step)).flatten()
     }
 
     pub(super) fn has_brief(self) -> bool {
-        self.step.lacks_mr() && self.step.notes.is_some()
+        (self.step.lacks_mr() || self.step.can_start()) && self.step.notes.is_some()
     }
 
     pub(super) fn why_no_mr(self) -> String {

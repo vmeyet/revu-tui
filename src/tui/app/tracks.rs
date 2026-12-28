@@ -434,11 +434,13 @@ impl App {
         action.into_iter().collect()
     }
 
-    /// The link of the MR, else what to tell whoever builds the step, even when an MR joined it: that may be wrong.
+    /// The link of the MR, else what to tell whoever builds the step, even when an MR joined it: that may be wrong. A step that can
+    /// start has only the MRs of its parts done.
     pub(super) fn copy_from_tracks(&mut self) -> Vec<Action> {
         let link = |mr: &QueueMr| Action::copy_link(mr.web_url.clone());
         let brief = |here: TrackStep<'_>| Some(Action::Copy { text: here.brief()?, done: format!("copied the brief of {}", here.step.id) });
-        let of_step = self.tracks.mr_to_act_on().map(link).or_else(|| self.tracks.step_here().and_then(brief));
+        let to_start = self.tracks.step_here().filter(|here| here.step.can_start()).and_then(brief);
+        let of_step = to_start.or_else(|| self.tracks.mr_to_act_on().map(link)).or_else(|| self.tracks.step_here().and_then(brief));
         let copied = of_step.or_else(|| self.tracks.mr_to_open().map(link));
         self.act_or_say_no_mr(copied)
     }

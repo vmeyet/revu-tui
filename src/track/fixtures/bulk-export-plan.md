@@ -21,7 +21,7 @@ Each step is one MR.
 - [x] **A. Export job.** A table and a worker that own one export.
 - [ ] **B. `feat(export): stream the rows`.** Read 1,000 rows at a time (D1).
   Needs A.
-  - [ ] B1 the reader. Needs Z.
+  - [ ] B1 the reader. Needs A.
   - Done when: a million rows export in
     a constant memory.
 

@@ -38,20 +38,82 @@ pub(crate) enum WrittenMr {
     Link(MrLink),
 }
 
+/// What a step, or a part of one, says it waits for.
+#[derive(Debug, Default)]
+pub(super) struct Waits {
+    /// Steps of the plan and parts of them.
+    pub(super) needs: Vec<String>,
+    /// Needs that read as steps of the plan and are not.
+    pub(super) unknown_needs: Vec<String>,
+    /// A sentence says needs in words revu does not understand.
+    has_unread_needs: bool,
+    /// It has a heading of needs, so each bullet after it is one.
+    lists_needs: bool,
+    pub(super) blocked_by: Option<String>,
+}
+
 /// What the sentences of a step say.
 #[derive(Debug, Default)]
 pub(super) struct StepDetails {
     pub(super) text: String,
     pub(super) done_when: Option<String>,
-    pub(super) needs: Vec<String>,
-    /// Needs that read as steps of the plan and are not.
-    pub(super) unknown_needs: Vec<String>,
-    /// A sentence says needs in words revu does not understand.
-    pub(super) has_unread_needs: bool,
-    pub(super) blocked_by: Option<String>,
+    pub(super) waits: Waits,
     pub(super) mrs: Vec<WrittenMr>,
+    /// Empty when no box inside the step has an id: they are then notes of the step.
+    pub(super) parts: Vec<UnresolvedPart>,
     /// The MRs written on a box inside the step, or under it.
-    pub(super) slice_mrs: Vec<WrittenMr>,
+    pub(super) part_mrs: Vec<PartMr>,
+}
+
+/// A box inside a step, before what it needs is looked up.
+#[derive(Debug)]
+pub(super) struct UnresolvedPart {
+    pub(super) id: Option<String>,
+    pub(super) is_ticked: bool,
+    pub(super) within: Option<usize>,
+    indent: usize,
+    pub(super) waits: Waits,
+}
+
+/// An MR that does a part of a step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::track) struct PartMr {
+    /// `None` for a box with no id.
+    pub(in crate::track) part: Option<String>,
+    pub(in crate::track) mr: WrittenMr,
+}
+
+/// A sentence revu did not take in, and the MRs it writes.
+struct Prose<'t> {
+    sentence: &'t str,
+    mrs: Vec<WrittenMr>,
+}
+
+/// `**C. Title.** body`, or `C. Title. body`, cut in its parts.
+pub(super) struct Titled<'a> {
+    id: Option<&'a str>,
+    pub(super) title: &'a str,
+    body: &'a str,
+}
+
+impl<'a> Titled<'a> {
+    pub(super) fn read(text: &'a str) -> Self {
+        let bold = text.strip_prefix("**").and_then(|text| text.split_once("**"));
+        let (id, bold, rest) = bold.map_or((None, "", text), |(bold, rest)| {
+            let (id, title) = if is_id(bold) { (Some(bold), "") } else { lettered(bold) };
+            (id, title, rest)
+        });
+        let (id, text) = if id.is_none() && bold.is_empty() { lettered(rest) } else { (id, rest.trim_start_matches([':', ' '])) };
+        let (title, body) = if bold.is_empty() { first_sentence(text) } else { (bold, text) };
+        Self { id, title, body: body.trim_start_matches([',', '.', ':', ' ']) }
+    }
+
+    /// Its id as a part of `step`, where a first word that starts with the one of the step is enough: `L1 the reader`.
+    fn id_in(&self, step: &str) -> Option<&'a str> {
+        let is_number = |id: &str| id.bytes().all(|digit| digit.is_ascii_digit());
+        let first_word = || self.title.split_whitespace().next().filter(|word| is_part_name(word, step));
+        self.id.or_else(first_word).filter(|id| !is_number(id))
+    }
 }
 
 impl UnresolvedStep {
@@ -66,14 +128,7 @@ impl UnresolvedStep {
         };
         let mut blocks = item.blocks().into_iter();
         let first = blocks.next().map_or_else(String::new, |block| block.text);
-        let first = first.split_once("] ").map_or("", |(_, text)| text).trim();
-        let bold = first.strip_prefix("**").and_then(|text| text.split_once("**"));
-        let (id, bold, rest) = bold.map_or((None, "", first), |(bold, rest)| {
-            let (id, title) = if is_id(bold) { (Some(bold), "") } else { lettered(bold) };
-            (id, title, rest)
-        });
-        let (id, text) = if id.is_none() && bold.is_empty() { lettered(rest) } else { (id, rest.trim_start_matches([':', ' '])) };
-        let (title, rest) = if bold.is_empty() { first_sentence(text) } else { (bold, text) };
+        let Titled { id, title, body } = Titled::read(first.split_once("] ").map_or("", |(_, text)| text).trim());
         if title.trim().is_empty() {
             return ItemKind::LeftOut("its box names no step");
         }
@@ -82,84 +137,140 @@ impl UnresolvedStep {
             is_ticked,
             id: id.map(str::to_owned),
             name: conventional(title.replace('`', "").trim().trim_end_matches(['.', ':'])).text.to_owned(),
-            blocks: std::iter::once(Block { text: rest.trim_start_matches([',', '.', ':', ' ']).to_owned(), indent: 0, is_code: false })
-                .chain(blocks)
-                .collect(),
+            blocks: std::iter::once(Block { text: body.to_owned(), indent: 0, is_code: false }).chain(blocks).collect(),
         };
         ItemKind::Step(head)
     }
 
-    /// `ids` are the steps of the plan. A box inside the step is one of its slices: what that slice needs is its own.
-    pub(super) fn details(&self, ids: &HashSet<&str>) -> StepDetails {
+    /// The ids of the boxes inside the step, which goes by `id`, each with its place among them.
+    pub(super) fn part_ids(&self, id: &str) -> impl Iterator<Item = (usize, &str)> {
+        let boxes = self.blocks.iter().filter_map(PartBox::read).enumerate();
+        boxes.filter_map(move |(at, part)| Some((at, part.titled.id_in(id)?)))
+    }
+
+    /// `names` are the steps of the plan and their parts; the step itself goes by `id`. What a box inside the step says is about
+    /// that part alone, and stays in the text of the step.
+    pub(super) fn details(&self, id: &str, names: &HashSet<&str>) -> StepDetails {
         let mut details = StepDetails::default();
         let mut kept: Vec<String> = vec![];
-        let mut lists_needs = false;
-        let mut slice_indent: Option<usize> = None;
+        let mut innermost: Option<usize> = None;
         details.mrs.extend(mrs_in(&self.name));
         for block in &self.blocks {
-            let text = without_bullet(&block.text).unwrap_or(&block.text);
-            let bullet = &block.text[..block.text.len() - text.len()];
-            let is_slice = !bullet.is_empty() && text.starts_with('[') && text[1..].chars().nth(1) == Some(']');
-            slice_indent = if is_slice { Some(block.indent) } else { slice_indent.filter(|&slice| block.indent > slice) };
-            if is_slice {
-                let own = sentences(text).into_iter().filter(|sentence| blocker_in(sentence).is_none());
-                details.slice_mrs.extend(own.flat_map(mrs_in));
+            while let Some(part) = innermost.map(|at| &details.parts[at]).filter(|part| part.indent >= block.indent) {
+                innermost = part.within;
             }
-            if block.is_code || is_slice {
+            if let Some(part) = PartBox::read(block) {
+                details.open_part(&part, block.indent, innermost, id, names);
+                innermost = Some(details.parts.len() - 1);
                 kept.push(block.text.clone());
-                continue;
-            }
-            let is_listed_need = lists_needs && !bullet.is_empty();
-            let listed = is_listed_need.then(|| format!("{} {}", NEEDS[0], with_steps_unmarked(text, ids)));
-            if listed.as_ref().is_some_and(|need| details.take_fact(need, ids)) {
-                continue;
-            }
-            if is_heading_of_needs(text) {
-                lists_needs = true;
-                continue;
-            }
-            let (mut prose, mut prose_mrs) = (vec![], vec![]);
-            for sentence in sentences(text) {
-                let is_need = is_listed_need || text_after(sentence, NEEDS).is_some();
-                let read = if is_need { with_steps_unmarked(sentence, ids) } else { sentence.into() };
-                if !details.take_fact(&read, ids) {
-                    prose.push(sentence);
-                    let mrs = if is_need && marks_steps(sentence, ids) { vec![] } else { mrs_in(sentence) };
-                    prose_mrs.extend(mrs);
-                }
-            }
-            let mrs = if slice_indent.is_some() { &mut details.slice_mrs } else { &mut details.mrs };
-            mrs.extend(prose_mrs);
-            if !prose.is_empty() {
-                kept.push(format!("{bullet}{}", prose.join(" ")));
+            } else if block.is_code {
+                kept.push(block.text.clone());
+            } else if let Some(at) = innermost {
+                details.take_under_part(at, block, names);
+                kept.push(block.text.clone());
+            } else {
+                kept.extend(details.take(block, names));
             }
         }
-        details.has_unread_needs |= lists_needs && details.needs.is_empty();
+        if details.parts.iter().all(|part| part.id.is_none()) {
+            details.parts.clear();
+        }
         details.text = kept.join("\n");
         details
     }
 }
 
+/// `- [x] L1. The reader. Needs A.`
+struct PartBox<'a> {
+    is_ticked: bool,
+    titled: Titled<'a>,
+}
+
+impl<'a> PartBox<'a> {
+    fn read(block: &'a Block) -> Option<Self> {
+        let text = without_bullet(&block.text).filter(|_| !block.is_code)?.strip_prefix('[')?;
+        let mark = text.chars().next()?;
+        let text = text[mark.len_utf8()..].strip_prefix(']').filter(|text| text.is_empty() || text.starts_with(' '))?;
+        Some(Self { is_ticked: matches!(mark, 'x' | 'X'), titled: Titled::read(text.trim()) })
+    }
+}
+
 impl StepDetails {
-    /// Keeps what `sentence` says and answers whether revu understood it whole; else it stays in the text too.
-    fn take_fact(&mut self, sentence: &str, ids: &HashSet<&str>) -> bool {
-        if let Some(what) = text_after(sentence, DONE_WHEN).filter(|what| !what.is_empty() && self.done_when.is_none()) {
-            self.done_when = Some(what.to_owned());
-            return true;
+    fn open_part(&mut self, part: &PartBox<'_>, indent: usize, within: Option<usize>, step: &str, names: &HashSet<&str>) {
+        let PartBox { is_ticked, titled } = part;
+        let id = titled.id_in(step).map(str::to_owned);
+        self.parts.push(UnresolvedPart { id, is_ticked: *is_ticked, within, indent, waits: Waits::default() });
+        for text in [titled.title, titled.body] {
+            self.take_in_part(self.parts.len() - 1, text, false, names);
         }
+    }
+
+    fn take_under_part(&mut self, part: usize, block: &Block, names: &HashSet<&str>) {
+        let text = without_bullet(&block.text);
+        self.take_in_part(part, text.unwrap_or(&block.text), text.is_some(), names);
+    }
+
+    fn take_in_part(&mut self, part: usize, text: &str, is_bullet: bool, names: &HashSet<&str>) {
+        let UnresolvedPart { id, waits, .. } = &mut self.parts[part];
+        let mrs = waits.take(text, is_bullet, names).into_iter().flat_map(|prose| prose.mrs);
+        self.part_mrs.extend(mrs.map(|mr| PartMr { part: id.clone(), mr }));
+    }
+
+    /// Takes in a block of the step itself, and gives what is left of it for the text.
+    fn take(&mut self, block: &Block, names: &HashSet<&str>) -> Option<String> {
+        let text = without_bullet(&block.text).unwrap_or(&block.text);
+        let bullet = &block.text[..block.text.len() - text.len()];
+        let mut left: Vec<&str> = vec![];
+        for Prose { sentence, mrs } in self.waits.take(text, !bullet.is_empty(), names) {
+            if let Some(what) = text_after(sentence, DONE_WHEN).filter(|what| !what.is_empty() && self.done_when.is_none()) {
+                self.done_when = Some(what.to_owned());
+                continue;
+            }
+            left.push(sentence);
+            self.mrs.extend(mrs);
+        }
+        (!left.is_empty()).then(|| format!("{bullet}{}", left.join(" ")))
+    }
+}
+
+impl Waits {
+    /// Takes in what `text` says to wait for, and gives the sentences left.
+    fn take<'t>(&mut self, text: &'t str, is_bullet: bool, names: &HashSet<&str>) -> Vec<Prose<'t>> {
+        let is_listed_need = self.lists_needs && is_bullet;
+        if is_listed_need && self.take_sentence(&format!("{} {}", NEEDS[0], with_steps_unmarked(text, names)), names) {
+            return vec![];
+        }
+        if is_heading_of_needs(text) {
+            self.lists_needs = true;
+            return vec![];
+        }
+        let mut left = vec![];
+        for sentence in sentences(text) {
+            let is_need = is_listed_need || text_after(sentence, NEEDS).is_some();
+            let read = if is_need { with_steps_unmarked(sentence, names) } else { sentence.into() };
+            if !self.take_sentence(&read, names) {
+                let mrs = if is_need && marks_steps(&read, names) { vec![] } else { mrs_in(&read) };
+                left.push(Prose { sentence, mrs });
+            }
+        }
+        left
+    }
+
+    /// Whether revu understood `sentence` whole; else it stays in the text too.
+    fn take_sentence(&mut self, sentence: &str, names: &HashSet<&str>) -> bool {
         let blocker = blocker_in(sentence);
         let Some(what) = blocker.or_else(|| text_after(sentence, NEEDS)) else { return false };
         let leading = LeadingIds::read(what);
         let mut seen = HashSet::new();
         for id in leading.ids.iter().filter(|id| seen.insert(id.as_str())) {
-            let is_known = ids.contains(id.as_str());
-            let said = if is_known { &mut self.needs } else { &mut self.unknown_needs };
-            if (is_known || (leading.is_whole && said.len() < MOST_UNKNOWN_NEEDS)) && !said.contains(id) {
-                said.push(id.clone());
+            if names.contains(id.as_str()) {
+                self.needs.push(id.clone());
+            } else if leading.is_whole && self.unknown_needs.len() < MOST_UNKNOWN_NEEDS && !self.unknown_needs.contains(id) {
+                self.unknown_needs.push(id.clone());
             }
         }
         if blocker.is_none() && !leading.is_whole {
-            let mut others = what.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| ids.contains(word));
+            let mut others = what.split(|c: char| !c.is_ascii_alphanumeric() && c != '!').filter(|word| names.contains(word));
             self.has_unread_needs |= others.any(|word| !seen.contains(word));
         }
         let is_understood = leading.is_whole || matches!(what, "nothing" | "none");
@@ -167,6 +278,10 @@ impl StepDetails {
             self.blocked_by.get_or_insert_with(|| what.to_owned());
         }
         is_understood || blocker.is_some()
+    }
+
+    pub(super) fn is_unread(&self) -> bool {
+        self.has_unread_needs || (self.lists_needs && self.needs.is_empty())
     }
 }
 
@@ -189,7 +304,7 @@ impl LeadingIds {
 }
 
 /// `text` without what stands in round brackets: a remark, or where a link leads.
-fn without_brackets(text: &str) -> String {
+pub(super) fn without_brackets(text: &str) -> String {
     let mut depth = 0_usize;
     let is_out = |c: &char| {
         let was_out = depth == 0;
@@ -212,8 +327,8 @@ pub(super) fn is_id(word: &str) -> bool {
     is_short && !has_word && (is_capitals || has_digit)
 }
 
-/// Whether `id` numbers a slice of `step`, as `I2b` does for `I2`; `A10` is no slice of `A1`, nor `2-4` of `2`, nor `A1-A3` of `A1`.
-pub(super) fn is_slice(id: &str, step: &str) -> bool {
+/// Whether `id` reads as a part of `step`, as `I2b` does of `I2`; `A10` is no part of `A1`, nor `2-4` of `2`, nor `A1-A3` of `A1`.
+pub(super) fn is_part_name(id: &str, step: &str) -> bool {
     let next = id.strip_prefix(step).and_then(|rest| rest.chars().next());
     let is_digit = |c: char| c.is_ascii_digit();
     let end = id.strip_prefix(step).and_then(|rest| rest.strip_prefix('-'));
@@ -303,14 +418,19 @@ fn marks_steps(need: &str, ids: &HashSet<&str>) -> bool {
     need.contains('#') && need.match_indices('#').all(is_step)
 }
 
-/// `1 and 2` for `#1 and #2` when `need` `marks_steps`. One with an MR beside the steps stays as it is, so the MR still blocks.
+/// `1 and 2` for `#1 and #2` when `need` `marks_steps`. One with an MR beside the steps stays as it is, so the MR still blocks, but
+/// for one after a dash: in `#1 — !42` it is the MR that does the step.
 fn with_steps_unmarked<'a>(need: &'a str, ids: &HashSet<&str>) -> Cow<'a, str> {
     if !marks_steps(need, ids) {
         return need.into();
     }
     let unmarked = need.replace('#', "");
-    let is_only_steps = LeadingIds::read(text_after(&unmarked, NEEDS).unwrap_or(&unmarked)).is_whole;
-    if is_only_steps || mrs_in(&unmarked).is_empty() { unmarked.into() } else { need.into() }
+    let steps = text_after(&unmarked, NEEDS).unwrap_or(&unmarked);
+    let is_only_steps = |text: &str| LeadingIds::read(text).is_whole;
+    let has_own_mr = [" — ", " – ", " - "]
+        .iter()
+        .any(|dash| steps.split_once(dash).is_some_and(|(steps, after)| is_only_steps(steps) && after.starts_with(['!', '['])));
+    if is_only_steps(steps) || has_own_mr || mrs_in(&unmarked).is_empty() { unmarked.into() } else { need.into() }
 }
 
 /// `Needs:`, with its steps listed under it.

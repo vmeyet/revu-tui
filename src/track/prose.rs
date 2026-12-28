@@ -1,6 +1,6 @@
 //! The step a description says its MR does, in prose: `Follows step A, does step B`. Only a few plain shapes are read, as a step
 //! named for any other reason must make no guess.
-use super::links::claims_in;
+use super::links::{Share, claims_in};
 use super::plan::{Plan, seen_lines};
 use vtui::text::truncate;
 
@@ -259,7 +259,7 @@ impl<'a> Mention<'a> {
         if self.words.iter().any(|word| names_another_file(plan, word)) {
             return None;
         }
-        let claim = claims_in(plan, self.id).into_iter().next().filter(|claim| !claim.is_slice)?;
+        let claim = claims_in(plan, self.id).into_iter().next().filter(|claim| claim.share == Share::Whole)?;
         Some(StepSaid { place: claim.step, words: truncate(&self.words.join(" "), MOST_SAID) })
     }
 }
