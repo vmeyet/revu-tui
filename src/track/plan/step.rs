@@ -89,6 +89,21 @@ struct Prose<'t> {
     mrs: Vec<WrittenMr>,
 }
 
+/// The ids that name something else than a part.
+pub(super) struct ReservedIds<'a> {
+    pub(super) steps: HashSet<&'a str>,
+    pub(super) decisions: HashSet<&'a str>,
+}
+
+impl ReservedIds<'_> {
+    /// Whether a box of `step` that goes by `id` is about that step or that decision. With a decision `D1`, a box `D1` is one of the
+    /// parts of `D`, and a note in any other step.
+    fn has(&self, id: &str, step: &str) -> bool {
+        let is_decision = self.decisions.contains(id) && !is_part_name(id, step);
+        is_decision || self.steps.contains(id)
+    }
+}
+
 /// `**C. Title.** body`, or `C. Title. body`, cut in its parts.
 pub(super) struct Titled<'a> {
     id: Option<&'a str>,
@@ -110,11 +125,11 @@ impl<'a> Titled<'a> {
 
     /// Its id as a part of `step`, where a first word that starts with the one of the step is enough: `L1 the reader`. A box that
     /// opens on a `reserved` id is about that step or that decision, and one on two capitals has a label: `QA: open the page`.
-    fn id_in(&self, step: &str, reserved: &HashSet<&str>) -> Option<&'a str> {
+    fn id_in(&self, step: &str, reserved: &ReservedIds<'_>) -> Option<&'a str> {
         let is_number = |id: &str| id.bytes().all(|digit| digit.is_ascii_digit());
         let is_label = |id: &str| id.len() == 2 && id.bytes().all(|letter| letter.is_ascii_uppercase());
         let first_word = || self.title.split_whitespace().next().filter(|word| is_part_name(word, step));
-        self.id.or_else(first_word).filter(|id| !is_number(id) && !is_label(id) && !reserved.contains(id))
+        self.id.or_else(first_word).filter(|id| !is_number(id) && !is_label(id) && !reserved.has(id, step))
     }
 }
 
@@ -144,9 +159,8 @@ impl UnresolvedStep {
         ItemKind::Step(head)
     }
 
-    /// The ids of the boxes inside the step, which goes by `id`, each with its place among them. `reserved` are the ids of the steps
-    /// and the decisions of the plan.
-    pub(super) fn part_ids(&self, id: &str, reserved: &HashSet<&str>) -> impl Iterator<Item = (usize, &str)> {
+    /// The ids of the boxes inside the step, which goes by `id`, each with its place among them.
+    pub(super) fn part_ids(&self, id: &str, reserved: &ReservedIds<'_>) -> impl Iterator<Item = (usize, &str)> {
         let boxes = self.blocks.iter().filter_map(PartBox::read).enumerate();
         boxes.filter_map(move |(at, part)| Some((at, part.titled.id_in(id, reserved)?)))
     }
@@ -154,7 +168,7 @@ impl UnresolvedStep {
     /// `names` are the steps of the plan and their parts; the step itself goes by `id`. What a box inside the step says is about
     /// that part alone, and stays in the text of the step. When no box has an id they are notes: what stands under one is about
     /// the step.
-    pub(super) fn details(&self, id: &str, names: &HashSet<&str>, reserved: &HashSet<&str>) -> StepDetails {
+    pub(super) fn details(&self, id: &str, names: &HashSet<&str>, reserved: &ReservedIds<'_>) -> StepDetails {
         let has_parts = self.part_ids(id, reserved).next().is_some();
         let mut details = StepDetails::default();
         let mut kept: Vec<String> = vec![];

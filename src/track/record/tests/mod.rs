@@ -620,6 +620,16 @@ fn merged_doing(part: &str, plans: &Plans) -> Track {
 }
 
 #[test]
+fn a_merged_mr_does_a_part_named_as_a_decision() {
+    let steps = "- [ ] **D. Rows.**\n  - [ ] D1. The table.\n  - [ ] D2. The worker.\n- [ ] **E. Bar.** Needs D1.\n";
+    let text = format!("## Steps\n{steps}\n## Decisions\n- **D1. CSV only.** Why.\n");
+    let plans = Plans { project: "acme/widgets".into(), plans: vec![Plan::parse(PATH, &text).unwrap()] };
+    let track = merged_doing("D1", &plans);
+    assert_eq!(track.steps[0].parts_words().as_deref(), Some("1 of 2 parts done"));
+    assert_eq!(stages(&[track]), [step("D", Stage::CanStart), step("E", Stage::CanStart)]);
+}
+
+#[test]
 fn a_step_merged_in_part_may_go_on_and_ends_with_its_box_or_an_mr_of_the_whole() {
     let parted = |tick: &str, parts: &str| {
         let text = format!("## Steps\n- [{tick}] **A. Job.**\n{parts}- [ ] **B. Rows.** Needs A.\n");

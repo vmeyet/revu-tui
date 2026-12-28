@@ -17,7 +17,7 @@ use parts::{Needs, Part};
 use questions::OpenQuestions;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use step::{ItemKind, StepDetails, UnresolvedPart, UnresolvedStep, Waits, is_id};
+use step::{ItemKind, ReservedIds, StepDetails, UnresolvedPart, UnresolvedStep, Waits, is_id};
 
 /// A list longer than this is cut: no reader follows it, and the file is not revu's own.
 const MOST_STEPS: usize = 200;
@@ -299,14 +299,14 @@ struct Names<'a> {
     parts: HashMap<&'a str, PartPlace>,
     /// By the place of their step too, as two steps may have a part of the same name.
     parts_by_step: HashMap<(usize, &'a str), PartPlace>,
-    /// The ids no part goes by: those of the steps and of the decisions.
-    reserved: HashSet<&'a str>,
+    reserved: ReservedIds<'a>,
 }
 
 impl<'a> Names<'a> {
     fn new(listed: &'a [LetteredStep], decisions: &'a [Decision]) -> Self {
         let steps: HashMap<&str, usize> = listed.iter().enumerate().map(|(at, step)| (step.id.as_str(), at)).collect();
-        let reserved = steps.keys().copied().chain(decisions.iter().map(|decision| decision.id.as_str())).collect();
+        let decisions = decisions.iter().map(|decision| decision.id.as_str()).collect();
+        let reserved = ReservedIds { steps: steps.keys().copied().collect(), decisions };
         let (mut parts, mut parts_by_step) = (HashMap::new(), HashMap::new());
         for (step, listed) in listed.iter().enumerate() {
             for (part, id) in listed.head.part_ids(&listed.id, &reserved) {

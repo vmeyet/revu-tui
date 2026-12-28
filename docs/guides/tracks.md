@@ -265,8 +265,10 @@ It is not done while an MR of it, or of a box inside it, is open.
 
 A part has no row and never counts in `2 of 6 merged`.
 
-A box that starts with the id of a step or a decision, such as `D1`, has no id of its own.
-Nor has one that starts with a number, or with two capitals such as `QA:`.
+A box that starts with the id of a step has no id of its own.
+Nor has one that starts with the id of a decision, such as `D1`.
+Inside step `D`, though, `D1` is a part, even when a decision has the same id.
+One that starts with a number, or with two capitals such as `QA:`, has no id either.
 When no box of a step has an id, they are notes, and ticking them does not merge the step.
 `Needs A` on a line under a note is about the step.
 When two steps have a part `T1`, `Needs T1` on a part means the one of its own step first.

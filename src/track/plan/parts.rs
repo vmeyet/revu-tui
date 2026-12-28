@@ -277,6 +277,27 @@ mod tests {
         assert_eq!((stage(&track, "C"), step(&track, "C").parts, stage(&track, "D")), (CanStart, None, Waits));
     }
 
+    /// D has a part of the same id as a decision, C a note on that decision, and E needs the part.
+    fn with_a_decision_named_as_a_part(d1: &str) -> String {
+        let steps = format!("- [ ] **C. c.**\n  - [x] D1 the format\n- [ ] **D. d.**\n  - [{d1}] D1. x.\n  - [ ] D2. y.\n");
+        format!("{steps}- [ ] **E. e.** Needs D1.\n\n## Decisions\n- **D1. CSV only.** Why.\n")
+    }
+
+    #[test]
+    fn a_part_of_its_own_step_keeps_its_id_when_a_decision_has_it_too() {
+        let done = track(&with_a_decision_named_as_a_part("x"));
+        assert_eq!((stage(&done, "E"), step(&done, "D").parts_words().as_deref()), (CanStart, Some("1 of 2 parts done")));
+        assert_eq!((stage(&done, "C"), step(&done, "C").parts), (CanStart, None), "in another step it is a note");
+        let left = track(&with_a_decision_named_as_a_part(" "));
+        assert_eq!((stage(&left, "E"), needs(&left, "E")), (Waits, vec!["D".to_owned()]));
+    }
+
+    #[test]
+    fn an_open_mr_on_a_part_named_as_a_decision_is_on_its_step() {
+        let track = with_mrs(&with_a_decision_named_as_a_part("x"), vec![doing("D1")]);
+        assert_eq!((stage(&track, "D"), stage(&track, "E")), (InReview, Waits));
+    }
+
     #[test]
     fn two_capitals_label_a_note_and_name_no_part() {
         let track = track("- [ ] **A. a.**\n  - [x] QA: open the page.\n  - [x] CI: green.\n- [ ] **B. b.** Needs A.\n");
