@@ -15,11 +15,11 @@ pub(crate) mod rules;
 pub(crate) use budget::RateLimit;
 pub(crate) use identity::{Identities, Me, Renamed};
 pub(crate) use model::{
-    Applicable, Approval, ApprovalChange, Approvals, AutoMerge, ClosingIssues, Commit, CommitMessage, Deployment, DiffFile, Discussion,
-    Draft, Emoji, FileKind, HeldDraftId, Host, Issue, LeftPrecision, LineRef, Mention, MentionId, MergeMethod, MergePlan, MergeVerdict,
-    MergeableNow, Mr, MrKey, MrState, NewDraft, Note, NoteId, NoteKind, NoteLines, ONLY_MINE, Pipeline, PipelineStatus, Position,
-    ProjectId, ProjectPath, Reaction, ReactionChange, Readiness, Refs, ReviewKind, Sha, Side, Standing, Suggestion, SuggestionId,
-    SuggestionSpan, ThreadId, Title, User, Where, approvals_in_words, tally, toggled,
+    Applicable, Approval, ApprovalChange, Approvals, AutoMerge, ClosingIssues, Commit, CommitMessage, Coverage, Deployment, DiffFile,
+    Discussion, Draft, Emoji, FileCoverage, FileKind, HeldDraftId, Host, Issue, LeftPrecision, LineCoverage, LineRef, Mention, MentionId,
+    MergeMethod, MergePlan, MergeVerdict, MergeableNow, Mr, MrKey, MrState, NewDraft, NoCoverage, Note, NoteId, NoteKind, NoteLines,
+    ONLY_MINE, Pipeline, PipelineStatus, Position, ProjectId, ProjectPath, Reaction, ReactionChange, Readiness, Refs, ReviewKind, Sha,
+    Side, Standing, Suggestion, SuggestionId, SuggestionSpan, ThreadId, Title, User, Where, approvals_in_words, tally, toggled,
 };
 pub(crate) use queue::{
     Fetched, FoundMr, MrHead, OpenMrs, Queue, QueueMr, ReviewState, ReviewerState, Sections, Size, SizeAt, WorktreeRow,
@@ -30,7 +30,11 @@ use crate::config::Config;
 use anyhow::{Context, Result};
 use mrk::link::LinkBase;
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use url::Url;
+
+/// The longest all the coverage reports of an MR may take to load.
+const COVERAGE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Which forge a host runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -389,6 +393,19 @@ impl Forge {
             Forge::GitLab(client) => client.checks(key).await,
             Forge::GitHub(client) => client.checks(key, head.as_str()).await,
             Forge::Local(_) => Ok(None),
+        }
+    }
+
+    /// What the tests of the MR's newest pipeline ran of its changed `files`, read at `refs`; else why that is not known.
+    /// Never a guess: nothing is given unless that pipeline ran on this head and passed.
+    pub(crate) async fn coverage(&self, key: &MrKey, refs: &Refs, files: &[DiffFile]) -> Result<Result<Coverage, NoCoverage>> {
+        let read = match self {
+            Forge::GitLab(client) => tokio::time::timeout(COVERAGE_TIMEOUT, client.coverage(key, refs, files)).await,
+            Forge::GitHub(_) | Forge::Local(_) => Ok(Err(NoCoverage::Unsupported(self.kind()).into())),
+        };
+        match read.context("reading the coverage reports took too long")? {
+            Ok(coverage) => Ok(Ok(coverage)),
+            Err(err) => err.downcast::<NoCoverage>().map(Err),
         }
     }
 

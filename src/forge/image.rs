@@ -1,9 +1,10 @@
 //! Fetching a picture a note points at: pictures only, capped in size and time, and the token
 //! never leaves its own host. Each backend decides which links it may fetch; this module holds
 //! the rules they share.
+use super::http::body_within;
 use anyhow::{Context, Result, bail};
 use reqwest::Response;
-use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE};
+use reqwest::header::CONTENT_TYPE;
 use std::time::Duration;
 
 /// A bigger file is not a comment's picture worth a thumbnail.
@@ -24,7 +25,7 @@ pub(super) fn bare_client() -> Result<reqwest::Client> {
 
 /// The body of a successful answer when it is a picture no larger than [`MAX_BYTES`].
 /// GitLab uploads and GitHub's raw files come untyped, so such a body counts when its bytes are an image.
-pub(crate) async fn read(mut response: Response) -> Result<Vec<u8>> {
+pub(crate) async fn read(response: Response) -> Result<Vec<u8>> {
     let status = response.status();
     if !status.is_success() {
         bail!("HTTP {}", status.as_u16());
@@ -35,16 +36,7 @@ pub(crate) async fn read(mut response: Response) -> Result<Vec<u8>> {
     if !typed && !kind.is_empty() && !untyped.iter().any(|u| kind.starts_with(u)) {
         bail!("not a picture ({kind})");
     }
-    if header(&response, CONTENT_LENGTH).and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| n > MAX_BYTES) {
-        bail!("larger than {} MB", MAX_BYTES / 1024 / 1024);
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|e| anyhow::anyhow!("{}", e.without_url()))? {
-        if bytes.len() + chunk.len() > MAX_BYTES {
-            bail!("larger than {} MB", MAX_BYTES / 1024 / 1024);
-        }
-        bytes.extend_from_slice(&chunk);
-    }
+    let bytes = body_within(response, MAX_BYTES).await?.with_context(|| format!("larger than {} MB", MAX_BYTES / 1024 / 1024))?;
     if !typed && image::guess_format(&bytes).is_err() {
         bail!("not a picture");
     }

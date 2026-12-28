@@ -49,6 +49,7 @@ async fn run_on_forge(ctx: &Ctx, command: Command) -> Result<()> {
         Command::Tracks(args) => commands::tracks::run(ctx, args).await,
         Command::Show(args) => commands::show::run(ctx, args).await,
         Command::Diff(args) => commands::diff::run(ctx, args).await,
+        Command::Coverage(args) => commands::coverage::run(ctx, args).await,
         Command::Comment(args) => commands::comment::run(ctx, args).await,
         Command::Approve(args) => commands::approve::run(ctx, args).await,
         Command::Merge(args) => commands::merge::run(ctx, args).await,

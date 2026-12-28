@@ -2,6 +2,7 @@
 //! own wire shapes to these at its edge; nothing above `forge` sees a GitLab or GitHub field.
 
 mod commit;
+mod coverage;
 mod diff;
 mod discussion;
 mod ids;
@@ -11,6 +12,7 @@ mod mr;
 mod reaction;
 
 pub(crate) use commit::{Commit, CommitMessage};
+pub(crate) use coverage::{Coverage, FileCoverage, LineCoverage, NoCoverage};
 pub(crate) use diff::{DiffFile, FileKind, LineRef, Position, Side};
 pub(crate) use discussion::{Applicable, Discussion, Draft, NewDraft, Note, NoteKind, NoteLines, Suggestion, SuggestionSpan};
 pub(crate) use ids::{HeldDraftId, Host, MentionId, MrKey, NoteId, ProjectId, ProjectPath, Sha, SuggestionId, ThreadId, Where};

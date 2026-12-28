@@ -5,6 +5,8 @@ pub mod ai;
 pub mod approve;
 /// `revu comment`.
 pub mod comment;
+/// `revu coverage`.
+pub mod coverage;
 /// `revu diff`.
 pub mod diff;
 /// `revu list`.

@@ -77,6 +77,14 @@ The coloured diff of a merge request, through your pager.
 |---|---|
 | `MR` | `group/project!42`, `!42` (project from the origin remote), an MR URL, or nothing for the current branch. |
 
+## `revu coverage`
+
+The added lines of a merge request its pipeline's tests did not run, as `path:line` (GitLab)
+
+| Argument | Means |
+|---|---|
+| `MR` | `group/project!42`, `!42` (project from the origin remote), an MR URL, or nothing for the current branch. |
+
 ## `revu comment`
 
 Post a public comment on a merge request, on a line with `--at path:line`.

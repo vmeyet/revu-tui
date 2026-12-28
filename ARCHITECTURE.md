@@ -13,7 +13,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `commands/` | One module per subcommand, each with a `run`; plain output through `render.rs`, JSON through `ctx::emit`; `prompt.rs` asks on the terminal |
 | `ctx.rs` | `Ctx`: forge, credentials, config, cache and the checkout's project, opened once per command |
 | `forge/mod.rs` | `Forge`, one enum over the backends (GitLab, GitHub, local); every method takes and returns the neutral model |
-| `forge/model/` | The neutral model, one file per concern: `ids.rs` (`MrKey` and its `Where`, `Host`, `ProjectPath`, `Sha`, `ThreadId`, and the forge's numbers: `ProjectId`, `NoteId`, `HeldDraftId`, `SuggestionId`, `MentionId`), `mr.rs` (`Mr`, pipeline, approvals, merge and its `MergeVerdict`), `commit.rs` (`Commit`, `CommitMessage`), `diff.rs` (`DiffFile`, `Position`), `discussion.rs` (`Discussion`, `Note` and its `NoteKind`, `Draft`), `mention.rs` (`Mention`), `issue.rs` (`Issue`), `reaction.rs` |
+| `forge/model/` | The neutral model, one file per concern: `ids.rs` (`MrKey` and its `Where`, `Host`, `ProjectPath`, `Sha`, `ThreadId`, and the forge's numbers: `ProjectId`, `NoteId`, `HeldDraftId`, `SuggestionId`, `MentionId`), `mr.rs` (`Mr`, pipeline, approvals, merge and its `MergeVerdict`), `commit.rs` (`Commit`, `CommitMessage`), `coverage.rs` (`Coverage`, and `NoCoverage`, why there is none), `diff.rs` (`DiffFile`, `Position`), `discussion.rs` (`Discussion`, `Note` and its `NoteKind`, `Draft`), `mention.rs` (`Mention`), `issue.rs` (`Issue`), `reaction.rs` |
 | `forge/gitlab/`, `forge/github/` | One backend each: the client in `mod.rs`, calls and wire shapes in `rest.rs` and GraphQL (`graphql.rs` on GitLab, `graphql/` on GitHub), shared shapes and conversion in `wire.rs` |
 | `forge/local/` | The local backend, `revu local`: a worktree's branch read with `git`, in `git.rs`, cut into files by `split.rs`, with no host and no token |
 | `forge/github/graphql/` | GitHub's GraphQL calls, one file per concern: `queue.rs`, `pr.rs` (one PR, readiness, reactions, auto-merge), `issues.rs` (the issues it closes), `threads.rs` (read page after page), `drafts.rs` (the pending review and replies) |
@@ -30,6 +30,7 @@ When a boundary or a flow changes, change this page in the same MR.
 | `named_files.rs` | The Markdown files an MR's description names, by path or by link: the specs of a quick review and the plan of an MR |
 | `review/` | `Review`: the value the TUI edits; `file.rs` (hunks and syntax colours), `rows.rs` (the pane in reading order), folds, drafts, where threads hang; `level.rs`, how serious a comment is, read from and written as the words it starts with; `markdown.rs`, the drafts as one message for an agent session |
 | `diff/` | Unified diff parsing, which lines are twins (`align.rs`), word highlighting inside them (`words.rs`), change labels (`label.rs`), fold state; `arbitrary.rs` builds diffs for property tests |
+| `coverage/` | What coverage reports say of the files of a diff, pure: `cobertura.rs` reads one report as a stream, `paths.rs` finds which file of the repository it means, `mod.rs` caps what a report unpacks to, merges the reports and keeps the added lines |
 | `syntax/` | Syntax colours from tree-sitter grammars, loaded on first use |
 | `act.rs` | Every action in one table: name, default keys, palette verb, panes, usage group; the lines of the `?` help in a table beside it |
 | `keymap.rs` | The user's `[keys]` on top of the defaults |
@@ -223,6 +224,19 @@ Sending a worktree's drafts, `P` or `:send` on `revu local`:
    A running session takes no message from outside: one whose turn is over is stopped first (`claude stop`, which keeps its conversation); one that works or waits on the reader is refused.
    Several sessions in the worktree, none remembered, are refused too: `:session pick` chooses first.
 5. The drafts leave the cache once the session has the message; `Incoming::DraftsSent` drops them from the diff and shows the session as `a` does.
+
+Reading the coverage of an MR, `revu coverage`:
+
+1. The command reads the diff, then the MR: a push between the two gives a head no pipeline has passed on yet, never the old coverage on the new lines.
+2. `Forge::coverage` answers a `Coverage`, or the `NoCoverage` that says why there is none; a failed request alone is an error.
+   Inside `forge/gitlab/coverage.rs` a `NoCoverage` travels as an error, so any step ends the reading with its reason.
+3. The newest pipeline must have passed on the head of the MR; its jobs list which of them hold a `cobertura` report.
+4. Each report is downloaded, up to 10 MB, from the API host only: a host that redirects to its reports fails here.
+5. `coverage::read_report` reads it on the blocking pool, up to 64 MB unpacked, and keeps only the files of the diff.
+   It holds no text of the report: the paths it answers with are the diff's own.
+   A report places a file by its one `<source>` folder, `/builds/<project>/…`, never by a relative folder or the end of a path, which may be those of another package's file.
+6. `coverage::merge` joins them: a line is not covered only when every report that names it says so, and a line none names is absent.
+   One report that cannot be read fails the whole answer, as the lines it ran would show as not covered.
 
 Merging an MR:
 
