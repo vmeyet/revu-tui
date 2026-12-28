@@ -160,6 +160,14 @@ const SETTINGS: &[Setting] = &[
         meaning: "Files that open folded.",
         example: "[\"*.lock\", \"**/generated/**\"]",
     },
+    Setting {
+        table: "review",
+        key: "coverage",
+        kind: "true or false",
+        default: "`true`",
+        meaning: "Bars beside the lines the tests ran, `▏`, and those they did not, `▌`; `zu` hides them until you quit.",
+        example: "false",
+    },
     Setting { table: "tui", key: "theme", kind: "text", default: "`default`", meaning: "The colour palette.", example: "\"catppuccin\"" },
     Setting {
         table: "tui",
@@ -421,8 +429,9 @@ fn marks_page() -> String {
         GENERATED.to_owned(),
         "# Marks".to_owned(),
         String::new(),
-        "The marks a queue row carries at its right edge, in the order a row draws them, then those of All tracks.".to_owned(),
-        "Press `?` on either to see the ones it shows now.".to_owned(),
+        "The marks a queue row carries at its right edge, in the order a row draws them.\nThen those of All tracks and of a diff."
+            .to_owned(),
+        "Press `?` on any of them to see the ones it shows now.".to_owned(),
     ];
     for slot in SLOTS {
         page.extend([String::new(), format!("## {}", slot.title()), String::new(), slot.shown_when().to_owned(), String::new()]);

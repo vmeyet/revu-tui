@@ -40,17 +40,24 @@ pub(super) fn row_line<'a>(
         spans.extend(if spans_range { range_spans(theme) } else { anchor_spans(marker, theme) });
     }
     let body = if spans.len() > 1 { body.saturating_sub(ANCHOR_W) } else { body };
+    let with_bar = |drawn: Vec<Span<'a>>| match anchors.coverage {
+        Some(bars) => bars.on_row(review, row, drawn, theme),
+        None => drawn,
+    };
     match row {
         Row::Gap | Row::Thread { .. } => {}
         Row::Header => spans.extend(on_the_mr_spans(review, theme)),
-        Row::File { index, open } => spans.extend(file_spans(review, *index, *open, gutter, body, theme)),
+        Row::File { index, open } => {
+            let not_covered = anchors.coverage.map_or(0, |bars| bars.coverage.not_covered_in(&review.files[*index].new_path));
+            spans.extend(file_spans(review, *index, *open, not_covered, gutter, body, theme));
+        }
         Row::Hunk { file, index, open } => spans.extend(hunk_spans(&review.files[*file], *index, *open, body, theme)),
         Row::Line { file, hunk, index } => {
             let file = &review.files[*file];
             let line = &file.hunks[*hunk].lines[*index];
             let shown = review.peek.map(|side| peeked(line, side));
             let drawn = line_spans(shown.as_ref().unwrap_or(line), file.spans(*hunk, *index), marked, gutter, body, theme);
-            spans.extend(with_table_lines(drawn, file, &line.text, gutter.wrap_indent(), overflow, theme));
+            spans.extend(with_bar(with_table_lines(drawn, file, &line.text, gutter.wrap_indent(), overflow, theme)));
         }
         Row::Pair { file, hunk, removed, added } => {
             let file = &review.files[*file];
@@ -61,7 +68,7 @@ pub(super) fn row_line<'a>(
             } else {
                 pair_spans(old, new, code, marked, gutter, body, theme)
             };
-            spans.extend(with_table_lines(drawn, file, &new.text, gutter.wrap_indent(), overflow, theme));
+            spans.extend(with_bar(with_table_lines(drawn, file, &new.text, gutter.wrap_indent(), overflow, theme)));
         }
         Row::Context { file, old, new, .. } => {
             let line = context_line(review, *file, *old, *new);
@@ -71,7 +78,7 @@ pub(super) fn row_line<'a>(
             };
             let file = &review.files[*file];
             let drawn = line_spans(&line, &[], marked, gutter, body, theme);
-            spans.extend(with_table_lines(drawn, file, &line.text, gutter.wrap_indent(), overflow, theme));
+            spans.extend(with_bar(with_table_lines(drawn, file, &line.text, gutter.wrap_indent(), overflow, theme)));
         }
     }
     Line::from(spans)
@@ -126,7 +133,15 @@ fn on_the_mr_spans<'a>(review: &Review, theme: Theme) -> Vec<Span<'a>> {
     ]
 }
 
-fn file_spans<'a>(review: &Review, index: usize, open: bool, gutter: Gutter, width: usize, theme: Theme) -> Vec<Span<'a>> {
+fn file_spans<'a>(
+    review: &Review,
+    index: usize,
+    open: bool,
+    not_covered: usize,
+    gutter: Gutter,
+    width: usize,
+    theme: Theme,
+) -> Vec<Span<'a>> {
     let file = &review.files[index];
     let mark = if open { "▾ " } else { "▸ " };
     let (dir, base) = match file.new_path.rsplit_once('/') {
@@ -154,6 +169,7 @@ fn file_spans<'a>(review: &Review, index: usize, open: bool, gutter: Gutter, wid
     .enumerate()
     .map(|(i, (text, style))| (format!("{}{text}", if i == 0 { "  " } else { " " }), style))
     .chain((on_file > 0).then(|| (format!(" · {on_file} on the file"), on_file_style)))
+    .chain((not_covered > 0).then(|| (format!(" · {not_covered} not covered"), Style::default().fg(theme.danger))))
     .collect();
     let anchors_w: usize = anchors.iter().map(|(text, _)| text.width()).sum();
     let state = file_state(file, review, open);
@@ -268,7 +284,7 @@ mod tests {
     }
 
     fn file_row(review: &Review) -> Vec<Span<'static>> {
-        file_spans(review, 0, true, Gutter::Both, 120, Theme::default())
+        file_spans(review, 0, true, 0, Gutter::Both, 120, Theme::default())
     }
 
     #[test]
@@ -334,7 +350,7 @@ mod tests {
             ..Default::default()
         };
         let review = Review::new((*crate::review::tests::review().mr).clone(), &[diff], vec![], &[]);
-        let anchors = Anchors { markers: &review.markers(), stretch: None };
+        let anchors = Anchors { markers: &review.markers(), stretch: None, coverage: None };
         let rows = review.rows().into_iter().filter(|row| matches!(row, Row::Line { .. } | Row::Context { .. }));
         let drawn = rows.flat_map(|row| {
             let line = row_line(&review, &anchors, &row, false, Gutter::Both, Overflow::Wrap(44), Theme::default());
@@ -347,7 +363,7 @@ mod tests {
     fn a_peek_draws_its_side_without_signs_or_fills_numbered_on_that_side_alone() {
         let peek = |side| side_by_side_of("@@ -1,2 +1,2 @@\n a\n-b\n+B\n", "a.txt").with_peek(Some(side));
         let drawn = |review: Review| -> Vec<String> {
-            let anchors = Anchors { markers: &review.markers(), stretch: None };
+            let anchors = Anchors { markers: &review.markers(), stretch: None, coverage: None };
             let lines = review.rows().into_iter().filter(|row| matches!(row, Row::Line { .. }));
             lines
                 .map(|row| spans_text(&row_line(&review, &anchors, &row, false, Gutter::Both, Overflow::Cut(40), Theme::default()).spans))
@@ -370,7 +386,7 @@ mod tests {
     #[test]
     fn a_wrapped_line_continues_under_its_text_whatever_the_gutter() {
         let review = long_added_line();
-        let anchors = Anchors { markers: &review.markers(), stretch: None };
+        let anchors = Anchors { markers: &review.markers(), stretch: None, coverage: None };
         let row = Row::Line { file: 0, hunk: 0, index: 1 };
         let wrapped = |gutter: Gutter| -> Vec<String> {
             let line = row_line(&review, &anchors, &row, false, gutter, Overflow::Wrap(30), Theme::default());
@@ -403,7 +419,7 @@ mod tests {
 
     fn drawn_file_row(file: &File, width: usize) -> String {
         let review = Review { files: [file.clone()].into(), ..Review::new(crate::review::tests::mr(), &[], vec![], &[]) };
-        spans_text(&file_spans(&review, 0, true, Gutter::Both, width, Theme::default()))
+        spans_text(&file_spans(&review, 0, true, 0, Gutter::Both, width, Theme::default()))
     }
 
     #[test]
@@ -471,7 +487,7 @@ mod tests {
     fn a_file_row_leaves_out_the_threads_of_the_file_that_had_its_path() {
         for review in crate::review::tests::path_taken_again() {
             for file in 0..2 {
-                let drawn = spans_text(&file_spans(&review, file, true, Gutter::Both, 80, Theme::default()));
+                let drawn = spans_text(&file_spans(&review, file, true, 0, Gutter::Both, 80, Theme::default()));
                 assert!(drawn.contains("◆1"), "{drawn}");
             }
         }
@@ -490,7 +506,7 @@ mod tests {
     }
 
     fn row_text_at(review: &Review, width: usize) -> String {
-        spans_text(&file_spans(review, 0, true, Gutter::Both, width, Theme::default()))
+        spans_text(&file_spans(review, 0, true, 0, Gutter::Both, width, Theme::default()))
     }
 
     #[test]

@@ -186,6 +186,11 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                     send(failed(Failure::Local, &e));
                 }
             }
+            Action::SaveCoverage(shows) => {
+                if let Err(e) = blocking::run(move || save_coverage(shows)).await {
+                    send(failed(Failure::Local, &e));
+                }
+            }
             Action::Share { target, message, done } => {
                 send(crate::share::send(&target, &message).await.map_or_else(|e| failed(Failure::Local, &e), |()| Incoming::Done(done)));
             }
@@ -308,6 +313,13 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                     Err(e) => failed(Failure::Checks { key }, &e),
                 });
             }
+            Action::LoadCoverage { key, refs } => {
+                let outcome = backend.reviews.coverage(&key, &refs).await;
+                send(match outcome {
+                    Ok(coverage) => Incoming::Coverage { key, refs, coverage },
+                    Err(e) => failed(Failure::Coverage { key, refs }, &e),
+                });
+            }
             Action::LoadCommits { key, head } => {
                 let outcome = backend.homes.with_forge(&key, async |forge| forge.commits(&key).await).await;
                 send(match outcome {
@@ -396,10 +408,16 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
     });
 }
 
-/// `:set theme=`: the one setting the TUI writes, read back on the next start.
+/// `:set theme=`: read back on the next start, as what `:set coverage=` saves is.
 fn save_theme(name: &str) -> Result<()> {
     let mut config = crate::config::Config::load()?;
     config.tui.theme = Some(name.to_owned());
+    config.save()
+}
+
+fn save_coverage(shows: bool) -> Result<()> {
+    let mut config = crate::config::Config::load()?;
+    config.review.coverage = shows;
     config.save()
 }
 

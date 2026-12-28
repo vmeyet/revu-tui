@@ -1,0 +1,24 @@
+---
+source: src/tui/diff_view/coverage.rs
+expression: "[drawn(&review(), Gutter::One, true),\ndrawn(&review(), Gutter::Bar, true)].concat().join(\"\\n\")"
+---
+     12. pub as
+ ✓   13 -    le
+     13.+    le
+     14|+    le
+     15.     le
+     16      au
+     41  fn ide
+     42|~    Ke
+     43 +    //
+     44  }
+   . pub as
+ ✓  -    le
+   .+    le
+   |+    le
+   .     le
+         au
+     fn ide
+   |~    Ke
+    +    //
+     }

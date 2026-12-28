@@ -5,6 +5,7 @@ mod commands;
 mod commit_diff;
 mod commits;
 mod compact;
+mod coverage;
 mod cutoff;
 mod feedback;
 mod file_lines;
@@ -91,6 +92,7 @@ pub(crate) use apply::Confirm;
 pub(crate) use brief::{Brief, ThreadRow};
 pub(crate) use commit_diff::OneCommit;
 pub(crate) use commits::{Commits, Listed};
+pub(crate) use coverage::{CoverageRead, CoverageRequest, MrCoverage};
 pub(crate) use feedback::Toast;
 pub(crate) use finished_search::{FinishedAnswer, FinishedAsk, FinishedStatus};
 pub(crate) use inbox::{Spot, progress_bar};
@@ -369,6 +371,11 @@ pub(crate) enum Action {
         key: MrKey,
         head: Sha,
     },
+    /// What the tests ran of the MR's files, whose diff is read at `refs`.
+    LoadCoverage {
+        key: MrKey,
+        refs: crate::forge::Refs,
+    },
     /// `L`: the commits of the MR, whose head is `head`.
     LoadCommits {
         key: MrKey,
@@ -395,6 +402,8 @@ pub(crate) enum Action {
     },
     /// `:set theme=…`: write the theme to the config so the next start keeps it.
     SaveTheme(String),
+    /// `:set coverage=…`: write it to the config so the next start keeps it.
+    SaveCoverage(bool),
     /// Ask Jev how urgent and how big a queue MR is.
     Triage(Box<QueueMr>),
     /// Read what Jev said before of the steps these MRs may do.
@@ -550,6 +559,11 @@ pub(crate) enum Failure {
     Checks {
         key: MrKey,
     },
+    /// The coverage of `key`, its diff read at `refs`, could not be read; `zu` says why.
+    Coverage {
+        key: MrKey,
+        refs: crate::forge::Refs,
+    },
     /// The commits of `key` up to `head` could not be read; the commit pane says why.
     Commits {
         key: MrKey,
@@ -680,6 +694,12 @@ pub(crate) enum Incoming {
     Discussions {
         key: MrKey,
         discussions: Vec<Discussion>,
+    },
+    /// What the tests ran of the MR's files, its diff read at `refs`, or why that is not known.
+    Coverage {
+        key: MrKey,
+        refs: crate::forge::Refs,
+        coverage: Result<crate::forge::Coverage, crate::forge::NoCoverage>,
     },
     Done(String),
     /// The MRs of the other space, for the palette; `None` when it lists none.

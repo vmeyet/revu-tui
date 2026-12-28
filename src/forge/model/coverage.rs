@@ -2,13 +2,13 @@
 use super::super::Kind;
 use super::PipelineStatus;
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
 
 /// What the reports of a pipeline say of the changed files of an MR, by each file's new path in the diff.
 /// A file or a line they do not name is absent: nobody measured it, which is not the same as "not covered".
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Coverage {
     pub(crate) files: BTreeMap<String, FileCoverage>,
     /// The changed files a report names that are kept out of `files`: which lines they speak of is not sure.
@@ -18,6 +18,11 @@ pub(crate) struct Coverage {
 }
 
 impl Coverage {
+    /// Whether asking again for the same head would answer the same: a job run again may still send its report.
+    pub(crate) fn is_final(&self) -> bool {
+        self.failed_jobs.is_empty()
+    }
+
     /// The same coverage with those of `paths` it has left out for `reason`.
     pub(crate) fn leaving_out(mut self, paths: impl IntoIterator<Item = String>, reason: LeftOut) -> Self {
         for path in paths {
@@ -30,7 +35,7 @@ impl Coverage {
 }
 
 /// Why a changed file has no coverage though its pipeline has some.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum LeftOut {
     /// The pipeline tested the file merged with changes of the target branch, which may have moved its lines.
@@ -49,11 +54,12 @@ impl fmt::Display for LeftOut {
 }
 
 /// What the reports say of the lines of one file, by line number on the new side.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct FileCoverage(BTreeMap<u32, LineCoverage>);
 
 /// Whether a test ran a line. Ordered so the greater of two reports is what both say together.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum LineCoverage {
     NotCovered,
     Covered,

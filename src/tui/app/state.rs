@@ -78,6 +78,8 @@ pub(crate) struct Settings {
     pub(crate) ignored_settings: Vec<String>,
     /// `[agent] enabled`: `a` opens an agent session on an MR.
     pub(crate) agent: bool,
+    /// `[review] coverage`: bars beside the lines the tests ran, and those they did not.
+    pub(crate) coverage: bool,
 }
 
 /// When each background refresh is due; `None` until the first answer arrived.
@@ -154,6 +156,8 @@ pub(crate) struct App {
     /// What `/` looks for in the diff, while it is typed and after, until `esc`.
     pub(crate) search: Option<super::Search>,
     pub(crate) ascii: bool,
+    /// The coverage of the open MR shows, and is asked for: `[review] coverage` at start, then `zu`.
+    pub(crate) shows_coverage: bool,
     /// `[display] people`: how a person reads where revu shows who wrote, approved or reviews something.
     pub(crate) people: crate::people::People,
     pub(crate) notify: bool,
@@ -356,6 +360,7 @@ impl App {
             reactions: settings.reactions,
             search: None,
             ascii: settings.ascii,
+            shows_coverage: settings.coverage,
             people: settings.people,
             notify: settings.notify,
             hosts: settings.hosts,

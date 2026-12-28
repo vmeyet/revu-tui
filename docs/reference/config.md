@@ -68,6 +68,7 @@ Tokens never go here: they live in the system's keychain.
 | Key | Type | Default | Does |
 |---|---|---|---|
 | `fold` | list of globs | `[]` | Files that open folded. |
+| `coverage` | true or false | `true` | Bars beside the lines the tests ran, `▏`, and those they did not, `▌`; `zu` hides them until you quit. |
 
 ## `[tui]`
 
@@ -207,6 +208,7 @@ mine = "@me ~frontend"
 
 [review]
 fold = ["*.lock", "**/generated/**"]
+coverage = false
 
 [tui]
 theme = "catppuccin"

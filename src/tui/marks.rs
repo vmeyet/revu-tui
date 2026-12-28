@@ -3,7 +3,7 @@
 use super::app::{AgentMark, App, Badge, Mark, QueueRow, StepMark};
 use super::theme::Theme;
 use crate::agent::SessionState;
-use crate::forge::QueueMr;
+use crate::forge::{LineCoverage, QueueMr};
 use crate::track::AI_MARK;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
@@ -60,14 +60,16 @@ pub(crate) enum Slot {
     Step,
     /// Before a line on a track or a step.
     Ai,
+    /// Between the number and the sign of a diff line.
+    Coverage,
 }
 
 /// Every look of a step.
 pub(crate) const STEP_MARKS: [StepMark; 6] =
     [StepMark::Merged, StepMark::Me, StepMark::Others, StepMark::CanStart, StepMark::Waits, StepMark::Blocked];
 
-pub(crate) const SLOTS: [Slot; 8] =
-    [Slot::Session, Slot::Jev, Slot::Mention, Slot::Approval, Slot::Badge, Slot::Uncommitted, Slot::Step, Slot::Ai];
+pub(crate) const SLOTS: [Slot; 9] =
+    [Slot::Session, Slot::Jev, Slot::Mention, Slot::Approval, Slot::Badge, Slot::Uncommitted, Slot::Step, Slot::Ai, Slot::Coverage];
 
 impl Slot {
     /// Every mark the slot can hold, most pressing first.
@@ -83,6 +85,7 @@ impl Slot {
             Self::Uncommitted => vec![UNCOMMITTED],
             Self::Step => STEP_MARKS.map(step).to_vec(),
             Self::Ai => vec![AI],
+            Self::Coverage => coverage_marks(false).to_vec(),
         }
     }
 
@@ -98,6 +101,7 @@ impl Slot {
             Self::Uncommitted => "Worktree",
             Self::Step => "Track step",
             Self::Ai => "Overview",
+            Self::Coverage => "Coverage",
         }
     }
 
@@ -115,6 +119,7 @@ impl Slot {
             Self::Uncommitted => "On `revu local`, on a worktree's row.",
             Self::Step => "On All tracks and on a track's page, `-`: a block per step, in the colour its dot has in the graph.",
             Self::Ai => "On All tracks and on a track's page, once you opened the track, with `[agent] enabled = true` and Claude Code.",
+            Self::Coverage => "On a line of the diff that a coverage report names, `|` and `.` with `[tui] ascii = true`.",
         }
     }
 }
@@ -228,6 +233,17 @@ pub(crate) fn step(mark: StepMark) -> Glyph {
         StepMark::Waits => still("░", |t| t.faded, "another step merges first"),
         StepMark::Blocked => still("░", |t| t.danger, "something no step holds blocks the step"),
     }
+}
+
+pub(crate) fn coverage(line: LineCoverage, ascii: bool) -> Glyph {
+    match line {
+        LineCoverage::NotCovered => still(if ascii { "|" } else { "▌" }, |t| t.danger, "no test ran the line"),
+        LineCoverage::Covered => still(if ascii { "." } else { "▏" }, |t| t.covered, "a test ran the line"),
+    }
+}
+
+pub(crate) fn coverage_marks(ascii: bool) -> [Glyph; 2] {
+    [LineCoverage::NotCovered, LineCoverage::Covered].map(|line| coverage(line, ascii))
 }
 
 /// The step as a dot of its track's graph, in the colour `step` gives it.

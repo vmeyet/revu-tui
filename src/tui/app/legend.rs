@@ -4,7 +4,7 @@ use super::{App, Focus};
 use crate::tui::marks::{self, Glyph, SLOTS, STEP_MARKS, Slot};
 
 impl App {
-    /// The marks the `?` help explains, in the order a row draws them; none over a diff.
+    /// The marks the `?` help explains, in the order a row draws them; over a diff, the coverage bars when it shows them.
     pub(crate) fn legend(&self) -> Vec<Glyph> {
         let shown: fn(&Self, Slot) -> bool = match self.focus {
             Focus::Queue => Self::shows_slot,
@@ -19,9 +19,12 @@ impl App {
                 Slot::Step | Slot::Approval | Slot::Badge => true,
                 Slot::Session => !app.sessions.is_empty(),
                 Slot::Ai => app.shows_overviews(),
-                Slot::Jev | Slot::Mention | Slot::Uncommitted => false,
+                Slot::Jev | Slot::Mention | Slot::Uncommitted | Slot::Coverage => false,
             },
-            Focus::Review | Focus::Side => return vec![],
+            Focus::Review | Focus::Side => {
+                let shows_bars = self.coverage_on_screen().is_some();
+                return shows_bars.then(|| marks::coverage_marks(self.ascii)).into_iter().flatten().collect();
+            }
         };
         SLOTS.into_iter().filter(|slot| shown(self, *slot)).flat_map(Slot::glyphs).collect()
     }
@@ -39,7 +42,7 @@ impl App {
             Slot::Mention => forge && self.shows_mentions(),
             Slot::Approval | Slot::Badge => forge,
             Slot::Uncommitted => !forge,
-            Slot::Step | Slot::Ai => false,
+            Slot::Step | Slot::Ai | Slot::Coverage => false,
         }
     }
 }

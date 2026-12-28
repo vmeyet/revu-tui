@@ -1,5 +1,49 @@
 # Coverage
 
+revu shows which lines of an MR no test ran, beside the diff and on the command line.
+It reads the reports GitLab keeps for its own coverage view, so revu needs no setting: the project's CI declares them.
+
+```yaml
+test:
+  artifacts:
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage/cobertura-coverage.xml
+```
+
+## In the diff
+
+The bars come a moment after the diff, between the line number and the sign.
+
+```
+▾ src/pay/charge.rs                              +4 −2 · 2 not covered
+     12▏ pub async fn charge(card: &Card, amount: Money) {
+     13 -    let client = Client::new();
+     13▏+    let client = Client::with_key(key(card));
+     14▌+    let attempt = Attempt::first();
+     15▏     client.charge(amount).await?;
+     16  }
+```
+
+| Bar | Means |
+|---|---|
+| `▌` red | No test ran the line |
+| `▏` green | A test ran the line |
+| None | No report names the line, or it is a removed one |
+
+- The file's row counts the added lines no test ran, and the header counts them for the MR: `2 of 18 added lines not covered`.
+- Lines the MR did not change have bars too, but are never counted.
+- `zu` hides the bars until you quit, and brings them back.
+  With no bars to hide, it says why there are none.
+- When revu leaves a file out, `zu` names it and says why: press it twice while other files have bars.
+- `:set coverage=off` turns them off for good, as [`[review] coverage = false`](../reference/config.md#review) does: revu then asks GitLab nothing.
+- A push takes the bars away at once; they come back when the pipeline of the new head passed.
+- The diff of one commit has no bars.
+- With `[tui] ascii = true` the bars are `|` and `.`.
+
+## On the command line
+
 `revu coverage` lists the lines an MR adds that no test ran.
 
 ```sh
@@ -12,24 +56,13 @@ src/pay/charge.rs:12
 src/pay/charge.rs:13
 ```
 
-It reads the reports GitLab keeps for its own coverage view, so revu needs no setting: the project's CI declares them.
-
-```yaml
-test:
-  artifacts:
-    reports:
-      coverage_report:
-        coverage_format: cobertura
-        path: coverage/cobertura-coverage.xml
-```
-
 ## What counts
 
 - A line is covered when one report of the pipeline ran it.
 - It is not covered when every report that names it says it never ran.
 - A line no report names is neither, and is not counted.
   It may be a comment, a type, the rest of a long statement, or in a file with no test setup.
-- Only added lines are listed.
+- Only added lines are listed and counted.
 
 ## When there is no answer
 
@@ -61,8 +94,10 @@ Both ways end with success: no coverage is an answer.
 ## Limits
 
 - GitLab only, and Cobertura only.
-- A job that failed while allowed to and sent no report is named under the list, as `failed_jobs` in `--json`.
+- A job that failed while allowed to and sent no report is named beside the count and under the list.
+  In `--json` it is in `failed_jobs`.
   A line only that job runs shows as not covered.
+- Bars read once are kept with the MR: they stay those of that pipeline until the diff changes, even if you run it again.
 - A job whose report expired before the others is not noticed.
 
 ## See also

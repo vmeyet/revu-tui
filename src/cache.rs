@@ -528,6 +528,11 @@ pub(crate) mod keys {
         format!("{}/{}.{sha}.json", dir(key), forge_text("commit"))
     }
 
+    /// What the tests ran at one head commit, of the files as the diff `diff_digest` names shows them.
+    pub(crate) fn coverage(key: &MrKey, head: &Sha, diff_digest: &str) -> String {
+        format!("{}/{}.{head}.{diff_digest}.json", dir(key), forge_text("coverage"))
+    }
+
     pub(crate) fn discussions(key: &MrKey) -> String {
         format!("{}/{}.json", dir(key), forge_text("discussions"))
     }

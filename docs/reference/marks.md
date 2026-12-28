@@ -1,8 +1,9 @@
 <!-- Written from the code by `src/docs.rs`. Edit the code, then run `UPDATE_DOCS=1 cargo test docs`. -->
 # Marks
 
-The marks a queue row carries at its right edge, in the order a row draws them, then those of All tracks.
-Press `?` on either to see the ones it shows now.
+The marks a queue row carries at its right edge, in the order a row draws them.
+Then those of All tracks and of a diff.
+Press `?` on any of them to see the ones it shows now.
 
 ## Agent session
 
@@ -82,3 +83,12 @@ On All tracks and on a track's page, once you opened the track, with `[agent] en
 | Mark | Means |
 |---|---|
 | `✦` | an AI wrote this line on the track or the step |
+
+## Coverage
+
+On a line of the diff that a coverage report names, `|` and `.` with `[tui] ascii = true`.
+
+| Mark | Means |
+|---|---|
+| `▌` | no test ran the line |
+| `▏` | a test ran the line |

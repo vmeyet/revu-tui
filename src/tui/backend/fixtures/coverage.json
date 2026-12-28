@@ -1,0 +1,7 @@
+{
+  "files": {
+    "src/pay/charge.rs": { "13": "covered", "14": "not_covered" }
+  },
+  "left_out": { "src/pay/refund.rs": "changed_on_target", "src/pay/tax.rs": "diff_withheld" },
+  "failed_jobs": []
+}

@@ -251,7 +251,7 @@ impl App {
         match palette::slot(line) {
             Slot::Verb => act::verbs_where(|act| self.offers_command(act)).map(|verb| verb.word.to_owned()).collect(),
             Slot::Mr => self.queue_mrs().into_iter().map(|mr| self.name_for_go(&mr.key(), &mr.web_url)).collect(),
-            Slot::Setting => vec!["theme=".to_owned()],
+            Slot::Setting => vec!["theme=".to_owned(), "coverage=on".to_owned(), "coverage=off".to_owned()],
             Slot::Theme => Theme::NAMES.iter().map(|name| format!("theme={name}")).collect(),
             Slot::File => {
                 let files = self.open.iter().flat_map(|o| o.review.files.iter()).map(|f| f.new_path.clone());
@@ -393,10 +393,17 @@ impl App {
     }
 
     fn set(&mut self, key: &str, value: &str) -> Vec<Action> {
-        if key != "theme" {
-            self.warn(format!("unknown setting `{key}` · try :set theme=nord"));
-            return vec![];
+        match key {
+            "theme" => self.set_theme(value),
+            "coverage" => self.set_coverage(value),
+            _ => {
+                self.warn(format!("unknown setting `{key}` · try :set theme=nord or coverage=off"));
+                vec![]
+            }
         }
+    }
+
+    fn set_theme(&mut self, value: &str) -> Vec<Action> {
         let Some(theme) = Theme::named(value) else {
             self.warn(format!("no theme `{value}` · try {}", Theme::NAMES.join(", ")));
             return vec![];
