@@ -20,6 +20,7 @@ pub(crate) struct Theme {
     pub(crate) added_word: Option<Color>,
     pub(crate) removed_word: Option<Color>,
     /// The bar of a line the tests ran: quieter than the palette's green, so only the others stand out.
+    /// The palette's own green where the ground is unknown; [`Theme::dims_covered`] then says to dim it.
     pub(crate) covered: Color,
 }
 
@@ -50,6 +51,11 @@ impl Theme {
     /// Case, spaces and dashes do not matter: `Tokyo Night`, `tokyo-night` and `tokyonight` are one theme.
     pub(crate) fn named(name: &str) -> Option<Theme> {
         vtui::theme::Theme::named(name).map(Theme::over)
+    }
+
+    /// Whether `covered` could not be mixed with the ground, which only the terminal knows.
+    pub(super) fn dims_covered(self) -> bool {
+        self.covered == self.success
     }
 
     /// The colour of a comment's level, which always sits on its name or its mark.

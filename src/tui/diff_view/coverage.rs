@@ -4,6 +4,7 @@ use crate::review::{Place, Review, Row, Side};
 use crate::tui::app::MrCoverage;
 use crate::tui::marks;
 use crate::tui::theme::Theme;
+use ratatui::style::Modifier;
 use ratatui::text::Span;
 
 /// What the bars draw from.
@@ -37,7 +38,9 @@ fn with_bar(drawn: Vec<Span<'_>>, line: LineCoverage, ascii: bool, theme: Theme)
     let Some((numbers, rest)) = drawn.split_first() else { return drawn };
     let Some(before) = numbers.content.strip_suffix(' ') else { return drawn };
     let glyph = marks::coverage(line, ascii);
-    let bar = Span::styled(glyph.symbol, numbers.style.patch(glyph.style(&theme)));
+    let is_dim = line == LineCoverage::Covered && theme.dims_covered();
+    let dim = if is_dim { Modifier::DIM } else { Modifier::empty() };
+    let bar = Span::styled(glyph.symbol, numbers.style.patch(glyph.style(&theme)).add_modifier(dim));
     [Span::styled(before.to_owned(), numbers.style), bar].into_iter().chain(rest.iter().cloned()).collect()
 }
 

@@ -9,11 +9,20 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) enum CoverageRead {
     #[default]
-    NotAsked,
-    Waiting,
+    NotRead,
     /// Why there is none, in the words a toast shows.
     Missing(String),
     Ready(MrCoverage),
+}
+
+/// Whether a request for the coverage of the head on screen is on its way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum CoverageRequest {
+    #[default]
+    Idle,
+    Sent,
+    /// Something changed since it was sent, so its answer may be old by the time it lands.
+    AskedAgain,
 }
 
 /// The coverage of an MR beside its diff, counted once as it arrives so no frame counts it again.
@@ -76,8 +85,7 @@ impl MrCoverage {
     /// The count, then all that makes it less than the whole truth.
     fn summary(&self) -> String {
         let count = self.count().unwrap_or_else(|| "no coverage report names an added line".to_owned());
-        let failed = (!self.coverage.failed_jobs.is_empty())
-            .then(|| format!("a line only `{}` runs shows as not covered", self.coverage.failed_jobs.join("` or `")));
+        let failed = self.failed_jobs().map(|jobs| format!("{jobs} and sent no report, so a line it ran may show as not covered"));
         let left_out = self.coverage.left_out.iter().map(|(path, reason)| format!("{path} left out: {reason}"));
         std::iter::once(count).chain(failed).chain(left_out).collect::<Vec<_>>().join(" · ")
     }
@@ -92,15 +100,14 @@ impl CoverageRead {
     fn ready(&self) -> Option<&MrCoverage> {
         match self {
             Self::Ready(coverage) => Some(coverage),
-            Self::NotAsked | Self::Waiting | Self::Missing(_) => None,
+            Self::NotRead | Self::Missing(_) => None,
         }
     }
 
     /// Whether asking now may tell something new: a reason goes away with a pipeline that ends, or a job run again.
     fn is_worth_asking(&self) -> bool {
         match self {
-            Self::NotAsked | Self::Missing(_) => true,
-            Self::Waiting => false,
+            Self::NotRead | Self::Missing(_) => true,
             Self::Ready(known) => !known.coverage.is_final(),
         }
     }
@@ -108,8 +115,7 @@ impl CoverageRead {
     /// What it says, or why it says nothing.
     fn words(&self) -> String {
         match self {
-            Self::NotAsked => "coverage not read yet · r reads the MR again".to_owned(),
-            Self::Waiting => "reading the coverage…".to_owned(),
+            Self::NotRead => "reading the coverage…".to_owned(),
             Self::Missing(reason) => reason.clone(),
             Self::Ready(coverage) => coverage.summary(),
         }
@@ -122,7 +128,8 @@ impl App {
         self.open.as_ref()?.coverage.shown(self.shows_coverage)
     }
 
-    /// Asks for the coverage of the open MR at the head on screen, unless it is off, on its way or known for good.
+    /// Asks for the coverage of the open MR at the head on screen, unless it is off or known for good.
+    /// One request runs at a time, so no older answer lands after a newer one: asked meanwhile, it goes once more after.
     pub(super) fn ask_coverage(&mut self) -> Option<Action> {
         let open = self.open.as_ref().filter(|open| self.shows_coverage && open.coverage.is_worth_asking())?;
         let kind = self.hosts.kind_of(&open.key);
@@ -132,15 +139,17 @@ impl App {
             return None;
         }
         let ask = Action::LoadCoverage { key: open.key.clone(), refs: open.review.mr.refs.clone() };
-        if open.coverage.ready().is_none() {
-            self.update_open(|open| Open { coverage: CoverageRead::Waiting.into(), ..open });
-        }
-        Some(ask)
+        let (request, ask) = match open.coverage_request {
+            CoverageRequest::Idle => (CoverageRequest::Sent, Some(ask)),
+            CoverageRequest::Sent | CoverageRequest::AskedAgain => (CoverageRequest::AskedAgain, None),
+        };
+        self.update_open(|open| Open { coverage_request: request, ..open });
+        ask
     }
 
     /// The forge answered for `head`: nothing changes when another MR or another head shows by now.
     pub(super) fn apply_coverage(&mut self, key: &MrKey, head: &Sha, answer: Result<Coverage, NoCoverage>) {
-        self.update_open_at(key, head, |open| {
+        self.coverage_answered(key, head, |open| {
             let read = answer.map_or_else(missing, |found| CoverageRead::Ready(MrCoverage::new(&open.review.files, found)));
             Open { coverage: read.into(), ..open }
         });
@@ -148,14 +157,20 @@ impl App {
 
     /// The request failed: what was known stays, else the reason waits for the reader to ask.
     pub(super) fn coverage_failed(&mut self, key: &MrKey, head: &Sha, message: &str) {
-        self.update_open_at(key, head, |open| match *open.coverage {
+        self.coverage_answered(key, head, |open| match *open.coverage {
             CoverageRead::Ready(_) => open,
             _ => Open { coverage: CoverageRead::Missing(format!("coverage not read: {message}")).into(), ..open },
         });
     }
 
-    fn update_open_at(&mut self, key: &MrKey, head: &Sha, change: impl FnOnce(Open) -> Open) {
-        self.update_open_of(key, |open| if open.review.mr.refs.head == *head { change(open) } else { open });
+    fn coverage_answered(&mut self, key: &MrKey, head: &Sha, change: impl FnOnce(Open) -> Open) {
+        let Some(open) = self.open.as_ref().filter(|open| open.key == *key && open.review.mr.refs.head == *head) else { return };
+        let is_asked_again = open.coverage_request == CoverageRequest::AskedAgain;
+        self.update_open(|open| Open { coverage_request: CoverageRequest::Idle, ..change(open) });
+        if is_asked_again {
+            let ask = self.ask_coverage();
+            self.composed.extend(ask);
+        }
     }
 
     /// `zu`: the bars off, or on again; where there is none to turn off, why.
@@ -166,8 +181,7 @@ impl App {
             return vec![];
         }
         self.shows_coverage = true;
-        let knows_nothing = self.open.as_ref().is_some_and(|open| *open.coverage == CoverageRead::NotAsked);
-        let ask = if knows_nothing { self.ask_coverage() } else { None };
+        let ask = self.ask_coverage();
         self.say_coverage();
         ask.into_iter().collect()
     }
@@ -296,8 +310,9 @@ mod tests {
         let mut app = with_review();
         app.apply(answered("bbbb", Err(NoCoverage::NoReport)));
         assert_eq!(app.toast, None);
-        assert!(!asks(&press(&mut app, "zu")));
+        assert!(asks(&press(&mut app, "zu")), "a job may have been run again since");
         assert_eq!(toast(&app), "no coverage: its newest pipeline has no coverage report");
+        app.apply(answered("bbbb", Err(NoCoverage::NoReport)));
         app.apply(fresh(review()));
         assert!(asks(&app.take_actions()));
     }
@@ -311,6 +326,25 @@ mod tests {
         let done = Mr { pipeline: None, ..mr() };
         app.apply(Incoming::Mr { key: mr_key(), mr: Box::new(done) });
         assert!(asks(&app.take_actions()));
+    }
+
+    #[test]
+    fn one_request_runs_at_a_time_and_what_changed_meanwhile_is_read_after_it() {
+        let mut app = with_review();
+        app.apply(Incoming::Mr { key: mr_key(), mr: Box::new(Mr { pipeline: None, ..mr() }) });
+        assert!(!asks(&app.take_actions()), "the first request still runs");
+        app.apply(answered("bbbb", Err(NoCoverage::PipelineIs(PipelineStatus::Running))));
+        assert!(asks(&app.take_actions()), "its answer is older than the pipeline on screen");
+        app.apply(answered("bbbb", Ok(coverage_of_charge())));
+        assert!(!asks(&app.take_actions()));
+        assert!(app.coverage_on_screen().is_some());
+    }
+
+    #[test]
+    fn zu_asks_again_for_marks_that_were_not_final_when_hidden() {
+        let mut app = with_coverage(missing_a_job());
+        assert!(!asks(&press(&mut app, "zu")));
+        assert!(asks(&press(&mut app, "zu")));
     }
 
     #[test]
@@ -334,7 +368,10 @@ mod tests {
         press(&mut app, "zu");
         assert_eq!((toast(&app), app.coverage_on_screen()), ("coverage hidden", None));
         press(&mut app, "zu");
-        assert_eq!(toast(&app), "2 of 3 added lines not covered · a line only `e2e` runs shows as not covered");
+        assert_eq!(
+            toast(&app),
+            "2 of 3 added lines not covered · `e2e` failed and sent no report, so a line it ran may show as not covered"
+        );
         assert!(app.coverage_on_screen().is_some());
     }
 
@@ -369,7 +406,7 @@ mod tests {
         app.apply(answered("bbbb", Ok(coverage_of_charge())));
         assert_eq!(app.coverage_on_screen(), None);
         command(&mut app, ":set coverage=on");
-        assert_eq!(*app.open.as_ref().unwrap().coverage, CoverageRead::NotAsked);
+        assert_eq!(*app.open.as_ref().unwrap().coverage, CoverageRead::NotRead);
         app.handle_key(code(KeyCode::Esc));
         assert!(app.coverage_on_screen().is_some());
     }

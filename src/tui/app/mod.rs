@@ -92,7 +92,7 @@ pub(crate) use apply::Confirm;
 pub(crate) use brief::{Brief, ThreadRow};
 pub(crate) use commit_diff::OneCommit;
 pub(crate) use commits::{Commits, Listed};
-pub(crate) use coverage::{CoverageRead, MrCoverage};
+pub(crate) use coverage::{CoverageRead, CoverageRequest, MrCoverage};
 pub(crate) use feedback::Toast;
 pub(crate) use finished_search::{FinishedAnswer, FinishedAsk, FinishedStatus};
 pub(crate) use inbox::{Spot, progress_bar};

@@ -509,7 +509,7 @@ pub(crate) mod tests {
         Review::new(mr(), &[charge(), lock()], discussions(), &["*.lock".into()])
     }
 
-    /// The reports of the fixture MR: line 13 of `charge.rs` ran, 14 and 42 did not, and no report names 43.
+    /// The reports of the fixture MR: of the added lines of `charge.rs`, 13 ran, 14 and 42 did not, and no report names 43.
     pub(crate) fn coverage_of_charge() -> crate::forge::Coverage {
         use crate::forge::LineCoverage::{Covered, NotCovered};
         let mut lines = crate::forge::FileCoverage::default();

@@ -42,6 +42,7 @@ pub(crate) struct Open {
     pub(crate) deployments: Option<Vec<crate::forge::Deployment>>,
     /// What the tests ran at the head on screen; one commit's diff never asks.
     pub(crate) coverage: Arc<super::CoverageRead>,
+    pub(super) coverage_request: super::CoverageRequest,
     /// Why the last look at a local diff failed: what shows may be stale, so the header says so until a look works.
     pub(crate) look_failed: Option<String>,
     /// Where the relative links in its notes lead; `None` leaves them as text.
@@ -71,6 +72,7 @@ impl Open {
             sticky_file: None,
             deployments: None,
             coverage: Arc::default(),
+            coverage_request: super::CoverageRequest::default(),
             look_failed: None,
             link_base,
         }
@@ -83,8 +85,8 @@ impl Open {
         let same_head = review.mr.refs.head == self.review.mr.refs.head;
         let select_from = self.select_from.filter(|_| same_head);
         let same_diff = same_head && review.files == self.review.files;
-        let coverage = if same_diff { self.coverage } else { Arc::default() };
-        Self { select_from, coverage, ..self }.relaid(|old| Review {
+        let (coverage, coverage_request) = if same_diff { (self.coverage, self.coverage_request) } else { Default::default() };
+        Self { select_from, coverage, coverage_request, ..self }.relaid(|old| Review {
             side_by_side: old.side_by_side,
             wide: old.wide,
             peek: old.peek,

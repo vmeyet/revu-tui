@@ -36,6 +36,7 @@ The bars come a moment after the diff, between the line number and the sign.
 - Lines the MR did not change have bars too, but are never counted.
 - `zu` hides the bars until you quit, and brings them back.
   With no bars to hide, it says why there are none.
+- When revu leaves a file out, `zu` names it and says why: press it twice while other files have bars.
 - `:set coverage=off` turns them off for good, as [`[review] coverage = false`](../reference/config.md#review) does: revu then asks GitLab nothing.
 - A push takes the bars away at once; they come back when the pipeline of the new head passed.
 - The diff of one commit has no bars.

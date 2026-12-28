@@ -152,7 +152,7 @@ flowchart LR
 | Cache | `~/Library/Caches/revu/` on macOS, `~/.cache/revu/` (or `$XDG_CACHE_HOME/revu/`) on Linux |
 | Log | `revu.log` in the cache folder |
 
-The cache keeps each MR's diff and threads, the size of each MR in the queue, and the MRs of each track.
+The cache keeps each MR's diff, threads and coverage, the size of each MR in the queue, and the MRs of each track.
 Once a day revu drops what it keeps for merged or closed MRs, and for MRs you have not opened in 30 days.
 The tracks go too: a finished stack 30 days after its last MR or edit, any other track after 180.
 The lines an AI wrote on a track go 30 days after it wrote them.
