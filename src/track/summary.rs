@@ -2,7 +2,7 @@
 use super::{Stage, Step, Track};
 use crate::forge::QueueMr;
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The stages a track in one line counts, the furthest first.
 const COUNTED: [Stage; 3] = [Stage::InReview, Stage::Draft, Stage::Blocked];
@@ -35,11 +35,12 @@ impl Track {
         self.finished_words().unwrap_or_else(counts)
     }
 
-    /// An MR of each author, the one who wrote the most first.
+    /// An MR of each author, the one who wrote the most first. An MR that does many steps counts once.
     pub(crate) fn mr_by_author(&self) -> Vec<&QueueMr> {
         let mut written: HashMap<&str, usize> = HashMap::new();
         let mut first_mrs = vec![];
-        for mr in self.every_mr() {
+        let mut seen = HashSet::new();
+        for mr in self.every_mr().filter(|mr| seen.insert(mr.key())) {
             let count = written.entry(&mr.author).or_default();
             *count += 1;
             if *count == 1 {
@@ -139,6 +140,15 @@ mod tests {
     fn who_wrote_the_most_mrs_comes_first() {
         let by = |number, author, step| on(step, mr(number, author, &format!("branch-{number}"), "main"));
         let track = shown(&plans(MyPart::default()), vec![by(1, "omar", "B"), by(2, "lea", "D"), by(3, "lea", "E")]).remove(0);
+        assert_eq!(track.mr_by_author().iter().map(|mr| mr.author.as_str()).collect::<Vec<_>>(), ["lea", "omar"]);
+    }
+
+    #[test]
+    fn an_mr_that_does_many_steps_counts_once_for_its_author() {
+        let many = QueueMr { description: format!("Plan: {PATH}#B, C, D"), ..mr(1, "omar", "rows", "main") };
+        let by_lea = |number| on("E", mr(number, "lea", &format!("branch-{number}"), "main"));
+        let track = shown(&plans(MyPart::default()), vec![many, by_lea(2), by_lea(3)]).remove(0);
+        assert_eq!(track.every_mr().filter(|mr| mr.author == "omar").count(), 3);
         assert_eq!(track.mr_by_author().iter().map(|mr| mr.author.as_str()).collect::<Vec<_>>(), ["lea", "omar"]);
     }
 
