@@ -8,6 +8,7 @@ pub(super) enum RowId {
     Track(TrackId),
     Waiting(TrackId, StepId),
     Startable(TrackId, StepId),
+    Archive,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,15 +21,23 @@ pub(crate) enum TrackRow<'a> {
     Startable(TrackStep<'a>),
     /// A track of somebody else, on one line under OTHERS.
     Other(&'a Track),
+    /// The line that opens and closes the archive.
+    Archive { count: usize, is_open: bool },
+    /// A track the reader put away, on one line under the open archive.
+    Archived(&'a Track),
 }
 
 /// The rows of all tracks, section after section, each in the order of `tracks` or the most pressing step first.
-pub(super) fn rows_of(tracks: &[Track]) -> Vec<TrackRow<'_>> {
-    let (mine, others): (Vec<&Track>, Vec<&Track>) = tracks.iter().partition(|track| track.is_mine);
+pub(super) fn rows_of(tracks: &[Track], is_archive_open: bool) -> Vec<TrackRow<'_>> {
+    let (archived, shown): (Vec<&Track>, Vec<&Track>) = tracks.iter().partition(|track| track.is_archived());
+    let (mine, others): (Vec<&Track>, Vec<&Track>) = shown.into_iter().partition(|track| track.is_mine);
     let waiting = track::waits_on_me(tracks).into_iter().map(TrackRow::Waiting);
     let startable = track::can_start(tracks).into_iter().map(TrackRow::Startable);
     let mine = mine.into_iter().map(TrackRow::Mine);
-    mine.chain(waiting).chain(startable).chain(others.into_iter().map(TrackRow::Other)).collect()
+    let others = others.into_iter().map(TrackRow::Other);
+    let archive = (!archived.is_empty()).then_some(TrackRow::Archive { count: archived.len(), is_open: is_archive_open });
+    let archived = archived.into_iter().filter(|_| is_archive_open).map(TrackRow::Archived);
+    mine.chain(waiting).chain(startable).chain(others).chain(archive).chain(archived).collect()
 }
 
 /// How far a step went and who holds it back, which its block says by its colour.
@@ -44,14 +53,16 @@ pub(crate) enum StepMark {
 }
 
 impl RowId {
-    pub(super) fn track(&self) -> &TrackId {
-        let (Self::Track(id) | Self::Waiting(id, _) | Self::Startable(id, _)) = self;
-        id
+    pub(super) fn track(&self) -> Option<&TrackId> {
+        match self {
+            Self::Track(id) | Self::Waiting(id, _) | Self::Startable(id, _) => Some(id),
+            Self::Archive => None,
+        }
     }
 
     pub(super) fn step(&self) -> Option<&StepId> {
         match self {
-            Self::Track(_) => None,
+            Self::Track(_) | Self::Archive => None,
             Self::Waiting(_, step) | Self::Startable(_, step) => Some(step),
         }
     }
@@ -67,6 +78,7 @@ impl RowId {
             Self::Track(_) => Self::Track(id),
             Self::Waiting(_, step) => Self::Waiting(id, step_now(step)),
             Self::Startable(_, step) => Self::Startable(id, step_now(step)),
+            Self::Archive => Self::Archive,
         }
     }
 }
@@ -89,18 +101,20 @@ impl StepMark {
 impl<'a> TrackRow<'a> {
     pub(super) fn id(self) -> RowId {
         match self {
-            Self::Mine(track) | Self::Other(track) => RowId::Track(track.id.clone()),
+            Self::Mine(track) | Self::Other(track) | Self::Archived(track) => RowId::Track(track.id.clone()),
             Self::Waiting(Waiting { track, step, .. }) => RowId::Waiting(track.id.clone(), step.id.clone()),
             Self::Startable(TrackStep { track, step }) => RowId::Startable(track.id.clone(), step.id.clone()),
+            Self::Archive { .. } => RowId::Archive,
         }
     }
 
     pub(super) fn is_at(self, id: &RowId) -> bool {
         match (self, id) {
-            (Self::Mine(track) | Self::Other(track), RowId::Track(id)) => track.id == *id,
+            (Self::Mine(track) | Self::Other(track) | Self::Archived(track), RowId::Track(id)) => track.id == *id,
             (Self::Waiting(waiting), RowId::Waiting(track, step)) => waiting.track.id == *track && waiting.step.id == *step,
             (Self::Startable(startable), RowId::Startable(track, step)) => startable.track.id == *track && startable.step.id == *step,
-            (Self::Mine(_) | Self::Waiting(_) | Self::Startable(_) | Self::Other(_), _) => false,
+            (Self::Archive { .. }, id) => *id == RowId::Archive,
+            (Self::Mine(_) | Self::Waiting(_) | Self::Startable(_) | Self::Other(_) | Self::Archived(_), _) => false,
         }
     }
 
@@ -108,10 +122,11 @@ impl<'a> TrackRow<'a> {
     pub(super) fn step(self) -> Option<TrackStep<'a>> {
         match self {
             Self::Waiting(Waiting { track, step, .. }) | Self::Startable(TrackStep { track, step }) => Some(TrackStep { track, step }),
-            Self::Mine(track) | Self::Other(track) => {
+            Self::Mine(track) | Self::Other(track) | Self::Archived(track) => {
                 let step = track.first_on_me().or_else(|| track.steps.iter().find(|step| step.turn.is_some()))?;
                 Some(TrackStep { track, step })
             }
+            Self::Archive { .. } => None,
         }
     }
 }
@@ -149,6 +164,8 @@ mod tests {
             TrackRow::Waiting(waiting) => ("waiting", waiting.step.id.to_string()),
             TrackRow::Startable(startable) => ("startable", startable.step.id.to_string()),
             TrackRow::Other(track) => ("other", track.steps[0].id.to_string()),
+            TrackRow::Archive { count, .. } => ("archive", count.to_string()),
+            TrackRow::Archived(track) => ("archived", track.steps[0].id.to_string()),
         };
         app.tracks.rows().into_iter().map(named).collect()
     }

@@ -1,8 +1,9 @@
 //! Which record each track is. A stack changes its base when that one merges or closes, is cut in two, or joins a plan: its id,
 //! and what the reader wrote of it, come from the record that has its MRs, for the screen and for the cache alike.
-use super::super::TrackId;
 use super::super::choice::Choices;
+use super::super::page_place::PagePlace;
 use super::super::words::Words;
+use super::super::{Track, TrackId};
 use super::moved::PlanSignatures;
 use super::{Record, Records};
 use crate::forge::MrKey;
@@ -18,6 +19,33 @@ pub(super) struct Shown {
     pub(super) alone: BTreeSet<MrKey>,
 }
 
+/// What the reader gave a track: its name and its description, and where it is on the page.
+#[derive(Clone, Default)]
+pub(super) struct Given {
+    pub(super) words: Words,
+    pub(super) place: PagePlace,
+}
+
+impl Given {
+    /// Its own first, then of what joined it. A stack that joins brings no place: the track on the page does not go to the
+    /// archive with it.
+    fn to(own: Option<&Record>, joined: &[&Record]) -> Self {
+        joined.iter().fold(own.map(Record::given).unwrap_or_default(), |given, joined| {
+            let place = if joined.id.is_stack() { PagePlace::default() } else { joined.place };
+            given.or(&Self { place, ..joined.given() })
+        })
+    }
+
+    /// `self`, and what it lacks from `others`.
+    fn or(self, others: &Self) -> Self {
+        Self { words: self.words.or(&others.words), place: self.place.or(others.place) }
+    }
+
+    pub(super) fn over(&self, track: Track) -> Track {
+        Track { place: self.place, ..self.words.over(track) }
+    }
+}
+
 /// A track, and what the records hold of it.
 pub(super) struct Match<'r> {
     pub(super) id: TrackId,
@@ -25,8 +53,8 @@ pub(super) struct Match<'r> {
     pub(super) own: Option<&'r Record>,
     /// Those of the tracks it is made of now: a stack that joined it, or the plan it was before its file moved.
     pub(super) joined: Vec<&'r Record>,
-    /// What the reader wrote of the plans, not read yet, that have some of its MRs: each stack a plan shows as goes by its name.
-    of_its_plan: Words,
+    /// What the reader gave the plans, not read yet, that have some of its MRs: each stack a plan shows as goes by its name.
+    of_its_plan: Given,
 }
 
 impl<'r> Match<'r> {
@@ -34,9 +62,8 @@ impl<'r> Match<'r> {
         self.own.iter().chain(&self.joined).copied()
     }
 
-    /// Its own words first, then those of what joined it.
-    pub(super) fn words(&self) -> Words {
-        words_of(self.own, &self.joined)
+    pub(super) fn given(&self) -> Given {
+        Given::to(self.own, &self.joined)
     }
 
     /// Its own choices first, as for its words.
@@ -45,14 +72,9 @@ impl<'r> Match<'r> {
         self.joined.iter().fold(own, |choices, joined| choices.or(&joined.choices))
     }
 
-    pub(super) fn words_on_screen(&self) -> Words {
-        self.words().or(&self.of_its_plan)
+    pub(super) fn given_on_screen(&self) -> Given {
+        self.given().or(&self.of_its_plan)
     }
-}
-
-fn words_of(own: Option<&Record>, joined: &[&Record]) -> Words {
-    let own = own.map(|own| own.words.clone()).unwrap_or_default();
-    joined.iter().fold(own, |words, joined| words.or(&joined.words))
 }
 
 impl Shown {
@@ -127,17 +149,17 @@ impl<'r> Owners<'r> {
         lead.tracks.iter().copied().find(|&at| self.own[at].is_some_and(|own| own.id == lead.record.id))
     }
 
-    fn words_at(&self, at: usize) -> Words {
-        words_of(self.own[at], &self.joined[at])
+    fn given_at(&self, at: usize) -> Given {
+        Given::to(self.own[at], &self.joined[at])
     }
 
-    /// For each track, the words of the plans of `leads` that have some of its MRs.
-    fn words_of_plans(&self, leads: &[Lead<'r>]) -> Vec<Words> {
-        let mut of_plans = vec![Words::default(); self.own.len()];
+    /// For each track, what the reader gave the plans of `leads` that have some of its MRs.
+    fn given_to_plans(&self, leads: &[Lead<'r>]) -> Vec<Given> {
+        let mut of_plans = vec![Given::default(); self.own.len()];
         for lead in leads.iter().filter(|lead| !lead.record.id.is_stack()) {
-            let words = self.track_of(lead).map_or_else(|| lead.record.words.clone(), |at| self.words_at(at));
+            let given = self.track_of(lead).map_or_else(|| lead.record.given(), |at| self.given_at(at));
             for &at in &lead.tracks {
-                of_plans[at] = std::mem::take(&mut of_plans[at]).or(&words);
+                of_plans[at] = std::mem::take(&mut of_plans[at]).or(&given);
             }
         }
         of_plans
@@ -151,7 +173,7 @@ impl Records {
         let places = shown.places();
         let (stacks, plans_gone) = self.leads(shown, &places);
         let owners = self.owners_of_plans(shown).with_stacks(&stacks, shown).with_plans_gone(&plans_gone);
-        let of_plans = owners.words_of_plans(&stacks);
+        let of_plans = owners.given_to_plans(&stacks);
 
         let is_of_its_mrs = |at: usize, id: &TrackId| match id {
             TrackId::Stack(base) => places.get(base) == Some(&at),
@@ -214,6 +236,10 @@ impl Records {
 }
 
 impl Record {
+    fn given(&self) -> Given {
+        Given { words: self.words.clone(), place: self.place }
+    }
+
     fn lead(&self, places: &HashMap<&MrKey, usize>) -> Lead<'_> {
         let is_base = |mr: &MrKey| matches!(&self.id, TrackId::Stack(base) if base == mr);
         let mut found: Vec<(bool, &MrKey, usize)> =

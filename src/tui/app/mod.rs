@@ -72,6 +72,7 @@ mod track_fixtures;
 mod track_memory;
 mod track_overview;
 mod track_page;
+mod track_places;
 mod track_rows;
 mod track_scores;
 mod track_words;

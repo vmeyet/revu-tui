@@ -39,10 +39,10 @@ expression: "render(&mut app, 160, 45)"
 │           │      ^d ^u  scroll the story, or half a page; space too                        o y  open in the browser, copy the link              │            │
 │           │      enter  open the track or the MR, or add the MR to its step                  a  the agent session of the MR or branch           │            │
 │           │          l  in: the track, or the MR, also one that may do a step                K  the agent reviews the MR first, as your drafts  │            │
-│           │          x  on one track: this MR is not in it; again undoes it                  r  refresh                                         │            │
-│           │        e E  your name, your description of the track                             ?  this help                                       │            │
+│           │        < >  all tracks: move a track of yours up, down                           r  refresh                                         │            │
+│           │          x  archive the track; on its page, refuse the MR                        ?  this help                                       │            │
 │           │                                                                                                                                     │            │
-│           ╰──────────────────────────────────────────────────────────────────────────────────────────────── 1–35 of 62 · j k scroll · esc close ╯            │
+│           ╰──────────────────────────────────────────────────────────────────────────────────────────────── 1–35 of 63 · j k scroll · esc close ╯            │
 │                                          ││                                                                                                                  │
 │                                          ││                                                                                                                  │
 ╰──────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

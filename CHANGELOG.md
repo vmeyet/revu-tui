@@ -66,6 +66,12 @@ Each entry says what changed, then where, then how to use it.
 - **Your tracks come first, and those of other people take one line each.**
   On the page `:tracks` opens and in `revu tracks`: yours are those whose plan, or an MR of a step, you wrote; only they fill `CAN START`.
   Press `enter` on a line under `OTHERS` to open that track; `--json` says `mine` for each.
+- **Put your tracks in the order you want, and it stays.**
+  On the page `:tracks` opens, and in `revu tracks`: new tracks come on top, finished ones stay last.
+  Press `<` to move the track under the cursor up, and `>` to move it down.
+- **Archive a track you do not follow, yours or not.**
+  On the page `:tracks` opens, and in `revu tracks`: `ARCHIVED` counts them, and a review you owe there still shows.
+  Press `x` on the track, `enter` on `ARCHIVED` to see it again, and `x` there to bring it back.
 - **`tab` goes back to the open diff, whatever row you are on.**
   In the queue and on the pages of `:tracks`, also when no row is the one of the open MR.
   Press `tab`.

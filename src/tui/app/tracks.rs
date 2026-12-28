@@ -33,6 +33,8 @@ pub(crate) struct Tracks {
     pub(super) overviews: OverviewAsks,
     /// Kept by identity, so the rows may move under it; `None` until the page shows a row.
     cursor: Option<RowId>,
+    /// The archive lists its tracks.
+    pub(super) is_archive_open: bool,
     pub(crate) scroll: usize,
     /// The MRs the cards of the last frame name.
     pub(crate) named_on_cards: Vec<MrKey>,
@@ -58,7 +60,7 @@ impl Tracks {
     }
 
     pub(crate) fn rows(&self) -> Vec<TrackRow<'_>> {
-        track_rows::rows_of(&self.all)
+        track_rows::rows_of(&self.all, self.is_archive_open)
     }
 
     /// The track the reader opened, while one shows; `None` too once it left the queue.
@@ -138,9 +140,9 @@ impl Tracks {
     fn open_under_cursor(&mut self) -> bool {
         let rows = self.rows();
         let (track, step) = match rows.get(self.selected_in(&rows)).filter(|_| self.showing == Showing::All) {
-            Some(TrackRow::Mine(track) | TrackRow::Other(track)) => (*track, None),
+            Some(TrackRow::Mine(track) | TrackRow::Other(track) | TrackRow::Archived(track)) => (*track, None),
             Some(TrackRow::Startable(TrackStep { track, step })) => (*track, Some(step.id.clone())),
-            Some(TrackRow::Waiting(_)) | None => return false,
+            Some(TrackRow::Waiting(_) | TrackRow::Archive { .. }) | None => return false,
         };
         let left_there = self.opened.as_ref().is_some_and(|page| page.id == track.id);
         if step.is_some() || !left_there {
@@ -190,12 +192,14 @@ impl Tracks {
         Some(Walk { list: "track", start: mrs_of(&rows[..above]).len(), order: mrs_of(rows) })
     }
 
-    /// The cursor of all tracks on the opened one, unless it is on one of its rows already.
+    /// The cursor of all tracks on the opened one, or on the closed archive it is in, unless it is on one of its rows already.
     pub(super) fn select_opened_track(&mut self) {
         let Some(id) = self.opened.as_ref().map(|page| page.id.clone()) else { return };
-        if self.cursor.as_ref().is_none_or(|cursor| *cursor.track() != id) {
-            self.cursor = Some(RowId::Track(id));
+        if self.cursor.as_ref().and_then(RowId::track) == Some(&id) {
+            return;
         }
+        let is_put_away = !self.is_archive_open && self.all.iter().any(|track| track.id == id && track.is_archived());
+        self.cursor = Some(if is_put_away { RowId::Archive } else { RowId::Track(id) });
     }
 
     /// Fresh tracks under the same cursors; when its row left, the cursor takes the row now in its place.
@@ -205,8 +209,8 @@ impl Tracks {
         let before = std::mem::replace(&mut self.all, tracks);
         let was = |id: &TrackId| before.iter().find(|track| track.id == *id);
         if let Some(cursor) = self.cursor.take() {
-            let now = self.track_now(&before, cursor.track(), cursor.step());
-            self.cursor = Some(now.map_or_else(|| cursor.clone(), |track| cursor.in_track(track, was(cursor.track()))));
+            let now = cursor.track().and_then(|id| Some((self.track_now(&before, id, cursor.step())?, was(id))));
+            self.cursor = Some(now.map_or_else(|| cursor.clone(), |(track, was)| cursor.in_track(track, was)));
         }
         self.refresh_page(&before);
         let rows = self.rows();
@@ -251,16 +255,23 @@ impl Tracks {
     /// The track of the cursor's row, or the one that shows.
     pub(super) fn track_here(&self) -> Option<&Track> {
         let id = match self.showing {
-            Showing::All => self.rows().get(self.selected()).map(|row| row.id().track().clone())?,
+            Showing::All => self.rows().get(self.selected())?.id().track()?.clone(),
             Showing::Track | Showing::Beside => self.opened.as_ref()?.id.clone(),
         };
         self.all.iter().find(|track| track.id == id)
     }
 
-    /// The cursor is on the row of a whole track, the card of mine or the line of another.
-    pub(super) fn is_on_a_whole_track(&self) -> bool {
+    /// The track whose whole row has the cursor of all tracks: the card of mine, or the line of another or of an archived one.
+    pub(super) fn whole_track_here(&self) -> Option<&Track> {
         let rows = self.rows();
-        self.showing == Showing::All && matches!(rows.get(self.selected_in(&rows)), Some(TrackRow::Mine(_) | TrackRow::Other(_)))
+        match rows.get(self.selected_in(&rows)).filter(|_| self.showing == Showing::All)? {
+            TrackRow::Mine(track) | TrackRow::Other(track) | TrackRow::Archived(track) => Some(track),
+            TrackRow::Waiting(_) | TrackRow::Startable(_) | TrackRow::Archive { .. } => None,
+        }
+    }
+
+    pub(super) fn is_on_a_whole_track(&self) -> bool {
+        self.whole_track_here().is_some()
     }
 
     /// The MR the row under the cursor names, for the keys that only open it or take its link: also one that only joined the step.
@@ -374,9 +385,12 @@ impl App {
         matches!(here, Some(TrackRow::Waiting(waiting)) if waiting.next_move == Move::AnswerAgent)
     }
 
-    /// `enter`: into the track, into the session of an agent that asks, or into the diff of the step's MR; with none, into the
-    /// session of its agent before the diff of an MR that may do it. On a guess, it takes it.
+    /// `enter`: opens or closes the archive, or goes into the track, into the session of an agent that asks, or into the diff of the
+    /// step's MR; with none, into the session of its agent before the diff of an MR that may do it. On a guess, it takes it.
     pub(super) fn open_from_tracks(&mut self) -> Vec<Action> {
+        if self.toggle_archive_here() {
+            return vec![];
+        }
         if self.tracks.open_under_cursor() {
             self.go_in(Zoom::Track);
             return vec![];
@@ -446,6 +460,9 @@ impl App {
     }
 
     pub(super) fn handle_tracks_key(&mut self, key: KeyEvent) -> Vec<Action> {
+        if let Some(done) = self.handle_all_tracks_key(key) {
+            return done;
+        }
         let Some(act) = self.act_here(Pane::Tracks, key) else { return vec![] };
         let story_h = usize::from(self.areas.story.height);
         if let (Act::PageDown | Act::PageUp | Act::FullPageDown | Act::FullPageUp, 1.., Some(page)) = (act, story_h, self.tracks.page_mut())

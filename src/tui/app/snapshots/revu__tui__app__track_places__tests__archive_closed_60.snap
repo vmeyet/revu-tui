@@ -1,0 +1,28 @@
+---
+source: src/tui/app/track_places.rs
+expression: "render(&mut app, 60, 24)"
+---
+╭ Tracks · acme/widgets · 5 on you ────────────────────────╮
+│                                                          │
+│   import a report                                2 steps │
+│   ▒▒▒▒ ░░░░                                     1 on you │
+│   !601 !602                                              │
+│                                                          │
+│   ── WAITS ON YOU · 5 ────────────────────────────────── │
+│   merge          !411 export a report of any s…     2d M │
+│   review         !72  retry the 請 求 書  upload …     1d   │
+│   fix pipeline   !414 export to CSV                 2d ✗ │
+│   mark ready     !413 send the export by mail       2d D │
+│   try merging    !601 import a report               3d   │
+│                                                          │
+│   ── OTHERS · 1 ──────────────────────────────────────── │
+│   sync the calendar, part  0 of 9   9 in review          │
+│                                                          │
+│ ▎ ── ▸ ARCHIVED · 2 ──────────────────────────────────── │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+╰──────────────────────────────────────────────────────────╯
+ ✓ archived: x under ARCHIVED brings it back         ? help
+   open       refresh       copy       back       more

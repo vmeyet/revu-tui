@@ -1,5 +1,5 @@
 //! All tracks: a card per track of mine, a coloured block per step with its MR under it, then the steps that wait on the reader, the
-//! ones that can start, and a line per track of somebody else.
+//! ones that can start, a line per track of somebody else, and the archive.
 use super::app::{App, List, ListRow, StepMark, TrackRow};
 use super::marks::{self, Marks};
 use super::queue_view::{BAR_W, author_of, bar, scope_name, settle, slot, stale_mark, tail_w, title_style};
@@ -81,7 +81,12 @@ pub(super) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
             TrackRow::Mine(track) => Drawn { lead: vec![Line::default()], lines: card(app, track, selected, width) },
             TrackRow::Waiting(waiting) => Drawn { lead, lines: vec![waiting_line(app, waiting, &columns, selected, width)] },
             TrackRow::Startable(startable) => Drawn { lead, lines: vec![startable_line(app, *startable, &columns, selected)] },
-            TrackRow::Other(track) => Drawn { lead, lines: vec![other_line(app, track, &other_columns, selected, width)] },
+            TrackRow::Other(track) | TrackRow::Archived(track) => {
+                Drawn { lead, lines: vec![other_line(app, track, &other_columns, selected, width)] }
+            }
+            TrackRow::Archive { count, is_open } => {
+                Drawn { lead: vec![Line::default()], lines: vec![archive_line(theme, *count, *is_open, selected, width)] }
+            }
         };
         let top = lines.len() + drawn.lead.len();
         if top < height {
@@ -107,6 +112,8 @@ enum Section {
     WaitsOnMe,
     CanStart,
     Others,
+    /// Its line heads it, as the cursor goes there.
+    Archive,
 }
 
 impl Section {
@@ -116,13 +123,14 @@ impl Section {
             TrackRow::Waiting(_) => Self::WaitsOnMe,
             TrackRow::Startable(_) => Self::CanStart,
             TrackRow::Other(_) => Self::Others,
+            TrackRow::Archive { .. } | TrackRow::Archived(_) => Self::Archive,
         }
     }
 
-    /// `None` for the cards, which open the page.
+    /// `None` for the cards, which open the page, and for the archive.
     fn label(self) -> Option<&'static str> {
         match self {
-            Self::Mine => None,
+            Self::Mine | Self::Archive => None,
             Self::WaitsOnMe => Some("WAITS ON YOU"),
             Self::CanStart => Some("CAN START"),
             Self::Others => Some("OTHERS"),
@@ -186,8 +194,9 @@ fn height_of(row: &TrackRow<'_>, has_heading: bool, width: usize) -> usize {
     match row {
         TrackRow::Mine(_) if width >= WIDE => 3,
         TrackRow::Mine(_) => 4,
-        TrackRow::Waiting(_) | TrackRow::Startable(_) | TrackRow::Other(_) if has_heading => 3,
-        TrackRow::Waiting(_) | TrackRow::Startable(_) | TrackRow::Other(_) => 1,
+        TrackRow::Archive { .. } => 2,
+        TrackRow::Waiting(_) | TrackRow::Startable(_) | TrackRow::Other(_) | TrackRow::Archived(_) if has_heading => 3,
+        TrackRow::Waiting(_) | TrackRow::Startable(_) | TrackRow::Other(_) | TrackRow::Archived(_) => 1,
     }
 }
 
@@ -330,7 +339,7 @@ struct Columns {
 impl Columns {
     fn for_rows(app: &App, rows: &[TrackRow<'_>], width: usize) -> Self {
         let listed = rows.iter().filter_map(|row| match row {
-            TrackRow::Mine(_) | TrackRow::Other(_) => None,
+            TrackRow::Mine(_) | TrackRow::Other(_) | TrackRow::Archive { .. } | TrackRow::Archived(_) => None,
             TrackRow::Waiting(Waiting { step, .. }) | TrackRow::Startable(TrackStep { step, .. }) => Some(step),
         });
         let name = listed.map(|step| step_name(app, step).width()).max().unwrap_or_default() + 1;
@@ -372,7 +381,7 @@ fn startable_line(app: &App, startable: TrackStep<'_>, columns: &Columns, select
     Line::from(step_columns(app, "start", StepMark::CanStart, startable, columns, selected))
 }
 
-/// How wide each part of a track of somebody else is, one width for them all so they line up.
+/// How wide each part of a track on one line is, of somebody else or archived, one width for them all so they line up.
 struct OtherColumns {
     name: usize,
     /// None where the page has no room for them.
@@ -384,8 +393,8 @@ impl OtherColumns {
     fn for_rows(rows: &[TrackRow<'_>], width: usize) -> Self {
         let widest = |words: fn(&Track) -> String| {
             let of_others = rows.iter().filter_map(|row| match row {
-                TrackRow::Other(track) => Some(words(track).width()),
-                TrackRow::Mine(_) | TrackRow::Waiting(_) | TrackRow::Startable(_) => None,
+                TrackRow::Other(track) | TrackRow::Archived(track) => Some(words(track).width()),
+                TrackRow::Mine(_) | TrackRow::Waiting(_) | TrackRow::Startable(_) | TrackRow::Archive { .. } => None,
             });
             of_others.max().unwrap_or_default()
         };
@@ -394,6 +403,13 @@ impl OtherColumns {
         let used = BAR_W + authors.unwrap_or_default() + count + STATE_GAP.width() + state;
         Self { name: name.min(width.saturating_sub(used).clamp(LEAST_NAME_W, TITLE_MAX)), authors, count }
     }
+}
+
+/// `── ▸ ARCHIVED · 3 ─────────`, without the `▸` once it is open.
+fn archive_line(theme: Theme, count: usize, is_open: bool, selected: bool, width: usize) -> Line<'static> {
+    let fold = if is_open { "" } else { "▸ " };
+    let label = format!("{fold}ARCHIVED · {count}");
+    Line::from([vec![bar(theme, selected)], rule(theme, &label, width.saturating_sub(BAR_W))].concat())
 }
 
 /// `Address book tools   omar, nina   3 of 7   2 in review · 1 blocked`, then its project on a list of every one.
