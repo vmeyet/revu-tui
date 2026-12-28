@@ -28,7 +28,7 @@ impl Track {
         Some(format!("finished · {days} day{} left", if days == 1 { "" } else { "s" }))
     }
 
-    /// `8 in review · 1 blocked`, else that it is finished; empty when nothing moves.
+    /// `2 in review · 1 blocked`, else that it is finished; empty when nothing moves.
     pub(crate) fn state_words(&self) -> String {
         let counted = COUNTED.map(|stage| (self.main_steps_at(stage), stage)).into_iter().filter(|(count, _)| *count > 0);
         let counts = || counted.map(|(count, stage)| format!("{count} {}", stage.words())).collect::<Vec<_>>().join(" · ");
@@ -109,6 +109,15 @@ mod tests {
         let mention = QueueMr { description: format!("Follows {PATH}."), ..mr(2, "nina", "notes", "main") };
         let track = shown(&plans(MyPart::default()), vec![on("B", mr(1, "omar", "rows", "main")), mention]).remove(0);
         assert!(track.steps.iter().any(|step| step.role == Role::Beside && step.id.to_string() == "!2"));
+        assert_eq!((track.is_mine, can_start(&[track]).len()), (false, 0));
+    }
+
+    #[test]
+    fn an_mr_of_mine_under_one_that_only_names_a_plan_does_not_make_it_mine() {
+        let base = mr(2, "nina", "notes", "main");
+        let mention = QueueMr { description: format!("Follows {PATH}."), ..mr(3, "nina", "more-notes", "notes") };
+        let track = shown(&plans(MyPart::default()), vec![on("B", mr(1, "omar", "rows", "main")), base, mention]).remove(0);
+        assert!(track.steps.iter().any(|step| step.role == Role::Before && step.id.to_string() == "!2"));
         assert_eq!((track.is_mine, can_start(&[track]).len()), (false, 0));
     }
 

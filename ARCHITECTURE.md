@@ -140,7 +140,7 @@ Building the tracks: `revu tracks` and the page both fill `track::Inputs`, and `
    `Outcome::to_score` is what Jev has not answered; `Inputs::scores` gives what it has, and a very sure one shows on its step (`Guess::joined`), still in no step.
    The text of an MR may try to talk Jev into it, so it is sent as data, cut short, and a wrong answer costs a `?` and no count.
 5. `Track::new` works out the rest from the outlines: the stage of each step, the steps it frees, where the plan and the forge disagree (`Drift`), and its `Turn`, who moves next and the fact that says so.
-   `Track::is_mine` is one whose plan I wrote first, or with an MR of mine that does a step, merged or not: a `Beside` one is not enough.
+   `Track::is_mine` is one whose plan I wrote first, or with an MR of mine on a step the plan lists, merged or not; a stack is mine by any of its MRs.
    READY and TO REVIEW decide which MRs wait for my review, so the "needs me" rules apply to tracks too.
    A step is merged when no MR of it is open and one merged, or the plan ticks it; the merged MRs come from the `Memory`.
    One that does a part of a step, `#A1` where the plan lists `A` or a number on a box inside it, does not end it: the step stays in review until the plan ticks it or an MR of the whole step merges.

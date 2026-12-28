@@ -41,8 +41,8 @@ On a track of somebody else it names the author of the MR too, from 90 columns w
 
 ```
   ── OTHERS · 2 ─────────────────────────────────────────────
-  Address book tools   omar, nina   12 of 18   8 in review · 1 blocked
-  Better reports       omar          4 of 6
+  Address book tools   omar, nina   3 of 7   2 in review · 1 blocked
+  Better reports       omar         4 of 6
 ```
 
 Under 90 columns the authors are left out.
@@ -185,6 +185,7 @@ A track is yours when one of these is true:
 
 An MR of yours that only mentions the plan of somebody else does not make that plan yours.
 The MR shows under `BESIDE` on the page of the track.
+Nor does an MR the plan does not list, under `BEFORE` because another one builds on it.
 Every MR of a stack is a step, so a stack is yours when you wrote its MRs.
 
 Any other is under `OTHERS`, also when you committed to its plan, renamed it, or accepted or refused an MR in it.

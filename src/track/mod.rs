@@ -253,7 +253,7 @@ pub(crate) struct Track {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) overview: Option<TrackText>,
     pub(crate) project: ProjectPath,
-    /// I wrote the first version of its plan, or an MR that does a step of it, merged or not: one beside the steps is not enough.
+    /// I wrote the first version of its plan, or an MR of a step the plan lists, merged or not; for a stack, any MR of it.
     #[serde(rename = "mine")]
     pub(crate) is_mine: bool,
     /// `None` for a stack.
@@ -415,8 +415,9 @@ impl Track {
         let guesses = guesses.into_iter().filter(is_left).collect();
         let description = plan.as_ref().and_then(|plan| plan.goal.lines().next()).map(About::by_plan);
         let is_by_me = |mr: &QueueMr| reader.me.on_row(mr).is(&mr.author);
-        let does_a_step = |step: &&Step| step.role != Role::Beside;
-        let is_mine = is_plan_by_me || steps.iter().filter(does_a_step).flat_map(Step::every_mr).any(is_by_me);
+        let is_stack = plan.is_none();
+        let is_step_of_the_track = |step: &&Step| is_stack || step.notes.is_some();
+        let is_mine = is_plan_by_me || steps.iter().filter(is_step_of_the_track).flat_map(Step::every_mr).any(is_by_me);
         let knows_open = reader.knows_open;
         Self { id, name, description, overview: None, project, is_mine, plan, steps, guesses, knows_open, finished_days_left: None }
     }

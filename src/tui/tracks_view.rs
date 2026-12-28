@@ -396,7 +396,7 @@ impl OtherColumns {
     }
 }
 
-/// `Address book tools   omar, nina   12 of 18   8 in review · 1 blocked`, then its project on a list of every one.
+/// `Address book tools   omar, nina   3 of 7   2 in review · 1 blocked`, then its project on a list of every one.
 fn other_line(app: &App, track: &Track, columns: &OtherColumns, selected: bool, width: usize) -> Line<'static> {
     let theme = app.theme;
     let muted = Style::default().fg(theme.muted);

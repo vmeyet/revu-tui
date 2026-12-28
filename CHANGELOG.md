@@ -58,7 +58,7 @@ Each entry says what changed, then where, then how to use it.
   On the pages of `:tracks`, with `[agent] enabled` and Claude Code: an AI wrote the lines with a `✦`, and `revu tracks` shows those it has.
   Press `E` to describe the track yourself, or set `[tracks] ai` to another Claude model, or to `"off"` for none.
 - **Your tracks come first, and those of other people take one line each.**
-  On the page `:tracks` opens and in `revu tracks`: you wrote the plan of yours, or an MR of a step, and only they fill `CAN START`.
+  On the page `:tracks` opens and in `revu tracks`: yours are those whose plan, or an MR of a step, you wrote; only they fill `CAN START`.
   Press `enter` on a line under `OTHERS` to open that track; `--json` says `mine` for each.
 - **`tab` goes back to the open diff, whatever row you are on.**
   In the queue and on the pages of `:tracks`, also when no row is the one of the open MR.
