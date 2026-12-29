@@ -1,12 +1,12 @@
-//! The review header: the MR's title link, its author, size, pipeline, approvals, progress and review app; or the
-//! one commit whose diff shows in its place.
-use crate::forge::{Approvals, Deployment, Kind, Mr, MrState, PipelineStatus, approvals_in_words};
+//! The review header: the MR's title link, its author, size, pipeline, approvals, open threads and what no test ran;
+//! or the one commit whose diff shows in its place.
+use crate::forge::{Approvals, Kind, Mr, MrState, PipelineStatus, approvals_in_words};
 use crate::people::{People, Person};
 use crate::review::{Review, Side};
-use crate::tui::app::{MrCoverage, OneCommit, Open, progress_bar};
+use crate::tui::app::{CoverageRead, OneCommit, Open};
 use crate::tui::theme::Theme;
 use crate::tui::thread_view::wrap;
-use crate::tui::ui::{DEPLOYED, Link, short_age};
+use crate::tui::ui::{Link, short_age};
 use chrono::{DateTime, Utc};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -14,15 +14,11 @@ use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 use vtui::text::truncate;
 
-/// Cells of the viewed-files bar in the review header.
-const PROGRESS_W: usize = 10;
-/// Room for a review app's environment name in the header before it is cut.
-const ENVIRONMENT_W: usize = 32;
 /// What zen's one line keeps for the MR's title before it says the coverage.
 const ZEN_TITLE_W: usize = 4;
 const MIN_BRANCH_W: usize = 12;
 
-/// The pipeline word ends the header's first row; it links to the run on the forge.
+/// The pipeline ends the header's first row; it links to the run on the forge.
 pub(super) fn pipeline_link(review: &Review, header: &[Line<'_>], area: Rect) -> Option<Link> {
     let url = review.mr.pipeline.as_ref()?.web_url.clone()?;
     let spans = &header.first()?.spans;
@@ -44,7 +40,7 @@ pub(super) fn mr_ref(review: &Review, kind: Kind) -> String {
 
 pub(super) fn header_lines<'a>(
     open: &Open,
-    coverage: Option<&MrCoverage>,
+    coverage: Option<&CoverageRead>,
     kind: Kind,
     people: People,
     theme: Theme,
@@ -56,22 +52,14 @@ pub(super) fn header_lines<'a>(
     let dot = || Span::styled(" · ", Style::default().fg(theme.faded));
     let (adds, dels) = line_totals(open);
     let age = short_age((today - mr.updated_at).to_std().unwrap_or_default());
-    let status = mr.pipeline.as_ref().map(|p| p.status);
-    let (glyph, colour) = status.map_or(("", theme.faded), |s| pipeline_glyph(s, theme));
+    let (pipeline, colour) = mr.pipeline.as_ref().map_or((String::new(), theme.faded), |p| pipeline_words(p.status, theme));
     let badge = peek_badge(open.review.peek, theme);
     let finished =
         finished_word(mr.state).map(|word| vec![Span::styled(word, muted.add_modifier(Modifier::BOLD)), dot()]).unwrap_or_default();
-    let branch_room = width.saturating_sub(40 + badge.iter().chain(&finished).map(Span::width).sum::<usize>());
-    let branches = format!("{} → {}", mr.source_branch, mr.target_branch);
-    let mut first = vec![Span::raw(" ")];
-    first.extend(badge);
-    first.extend(finished);
-    first.push(Span::styled(people.name_of(Person::from(&mr.author), []), Style::default().fg(theme.user(&mr.author.username))));
-    if branch_room >= MIN_BRANCH_W {
-        first.push(dot());
-        first.push(Span::styled(truncate(&branches, branch_room), muted));
-    }
-    first.extend([
+    let usual_room = width.saturating_sub(40 + badge.iter().chain(&finished).map(Span::width).sum::<usize>());
+    let author = Span::styled(people.name_of(Person::from(&mr.author), []), Style::default().fg(theme.user(&mr.author.username)));
+    let before = [vec![Span::raw(" ")], badge, finished, vec![author]].concat();
+    let after = vec![
         dot(),
         Span::styled(age, muted),
         dot(),
@@ -81,81 +69,61 @@ pub(super) fn header_lines<'a>(
         dot(),
         Span::styled(format!("{} files", open.review.files.len()), muted),
         dot(),
-        Span::styled(format!("{glyph} {}", status.map_or("", PipelineStatus::word)), Style::default().fg(colour)),
-    ]);
-    let first = Line::from(first);
-    let approvals = &mr.approvals;
-    let given = approvals.approved_by.len();
-    let threads = open.review.threads.len();
-    let unresolved = open.review.unresolved();
-    let mut second = vec![Span::raw("  ")];
-    if given > 0 || mr.approvals_left() > 0 {
-        second.push(Span::styled(
-            approvals_in_words(given, mr.approvals_left(), kind.left_precision()),
-            Style::default().fg(if approvals.approved { theme.success } else { theme.muted }),
-        ));
-    }
-    let names_at = second.len();
-    if threads > 0 {
-        if second.len() > 1 {
-            second.push(dot());
-        }
-        second.push(Span::styled(format!("{threads} threads"), muted));
-        if unresolved > 0 {
-            second.push(Span::styled(format!(", {unresolved} unresolved"), Style::default().fg(theme.warn)));
-        }
-    }
-    if mr.conflicts && !mr.state.is_finished() {
-        second.push(dot());
-        second.push(Span::styled("conflicts", Style::default().fg(theme.danger)));
-    }
-    if mr.auto_merge {
-        if second.len() > 1 {
-            second.push(dot());
-        }
-        second.push(Span::styled("auto-merge on", Style::default().fg(theme.success)));
-    }
-    let progress = viewed_spans(open, theme);
-    if !progress.is_empty() {
-        if second.len() > 1 {
-            second.push(dot());
-        }
-        second.extend(progress);
-    }
-    if let Some(deployment) = open.deployments.as_deref().and_then(Deployment::to_try) {
-        if second.len() > 1 {
-            second.push(dot());
-        }
-        second.extend(deployment_spans(open, deployment, theme));
-    }
+        Span::styled(pipeline, Style::default().fg(colour)),
+    ];
+    let taken = before.iter().chain(&after).map(Span::width).sum::<usize>() + dot().width();
+    // A long author or size takes from the branches, never from the pipeline that ends the row.
+    let branch_room = usual_room.min(width.saturating_sub(taken));
+    let branches = truncate(&format!("{} → {}", mr.source_branch, mr.target_branch), branch_room);
+    let branches = if branch_room >= MIN_BRANCH_W { vec![dot(), Span::styled(branches, muted)] } else { vec![] };
+    let first = [before, branches, after].concat();
+    let facts = review_facts(&open.review, kind, theme);
     let coverage = coverage.map(|coverage| coverage_spans(coverage, theme)).unwrap_or_default();
-    let taken: usize = second.iter().chain(&coverage).map(Span::width).sum::<usize>() + dot().width();
-    let (beside, below) = if taken <= width { (coverage, vec![]) } else { (vec![], coverage) };
-    if !beside.is_empty() {
-        if second.len() > 1 {
-            second.push(dot());
-        }
-        second.extend(beside);
-    }
-    let below = (!below.is_empty()).then(|| Line::from([vec![Span::raw("  ")], below].concat()));
-    if second.len() == 1 {
-        return [first].into_iter().chain(below).collect();
-    }
-    let names = approver_names(approvals, people).map_or_else(Vec::new, |names| vec![dot(), Span::styled(names, muted)]);
-    if second.iter().chain(&names).map(Span::width).sum::<usize>() <= width {
-        second.splice(names_at..names_at, names);
-    }
-    [first, Line::from(second)].into_iter().chain(below).collect()
+    let together = [facts.as_slice(), std::slice::from_ref(&coverage)].concat();
+    let has_room = joined_facts(&together, theme).width() <= width;
+    let (beside, below) = if has_room { (together, vec![]) } else { (facts, coverage) };
+    let named = approver_names(&mr.approvals, people).map(|names| {
+        let (approvals, others) = beside.split_at(1);
+        joined_facts(&[approvals, &[vec![Span::styled(names, muted)]], others].concat(), theme)
+    });
+    let second = named.filter(|named| named.width() <= width).unwrap_or_else(|| joined_facts(&beside, theme));
+    [Line::from(first), second, joined_facts(&[below], theme)].into_iter().filter(|row| row.width() > 0).collect()
 }
 
-/// The added lines no test ran, then the jobs that failed as those may have run them; nothing when no report names one.
-fn coverage_spans<'a>(coverage: &MrCoverage, theme: Theme) -> Vec<Span<'a>> {
-    let Some(count) = coverage.count() else { return vec![] };
-    if coverage.not_covered() == 0 {
-        return vec![Span::styled(count, Style::default().fg(theme.muted))];
-    }
-    let failed = coverage.failed_jobs().map(|jobs| format!(", {jobs}")).unwrap_or_default();
-    vec![Span::styled(count, Style::default().fg(theme.danger)), Span::styled(failed, Style::default().fg(theme.warn))]
+/// What stands between the MR and its merge, the approvals first: each fact only while there is something to say.
+fn review_facts<'a>(review: &Review, kind: Kind, theme: Theme) -> Vec<Vec<Span<'a>>> {
+    let mr = &review.mr;
+    let given = mr.approvals.approved_by.len();
+    let unresolved = review.unresolved();
+    let approvals_colour = if mr.approvals.approved { theme.success } else { theme.muted };
+    let facts = [
+        (given > 0 || mr.approvals_left() > 0)
+            .then(|| (approvals_in_words(given, mr.approvals_left(), kind.left_precision()), approvals_colour)),
+        (unresolved > 0).then(|| (format!("{unresolved} unresolved"), theme.warn)),
+        (mr.conflicts && !mr.state.is_finished()).then(|| ("conflicts".to_owned(), theme.danger)),
+        mr.auto_merge.then(|| ("auto-merge on".to_owned(), theme.success)),
+    ];
+    facts.into_iter().flatten().map(|(words, colour)| vec![Span::styled(words, Style::default().fg(colour))]).collect()
+}
+
+/// `  1 of 2 approvals · 1 unresolved`, the empty facts left out; an empty line with none.
+fn joined_facts<'a>(facts: &[Vec<Span<'a>>], theme: Theme) -> Line<'a> {
+    let shown = facts.iter().filter(|fact| !fact.is_empty()).enumerate();
+    let spans = shown.flat_map(|(at, fact)| {
+        let before = if at == 0 { Span::raw("  ") } else { Span::styled(" · ", Style::default().fg(theme.faded)) };
+        std::iter::once(before).chain(fact.iter().cloned())
+    });
+    Line::from(spans.collect::<Vec<_>>())
+}
+
+/// The added lines no test ran, then what makes the reports less than the whole truth; nothing when all is well.
+fn coverage_spans<'a>(coverage: &CoverageRead, theme: Theme) -> Vec<Span<'a>> {
+    let missed = coverage.missed().map(|count| (format!("{count} added lines not covered"), theme.danger));
+    let doubt = coverage.doubt().map(|doubt| (doubt, theme.warn));
+    let parts = missed.into_iter().chain(doubt).enumerate();
+    parts
+        .map(|(at, (words, colour))| Span::styled(if at == 0 { words } else { format!(", {words}") }, Style::default().fg(colour)))
+        .collect()
 }
 
 /// `merged` or `closed`; an open MR shows no word.
@@ -205,22 +173,7 @@ fn line_totals(open: &Open) -> (usize, usize) {
     open.review.files.iter().fold((0, 0), |(a, d), f| (a + f.additions, d + f.deletions))
 }
 
-/// How far the reading went, once a file was marked viewed.
-fn viewed_spans<'a>(open: &Open, theme: Theme) -> Vec<Span<'a>> {
-    let progress = open.review.progress();
-    if progress.viewed == 0 {
-        return vec![];
-    }
-    let (done, left) = progress_bar(progress.viewed, progress.files, PROGRESS_W);
-    let folded = if progress.folded > 0 { format!(" · {} folded", progress.folded) } else { String::new() };
-    vec![
-        Span::styled(format!("viewed {}/{}{folded} ", progress.viewed, progress.files), Style::default().fg(theme.muted)),
-        Span::styled(done, Style::default().fg(if progress.done() { theme.success } else { theme.accent })),
-        Span::styled(left, Style::default().fg(theme.faded)),
-    ]
-}
-
-/// A worktree's two rows: its branches and size, then the work it leaves out and how far the reading went.
+/// A worktree's rows: its branches and size, then the work it leaves out.
 pub(super) fn local_header<'a>(open: &Open, theme: Theme, today: DateTime<Utc>, width: usize) -> Vec<Line<'a>> {
     let mr = &open.review.mr;
     let muted = Style::default().fg(theme.muted);
@@ -240,13 +193,8 @@ pub(super) fn local_header<'a>(open: &Open, theme: Theme, today: DateTime<Utc>, 
         Span::styled(format!("{} files", open.review.files.len()), muted),
     ]);
     let hidden = worktree_warning(open).map(|text| Span::styled(text, Style::default().fg(theme.warn)));
-    let progress = viewed_spans(open, theme);
-    let between = (hidden.is_some() && !progress.is_empty()).then(dot);
-    let second: Vec<Span<'a>> = hidden.into_iter().chain(between).chain(progress).collect();
-    if second.is_empty() {
-        return vec![first];
-    }
-    vec![first, Line::from([vec![Span::raw("  ")], second].concat())]
+    let second = hidden.map(|warning| Line::from(vec![Span::raw("  "), warning]));
+    std::iter::once(first).chain(second).collect()
 }
 
 /// Zen's one line on a worktree: which, against what, its size and the work it leaves out.
@@ -280,37 +228,11 @@ pub(super) fn nothing_ahead(mr: &Mr) -> String {
     }
 }
 
-/// The review app to try, `+n` for the others the pipeline pane lists, and a word when it runs an older push.
-fn deployment_spans<'a>(open: &Open, deployment: &Deployment, theme: Theme) -> Vec<Span<'a>> {
-    let behind = !deployment.current;
-    let colour = if behind { theme.muted } else { theme.link };
-    let mut spans =
-        vec![Span::styled(format!("{DEPLOYED}{}", truncate(&deployment.environment, ENVIRONMENT_W)), Style::default().fg(colour))];
-    let others = open.deployments.as_ref().map_or(0, |all| all.len().saturating_sub(1));
-    if others > 0 {
-        spans.push(Span::styled(format!(" +{others}"), Style::default().fg(theme.muted)));
-    }
-    if behind {
-        spans.push(Span::styled(" · older push", Style::default().fg(theme.faded)));
-    }
-    spans
-}
-
-/// The review app on the header's second row links to where it runs.
-pub(super) fn deployment_link(open: &Open, header: &[Line<'_>], area: Rect) -> Option<Link> {
-    let url = Deployment::to_try(open.deployments.as_deref()?)?.url.clone();
-    let spans = &header.get(1)?.spans;
-    let at = spans.iter().position(|s| s.content.starts_with(DEPLOYED))?;
-    let x = area.x + u16::try_from(spans[..at].iter().map(Span::width).sum::<usize>()).ok()?;
-    let text = spans[at].content.to_string();
-    (x + u16::try_from(text.width()).ok()? <= area.right()).then(|| Link { x, y: area.y + 1, text, url })
-}
-
 /// Zen's one line on top: which MR, whose, its size, its pipeline, its unresolved threads and its
 /// lines not covered, all quiet.
 pub(super) fn zen_header<'a>(
     open: &Open,
-    coverage: Option<&MrCoverage>,
+    coverage: Option<&CoverageRead>,
     reference: &str,
     people: People,
     theme: Theme,
@@ -332,11 +254,16 @@ pub(super) fn zen_header<'a>(
     Line::from([badge, vec![Span::styled(format!("{head}{title}{tail}{not_covered}"), Style::default().fg(theme.faded))]].concat())
 }
 
-/// The added lines no test ran, with the jobs that failed when `room` allows; nothing when there is none.
-fn zen_coverage(coverage: &MrCoverage, room: usize) -> String {
-    let count = (coverage.not_covered() > 0).then(|| format!(" · {} not covered", coverage.not_covered()));
-    let failed = count.as_ref().zip(coverage.failed_jobs()).map(|(count, jobs)| format!("{count}, {jobs}"));
-    [failed, count].into_iter().flatten().find(|text| text.width() <= room).unwrap_or_default()
+/// The added lines no test ran, with what puts them in doubt when `room` allows; nothing when all is well.
+fn zen_coverage(coverage: &CoverageRead, room: usize) -> String {
+    let missed = coverage.missed().map(|count| format!(" · {} not covered", count.not_covered));
+    let doubt = coverage.doubt();
+    let whole = match (&missed, &doubt) {
+        (Some(missed), Some(doubt)) => Some(format!("{missed}, {doubt}")),
+        (None, Some(doubt)) => Some(format!(" · {doubt}")),
+        (_, None) => None,
+    };
+    [whole, missed].into_iter().flatten().find(|text| text.width() <= room).unwrap_or_default()
 }
 
 /// The side a peek reads, loud at the head of the header, then a gap; nothing while the diff shows.
@@ -347,6 +274,13 @@ fn peek_badge<'a>(peek: Option<Side>, theme: Theme) -> Vec<Span<'a>> {
         Side::New => (" AFTER ", theme.success),
     };
     vec![Span::styled(word, Style::default().fg(theme.base).bg(ground).add_modifier(Modifier::BOLD)), Span::raw(" ")]
+}
+
+/// A run that passed is its mark alone; any other state says its word.
+fn pipeline_words(status: PipelineStatus, theme: Theme) -> (String, Color) {
+    let (glyph, colour) = pipeline_glyph(status, theme);
+    let words = if status == PipelineStatus::Success { glyph.to_owned() } else { format!("{glyph} {}", status.word()) };
+    (words, colour)
 }
 
 pub(in crate::tui) fn pipeline_glyph(status: PipelineStatus, theme: Theme) -> (&'static str, Color) {

@@ -10,7 +10,7 @@ expression: "render(&mut on_step(\"B\"), 110, 40)"
 │                                                            ││   export --all                               │
 │   ── BEFORE · 1 ────────────────────────────────────────── ││   ```                                        │
 │   ○     p1 Bigger disk for the workers         can start   ││                                              │
-│   │        no MR yet · frees 6 steps                       ││ DONE WHEN                                    │
+│   │        frees 6 steps                                   ││ DONE WHEN                                    │
 │   │                                                        ││ a million rows export in a constant memory   │
 │   │     ── STEPS · 6 ───────────────────────────────────── ││                                              │
 │   ├─●   A  Export job                             merged   ││ DECIDED                                      │
@@ -18,9 +18,9 @@ expression: "render(&mut on_step(\"B\"), 110, 40)"
 │ ▎ │ ├─◐ B  stream the rows                         merge M ││                                              │
 │ ▎ │ │ │    !420 · nina · +180 −31 · 1d                     ││ NEXT                                         │
 │   │ ○ │ C  Progress bar                        can start   ││ merge · it can merge                         │
-│   │ │ │    no MR yet · frees D F +1                        ││                                              │
+│   │ │ │    frees D F +1                                    ││                                              │
 │   │ ○─╯ D  Download link                       waits B C   ││ NEEDS                                        │
-│   │ │      no MR yet · frees F +1                          ││ ● A Export job                        merged │
+│   │ │      frees F +1                                      ││ ● A Export job                        merged │
 │   × │   E  Bigger cluster                        blocked   ││                                              │
 │     │      the quota request                               ││ FREES                                        │
 │   ×─┤   F  Mail when it is ready                 blocked   ││ ○ D Download link                  waits B C │
@@ -28,12 +28,12 @@ expression: "render(&mut on_step(\"B\"), 110, 40)"
 │     │                                                      ││ ○ +1 Drop the old export             waits D │
 │     │   ── AFTER · 2 ───────────────────────────────────── ││                                              │
 │     ○   +1 Drop the old export                   waits D   ││ MR                                           │
-│            no MR yet                                       ││ !420 feat: stream the rows                 M │
-│   ●     X  Tell support                           merged   ││ nina · +180 −31 · 1d                         │
-│            the plan ticks it                               ││ here: its description names the plan         │
-│                                                            ││                                              │
+│   ●     X  Tell support                           merged   ││ !420 feat: stream the rows                 M │
+│            the plan ticks it                               ││ nina · +180 −31 · 1d                         │
+│                                                            ││ here: its description names the plan         │
 │   ── TO CHECK · 1 ──────────────────────────────────────── ││                                              │
 │   ≠ line 35: F needs Q7, which is no step of the plan      ││                                              │
+│                                                            ││                                              │
 │                                                            ││                                              │
 │                                                            ││                                              │
 │                                                            ││                                              │

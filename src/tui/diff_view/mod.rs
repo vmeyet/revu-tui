@@ -3,6 +3,7 @@ mod anchors;
 mod coverage;
 mod header;
 mod line;
+mod renamed;
 mod rows;
 mod select;
 mod side_by_side;
@@ -19,10 +20,7 @@ use crate::review::{Review, Row};
 use anchors::{Anchors, focused_range};
 use coverage::CoverageBars;
 pub(super) use header::pipeline_glyph;
-use header::{
-    commit_header, deployment_link, header_lines, local_header, local_zen_header, mr_ref, nothing_ahead, pipeline_link, title_link,
-    zen_header,
-};
+use header::{commit_header, header_lines, local_header, local_zen_header, mr_ref, nothing_ahead, pipeline_link, title_link, zen_header};
 use line::number;
 pub(super) use line::{coloured, paint, with_markers};
 use ratatui::Frame;
@@ -164,7 +162,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, gutter: Gutter)
     let shows_coverage = app.shows_coverage;
     let Some(open) = app.open.as_mut() else { return };
     let local = open.key.is_local();
-    let coverage = open.coverage.shown(shows_coverage);
+    let coverage = shows_coverage.then_some(&*open.coverage);
     let header = match &open.one_commit {
         Some(one) if zen || !short => {
             commit_header(open, one, theme, today, inner.width as usize, usize::from(inner.height / COMMIT_SHARE))
@@ -178,9 +176,8 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, gutter: Gutter)
     app.drawn.diff_header = header.len() as u16;
     let body = Rect { y: inner.y + header.len() as u16, height: inner.height.saturating_sub(header.len() as u16), ..inner };
     let pipeline = if zen { None } else { pipeline_link(&open.review, &header, inner) };
-    let deployment = if zen { None } else { deployment_link(open, &header, inner) };
     f.render_widget(Paragraph::new(header), inner);
-    app.drawn.links.extend(pipeline.into_iter().chain(deployment));
+    app.drawn.links.extend(pipeline);
     if open.prose.is_some() {
         return super::prose_view::draw(f, app, body);
     }

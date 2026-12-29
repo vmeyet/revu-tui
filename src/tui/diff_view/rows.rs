@@ -1,6 +1,7 @@
 //! Each kind of diff row drawn inline: the MR's own row, files, hunks and lines, tables boxed in Markdown files.
 use super::anchors::{Anchors, anchor_spans, range_spans};
 use super::line::{line_spans, pair_spans, peeked, quiet_spans};
+use super::renamed::old_path_beside;
 use super::wrap::is_blank;
 use super::{ANCHOR_W, Gutter, Overflow, UNCUT};
 use crate::diff::label::ChangeLabel;
@@ -127,10 +128,7 @@ fn on_the_mr_spans<'a>(review: &Review, theme: Theme) -> Vec<Span<'a>> {
     }
     let unresolved = listed.iter().filter_map(|c| c.thread.as_ref().and_then(|id| review.thread(id))).any(|t| !t.resolved);
     let (glyph, colour) = if unresolved { ("◆", theme.warn) } else { ("◇", theme.accent) };
-    vec![
-        Span::styled(format!("{glyph} {} on the MR", listed.len()), Style::default().fg(colour)),
-        Span::styled("  enter opens", Style::default().fg(theme.faded)),
-    ]
+    vec![Span::styled(format!("{glyph} {} on the MR", listed.len()), Style::default().fg(colour))]
 }
 
 fn file_spans<'a>(
@@ -236,7 +234,7 @@ fn file_state(file: &File, review: &Review, open: bool) -> Option<String> {
         return Some("too large".into());
     }
     match file.kind {
-        FileKind::Renamed => Some(format!("renamed from {}", file.old_path)),
+        FileKind::Renamed => Some(format!("renamed from {}", old_path_beside(&file.old_path, &file.new_path))),
         FileKind::Deleted => Some("deleted".into()),
         FileKind::Added => Some("added".into()),
         FileKind::Mode => Some("mode changed".into()),
@@ -285,6 +283,16 @@ mod tests {
 
     fn file_row(review: &Review) -> Vec<Span<'static>> {
         file_spans(review, 0, true, 0, Gutter::Both, 120, Theme::default())
+    }
+
+    #[test]
+    fn a_renamed_file_says_where_it_was_from_its_folder() {
+        let review = crate::review::tests::review();
+        let mut file = review.files[0].clone();
+        file.old_path = "src/cash/bill.rs".into();
+        file.kind = FileKind::Renamed;
+        let row = file_row(&Review { files: vec![file].into(), ..review });
+        assert!(spans_text(&row).ends_with("renamed from ../cash/bill.rs"), "{}", spans_text(&row));
     }
 
     #[test]

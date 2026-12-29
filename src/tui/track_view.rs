@@ -38,7 +38,7 @@ const MOST_GOAL_LINES: usize = 2;
 const MOST_NEEDS: usize = 3;
 /// The blank line and the heading above what to check.
 const TO_CHECK_HEAD: usize = 2;
-/// The lines of a step, or of an MR that may do one.
+/// The most lines of a step, and those of an MR that may do one.
 const ROW_H: usize = 2;
 /// The things to check take this many lines at most, the one that counts the rest too.
 const MOST_TO_CHECK: usize = 7;
@@ -149,7 +149,7 @@ enum Size {
     Beside,
 }
 
-/// The graph of the steps, two lines each.
+/// The graph of the steps, two lines each, or one when nothing is left to say under the name.
 struct Steps<'a> {
     app: &'a App,
     track: &'a Track,
@@ -187,9 +187,9 @@ impl<'a> Steps<'a> {
     fn draw(&self, f: &mut Frame<'_>, area: Rect, scroll: usize) -> (usize, Vec<ListRow>) {
         let (width, height) = (usize::from(area.width), usize::from(area.height));
         let last = (self.rows.len() + self.guesses.len()).saturating_sub(1);
-        let leads = self.rows.iter().map(|row| self.lead_h(row));
-        let leads = leads.chain(self.guesses.iter().enumerate().map(|(at, _)| if at == 0 { TO_CHECK_HEAD } else { 0 }));
-        let mut heights: Vec<usize> = leads.map(|lead| ROW_H + lead).collect();
+        let steps = self.rows.iter().map(|row| self.lead_h(row) + 1 + usize::from(self.has_line_under(self.step(row))));
+        let guesses = self.guesses.iter().enumerate().map(|(at, _)| ROW_H + if at == 0 { TO_CHECK_HEAD } else { 0 });
+        let mut heights: Vec<usize> = steps.chain(guesses).collect();
         if let Some(last_h) = heights.last_mut() {
             *last_h += self.to_check(width, height.saturating_sub(*last_h)).len();
         }
@@ -227,6 +227,11 @@ impl<'a> Steps<'a> {
         if row.opens.is_some() { 1 + usize::from(self.size == Size::Wide) } else { 0 }
     }
 
+    /// Beside the diff, the line under the name says who moves the step; elsewhere it may have nothing to say.
+    fn has_line_under(&self, step: &Step) -> bool {
+        self.size == Size::Beside || !self.facts(step).is_empty()
+    }
+
     /// The columns a rail takes, the space after it too.
     fn rail_room(&self, width: usize) -> usize {
         self.rail_w.min(width / RAIL_PART) + 1
@@ -254,10 +259,13 @@ impl<'a> Steps<'a> {
             Size::Wide | Size::Narrow => (vec![next, Span::raw(" "), badge], vec![facts]),
             Size::Beside => (vec![badge], vec![next, Span::raw("  "), facts]),
         };
-        let under = vec![bar(theme, is_selected), Span::styled(column(&row.under, rail_w), faded), Span::raw(" ".repeat(id_w))];
+        let under = self.has_line_under(step).then(|| {
+            let lanes = vec![bar(theme, is_selected), Span::styled(column(&row.under, rail_w), faded), Span::raw(" ".repeat(id_w))];
+            spread([lanes, facts].concat(), vec![], width)
+        });
         Drawn {
             lead: self.heading(row, above, rail_w, width),
-            lines: vec![spread(left.concat(), right, width), spread([under, facts].concat(), vec![], width)],
+            lines: std::iter::once(spread(left.concat(), right, width)).chain(under).collect(),
         }
     }
 
@@ -303,18 +311,17 @@ impl<'a> Steps<'a> {
         if self.size == Size::Wide { vec![Line::from(lanes), heading] } else { vec![heading] }
     }
 
-    /// The MR of the step, named unless the step goes by it, else why it has none.
+    /// The MR of the step, named unless the step goes by it, else what it is stuck on or frees; empty with nothing to add.
     fn facts(&self, step: &Step) -> String {
         let Some(mr) = step.next_mr() else {
             if let Some(guess) = self.track.joined_guess(step) {
                 let facts = step.blocked_by().unwrap_or_else(|| mr_facts(self.app, &guess.mr));
                 return format!("{}? may do it · {facts}", self.app.hosts.reference(&guess.mr.key()));
             }
-            let done = step.parts_words().unwrap_or_else(|| "no MR yet".to_owned());
+            let frees = Some(self.track.frees_words(step)).filter(|words| !words.is_empty());
             return match step.stage {
                 Stage::Merged | Stage::Blocked => self.track.reason(step),
-                _ if step.frees == 0 => done,
-                _ => format!("{done} · {}", self.track.frees_words(step)),
+                _ => step.parts_words().into_iter().chain(frees).collect::<Vec<_>>().join(" · "),
             };
         };
         let number = number_beside_id(self.app, step);

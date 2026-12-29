@@ -11,7 +11,7 @@ It takes every form `revu show` takes, `acme/widgets!42` or an MR URL too; quote
 |---|---|
 | The queue and the pane frames | Hidden |
 | The status line | Hidden; a toast shows for two seconds at the bottom |
-| The MR header | One faded line on top; `◆3` counts the unresolved threads |
+| The MR header | One faded line on top; `◆3` counts the unresolved threads, and it warns of the coverage as the MR header does |
 | File and hunk headers | Stay at the top of the column while you scroll |
 | The diff | A centred column, 70 % of the screen and 120 columns at least; the whole screen when `D` shows it side by side |
 | The threads of a line | In the diff, under their line: one row each, `enter` unfolds them |

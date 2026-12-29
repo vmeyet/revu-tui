@@ -154,25 +154,10 @@ impl App {
     }
 }
 
-/// `viewed 7/12` with a thin bar of `width` cells, for the review header.
-pub(crate) fn progress_bar(viewed: usize, files: usize, width: usize) -> (String, String) {
-    let done = if files == 0 { 0 } else { (viewed * width).div_ceil(files).min(width) };
-    ("━".repeat(done), "─".repeat(width - done))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tui::app::test_support::*;
-
-    #[test]
-    fn the_bar_fills_with_the_share_viewed() {
-        assert_eq!(progress_bar(0, 12, 10), (String::new(), "─".repeat(10)));
-        assert_eq!(progress_bar(6, 12, 10), ("━".repeat(5), "─".repeat(5)));
-        assert_eq!(progress_bar(12, 12, 10), ("━".repeat(10), String::new()));
-        assert_eq!(progress_bar(1, 12, 10).0.chars().count(), 1, "one viewed file already shows");
-        assert_eq!(progress_bar(3, 0, 10).0, "", "no file, no progress");
-    }
 
     fn inbox_sections() -> Sections {
         let base = sections().to_review[0].clone();
@@ -285,8 +270,8 @@ mod tests {
     fn a_viewed_auto_folded_file_joins_the_count() {
         let mut app = with_review();
         press(&mut app, "zvjzv");
+        assert_eq!(app.progress_of(&mr_key()), Some(Progress { viewed: 2, files: 2 }));
         let screen = render(&mut app, 160, 24);
-        assert!(screen.contains("viewed 2/2 ━"), "{screen}");
-        assert!(!screen.contains("folded ━"), "{screen}");
+        assert!(screen.contains("42 · 2/2"), "{screen}");
     }
 }

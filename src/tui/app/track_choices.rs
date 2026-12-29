@@ -237,6 +237,7 @@ mod tests {
     #[test]
     fn a_click_answers_nothing_until_the_second_one() {
         let mut app = on_a_guess();
+        render(&mut app, 160, 30);
         press(&mut app, "k");
         let last = app.tracks.page().map(|(track, page)| page.rows(track) - 1).unwrap();
         assert_eq!((click_row(&mut app, List::Tracks, last), row_here(&app)), (vec![], Some((450, None))));
@@ -259,6 +260,7 @@ mod tests {
     fn a_second_click_opens_the_mr_of_a_guess_and_answers_nothing() {
         let mut app = on_a_guess();
         let row = app.tracks.selected();
+        render(&mut app, 160, 30);
         press(&mut app, "k");
         app.take_actions();
         assert_eq!(click_row(&mut app, List::Tracks, row), []);

@@ -3,8 +3,8 @@ source: src/tui/app/tests.rs
 expression: "render(&mut app, 200, 18)"
 ---
 ╭ Queue · all · ≤7d ───────────────────────╮╭ acme/widgets!42 · feat: charge cards at checkout ────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│   ── TO REVIEW · 1 ───────────────────── ││  omar · feat/checkout → main · 2h · +2 −2 · 1 files · ✓ success                                                                                          │
-│   ▾ acme/widgets · 1                     ││   1 of 2 approvals · lea ✓ · 1 threads, 1 unresolved                                                                                                     │
+│   ── TO REVIEW · 1 ───────────────────── ││  omar · feat/checkout → main · 2h · +2 −2 · 1 files · ✓                                                                                                  │
+│   ▾ acme/widgets · 1                     ││   1 of 2 approvals · lea ✓ · 1 unresolved                                                                                                                │
 │ ▎ feat charge cards at checkout          ││                                                                                                                                                          │
 │ ▎ omar · !42 · +412 −38               2h ││                                                                                                                                                          │
 │                                          ││  ▾ src/sum.rs                                                                                                                                  +2 −2  ◆1 │

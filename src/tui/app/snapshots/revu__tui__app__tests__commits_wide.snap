@@ -3,9 +3,9 @@ source: src/tui/app/tests.rs
 expression: "render(&mut app, 200, 20)"
 ---
 ╭ Queue · all · ≤7d ───────────────────────╮╭ acme/widgets!42 · feat: charge cards at checkout ────────────────────────╮╭ Commits · 3 ─────────────────────────────────────────────────────────────────╮
-│   ── TO REVIEW · 1 ───────────────────── ││  omar · feat/checkout → main · 2h · +5 −3 · 2 files · ✓ success          ││   a1a1a1a1 feat: charge cards at checkout                 Omar            3d │
-│   ▾ acme/widgets · 1                     ││   1 of 2 approvals · lea ✓ · 3 threads, 1 unresolved                     ││   b2b2b2b2 test: a card is never charged twice for one o… Omar            1d │
-│ ▎ feat charge cards at checkout          ││  ◆ 1 on the MR  enter opens                                              ││ ▎ c3c3c3c3 fix: round half up                             Nina Okafor-L…  3h │
+│   ── TO REVIEW · 1 ───────────────────── ││  omar · feat/checkout → main · 2h · +5 −3 · 2 files · ✓                  ││   a1a1a1a1 feat: charge cards at checkout                 Omar            3d │
+│   ▾ acme/widgets · 1                     ││   1 of 2 approvals · lea ✓ · 1 unresolved                                ││   b2b2b2b2 test: a card is never charged twice for one o… Omar            1d │
+│ ▎ feat charge cards at checkout          ││  ◆ 1 on the MR                                                           ││ ▎ c3c3c3c3 fix: round half up                             Nina Okafor-L…  3h │
 │ ▎ omar · !42 · +412 −38               2h ││                                                                          ││ ──────────────────────────────────────────────────────────────────────────── │
 │                                          ││ ▎▾ src/pay/charge.rs                              +4 −2  ✓1 · 1 outdated ││  fix: round half up                                                          │
 │   ── MINE · 1 ────────────────────────── ││     ▾ @@ -12,4 +12,5 @@ pub async fn charge                              ││  Nina Okafor-Lindqvist · 3h                                                  │
