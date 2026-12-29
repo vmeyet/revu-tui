@@ -78,6 +78,9 @@ Each entry says what changed, then where, then how to use it.
 - **List the lines an MR adds that no test ran.**
   On GitLab, from the Cobertura reports of the MR's newest pipeline: only when it passed on the head you review, else revu says why.
   Run `revu coverage '!42'`; each line is a `path:line`, and `--json` gives them to a script.
+- **A renamed file says where it was as read from its own folder, when that is shorter.**
+  On the row of the file in the diff: `renamed from old.ts`, or `renamed from ../y/old.ts` from the folder beside.
+  Run `revu show '!42'` to read both paths whole.
 
 ### Fixed
 
@@ -114,6 +117,17 @@ Each entry says what changed, then where, then how to use it.
   In the cache of the other hosts you are logged in to: close revu first, as one left open can write them again.
 - **`revu.log` no longer holds what a program printed when a session or a quick review fails.**
   With `a`, `K` and `:send`: the message on the screen still says it.
+- **The pipeline pane lists the review apps with no pipeline to show too.**
+  In the pane `p` opens on an MR: while the pipeline loads, when it cannot be read, and when none ran on the commit.
+
+### Removed
+
+- **The header of an MR says only what is wrong, or yours to act on.**
+  In the diff: the viewed files, the count of all threads, `success` after `✓`, and `enter opens` under it are gone.
+  Look at the queue row or the file tree `t` for the viewed files, and press `enter` on that row as before.
+- **The header of an MR has no link to the review app any more.**
+  In the diff: the pipeline pane and the cover page have it.
+  Press `p` or `i`, then click its address.
 
 ## 0.22.1 - 2026-12-28
 

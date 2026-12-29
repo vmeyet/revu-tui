@@ -33,7 +33,8 @@ The bars come a moment after the diff, between the line number and the sign.
 | None | No report names the line, or it is a removed one |
 
 - The file's row counts the added lines no test ran, and the header counts them for the MR: `2 of 18 added lines not covered`.
-  With none, it says `all 18 added lines with coverage data are covered`: whether a test ran the others is not known.
+  With none known as not covered, the header says nothing, and the cover page keeps the whole sentence.
+  It also names a job that failed and sent no report, `` `e2e` failed ``, as the numbers are not safe then.
 - Lines the MR did not change have bars too, but are never counted.
 - `]u` and `[u` go to the next and previous added line no test ran, across files; a folded file or hunk on the way opens.
 - The file tree, `t`, has the count of each file, as `▌2`.

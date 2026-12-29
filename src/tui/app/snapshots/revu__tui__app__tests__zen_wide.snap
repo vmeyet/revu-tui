@@ -5,7 +5,7 @@ expression: screen
 
                      !42 feat: charge cards at checkout · omar · +5 −3 ✓ · ◆1
 
-                      ◆ 1 on the MR  enter opens
+                      ◆ 1 on the MR
 
                      ▎▾ src/pay/charge.rs                                                                            +4 −2  ✓1 · 1 outdated
                          ▾ @@ -12,4 +12,5 @@ pub async fn charge

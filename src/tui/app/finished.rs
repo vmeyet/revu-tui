@@ -67,7 +67,7 @@ mod tests {
     fn the_header_asks_for_no_missing_approval_and_no_conflict_fix_on_a_finished_mr() {
         let mut app = with_mr(|mr| Mr { state: MrState::Closed, conflicts: true, ..mr });
         let screen = render(&mut app, 120, 24);
-        assert!(screen.contains("1 approval · lea ✓ · 3 threads, 1 unresolved") && !screen.contains("conflicts"), "{screen}");
+        assert!(screen.contains("1 approval · lea ✓ · 1 unresolved") && !screen.contains("conflicts"), "{screen}");
     }
 
     #[test]

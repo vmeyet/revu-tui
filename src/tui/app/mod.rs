@@ -96,7 +96,7 @@ pub(crate) use commits::{Commits, Listed};
 pub(crate) use coverage::{CoverageRead, CoverageRequest, MrCoverage};
 pub(crate) use feedback::Toast;
 pub(crate) use finished_search::{FinishedAnswer, FinishedAsk, FinishedStatus};
-pub(crate) use inbox::{Spot, progress_bar};
+pub(crate) use inbox::Spot;
 pub(crate) use input::{Legend, SAVE_KEYS};
 pub(crate) use kept::{Kept, ReviewInputs};
 pub(crate) use layout::Layout;

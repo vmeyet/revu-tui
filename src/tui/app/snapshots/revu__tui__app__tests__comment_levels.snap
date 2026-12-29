@@ -3,8 +3,8 @@ source: src/tui/app/tests.rs
 expression: "render(&mut with_levels_on_a_line(), 140, 24)"
 ---
 ╭ acme/widgets!42 · feat: charge cards at checkout ────────────────────────────────╮╭ charge.rs:13 · 2 threads ────────────────────────────╮
-│  omar · feat/checkout → main · 2h · +5 −3 · 2 files · ✓ success                  ││ ▎◆ unresolved                                        │
-│   1 of 2 approvals · lea ✓ · 1 threads, 1 unresolved                             ││ ▎lea · 1h · nit                                      │
+│  omar · feat/checkout → main · 2h · +5 −3 · 2 files · ✓                          ││ ▎◆ unresolved                                        │
+│   1 of 2 approvals · lea ✓ · 1 unresolved                                        ││ ▎lea · 1h · nit                                      │
 │                                                                                  ││ ▎name the client                                     │
 │                                                                                  ││  ─────────────────────────────────────────────────── │
 │  ▾ src/pay/charge.rs                                                +4 −2  ◆1 ◇1 ││  ◇ draft                                             │

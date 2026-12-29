@@ -16,9 +16,8 @@ MRs you already approved are skipped.
 
 `zv` marks a file viewed.
 `m` does the same, then jumps to the first change of the next file you have not viewed.
-The review header shows `viewed 7/12` with a small bar.
-Files that open folded (lock files, huge or binary files) wait apart as `· 3 folded` until you mark them viewed.
-The queue shows the same count on the row of each MR you started.
+The queue shows the count, `7/12`, on the row of each MR you started, and so does the title of the file tree, `t`.
+Files that open folded (lock files, huge or binary files) count only once you mark them viewed.
 
 ## Pick up where you stopped
 

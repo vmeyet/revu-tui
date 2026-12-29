@@ -42,7 +42,7 @@ fn snapshot_review_open() {
 fn the_header_names_the_approver_after_the_count_when_the_row_has_room() {
     let mut app = with_review();
     let screen = render(&mut app, 120, 24);
-    assert!(screen.contains("1 of 2 approvals · lea ✓ · 3 threads, 1 unresolved"), "{screen}");
+    assert!(screen.contains("1 of 2 approvals · lea ✓ · 1 unresolved"), "{screen}");
 }
 
 #[test]
@@ -53,7 +53,7 @@ fn the_header_names_every_approver_when_they_all_fit() {
         mr
     });
     let screen = render(&mut app, 120, 24);
-    assert!(screen.contains("2 of 3 approvals · lea ✓, tom ✓ · 3 threads"), "{screen}");
+    assert!(screen.contains("2 of 3 approvals · lea ✓, tom ✓ · 1 unresolved"), "{screen}");
 }
 
 #[test]
@@ -850,14 +850,14 @@ fn a_short_view_has_no_sticky_header() {
 }
 
 #[test]
-fn progress_shows_in_the_header_and_on_the_queue_row() {
+fn progress_shows_on_the_queue_row_and_not_in_the_header() {
     let mut app = with_review();
-    let started = crate::review::Progress { viewed: 1, files: 3, folded: 0 };
+    let started = crate::review::Progress { viewed: 1, files: 3 };
     app.apply(Incoming::Progress(HashMap::from([(MrKey::new("acme/widgets", 41), started)])));
     press(&mut app, "zv");
     assert_eq!(app.progress_of(&mr_key()).map(|p| p.viewed), Some(1), "the open MR counts what I just marked");
     let screen = render(&mut app, 160, 24);
-    assert!(screen.contains("viewed 1/1 · 1 folded ━"), "the lock file waits apart: {screen}");
+    assert!(!screen.contains("viewed 1/1") && !screen.contains("1 folded"), "{screen}");
     assert!(screen.contains("41 · 1/3"), "{screen}");
     insta::assert_snapshot!("review_progress", screen);
 }
@@ -978,7 +978,7 @@ fn snapshot_every_thread_mine() {
 }
 
 #[test]
-fn a_peek_badges_the_first_header_row_in_every_layout_and_leaves_the_pipeline_link_on_its_word() {
+fn a_peek_badges_the_first_header_row_in_every_layout_and_leaves_the_pipeline_link_on_its_mark() {
     let mut app = with_review();
     let first_row =
         |app: &mut App| render(app, 160, 45).lines().find(|l| l.contains("omar") && !l.contains("omar · !")).unwrap().to_owned();
@@ -988,7 +988,7 @@ fn a_peek_badges_the_first_header_row_in_every_layout_and_leaves_the_pipeline_li
     let buffer = cells(&mut app, 160, 24);
     let link = app.drawn.links.iter().find(|l| l.url.contains("/pipelines/")).unwrap();
     let under: String = (link.x..link.x + link.text.chars().count() as u16).map(|x| buffer[(x, link.y)].symbol().to_owned()).collect();
-    assert_eq!(under, link.text, "the link still covers the pipeline word");
+    assert_eq!(under, link.text, "the link still covers the pipeline");
     let badge = (0..160).find(|&x| buffer[(x, link.y)].symbol() == "B").unwrap();
     let cell = &buffer[(badge, link.y)];
     assert_eq!((cell.fg, cell.bg), (app.theme.base, app.theme.danger), "BEFORE sits on the removed colour");

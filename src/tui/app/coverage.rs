@@ -36,6 +36,19 @@ pub(crate) struct MrCoverage {
     not_covered: usize,
 }
 
+/// The added lines no test ran among those a report names: `2 of 18`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Missed {
+    pub(crate) not_covered: usize,
+    named: usize,
+}
+
+impl std::fmt::Display for Missed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} of {}", self.not_covered, self.named)
+    }
+}
+
 impl MrCoverage {
     pub(crate) fn new(files: &[File], coverage: Coverage) -> Self {
         let added_of = |file: &File| Some((file.new_path.clone(), AddedLines::new(&file.hunks, coverage.files.get(&file.new_path)?)));
@@ -63,22 +76,13 @@ impl MrCoverage {
         self.added.get(path).map_or(0, |lines| lines.not_covered.len())
     }
 
-    /// How many added lines of the MR no test ran.
-    pub(crate) fn not_covered(&self) -> usize {
-        self.not_covered
-    }
-
     fn is_not_covered(&self, path: &str, number: u32) -> bool {
         self.added.get(path).is_some_and(|lines| lines.not_covered.contains(&number))
     }
 
-    /// The count of the MR; `None` when no report names an added line.
-    pub(crate) fn count(&self) -> Option<String> {
-        match (self.covered, self.not_covered) {
-            (0, 0) => None,
-            (covered, 0) => Some(coverage::none_missed(covered)),
-            (covered, missed) => Some(format!("{missed} of {} added lines not covered", covered + missed)),
-        }
+    /// The added lines no test ran; `None` when no line is known as one.
+    pub(crate) fn missed(&self) -> Option<Missed> {
+        (self.not_covered > 0).then_some(Missed { not_covered: self.not_covered, named: self.covered + self.not_covered })
     }
 
     /// The jobs that failed and sent no report, so the count may hold lines they ran.
@@ -107,7 +111,7 @@ impl MrCoverage {
     }
 
     fn count_and_failed_jobs(&self) -> Vec<String> {
-        let count = self.count().unwrap_or_else(|| coverage::none_missed(0));
+        let count = self.missed().map_or_else(|| coverage::none_missed(self.covered), |count| format!("{count} added lines not covered"));
         let effect = if self.not_covered > 0 { "lines run nowhere else show as not covered" } else { "more lines may have data" };
         let failed = self.failed_jobs().map(|jobs| format!("{jobs} and sent no report: {effect}"));
         std::iter::once(count).chain(failed).collect()
@@ -378,7 +382,7 @@ mod tests {
         app.apply(Incoming::Coverage { key: other, refs: refs_at("bbbb"), coverage: Ok(coverage_of_charge()) });
         assert_eq!(app.coverage_on_screen(), None);
         app.apply(answered("bbbb", Ok(coverage_of_charge())));
-        assert_eq!(app.coverage_on_screen().unwrap().count().unwrap(), "2 of 3 added lines not covered");
+        assert_eq!(app.coverage_on_screen().unwrap().missed().unwrap().to_string(), "2 of 3");
     }
 
     #[test]
@@ -521,8 +525,33 @@ mod tests {
             app.coverage_on_the_cover().unwrap(),
             "all 2 added lines with coverage data are covered · `e2e` failed and sent no report: more lines may have data"
         );
-        let narrow = render(&mut app, 60, 22);
-        assert!(narrow.contains("  all 2 added lines with coverage data are covered  "), "{narrow}");
+        for (zen, width) in [(false, 60), (false, 160), (true, 160)] {
+            app.layout.zen = zen;
+            let screen = render(&mut app, width, 22);
+            assert!(screen.contains("`e2e` failed") && !screen.contains("coverage data"), "zen {zen}, {width}: {screen}");
+        }
+    }
+
+    /// The first rows of the diff pane, where the header is.
+    fn header_of(app: &mut App, width: u16) -> String {
+        render(app, width, 22).lines().take(4).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn the_header_says_nothing_of_the_coverage_when_no_line_is_known_as_missed() {
+        let mut ran = crate::forge::FileCoverage::default();
+        ran.record(13, LineCoverage::Covered);
+        let covered = Coverage { files: [("src/pay/charge.rs".to_owned(), ran)].into(), ..Coverage::default() };
+        let plain = |app: &mut App| [60, 110, 160].map(|width| header_of(app, width));
+        let without = plain(&mut with_review());
+        assert_eq!(plain(&mut with_coverage(covered)), without);
+        assert_eq!(plain(&mut with_coverage(Coverage::default())), without, "no added line has data");
+        for reason in [NoCoverage::NoPipeline, NoCoverage::Unreadable] {
+            let mut app = with_review();
+            app.apply(answered("bbbb", Err(reason)));
+            assert_eq!(plain(&mut app), without, "{reason}: it waits on the cover");
+            assert_eq!(app.coverage_on_the_cover().unwrap(), format!("no coverage: {reason}"));
+        }
     }
 
     #[test]

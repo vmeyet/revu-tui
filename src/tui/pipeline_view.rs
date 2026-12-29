@@ -4,7 +4,7 @@ use super::theme::Theme;
 use super::ui::{DEPLOYED, Link, draw_empty, settle_scroll, side_pane};
 use crate::forge::checks::{Checks, Job, JobState};
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -23,14 +23,20 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect) {
     let block = side_pane(theme, &title, app.focus == Focus::Side, app.layout.zen);
     let inner = block.inner(area);
     f.render_widget(block, area);
-    let checks = match &pipeline.run {
-        Run::Waiting => return draw_empty(f, theme, inner, &[tick, "", "reading the pipeline"]),
-        Run::Nothing => return draw_empty(f, theme, inner, &["no pipeline ran", "on this commit"]),
-        Run::Failed(message) => return draw_empty(f, theme, inner, &["pipeline unreadable", message, "", "r to retry"]),
-        Run::Ready(checks) => checks,
-    };
     let width = inner.width as usize;
     let deployed = deployment_lines(open, width, theme);
+    let mut draw_without_jobs = |words: &[&str]| {
+        let [apps, rest] = Layout::vertical([Constraint::Length(deployed.len() as u16), Constraint::Min(0)]).areas(inner);
+        f.render_widget(Paragraph::new(deployed.iter().map(|(line, _)| line.clone()).collect::<Vec<_>>()), apps);
+        draw_empty(f, theme, rest, words);
+        app.drawn.links.extend(app_links(&deployed, 0, apps));
+    };
+    let checks = match &pipeline.run {
+        Run::Waiting => return draw_without_jobs(&[tick, "", "reading the pipeline"]),
+        Run::Nothing => return draw_without_jobs(&["no pipeline ran", "on this commit"]),
+        Run::Failed(message) => return draw_without_jobs(&["pipeline unreadable", message, "", "r to retry"]),
+        Run::Ready(checks) => checks,
+    };
     let rows = rows(&deployed, checks);
     let height = inner.height as usize;
     let cursor = rows.iter().position(|row| matches!(row, PaneRow::Job(index, _) if *index == pipeline.selected)).unwrap_or(0);

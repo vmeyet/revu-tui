@@ -28,22 +28,17 @@ use std::sync::Arc;
 /// About as many diff lines as a tall terminal shows: what [`Review::colour_first_screen`] colours ahead.
 const FIRST_SCREEN_LINES: usize = 150;
 
-/// How far a review went: a file that opens folded counts only once marked viewed, the rest wait apart as `folded`.
+/// How far a review went: a file that opens folded counts only once marked viewed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Progress {
     pub(crate) viewed: usize,
     pub(crate) files: usize,
-    pub(crate) folded: usize,
 }
 
 impl Progress {
     pub(crate) fn new(files: usize, viewed: &BTreeSet<String>, auto_folded: &BTreeSet<String>) -> Self {
         let folded = auto_folded.difference(viewed).count();
-        Self { viewed: viewed.len(), files: files.saturating_sub(folded), folded }
-    }
-
-    pub(crate) fn done(self) -> bool {
-        self.viewed == self.files
+        Self { viewed: viewed.len(), files: files.saturating_sub(folded) }
     }
 }
 
@@ -623,19 +618,13 @@ pub(crate) mod tests {
     fn progress_leaves_auto_folded_files_apart_until_viewed() {
         let review = review();
         let (charge, lock) = (BTreeSet::from(["src/pay/charge.rs".to_owned()]), BTreeSet::from(["Cargo.lock".to_owned()]));
-        assert_eq!(review.progress(), Progress { viewed: 0, files: 1, folded: 1 }, "the lock file waits apart");
-        let read = review.clone().with_viewed(charge).progress();
-        assert_eq!(read, Progress { viewed: 1, files: 1, folded: 1 });
-        assert!(read.done(), "every file to read is viewed");
-        assert_eq!(
-            review.clone().with_viewed(lock).progress(),
-            Progress { viewed: 1, files: 2, folded: 0 },
-            "a viewed lock file joins the count"
-        );
+        assert_eq!(review.progress(), Progress { viewed: 0, files: 1 }, "the lock file waits apart");
+        assert_eq!(review.clone().with_viewed(charge).progress(), Progress { viewed: 1, files: 1 });
+        assert_eq!(review.clone().with_viewed(lock).progress(), Progress { viewed: 1, files: 2 }, "a viewed lock file joins the count");
         let by_hand = review.clone().with_fold(review.fold.with_file("src/pay/charge.rs", Fold::Closed));
         assert_eq!(by_hand.progress().files, 1, "a file folded by hand still counts");
         let unfolded = review.clone().with_fold(review.fold.with_file("Cargo.lock", Fold::Open));
-        assert_eq!(unfolded.progress().folded, 1, "unfolding the lock file does not make it count");
+        assert_eq!(unfolded.progress().files, 1, "unfolding the lock file does not make it count");
     }
 
     fn typescript_file(path: &str, lines: usize) -> DiffFile {

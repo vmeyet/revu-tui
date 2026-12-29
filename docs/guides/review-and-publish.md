@@ -12,8 +12,11 @@ Each thread reads its comment first, then its file name and line.
 `enter` goes there in the diff.
 `k` above the first thread, or `g`, takes you back to the top.
 `p` opens the pipeline, `esc` closes the cover.
-When the branch was deployed, the top of the pipeline pane lists its review apps.
-The MR header and the cover show the one to try, `⧉ review/…`, which you can click.
+The MR header counts the threads left to resolve, and says nothing with none.
+A pipeline that passed is a `✓` there; any other has its word.
+When the branch was deployed, the top of the pipeline pane, `p`, lists its review apps, `⧉ review/…`, even with no pipeline to show.
+The cover shows the one to try.
+Click the address under or beside its name to open it.
 A review app deployed before the last push says `older push`.
 The file tree, `t`, lists the files, with `◆n` for the unresolved threads in each.
 `L` or `:commits` lists the MR's commits in the right pane, oldest on top: short sha, title, author and age.

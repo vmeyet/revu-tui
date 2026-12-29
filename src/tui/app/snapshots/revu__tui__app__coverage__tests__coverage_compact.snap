@@ -3,10 +3,10 @@ source: src/tui/app/coverage.rs
 expression: "render(&mut app, 60, 22)"
 ---
 ╭ acme/widgets!42 · feat: charge cards at checkout ────────╮
-│  omar · feat/checkout →… · 2h · +5 −3 · 2 files · ✓ succ │
-│   1 of 2 approvals · lea ✓ · 3 threads, 1 unresolved     │
+│  omar · feat/checkout →… · 2h · +5 −3 · 2 files · ✓      │
+│   1 of 2 approvals · lea ✓ · 1 unresolved                │
 │   2 of 3 added lines not covered, `e2e` failed           │
-│  ◆ 1 on the MR  enter opens                              │
+│  ◆ 1 on the MR                                           │
 │                                                          │
 │ ▎▾ src/pa…rge.rs  +4 −2  ✓1 · 2 not covered · 1 outdated │
 │     ▾ @@ -12,4 +12,5 @@ pub async fn charge              │

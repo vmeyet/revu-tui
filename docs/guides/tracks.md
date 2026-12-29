@@ -102,9 +102,8 @@ A need listed in a later section draws no lane.
   ├─◐ B Stream the rows            merge
   │ │   !420 · nina · +180 −31 · 1d
   ○ │ C Progress bar           can start
-  │ │   no MR yet · frees D
+  │ │   frees D
   ○─╯ D Download link          waits B C
-        no MR yet
 ```
 
 `●` is merged, `◐` has an open MR, `○` has none, and `×` is blocked, each in the colour of its block.

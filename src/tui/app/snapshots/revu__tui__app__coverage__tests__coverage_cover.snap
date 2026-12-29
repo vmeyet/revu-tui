@@ -3,15 +3,15 @@ source: src/tui/app/coverage.rs
 expression: "render(&mut app, 90, 30)"
 ---
 ╭ acme/widgets!42 · feat: charge cards at checkout ──────────────────────────────────────╮
-│  omar · feat/checkout → main · 2h · +5 −3 · 2 files · ✓ success                        │
-│   1 of 2 approvals · lea ✓ · 3 threads, 1 unresolved                                   │
-│   2 of 3 added lines not covered, `e2e` failed                                         │
-│  ◆╭ !42 feat: charge cards at checkout ───────────────────────────────────────────╮    │
+│  omar · feat/checkout → main · 2h · +5 −3 · 2 files · ✓                                │
+│   1 of 2 approvals · 1 unresolved · 2 of 3 added lines not covered, `e2e` failed       │
+│  ◆ 1 on the MR                                                                         │
+│   ╭ !42 feat: charge cards at checkout ───────────────────────────────────────────╮    │
+│ ▎▾│                                                                               │ted │
+│   │  omar  feat/checkout → main  2h                                               │    │
 │   │                                                                               │    │
-│ ▎▾│  omar  feat/checkout → main  2h                                               │ted │
+│  ✓│  no description                                                               │    │
 │   │                                                                               │    │
-│   │  no description                                                               │    │
-│  ✓│                                                                               │    │
 │   │  CHECKS                                                                       │    │
 │   │  ✓ success                                                                    │    │
 │   │  2 of 3 added lines not covered · `e2e` failed and sent no report: lines run  │    │
@@ -22,8 +22,8 @@ expression: "render(&mut app, 90, 30)"
 │   │  lea ✓                                                                        │    │
 │   │                                                                               │    │
 │   │  THREADS  1 open                                                              │    │
-│   │  ▎ lea · Should this retry on timeout?                                        │    │
-│  ▸│  ▎ charge.rs (outdated)                                                       │ded │
+│  ▸│  ▎ lea · Should this retry on timeout?                                        │ded │
+│   │  ▎ charge.rs (outdated)                                                       │    │
 │   │                                                                               │    │
 │   ╰ src/pay/charge.rs (outdated) · enter go there · esc close ────────────────────╯    │
 │                                                                                        │

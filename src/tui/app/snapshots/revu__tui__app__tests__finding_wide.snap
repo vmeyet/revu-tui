@@ -3,7 +3,7 @@ source: src/tui/app/tests.rs
 expression: "render(&mut app, 140, 24)"
 ---
 ╭ acme/widgets!42 · feat: charge cards at checkout ────────────────────────────────╮╭ charge.rs:13 · 1 thread ─────────────────────────────╮
-│  omar · feat/checkout → main · 2h · +5 −3 · 2 files · ✓ success                  ││ ▎◇ draft                                             │
+│  omar · feat/checkout → main · 2h · +5 −3 · 2 files · ✓                          ││ ▎◇ draft                                             │
 │   1 of 2 approvals · lea ✓                                                       ││ ▎you · draft ◇ · must fix                            │
 │                                                                                  ││ ▎a declined card leaves an unpaid order              │
 │                                                                                  ││ ▎                                                    │

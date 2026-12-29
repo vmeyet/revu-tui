@@ -168,7 +168,7 @@ mod tests {
     use crate::tui::app::test_support::*;
 
     #[test]
-    fn review_apps_show_in_the_header_the_pipeline_and_the_cover_and_reload_once_a_run_ends() {
+    fn review_apps_show_in_the_pipeline_and_the_cover_and_reload_once_a_run_ends() {
         use crate::forge::Deployment;
         let mut app = with_pipeline();
         assert!(app.take_actions().iter().any(|a| matches!(a, Action::LoadDeployments { .. })), "a finished run");
@@ -178,10 +178,9 @@ mod tests {
         ];
         app.apply(Incoming::Deployments { key: mr_key(), deployments });
         let screen = render(&mut app, 200, 30);
-        assert!(screen.contains("⧉ review/feat-checkout +1"), "the review app comes first in the header:\n{screen}");
+        assert_eq!(screen.matches("⧉ review/feat-checkout").count(), 1, "in the pipeline alone, not in the header:\n{screen}");
         assert!(screen.contains("REVIEW APPS") && screen.contains("https://sb.acme.test/feat-checkout"), "{screen}");
         assert!(screen.contains("⧉ storybook/feat-checkout · older push"), "{screen}");
-        assert!(app.drawn.links.iter().any(|l| l.text == "⧉ review/feat-checkout" && l.url == "https://feat-checkout.review.acme.test"));
         press(&mut app, "p");
         press(&mut app, "i");
         let cover = render(&mut app, 200, 50);
@@ -207,6 +206,28 @@ mod tests {
             let link =
                 app.drawn.links.iter().find(|l| l.text == url).unwrap_or_else(|| panic!("after {keys:?}: {:?}", app.drawn.links)).clone();
             assert_eq!(click(&mut app, (link.x + 2, link.y)), vec![Action::OpenUrl(url.into())], "after {keys:?}");
+        }
+    }
+
+    #[test]
+    fn review_apps_stay_in_reach_while_there_is_no_job_to_list() {
+        use crate::forge::Deployment;
+        let url = "https://feat-checkout.review.acme.test";
+        let mut app = with_review();
+        let deployments = vec![Deployment { environment: "review/feat-checkout".into(), url: url.into(), current: true }];
+        app.apply(Incoming::Deployments { key: mr_key(), deployments });
+        press(&mut app, "p");
+        let failed = Incoming::Failed { what: Failure::Checks { key: mr_key() }, message: "HTTP 500".into() };
+        let nothing = Incoming::Checks { key: mr_key(), checks: None };
+        for (answer, says) in [(None, "reading the pipeline"), (Some(failed), "HTTP 500"), (Some(nothing), "no pipeline ran")] {
+            if let Some(answer) = answer {
+                app.apply(answer);
+            }
+            for width in [60, 110, 170] {
+                let screen = render(&mut app, width, 30);
+                assert!(screen.contains("⧉ review/feat-checkout") && screen.contains(says), "{width}: {screen}");
+                assert!(app.drawn.links.iter().any(|link| link.url == url), "{width} · {says}");
+            }
         }
     }
 

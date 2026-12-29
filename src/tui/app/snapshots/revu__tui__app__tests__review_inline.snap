@@ -3,8 +3,8 @@ source: src/tui/app/tests.rs
 expression: "render(&mut app, 100, 18)"
 ---
 ╭ acme/widgets!42 · feat: charge cards at checkout ────────────────────────────────────────────────╮
-│  omar · feat/checkout → main · 2h · +2 −2 · 1 files · ✓ success                                  │
-│   1 of 2 approvals · lea ✓ · 1 threads, 1 unresolved                                             │
+│  omar · feat/checkout → main · 2h · +2 −2 · 1 files · ✓                                          │
+│   1 of 2 approvals · lea ✓ · 1 unresolved                                                        │
 │                                                                                                  │
 │                                                                                                  │
 │  ▾ src/sum.rs                                                                          +2 −2  ◆1 │

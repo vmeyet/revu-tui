@@ -132,11 +132,24 @@ mod tests {
     }
 
     #[test]
+    fn a_long_author_shortens_the_branches_and_keeps_the_pipeline_on_screen() {
+        let mut app = with_mr(|mut mr| {
+            mr.author.username = "omar.of.payments".into();
+            mr
+        });
+        let screen = render(&mut app, 60, 30);
+        assert!(row_with(&screen, "omar.of.payments").contains("2 files · ✓"), "{screen}");
+    }
+
+    #[test]
     fn the_header_keeps_the_count_alone_when_the_names_do_not_fit() {
-        let mut app = with_review();
+        let mut app = with_mr(|mut mr| {
+            mr.approvals.approved_by[0].username = "lea.of.the.payments.team".into();
+            mr
+        });
         let screen = phone(&mut app);
-        assert!(row_with(&screen, "approvals").contains("1 of 2 approvals · 3 threads, 1 unresolved"), "{screen}");
-        assert!(!screen.contains("lea ✓"), "{screen}");
+        assert!(row_with(&screen, "approvals").contains("1 of 2 approvals · 1 unresolved"), "{screen}");
+        assert!(!screen.contains("team ✓"), "{screen}");
     }
 
     #[test]
