@@ -456,9 +456,7 @@ pub(crate) mod tests {
 
     /// `upstream` with only its last commit, as `git clone --depth 1` leaves it.
     fn shallow_clone(upstream: &Repo) -> Repo {
-        let clone = fetched(upstream, "--depth=1");
-        clone.git(&["config", "user.name", "nina"]);
-        clone
+        fetched(upstream, "--depth=1")
     }
 
     #[tokio::test]
@@ -478,7 +476,6 @@ pub(crate) mod tests {
     async fn a_partial_clone_without_the_old_files_knows_who_wrote_the_plans_that_moved_unchanged() {
         let upstream = with_plans_moved();
         let clone = fetched(&upstream, "--filter=blob:none");
-        clone.git(&["config", "user.name", "nina"]);
         clone.git(&["archive", "-o", "/dev/null", "origin/HEAD:docs/plans"]);
         assert_eq!(by_me(&files_in(&clone).await), [("docs/plans/a.md", false), ("docs/plans/b.md", false), ("docs/plans/c.md", true)]);
     }
@@ -505,12 +502,14 @@ pub(crate) mod tests {
         assert!(failed.to_string().contains("git remote set-head origin --auto"), "{failed:#}");
     }
 
-    /// A clone of `upstream` that fetches only what `option` lets through.
+    /// Nina's clone of `upstream` that fetches only what `option` lets through.
     fn fetched(upstream: &Repo, option: &str) -> Repo {
         upstream.git(&["config", "uploadpack.allowFilter", "true"]);
         upstream.git(&["config", "uploadpack.allowAnySHA1InWant", "true"]);
         upstream.git(&["branch", "-f", "main", "HEAD"]);
         let clone = Repo::new();
+        clone.git(&["config", "user.name", "nina"]);
+        clone.git(&["config", "user.email", "nina@acme.test"]);
         clone.git(&["remote", "add", "origin", &format!("file://{}", upstream.path().display())]);
         clone.git(&["fetch", "-q", option, "origin"]);
         clone.git(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
