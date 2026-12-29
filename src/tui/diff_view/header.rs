@@ -3,7 +3,7 @@
 use crate::forge::{Approvals, Kind, Mr, MrState, PipelineStatus, approvals_in_words};
 use crate::people::{People, Person};
 use crate::review::{Review, Side};
-use crate::tui::app::{CoverageRead, OneCommit, Open};
+use crate::tui::app::{MrCoverage, OneCommit, Open};
 use crate::tui::theme::Theme;
 use crate::tui::thread_view::wrap;
 use crate::tui::ui::{Link, short_age};
@@ -40,7 +40,7 @@ pub(super) fn mr_ref(review: &Review, kind: Kind) -> String {
 
 pub(super) fn header_lines<'a>(
     open: &Open,
-    coverage: Option<&CoverageRead>,
+    coverage: Option<&MrCoverage>,
     kind: Kind,
     people: People,
     theme: Theme,
@@ -116,11 +116,11 @@ fn joined_facts<'a>(facts: &[Vec<Span<'a>>], theme: Theme) -> Line<'a> {
     Line::from(spans.collect::<Vec<_>>())
 }
 
-/// The added lines no test ran, then what makes the reports less than the whole truth; nothing when all is well.
-fn coverage_spans<'a>(coverage: &CoverageRead, theme: Theme) -> Vec<Span<'a>> {
+/// The added lines no test ran, then the jobs that failed as those may have run them; nothing when all is well.
+fn coverage_spans<'a>(coverage: &MrCoverage, theme: Theme) -> Vec<Span<'a>> {
     let missed = coverage.missed().map(|count| (format!("{count} added lines not covered"), theme.danger));
-    let doubt = coverage.doubt().map(|doubt| (doubt, theme.warn));
-    let parts = missed.into_iter().chain(doubt).enumerate();
+    let failed = coverage.failed_jobs().map(|jobs| (jobs, theme.warn));
+    let parts = missed.into_iter().chain(failed).enumerate();
     parts
         .map(|(at, (words, colour))| Span::styled(if at == 0 { words } else { format!(", {words}") }, Style::default().fg(colour)))
         .collect()
@@ -232,7 +232,7 @@ pub(super) fn nothing_ahead(mr: &Mr) -> String {
 /// lines not covered, all quiet.
 pub(super) fn zen_header<'a>(
     open: &Open,
-    coverage: Option<&CoverageRead>,
+    coverage: Option<&MrCoverage>,
     reference: &str,
     people: People,
     theme: Theme,
@@ -254,13 +254,13 @@ pub(super) fn zen_header<'a>(
     Line::from([badge, vec![Span::styled(format!("{head}{title}{tail}{not_covered}"), Style::default().fg(theme.faded))]].concat())
 }
 
-/// The added lines no test ran, with what puts them in doubt when `room` allows; nothing when all is well.
-fn zen_coverage(coverage: &CoverageRead, room: usize) -> String {
+/// The added lines no test ran, with the jobs that failed when `room` allows; nothing when all is well.
+fn zen_coverage(coverage: &MrCoverage, room: usize) -> String {
     let missed = coverage.missed().map(|count| format!(" · {} not covered", count.not_covered));
-    let doubt = coverage.doubt();
-    let whole = match (&missed, &doubt) {
-        (Some(missed), Some(doubt)) => Some(format!("{missed}, {doubt}")),
-        (None, Some(doubt)) => Some(format!(" · {doubt}")),
+    let failed = coverage.failed_jobs();
+    let whole = match (&missed, &failed) {
+        (Some(missed), Some(jobs)) => Some(format!("{missed}, {jobs}")),
+        (None, Some(jobs)) => Some(format!(" · {jobs}")),
         (_, None) => None,
     };
     [whole, missed].into_iter().flatten().find(|text| text.width() <= room).unwrap_or_default()

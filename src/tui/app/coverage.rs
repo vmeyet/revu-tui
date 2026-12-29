@@ -12,10 +12,8 @@ use vtui::toward::Toward;
 pub(crate) enum CoverageRead {
     #[default]
     NotRead,
-    /// Why there is none.
-    Missing(NoCoverage),
-    /// The request failed: what the forge or the network said.
-    Failed(String),
+    /// Why there is none, in the words a toast shows.
+    Missing(String),
     Ready(MrCoverage),
 }
 
@@ -83,12 +81,12 @@ impl MrCoverage {
     }
 
     /// The added lines no test ran; `None` when no line is known as one.
-    fn missed(&self) -> Option<Missed> {
+    pub(crate) fn missed(&self) -> Option<Missed> {
         (self.not_covered > 0).then_some(Missed { not_covered: self.not_covered, named: self.covered + self.not_covered })
     }
 
     /// The jobs that failed and sent no report, so the count may hold lines they ran.
-    fn failed_jobs(&self) -> Option<String> {
+    pub(crate) fn failed_jobs(&self) -> Option<String> {
         match self.coverage.failed_jobs.as_slice() {
             [] => None,
             [job] => Some(format!("`{job}` failed")),
@@ -121,20 +119,6 @@ impl MrCoverage {
 }
 
 impl CoverageRead {
-    /// The added lines of the MR no test ran; `None` when no line is known as one.
-    pub(crate) fn missed(&self) -> Option<Missed> {
-        self.ready()?.missed()
-    }
-
-    /// Why the numbers are not safe: a job failed and sent no report, or a report cannot be read.
-    pub(crate) fn doubt(&self) -> Option<String> {
-        match self {
-            Self::Ready(coverage) => coverage.failed_jobs(),
-            Self::Missing(reason @ NoCoverage::Unreadable) => Some(reason.to_string()),
-            Self::NotRead | Self::Missing(_) | Self::Failed(_) => None,
-        }
-    }
-
     /// The coverage to draw while the reader has it on.
     pub(crate) fn shown(&self, is_on: bool) -> Option<&MrCoverage> {
         self.ready().filter(|_| is_on)
@@ -143,14 +127,14 @@ impl CoverageRead {
     fn ready(&self) -> Option<&MrCoverage> {
         match self {
             Self::Ready(coverage) => Some(coverage),
-            Self::NotRead | Self::Missing(_) | Self::Failed(_) => None,
+            Self::NotRead | Self::Missing(_) => None,
         }
     }
 
     /// Whether asking now may tell something new: a reason goes away with a pipeline that ends, or a job run again.
     fn is_worth_asking(&self) -> bool {
         match self {
-            Self::NotRead | Self::Missing(_) | Self::Failed(_) => true,
+            Self::NotRead | Self::Missing(_) => true,
             Self::Ready(known) => !known.coverage.is_final(),
         }
     }
@@ -159,8 +143,7 @@ impl CoverageRead {
     fn words(&self) -> String {
         match self {
             Self::NotRead => "reading the coverage…".to_owned(),
-            Self::Missing(reason) => format!("no coverage: {reason}"),
-            Self::Failed(message) => format!("coverage not read: {message}"),
+            Self::Missing(reason) => reason.clone(),
             Self::Ready(coverage) => coverage.summary(),
         }
     }
@@ -178,7 +161,7 @@ impl App {
         let open = self.open.as_ref().filter(|open| self.shows_coverage && open.coverage.is_worth_asking())?;
         let kind = self.hosts.kind_of(&open.key);
         if kind != Kind::GitLab {
-            let reason = CoverageRead::Missing(NoCoverage::Unsupported(kind));
+            let reason = missing(NoCoverage::Unsupported(kind));
             self.update_open(|open| Open { coverage: reason.into(), ..open });
             return None;
         }
@@ -196,7 +179,7 @@ impl App {
     /// The forge answered for the diff of `refs`: nothing changes when another one shows by now.
     pub(super) fn apply_coverage(&mut self, key: &MrKey, refs: &Refs, answer: Result<Coverage, NoCoverage>) {
         self.coverage_answered(key, refs, |open| {
-            let read = answer.map_or_else(CoverageRead::Missing, |found| CoverageRead::Ready(MrCoverage::new(&open.review.files, found)));
+            let read = answer.map_or_else(missing, |found| CoverageRead::Ready(MrCoverage::new(&open.review.files, found)));
             Open { coverage: read.into(), ..open }
         });
     }
@@ -205,7 +188,7 @@ impl App {
     pub(super) fn coverage_failed(&mut self, key: &MrKey, refs: &Refs, message: &str) {
         self.coverage_answered(key, refs, |open| match *open.coverage {
             CoverageRead::Ready(_) => open,
-            _ => Open { coverage: CoverageRead::Failed(message.to_owned()).into(), ..open },
+            _ => Open { coverage: CoverageRead::Missing(format!("coverage not read: {message}")).into(), ..open },
         });
     }
 
@@ -299,6 +282,10 @@ fn next_not_covered(open: &Open, coverage: &MrCoverage, toward: Toward) -> Optio
         Some(Place::Line { file, new: Some(number), .. }) => coverage.is_not_covered(&open.review.files[file].new_path, number),
         _ => false,
     })
+}
+
+fn missing(reason: NoCoverage) -> CoverageRead {
+    CoverageRead::Missing(format!("no coverage: {reason}"))
 }
 
 #[cfg(test)]
@@ -395,7 +382,7 @@ mod tests {
         app.apply(Incoming::Coverage { key: other, refs: refs_at("bbbb"), coverage: Ok(coverage_of_charge()) });
         assert_eq!(app.coverage_on_screen(), None);
         app.apply(answered("bbbb", Ok(coverage_of_charge())));
-        assert_eq!(app.open.as_ref().unwrap().coverage.missed().unwrap().to_string(), "2 of 3");
+        assert_eq!(app.coverage_on_screen().unwrap().missed().unwrap().to_string(), "2 of 3");
     }
 
     #[test]
@@ -497,7 +484,7 @@ mod tests {
         let mut app = with_review();
         app.apply(failed());
         assert_eq!(app.toast, None);
-        assert_eq!(*app.open.as_ref().unwrap().coverage, CoverageRead::Failed("timed out".into()));
+        assert_eq!(*app.open.as_ref().unwrap().coverage, CoverageRead::Missing("coverage not read: timed out".into()));
         let mut app = with_coverage(missing_a_job());
         app.apply(fresh(review()));
         assert!(asks(&app.take_actions()), "the job may have been run again");
@@ -559,22 +546,12 @@ mod tests {
         let without = plain(&mut with_review());
         assert_eq!(plain(&mut with_coverage(covered)), without);
         assert_eq!(plain(&mut with_coverage(Coverage::default())), without, "no added line has data");
-        let mut no_pipeline = with_review();
-        no_pipeline.apply(answered("bbbb", Err(NoCoverage::NoPipeline)));
-        assert_eq!(plain(&mut no_pipeline), without, "a calm reason waits on the cover");
-    }
-
-    #[test]
-    fn the_header_warns_of_a_report_that_cannot_be_read() {
-        let mut app = with_review();
-        app.apply(answered("bbbb", Err(NoCoverage::Unreadable)));
-        for (zen, width) in [(false, 60), (false, 110), (true, 160)] {
-            app.layout.zen = zen;
-            let header = header_of(&mut app, width);
-            assert!(header.contains("a coverage report cannot be read"), "zen {zen}, {width}: {header}");
+        for reason in [NoCoverage::NoPipeline, NoCoverage::Unreadable] {
+            let mut app = with_review();
+            app.apply(answered("bbbb", Err(reason)));
+            assert_eq!(plain(&mut app), without, "{reason}: it waits on the cover");
+            assert_eq!(app.coverage_on_the_cover().unwrap(), format!("no coverage: {reason}"));
         }
-        press(&mut app, "zu");
-        assert_eq!(toast(&app), "no coverage: a coverage report cannot be read");
     }
 
     #[test]

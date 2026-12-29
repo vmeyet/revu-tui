@@ -162,7 +162,7 @@ pub(crate) fn draw(f: &mut Frame<'_>, app: &mut App, area: Rect, gutter: Gutter)
     let shows_coverage = app.shows_coverage;
     let Some(open) = app.open.as_mut() else { return };
     let local = open.key.is_local();
-    let coverage = shows_coverage.then_some(&*open.coverage);
+    let coverage = open.coverage.shown(shows_coverage);
     let header = match &open.one_commit {
         Some(one) if zen || !short => {
             commit_header(open, one, theme, today, inner.width as usize, usize::from(inner.height / COMMIT_SHARE))
