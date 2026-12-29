@@ -656,7 +656,7 @@ mod tests {
 
     /// The group titles the open key list shows, as its uppercase headers.
     fn help_titles(app: &mut App) -> Vec<&'static str> {
-        let screen = render(app, 160, 60);
+        let screen = render(app, 160, 64);
         crate::tui::help::GROUPS.iter().map(|g| g.title()).filter(|t| screen.contains(&format!("  {} ", t.to_uppercase()))).collect()
     }
 

@@ -30,6 +30,21 @@ A long description is cut at a third of the pane: `l` then `^d` reads the rest i
 One commit is read-only: no comment, draft, suggestion, approval or viewed mark, and the MR's threads are not drawn on it.
 A key that needs the MR says so and does nothing.
 
+## See the code around a change
+
+A `@@` line ends with the number of unchanged lines hidden above it, such as `24 lines hidden`.
+It counts from the change before, or from the top of the file, and a narrow row leaves it out.
+
+| You type | Shows |
+|---|---|
+| `=` on the `@@` line | 10 more lines above the change |
+| `=` on any other line of the change | 10 more above it, and 10 below |
+| `:context all` | The whole file under the cursor, its changes in place |
+| `:context` | The changes of that file alone again |
+
+Both commands act on one file, never on the others of the MR.
+A new push goes back to the changes alone.
+
 ## Comment
 
 | Key | Does |

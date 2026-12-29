@@ -9,6 +9,12 @@ Each entry says what changed, then where, then how to use it.
 
 ### New
 
+- **Read a whole file with its changes in place, without leaving the diff.**
+  In the diff of an MR, of one commit and of `revu local`: only the file under the cursor.
+  Type `:context all` to show it, and `:context` to go back to its changes alone.
+- **Each `@@` line says how many lines are hidden above it.**
+  In every diff, where the row has room: it counts from the change before, or from the top of the file.
+  Press `=` on the `@@` line to show 10 more of them; on any other line, `=` still adds 10 above and 10 below.
 - **See in the diff which lines no test ran: a red bar beside each, a thin green one beside those a test ran.**
   In the diff, on GitLab, with the count per file and for the MR: only when the newest pipeline passed on the head you review.
   Press `zu` to hide the bars, or to read why there are none; `:set coverage=off` turns them off for good.
@@ -84,6 +90,8 @@ Each entry says what changed, then where, then how to use it.
 
 ### Fixed
 
+- **`=` on a change below a folded one no longer shows the lines of the folded change as unchanged.**
+  In the diff of an MR, of one commit and of `revu local`.
 - **The unchanged lines `=` shows around a hunk have syntax colours, like the lines of the diff.**
   In the diff of an MR and of one commit, inline and side by side.
 - **An MR you open by its number, its link or the finder has the queue's cursor on its row, when the queue shows it.**

@@ -8,14 +8,14 @@ expression: "render(&mut with_levels_on_a_line(), 140, 24)"
 │                                                                                  ││ ▎name the client                                     │
 │                                                                                  ││  ─────────────────────────────────────────────────── │
 │  ▾ src/pay/charge.rs                                                +4 −2  ◆1 ◇1 ││  ◇ draft                                             │
-│     ▾ @@ -12,4 +12,5 @@ pub async fn charge                                      ││  you · draft ◇ · must fix                            │
+│     ▾ @@ -12,4 +12,5 @@ pub async fn charge  11 lines hidden                     ││  you · draft ◇ · must fix                            │
 │      12   12  pub async fn charge(card: &Card, amount: Money) -> Result<Receipt… ││  this drops the idempotency key                      │
 │      13      -    let client = Client::new();                                    ││                                                      │
 │ ▎◆!       13 +    let client = Client::with_key(idempotency_key(card));          ││                                                      │
 │           14 +    let attempt = Attempt::first();                                ││                                                      │
 │      14   15      let response = client.charge(amount).await?;                   ││                                                      │
 │      15   16      audit::record(&response);                                      ││                                                      │
-│     ▾ @@ -40,3 +41,4 @@ fn idempotency_key                                       ││                                                      │
+│     ▾ @@ -40,3 +41,4 @@ fn idempotency_key  24 lines hidden                      ││                                                      │
 │      40   41  fn idempotency_key(card: &Card) -> Key {                           ││                                                      │
 │      41   42 ~    Key::from((card.number(), card.expiry()))                      ││                                                      │
 │           43 +    // hunk two, line 43 is new                                    ││                                                      │

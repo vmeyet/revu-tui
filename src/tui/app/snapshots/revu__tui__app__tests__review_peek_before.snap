@@ -8,12 +8,12 @@ expression: "render(&mut app, 160, 24)"
 │ ▎ feat charge cards at checkout          ││  ◆ 1 on the MR                                                                                                   │
 │ ▎ omar · !42 · +412 −38               2h ││                                                                                                                  │
 │                                          ││ ▎▾ src/pay/charge.rs                                                                      +4 −2  ✓1 · 1 outdated │
-│   ── MINE · 1 ────────────────────────── ││     ▾ @@ -12,4 +12,5 @@ pub async fn charge                                                                      │
+│   ── MINE · 1 ────────────────────────── ││     ▾ @@ -12,4 +12,5 @@ pub async fn charge  11 lines hidden                                                     │
 │   ▾ acme/widgets · 1                     ││      12       pub async fn charge(card: &Card, amount: Money) -> Result<Receipt> {                               │
 │   fix flaky cache test                 D ││  ✓   13           let client = Client::new();                                                                    │
 │   nina · !41 · +3 −1                  4h ││      14           let response = client.charge(amount).await?;                                                   │
 │                                          ││      15           audit::record(&response);                                                                      │
-│   ── WATCHING · 1 ────────────────────── ││     ▾ @@ -40,3 +41,4 @@ fn idempotency_key                                                                       │
+│   ── WATCHING · 1 ────────────────────── ││     ▾ @@ -40,3 +41,4 @@ fn idempotency_key  24 lines hidden                                                      │
 │   ▾ acme/infra · 1                       ││      40       fn idempotency_key(card: &Card) -> Key {                                                           │
 │   infra: new runner                    ⠋ ││      41           Key::from(card.number())                                                                       │
 │   omar · !35                          2d ││      42       }                                                                                                  │

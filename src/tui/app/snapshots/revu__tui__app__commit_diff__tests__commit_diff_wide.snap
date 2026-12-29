@@ -11,7 +11,7 @@ expression: "render(&mut app, 200, 20)"
 │   ── MINE · 1 ────────────────────────── ││                                                                          ││  Nina Okafor-Lindqvist · 3h                                                  │
 │   ▾ acme/widgets · 1                     ││                                                                          ││                                                                              │
 │   fix flaky cache test                 D ││ ▎▾ src/pay/round.rs                                                +1 −1 ││  The bank rounds half up, so a charge of 10.005 is 10.01.                    │
-│   nina · !41 · +3 −1                  4h ││     ▾ @@ -7,3 +7,3 @@ fn round                                           ││                                                                              │
+│   nina · !41 · +3 −1                  4h ││     ▾ @@ -7,3 +7,3 @@ fn round  6 lines hidden                           ││                                                                              │
 │                                          ││       7    7  fn round(amount: Amount) -> Amount {                       ││  Refs: acme/widgets!42                                                       │
 │   ── WATCHING · 1 ────────────────────── ││       8      -    amount.half_even()                                     ││                                                                              │
 │   ▾ acme/infra · 1                       ││            8 +    amount.half_up()                                       ││                                                                              │

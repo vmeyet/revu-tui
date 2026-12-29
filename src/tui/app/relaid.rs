@@ -42,6 +42,8 @@ pub(super) fn same_place(before: &Row, after: &Row) -> bool {
         | (Row::Line { file: line_file, hunk: line_hunk, index }, Row::Pair { file, hunk, removed, added }) => {
             file == line_file && hunk == line_hunk && (index == removed || index == added)
         }
+        // The unchanged lines between two hunks belong to either one, by how many lines each shows.
+        (Row::Context { file: file_was, new: was, .. }, Row::Context { file: file_is, new: is, .. }) => file_was == file_is && was == is,
         _ => before == after,
     }
 }

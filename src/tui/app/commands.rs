@@ -258,6 +258,7 @@ impl App {
                 std::iter::once("old".to_owned()).chain(files).collect()
             }
             Slot::Session => vec!["pick".to_owned()],
+            Slot::Context => vec!["all".to_owned()],
             Slot::Free => vec![],
         }
     }
@@ -290,6 +291,11 @@ impl App {
             Command::Tracks => self.show_all_tracks(),
             Command::Set { key, value } => self.set(&key, &value),
             Command::View(argument) => self.view_command(&argument),
+            Command::WholeFile => self.show_whole_file(),
+            Command::HunksAlone => {
+                self.show_hunks_alone();
+                vec![]
+            }
             Command::AiOff => {
                 self.ai_off();
                 vec![]

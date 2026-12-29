@@ -847,7 +847,7 @@ mod tests {
     fn a_command_on_the_open_diff_is_refused_while_the_tracks_hide_it() {
         let mut app = with_review();
         press(&mut app, "-");
-        for command in ["approve", "publish", "threads", "commits", "view"] {
+        for command in ["approve", "publish", "threads", "commits", "view", "context", "context all"] {
             press(&mut app, &format!(":{command}"));
             app.handle_key(code(KeyCode::Enter));
             assert_eq!(app.live_toast().unwrap().text, "open the MR first", "{command}");

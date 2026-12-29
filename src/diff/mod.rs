@@ -60,6 +60,24 @@ pub(crate) struct Hunk {
     pub(crate) label: Option<ChangeLabel>,
 }
 
+impl Hunk {
+    /// The lines of the old file it covers; empty when it only adds, at the line it adds before.
+    pub(crate) fn old_lines(&self) -> Range<u32> {
+        lines_covered(self.old_start, self.lines.iter().rev().find_map(|line| line.old))
+    }
+
+    /// The lines of the new file it covers; empty when it only removes, at the line it removed before.
+    pub(crate) fn new_lines(&self) -> Range<u32> {
+        lines_covered(self.new_start, self.lines.iter().rev().find_map(|line| line.new))
+    }
+}
+
+/// A side with no line of its own starts, in the header, on the line before: `+4,0` sits between lines 4 and 5.
+fn lines_covered(start: u32, last: Option<u32>) -> Range<u32> {
+    let next = last.unwrap_or(start).saturating_add(1);
+    if last.is_some() { start..next } else { next..next }
+}
+
 const NO_NEWLINE: &str = "\\ No newline at end of file";
 
 pub(crate) fn parse(unified: &str) -> Vec<Hunk> {
@@ -233,6 +251,15 @@ mod tests {
             };
             assert_eq!(generated.text(), "@@ -3,2 +3,2 @@ fn main()\n a\n-b\n+c\n\\ No newline at end of file\n");
         }
+    }
+
+    #[test]
+    fn a_side_with_no_line_is_empty_after_the_line_its_header_names() {
+        let covered = |text: &str| (parse(text)[0].old_lines(), parse(text)[0].new_lines());
+        assert_eq!(covered("@@ -3,2 +3,3 @@\n a\n+b\n c\n"), (3..5, 3..6));
+        assert_eq!(covered("@@ -5,2 +4,0 @@\n-a\n-b\n"), (5..7, 5..5));
+        assert_eq!(covered("@@ -4,0 +5,2 @@\n+a\n+b\n"), (5..5, 5..7));
+        assert_eq!(covered("@@ -1 +0,0 @@\n-a\n"), (1..2, 1..1));
     }
 
     #[test]

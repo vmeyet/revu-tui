@@ -1,0 +1,44 @@
+---
+source: src/tui/app/context.rs
+expression: "render(&mut app, 110, 40)"
+---
+╭ acme/widgets!42 · feat: charge cards at checkout ──────────────────────────────────────────────────────────╮
+│  omar · feat/checkout → main · 2h · +5 −3 · 2 files · ✓                                                    │
+│   1 of 2 approvals · lea ✓ · 1 unresolved                                                                  │
+│  ◆ 1 on the MR                                                                                             │
+│                                                                                                            │
+│  ▾ src/pay/charge.rs                                                                +4 −2  ✓1 · 1 outdated │
+│     ▾ @@ -12,4 +12,5 @@ pub async fn charge  11 lines hidden                                               │
+│      12  pub async fn charge(card: &Card, amount: Money) -> Result<Receipt> {                              │
+│  ✓   13 -    let client = Client::new();                                                                   │
+│        │ ✓ resolved · you · Why drop the plain client?                                                     │
+│      13 +    let client = Client::with_key(idempotency_key(card));                                         │
+│      14 +    let attempt = Attempt::first();                                                               │
+│      15      let response = client.charge(amount).await?;                                                  │
+│      16      audit::record(&response);                                                                     │
+│ ▎   ▾ @@ -40,3 +41,4 @@ fn idempotency_key  14 lines hidden                                                │
+│      31  line 31                                                                                           │
+│      32  line 32                                                                                           │
+│      33  line 33                                                                                           │
+│      34  line 34                                                                                           │
+│      35  line 35                                                                                           │
+│      36  line 36                                                                                           │
+│      37  line 37                                                                                           │
+│      38  line 38                                                                                           │
+│      39  line 39                                                                                           │
+│      40  line 40                                                                                           │
+│      41  fn idempotency_key(card: &Card) -> Key {                                                          │
+│      42 ~    Key::from((card.number(), card.expiry()))                                                     │
+│      43 +    // hunk two, line 43 is new                                                                   │
+│      44  }                                                                                                 │
+│                                                                                                            │
+│  ▸ Cargo.lock                                                                                +1 −1  folded │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ gitlab.com · nina · 1 unresolved                                                                      ? help

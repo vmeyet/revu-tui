@@ -8,14 +8,14 @@ expression: "render(&mut app, 140, 24)"
 │                                                                                  ││ ▎a declined card leaves an unpaid order              │
 │                                                                                  ││ ▎                                                    │
 │  ▾ src/pay/charge.rs                                                   +4 −2  ◇1 ││ ▎Why:  checkout  saves the order, then charges. When │
-│     ▾ @@ -12,4 +12,5 @@ pub async fn charge                                      ││ ▎the card fails, the order stays.                    │
+│     ▾ @@ -12,4 +12,5 @@ pub async fn charge  11 lines hidden                     ││ ▎the card fails, the order stays.                    │
 │      12   12  pub async fn charge(card: &Card, amount: Money) -> Result<Receipt… ││ ▎                                                    │
 │      13      -    let client = Client::new();                                    ││ ▎Fix: charge first, or undo the order on error.      │
 │ ▎◇!       13 +    let client = Client::with_key(idempotency_key(card));          ││ ▎                                                    │
 │           14 +    let attempt = Attempt::first();                                ││ ▎Example:                                            │
 │      14   15      let response = client.charge(amount).await?;                   ││ ▎  card declined -> charge() fails -> order 42       │
 │      15   16      audit::record(&response);                                      ││ ▎stays "pending", never paid                         │
-│     ▾ @@ -40,3 +41,4 @@ fn idempotency_key                                       ││                                                      │
+│     ▾ @@ -40,3 +41,4 @@ fn idempotency_key  24 lines hidden                      ││                                                      │
 │      40   41  fn idempotency_key(card: &Card) -> Key {                           ││                                                      │
 │      41   42 ~    Key::from((card.number(), card.expiry()))                      ││                                                      │
 │           43 +    // hunk two, line 43 is new                                    ││                                                      │

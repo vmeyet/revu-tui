@@ -74,7 +74,8 @@ A key like `]n` is two keys in a row: `]`, then `n`.
 | `zt` `zb` | scroll the line to the top, the bottom |
 | `zu` | coverage bars, or why there are none |
 | `w` `W` | wrap long lines, hide whitespace changes |
-| `=` | more lines |
+| `=` | 10 more lines around the hunk; on @@, above it |
+| `:context` | all: the whole file; alone: its hunks again |
 | `+` | react on a thread |
 | `^v` | the file in your own program |
 | `za` `zc` `zo` | toggle, close, open the fold |

@@ -8,14 +8,14 @@ expression: "render(&mut app, 170, 30)"
 │   │        can start  frees 6 steps      ││  ◆ 1 on the MR                                                                                                             │
 │   │     ── STEPS · 6 ─────────────────── ││                                                                                                                            │
 │   ├─●   A  Export job                    ││ ▎▾ src/pay/charge.rs                                                                                +4 −2  ✓1 · 1 outdated │
-│   │ │      merged  the plan ticks it     ││     ▾ @@ -12,4 +12,5 @@ pub async fn charge                                                                                │
+│   │ │      merged  the plan ticks it     ││     ▾ @@ -12,4 +12,5 @@ pub async fn charge  11 lines hidden                                                               │
 │ ▎ │ ├─◐ B  stream the rows             M ││      12   12  pub async fn charge(card: &Card, amount: Money) -> Result<Receipt> {                                         │
 │ ▎ │ │ │    merge  !420 · nina · +180 −3… ││  ✓   13      -    let client = Client::new();                                                                              │
 │   │ ○ │ C  Progress bar                  ││           13 +    let client = Client::with_key(idempotency_key(card));                                                    │
 │   │ │ │    can start  frees D F +1       ││           14 +    let attempt = Attempt::first();                                                                          │
 │   │ ○─╯ D  Download link                 ││      14   15      let response = client.charge(amount).await?;                                                             │
 │   │ │      waits B C  frees F +1         ││      15   16      audit::record(&response);                                                                                │
-│   × │   E  Bigger cluster                ││     ▾ @@ -40,3 +41,4 @@ fn idempotency_key                                                                                 │
+│   × │   E  Bigger cluster                ││     ▾ @@ -40,3 +41,4 @@ fn idempotency_key  24 lines hidden                                                                │
 │     │      blocked  the quota request    ││      40   41  fn idempotency_key(card: &Card) -> Key {                                                                     │
 │   ×─┤   F  Mail when it is ready         ││      41   42 ~    Key::from((card.number(), card.expiry()))                                                                │
 │     │      blocked  Q7, which is no ste… ││           43 +    // hunk two, line 43 is new                                                                              │

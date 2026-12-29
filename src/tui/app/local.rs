@@ -280,6 +280,7 @@ pub(super) fn reads_the_open_diff(act: Act) -> bool {
             | Act::ThreadsCommand
             | Act::CommitsCommand
             | Act::ViewCommand
+            | Act::ContextCommand
     )
 }
 
