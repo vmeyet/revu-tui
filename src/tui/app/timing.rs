@@ -243,6 +243,47 @@ fn timing_of_tracks() {
     println!("a frame of all tracks: {all:.2} ms");
 }
 
+/// A diff of 100 hunks in a file of 10,000 lines, its cursor on the last hunk, and that file.
+fn on_a_long_file() -> (App, Arc<WholeFile>) {
+    let hunk = |n: u32| format!("@@ -{0} +{0} @@\n-const value{0} = 1 // before\n+const value{0} = 2 // after\n", n * 100);
+    let app = with_review_of("src/long.ts", &(1..=100).map(hunk).collect::<String>());
+    let text: String = (1..=10_000).map(|n| format!("const value{n} = compute(\"long\", {n} * 2) // after\n")).collect();
+    (app, WholeFile::coloured("src/long.ts", &text).into())
+}
+
+fn with_a_long_file_whole() -> App {
+    let (mut app, file) = on_a_long_file();
+    app.review_last();
+    app.show_whole_file();
+    app.apply(Incoming::File { key: mr_key(), path: "src/long.ts".into(), sha: mr().refs.head, file });
+    assert!(app.open.as_ref().unwrap().rows.len() > 10_000);
+    draw(&mut app);
+    app
+}
+
+#[test]
+#[ignore = "a timing, run on demand in release"]
+fn timing_of_a_long_file_shown_whole() {
+    let shown = median_ms(on_a_long_file, |(app, file)| {
+        app.show_whole_file();
+        app.apply(Incoming::File { key: mr_key(), path: "src/long.ts".into(), sha: mr().refs.head, file: Arc::clone(file) });
+        draw(app);
+    });
+    let frame = median_ms(with_a_long_file_whole, draw);
+    let key = |key: &'static str| {
+        let hundred = median_ms(with_a_long_file_whole, |app| {
+            for _ in 0..100 {
+                press(app, key);
+                draw(app);
+            }
+        });
+        hundred / 100.0
+    };
+    println!("10,000 lines shown whole, then the first frame: {shown:.2} ms");
+    println!("a frame at its end: {frame:.2} ms");
+    println!("a key and its frame there: k {:.2} ms, = {:.2} ms, za {:.2} ms", key("k"), key("="), key("za"));
+}
+
 #[test]
 #[ignore = "a timing, run on demand in release"]
 fn timing() {

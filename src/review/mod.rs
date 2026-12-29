@@ -1,4 +1,5 @@
 //! The value the TUI edits: one MR, its files as parsed hunks, its threads hung on lines, and what is folded.
+mod context;
 pub(crate) mod draft;
 mod file;
 pub(crate) mod image;
@@ -12,6 +13,7 @@ pub(crate) mod thread;
 pub(crate) mod tree;
 mod whole_file;
 
+pub(crate) use context::{Around, Context};
 pub(crate) use draft::{Destination, Draft, DraftId, LocalDraftId};
 pub(crate) use file::File;
 pub(crate) use level::{Level, Levelled};
@@ -64,21 +66,12 @@ pub(crate) struct Review {
     pub(crate) peek: Option<Side>,
     /// Lines that changed only in whitespace read as one quiet row, `W` in the TUI.
     pub(crate) quiet_whitespace: bool,
-    /// Unchanged lines shown around hunks, `+` in the TUI.
+    /// Unchanged lines shown around hunks, `=` in the TUI.
     pub(crate) context: Context,
     /// Threads read under their lines rather than in the right pane: in zen and in a narrow window.
     pub(crate) threads_in_diff: bool,
     /// The threads whose every note shows in the diff, by id; the others read as one row.
     pub(crate) unfolded: BTreeSet<ThreadId>,
-}
-
-/// The files read whole, and how many lines each hunk shows beyond its own.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Context {
-    /// The new side of a file at the head commit, by path, shared between copies of the review.
-    pub(crate) files: BTreeMap<String, Arc<WholeFile>>,
-    /// Extra lines above and below a hunk, by (file, hunk).
-    pub(crate) around: BTreeMap<(usize, usize), u32>,
 }
 
 impl Review {
@@ -141,6 +134,10 @@ impl Review {
 
     pub(crate) fn with_context(self, context: Context) -> Self {
         Self { context, ..self }
+    }
+
+    pub(crate) fn with_context_changed(self, change: impl FnOnce(Context) -> Context) -> Self {
+        Self { context: change(self.context), ..self }
     }
 
     pub(crate) fn with_quiet_whitespace(self, quiet_whitespace: bool) -> Self {

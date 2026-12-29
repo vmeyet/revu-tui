@@ -200,31 +200,18 @@ impl Review {
     }
 
     fn push_file_rows(&self, rows: &mut Vec<Row>, index: usize, file: &File) {
-        let whole = self.context.files.get(&file.new_path);
-        let mut shown_until = 0;
         for (hunk_index, hunk) in file.hunks.iter().enumerate() {
             let open = self.fold.hunk_is_open(&file.new_path, hunk_index);
             rows.push(Row::Hunk { file: index, index: hunk_index, open });
             if !open {
                 continue;
             }
-            let extra = self.context.around.get(&(index, hunk_index)).copied().unwrap_or(0);
-            if whole.is_some() {
-                let from = hunk.new_start.saturating_sub(extra).max(shown_until + 1).max(1);
-                let offset = i64::from(hunk.old_start) - i64::from(hunk.new_start);
-                rows.extend((from..hunk.new_start).map(|new| context_row(index, hunk_index, offset, new)));
-            }
+            let (old, new) = (hunk.old_lines(), hunk.new_lines());
+            let above = self.lines_above(index, hunk_index);
+            rows.extend(above.map(|line| context_row(index, hunk_index, i64::from(old.start) - i64::from(new.start), line)));
             rows.extend(self.line_rows(index, hunk_index, hunk));
-            let last_new = hunk.lines.iter().filter_map(|l| l.new).max().unwrap_or(hunk.new_start.saturating_sub(1));
-            let last_old = hunk.lines.iter().filter_map(|l| l.old).max().unwrap_or(hunk.old_start.saturating_sub(1));
-            shown_until = last_new;
-            if let Some(whole) = whole {
-                let next_start = file.hunks.get(hunk_index + 1).map_or(u32::MAX, |h| h.new_start);
-                let until = (last_new + extra).min(whole.line_count() as u32).min(next_start.saturating_sub(1));
-                let offset = i64::from(last_old) - i64::from(last_new);
-                rows.extend((last_new + 1..=until).map(|new| context_row(index, hunk_index, offset, new)));
-                shown_until = shown_until.max(until);
-            }
+            let below = self.lines_below(index, hunk_index);
+            rows.extend(below.map(|line| context_row(index, hunk_index, i64::from(old.end) - i64::from(new.end), line)));
         }
     }
 }
@@ -238,12 +225,11 @@ fn context_row(file: usize, hunk: usize, offset: i64, new: u32) -> Row {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{FIRST_LINE, mr, review};
-    use super::super::{Anchor, Context, Draft, WholeFile};
+    use super::super::{Anchor, Draft};
     use super::*;
     use crate::diff::fold::Fold;
     use crate::forge::DiffFile;
-    use std::collections::{BTreeMap, BTreeSet};
-    use std::sync::Arc;
+    use std::collections::BTreeSet;
 
     #[test]
     fn a_pair_stands_for_its_added_line_and_a_row_of_no_line_for_none() {
@@ -456,40 +442,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    fn contexts(review: &Review) -> Vec<(usize, u32, u32)> {
-        review
-            .rows()
-            .iter()
-            .filter_map(|r| if let Row::Context { hunk, old, new, .. } = r { Some((*hunk, *old, *new)) } else { None })
-            .collect()
-    }
-
-    #[test]
-    fn context_lines_come_from_the_whole_file_numbered_on_both_sides_and_never_twice() {
-        let review = review();
-        let path = review.files[0].new_path.clone();
-        let text: String = (1..=60).map(|n| format!("line {n}\n")).collect();
-        let context = Context {
-            files: BTreeMap::from([(path, Arc::new(WholeFile::plain(&text)))]),
-            around: BTreeMap::from([((0, 0), 10), ((0, 1), 20)]),
-        };
-        let rows = contexts(&review.clone().with_context(context.clone()));
-        let above_first: Vec<u32> = rows.iter().filter(|(h, _, n)| *h == 0 && *n < 12).map(|(_, _, n)| *n).collect();
-        assert_eq!(above_first, (2..12).collect::<Vec<_>>(), "ten lines above the first hunk");
-        assert!(rows.iter().any(|&(h, o, n)| h == 0 && n == 17 && o == 16), "below the first hunk, old numbers follow its offset");
-        let second_above: Vec<u32> = rows.iter().filter(|(h, _, n)| *h == 1 && *n < 41).map(|(_, _, n)| *n).collect();
-        assert_eq!(second_above.first(), Some(&27), "the second hunk starts after what the first one showed");
-        assert!(rows.iter().any(|&(h, o, n)| h == 1 && n == 40 && o == 39), "the second hunk's offset: old is one less");
-        assert!(rows.iter().all(|(_, _, n)| *n <= 60), "never past the end of the file");
-        let side_by_side = review.with_side_by_side(true).with_context(context);
-        assert_eq!(contexts(&side_by_side), rows, "side by side shows the same lines around its hunks");
-    }
-
-    #[test]
-    fn no_context_is_shown_before_the_file_arrives() {
-        let context = Context { files: BTreeMap::new(), around: BTreeMap::from([((0, 0), 10)]) };
-        assert_eq!(contexts(&review().with_context(context)), [] as [(usize, u32, u32); 0]);
     }
 }

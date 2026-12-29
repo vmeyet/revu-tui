@@ -8,7 +8,7 @@ expression: "render(&mut app, 110, 30)"
 │   │        can start  frees 6… ││  ◆ 1 on the MR                                                           │
 │   │     ── STEPS · 6 ───────── ││                                                                          │
 │   ├─●   A  Export job          ││ ▎▾ src/pay/charge.rs                              +4 −2  ✓1 · 1 outdated │
-│   │ │      merged  the plan t… ││     ▾ @@ -12,4 +12,5 @@ pub async fn charge                              │
+│   │ │      merged  the plan t… ││     ▾ @@ -12,4 +12,5 @@ pub async fn charge  11 lines hidden             │
 │ ▎ │ ├─◐ B  stream the rows   M ││      12  pub async fn charge(card: &Card, amount: Money) -> Result<Rece… │
 │ ▎ │ │ │    merge  !420 · nina… ││  ✓   13 -    let client = Client::new();                                 │
 │   │ ○ │ C  Progress bar        ││        │ ✓ resolved · you · Why drop the plain client?                   │
@@ -16,7 +16,7 @@ expression: "render(&mut app, 110, 30)"
 │   │ ○─╯ D  Download link       ││      14 +    let attempt = Attempt::first();                             │
 │   │ │      waits B C  frees F… ││      15      let response = client.charge(amount).await?;                │
 │   × │   E  Bigger cluster      ││      16      audit::record(&response);                                   │
-│     │      blocked  the quota… ││     ▾ @@ -40,3 +41,4 @@ fn idempotency_key                               │
+│     │      blocked  the quota… ││     ▾ @@ -40,3 +41,4 @@ fn idempotency_key  24 lines hidden              │
 │   ×─┤   F  Mail when it is …   ││      41  fn idempotency_key(card: &Card) -> Key {                        │
 │     │      blocked  Q7, which… ││      42 ~    Key::from((card.number(), card.expiry()))                   │
 │     │   ── AFTER · 2 ───────── ││      43 +    // hunk two, line 43 is new                                 │

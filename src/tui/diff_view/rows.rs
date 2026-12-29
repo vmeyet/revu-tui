@@ -54,7 +54,10 @@ pub(super) fn row_line<'a>(
             let not_covered = anchors.coverage.map_or(0, |bars| bars.coverage.not_covered_in(&review.files[*index].new_path));
             spans.extend(file_spans(review, *index, *open, not_covered, gutter, body, theme));
         }
-        Row::Hunk { file, index, open } => spans.extend(hunk_spans(&review.files[*file], *index, *open, body, theme)),
+        Row::Hunk { file, index, open } => {
+            let hidden = review.lines_hidden_above(*file, *index);
+            spans.extend(hunk_spans(&review.files[*file], *index, *open, hidden, body, theme));
+        }
         Row::Line { file, hunk, index } => {
             let file = &review.files[*file];
             let line = &file.hunks[*hunk].lines[*index];
@@ -254,7 +257,7 @@ fn file_state(file: &File, review: &Review, open: bool) -> Option<String> {
     }
 }
 
-fn hunk_spans<'a>(file: &File, index: usize, open: bool, width: usize, theme: Theme) -> Vec<Span<'a>> {
+fn hunk_spans<'a>(file: &File, index: usize, open: bool, hidden: u32, width: usize, theme: Theme) -> Vec<Span<'a>> {
     let hunk = &file.hunks[index];
     let mark = if open { "▾ " } else { "▸ " };
     let (range, context) = match hunk.header.find(" @@") {
@@ -265,15 +268,29 @@ fn hunk_spans<'a>(file: &File, index: usize, open: bool, width: usize, theme: Th
     let room = width.saturating_sub(INDENT.width() + mark.width() + range.width() + count.width() + 1);
     let spare = room.saturating_sub(context.width());
     let label = label_span(hunk.label, spare, theme);
-    let pad = label.as_ref().map_or(0, |label| spare - label.width());
+    let beside_label = spare - label.as_ref().map_or(0, Span::width);
+    let hidden = hidden_span(hidden, beside_label, theme).unwrap_or_default();
+    let pad = if label.is_some() { beside_label - hidden.width() } else { 0 };
     vec![
         Span::styled(format!("{INDENT}{mark}"), Style::default().fg(theme.faded)),
         Span::styled(format!("{range} "), Style::default().fg(theme.muted)),
         Span::raw(truncate(&context, room)),
         Span::styled(count, Style::default().fg(theme.faded)),
+        hidden,
         Span::raw(" ".repeat(pad)),
         label.unwrap_or_default(),
     ]
+}
+
+/// `  24 lines hidden`, when there are some and `spare` cells are free: it takes no room from the function's name.
+fn hidden_span(lines: u32, spare: usize, theme: Theme) -> Option<Span<'static>> {
+    let words = match lines {
+        0 => return None,
+        1 => "  1 line hidden".to_owned(),
+        _ => format!("  {lines} lines hidden"),
+    };
+    let span = Span::styled(words, Style::default().fg(theme.muted));
+    (span.width() <= spare).then_some(span)
 }
 
 #[cfg(test)]
@@ -425,15 +442,38 @@ mod tests {
 
     #[test]
     fn a_hunk_row_ends_on_its_label_at_the_edge_of_the_pane() {
-        let drawn = spans_text(&hunk_spans(&labelled_file("a.rs", REINDENT), 0, true, 60, Theme::default()));
+        let drawn = spans_text(&hunk_spans(&labelled_file("a.rs", REINDENT), 0, true, 0, 60, Theme::default()));
         assert_eq!(drawn.width(), 60);
         assert!(drawn.starts_with("   ▾ @@ -1 +1 @@ fn charge()") && drawn.ends_with("  whitespace"), "{drawn}");
     }
 
     #[test]
     fn a_hunk_row_drops_its_label_before_it_cuts_the_context() {
-        let drawn = spans_text(&hunk_spans(&labelled_file("a.rs", REINDENT), 0, true, 35, Theme::default()));
+        let drawn = spans_text(&hunk_spans(&labelled_file("a.rs", REINDENT), 0, true, 0, 35, Theme::default()));
         assert_eq!(drawn, "   ▾ @@ -1 +1 @@ fn charge()");
+    }
+
+    fn hunk_row(hidden: u32, width: usize) -> String {
+        spans_text(&hunk_spans(&labelled_file("a.rs", REINDENT), 0, true, hidden, width, Theme::default()))
+    }
+
+    #[test]
+    fn a_hunk_row_says_how_many_lines_are_hidden_above_it() {
+        assert!(hunk_row(24, 80).starts_with("   ▾ @@ -1 +1 @@ fn charge()  24 lines hidden  "), "{}", hunk_row(24, 80));
+        assert!(hunk_row(1, 80).contains("  1 line hidden  "), "{}", hunk_row(1, 80));
+        assert!(!hunk_row(0, 80).contains("hidden"));
+        assert_eq!(hunk_row(24, 80).width(), 80, "its label stays at the edge of the pane");
+        let muted = hidden_span(24, 80, Theme::default()).unwrap().style.fg;
+        assert_eq!(muted, Some(Theme::default().muted));
+    }
+
+    #[test]
+    fn a_narrow_hunk_row_drops_the_hidden_lines_before_its_label_and_the_function_name() {
+        let whole = "   ▾ @@ -1 +1 @@ fn charge()  24 lines hidden  whitespace";
+        assert_eq!(hunk_row(24, whole.width()), whole);
+        let without_count = hunk_row(24, whole.width() - 1);
+        assert!(without_count.ends_with("  whitespace") && !without_count.contains("hidden"), "{without_count}");
+        assert_eq!(hunk_row(24, 28), "   ▾ @@ -1 +1 @@ fn charge()");
     }
 
     fn drawn_file_row(file: &File, width: usize) -> String {
@@ -470,7 +510,7 @@ mod tests {
 
     #[test]
     fn an_edited_hunk_row_draws_no_label() {
-        let drawn = spans_text(&hunk_spans(&labelled_file("a.rs", EDIT), 0, true, 60, Theme::default()));
+        let drawn = spans_text(&hunk_spans(&labelled_file("a.rs", EDIT), 0, true, 0, 60, Theme::default()));
         assert_eq!(drawn, "   ▾ @@ -1 +1 @@ fn charge()");
     }
 
@@ -496,9 +536,9 @@ mod tests {
             old_path: "a.rs".into(),
             ..Default::default()
         });
-        let open = spans_text(&hunk_spans(&file, 0, true, 80, Theme::default()));
+        let open = spans_text(&hunk_spans(&file, 0, true, 0, 80, Theme::default()));
         assert_eq!(open, "   ▾ @@ -12,4 +12,5 @@ pub async fn charge");
-        let closed = spans_text(&hunk_spans(&file, 0, false, 80, Theme::default()));
+        let closed = spans_text(&hunk_spans(&file, 0, false, 0, 80, Theme::default()));
         assert!(closed.ends_with("(1 lines)"), "{closed}");
     }
 

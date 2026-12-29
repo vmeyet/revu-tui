@@ -5,6 +5,7 @@ mod commands;
 mod commit_diff;
 mod commits;
 mod compact;
+mod context;
 mod coverage;
 mod cutoff;
 mod feedback;
@@ -295,7 +296,7 @@ pub(crate) enum Action {
         key: MrKey,
         change: ApprovalChange,
     },
-    /// The whole file at the head commit, for the lines around a hunk (`+`), in syntax colours when its diff has them.
+    /// The whole file at the head commit, for the lines around a hunk (`=`), in syntax colours when its diff has them.
     LoadFile {
         key: MrKey,
         path: String,

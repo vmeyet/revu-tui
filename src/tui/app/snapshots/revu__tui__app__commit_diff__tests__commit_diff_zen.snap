@@ -11,7 +11,7 @@ expression: "render(&mut app, 100, 14)"
 
 
  ▎▾ src/pay/round.rs                                                                          +1 −1
-     ▾ @@ -7,3 +7,3 @@ fn round
+     ▾ @@ -7,3 +7,3 @@ fn round  6 lines hidden
        7  fn round(amount: Amount) -> Amount {
        8 -    amount.half_even()
        8 +    amount.half_up()

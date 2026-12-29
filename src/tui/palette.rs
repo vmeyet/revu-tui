@@ -88,6 +88,10 @@ pub(crate) enum Command {
     },
     /// The file in the reader's program: nothing for the cursor's file, `old` for its base version, or `path[:line]`.
     View(String),
+    /// `:context all`: the whole file under the cursor, its hunks in place.
+    WholeFile,
+    /// `:context`: the hunks of that file alone.
+    HunksAlone,
     /// `:ai off`: no more AI calls this session.
     AiOff,
     /// `:ai on`: back to what the config switched on.
@@ -131,6 +135,7 @@ impl Command {
             Self::Tracks => Act::TracksCommand,
             Self::Set { .. } => Act::SetCommand,
             Self::View(_) => Act::ViewCommand,
+            Self::WholeFile | Self::HunksAlone => Act::ContextCommand,
             Self::AiOff | Self::AiOn => Act::AiCommand,
             Self::Share(_) => Act::ShareCommand,
             Self::Session | Self::SessionPick => Act::SessionCommand,
@@ -159,6 +164,7 @@ impl Command {
             Self::Go(_)
                 | Self::Set { .. }
                 | Self::View(_)
+                | Self::WholeFile
                 | Self::AiOff
                 | Self::AiOn
                 | Self::Share(_)
@@ -213,6 +219,9 @@ fn parse_typed(typed: TypedLine<'_>) -> Result<Command, String> {
             Ok(Command::Set { key: key.to_owned(), value: value.to_owned() })
         }
         "view" | "v" => Ok(Command::View(rest.to_owned())),
+        "context" if rest.is_empty() => Ok(Command::HunksAlone),
+        "context" if rest == "all" => Ok(Command::WholeFile),
+        "context" => Err(":context or :context all".into()),
         "ai" if rest == "off" => Ok(Command::AiOff),
         "ai" if rest == "on" => Ok(Command::AiOn),
         "ai" => Err(":ai off or :ai on".into()),
@@ -244,6 +253,8 @@ pub(super) enum Slot {
     File,
     /// `pick`.
     Session,
+    /// `all`.
+    Context,
     Free,
 }
 
@@ -256,6 +267,7 @@ pub(crate) fn slot(line: &str) -> Slot {
         ("set", 0) => Slot::Setting,
         ("view" | "v", 0) => Slot::File,
         ("session", 0) => Slot::Session,
+        ("context", 0) => Slot::Context,
         _ => Slot::Free,
     }
 }
@@ -291,6 +303,8 @@ mod tests {
         assert_eq!(parse(":session"), Ok(Command::Session));
         assert_eq!(parse("session "), Ok(Command::Session));
         assert_eq!(parse("session pick"), Ok(Command::SessionPick));
+        assert_eq!(parse(":context"), Ok(Command::HunksAlone));
+        assert_eq!(parse("context all"), Ok(Command::WholeFile));
         assert_eq!(parse("q"), Ok(Command::Quit));
         assert_eq!(parse("view old"), Ok(Command::View("old".into())));
         assert_eq!(parse("v src/a.rs:42"), Ok(Command::View("src/a.rs:42".into())));
@@ -311,6 +325,7 @@ mod tests {
         assert!(parse("aprove").unwrap_err().contains("did you mean :approve"));
         assert_eq!(parse("set theme"), Err(":set needs key=value, e.g. theme=nord".into()));
         assert_eq!(parse("session pikc"), Err(":session or :session pick".into()));
+        assert_eq!(parse("context 20"), Err(":context or :context all".into()));
         assert_eq!(parse("title   "), Err(":title needs the new title".into()));
     }
 
@@ -321,6 +336,7 @@ mod tests {
         assert_eq!(slot("set "), Slot::Setting);
         assert_eq!(slot("set theme=to"), Slot::Theme);
         assert_eq!(slot("session "), Slot::Session);
+        assert_eq!(slot("context "), Slot::Context);
         assert_eq!(slot("go !42 more"), Slot::Free);
     }
 

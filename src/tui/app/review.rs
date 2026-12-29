@@ -1,8 +1,8 @@
 use super::search::SearchStart;
 use super::{Action, App, MrKey, SelectionStart};
 use crate::diff::fold::{Fold, FoldMove, FoldState};
-use crate::forge::{Kind, LineRef, Sha};
-use crate::review::{Draft, Review, Row, Side, WholeFile};
+use crate::forge::{Kind, LineRef};
+use crate::review::{Context, Draft, Review, Row, Side};
 use mrk::link::LinkBase;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -94,7 +94,7 @@ impl Open {
             quiet_whitespace: old.quiet_whitespace,
             threads_in_diff: old.threads_in_diff,
             unfolded: old.unfolded,
-            context: if same_head { old.context } else { crate::review::Context::default() },
+            context: if same_head { old.context } else { Context::default() },
             ..review
         })
     }
@@ -250,8 +250,6 @@ fn next_peek(peek: Option<Side>, toward: Toward) -> Option<Side> {
     }
 }
 
-/// How many lines `+` adds on each side of a hunk.
-const CONTEXT_STEP: u32 = 10;
 const TOO_NARROW: &str = "side by side needs a wider window";
 
 impl App {
@@ -397,36 +395,6 @@ impl App {
             self.toast(TOO_NARROW);
         }
         self.open = Some(next);
-    }
-
-    /// `+`: ten more unchanged lines above and below the hunk under the cursor, read from the whole file.
-    pub(super) fn expand_context(&mut self) -> Vec<Action> {
-        let Some(open) = &self.open else { return vec![] };
-        let Some((file, hunk)) = open.row().and_then(Row::hunk) else {
-            self.toast("move into a hunk first");
-            return vec![];
-        };
-        let mut context = open.review.context.clone();
-        *context.around.entry((file, hunk)).or_insert(0) += CONTEXT_STEP;
-        let path = open.review.files[file].new_path.clone();
-        let load = (!context.files.contains_key(&path)).then(|| Action::LoadFile {
-            key: open.key.clone(),
-            path,
-            sha: open.review.mr.refs.head.clone(),
-            coloured: open.review.files[file].is_coloured(),
-        });
-        self.update_open(|open| open.relaid(|review| review.with_context(context)));
-        load.into_iter().collect()
-    }
-
-    /// A file read whole arrived: the hunks waiting on it show their extra lines, unless a push moved the head since it was asked.
-    pub(super) fn apply_file(&mut self, key: &MrKey, path: String, sha: &Sha, file: Arc<WholeFile>) {
-        let Some(open) = self.open.take_if(|o| &o.key == key && &o.review.mr.refs.head == sha) else { return };
-        self.open = Some(open.relaid(|review| {
-            let mut context = review.context.clone();
-            context.files.insert(path, file);
-            review.with_context(context)
-        }));
     }
 
     /// `W`: lines that changed only in whitespace read as one quiet row, or show as they are.
@@ -673,31 +641,6 @@ mod tests {
         assert!(!app.open.as_ref().unwrap().review.quiet_whitespace);
     }
 
-    #[test]
-    fn equals_loads_the_file_once_and_shows_ten_more_lines_around_the_hunk() {
-        let mut app = with_review();
-        press(&mut app, "]cj");
-        let actions = press(&mut app, "=");
-        let open = app.open.clone().unwrap();
-        let path = open.review.files[0].new_path.clone();
-        assert!(
-            matches!(actions.as_slice(), [Action::LoadFile { path: p, sha, .. }] if *p == path && *sha == open.review.mr.refs.head),
-            "{actions:?}"
-        );
-        let text: String = (1..=40).map(|n| format!("line {n}\n")).collect();
-        let contexts = |app: &App| app.open.as_ref().unwrap().rows.iter().filter(|r| matches!(r, Row::Context { .. })).count();
-        app.apply(Incoming::File { key: mr_key(), path: path.clone(), sha: "01d".into(), file: WholeFile::plain(&text).into() });
-        assert_eq!(contexts(&app), 0, "a file read at another head is dropped");
-        app.apply(Incoming::File { key: mr_key(), path, sha: "bbbb".into(), file: WholeFile::plain(&text).into() });
-        assert_eq!(contexts(&app), 20, "ten above, ten below");
-        assert_eq!(press(&mut app, "="), vec![], "the file is read once");
-        let screen = render(&mut app, 120, 40);
-        assert!(screen.contains("line 2"), "{screen}");
-        let pushed = Mr { refs: crate::forge::Refs { head: "cccc".into(), ..mr().refs }, ..mr() };
-        app.apply(Incoming::Review { key: mr_key(), review: Box::new(Review::new(pushed, &diffs(), discussions(), &[])), cached: None });
-        assert_eq!(contexts(&app), 0, "after a push the lines around hunks are read again");
-    }
-
     fn json_file(path: &str) -> DiffFile {
         DiffFile {
             diff: "@@ -1 +1 @@\n-{\"a\": 1}\n+{\"a\": 2}\n".into(),
@@ -726,67 +669,5 @@ mod tests {
             Theme::default().syntax.colour(crate::syntax::Token::String),
             "drawn in its syntax colour"
         );
-    }
-
-    const PRICE_DIFF: &str = "@@ -4 +4 @@\n-const unit = 10;\n+const unit = 100;\n";
-    const PRICE_TEXT: &str = "/* Prices\n   in cents\n*/\nconst unit = 100;\nconst name = \"book\";\n";
-
-    /// The file the hunk under the cursor asks for with `=`, `text` read as the loader reads it.
-    fn expand(app: &mut App, text: &str) {
-        let asked = press(app, "=");
-        let [Action::LoadFile { key, path, sha, coloured }] = asked.as_slice() else { panic!("{asked:?}") };
-        let file = if *coloured { WholeFile::coloured(path, text) } else { WholeFile::plain(text) };
-        app.apply(Incoming::File { key: key.clone(), path: path.clone(), sha: sha.clone(), file: file.into() });
-    }
-
-    fn colour_of(app: &mut App, text: &str) -> Color {
-        cell_of(&cells(app, 120, 40), text).fg
-    }
-
-    fn syntax_colour(token: crate::syntax::Token) -> Color {
-        Theme::default().syntax.colour(token)
-    }
-
-    #[test]
-    fn lines_read_around_a_hunk_have_the_syntax_colours_of_the_diff() {
-        let mut app = with_review_of("src/price.ts", PRICE_DIFF);
-        press(&mut app, "]c");
-        expand(&mut app, PRICE_TEXT);
-        assert_eq!(colour_of(&mut app, "\"book\""), syntax_colour(crate::syntax::Token::String));
-    }
-
-    #[test]
-    fn a_comment_that_starts_above_the_lines_read_around_a_hunk_keeps_its_colour() {
-        let diff = PRICE_DIFF.replace("-4 +4", "-14 +14");
-        let text = format!("/* Prices\n{}   in cents\n*/\nconst unit = 100;\n", "   more\n".repeat(10));
-        let mut app = with_review_of("src/price.ts", &diff);
-        press(&mut app, "]c");
-        expand(&mut app, &text);
-        assert!(!render(&mut app, 120, 40).contains("Prices"), "its first line is not shown");
-        assert_eq!(colour_of(&mut app, "in cents"), syntax_colour(crate::syntax::Token::Comment));
-    }
-
-    #[test]
-    fn lines_read_again_after_a_push_have_the_colours_of_the_new_text() {
-        let mut app = with_review_of("src/price.ts", PRICE_DIFF);
-        press(&mut app, "]c");
-        expand(&mut app, PRICE_TEXT);
-        let refs = crate::forge::Refs { head: "cccc".into(), ..mr().refs };
-        let pushed = app.open.as_ref().unwrap().review.clone().with_mr(Mr { refs, ..mr() });
-        app.apply(Incoming::Review { key: mr_key(), review: Box::new(pushed), cached: None });
-        expand(&mut app, &PRICE_TEXT.replace("/* Prices", "let a;").replace("*/", "let b;").replace("   in cents", "const cents = 1;"));
-        assert_eq!(colour_of(&mut app, "const cents"), syntax_colour(crate::syntax::Token::Keyword));
-    }
-
-    #[test]
-    fn lines_read_around_a_hunk_stay_plain_when_the_diff_is() {
-        let large = DiffFile { too_large: true, ..json_file("src/price.ts") };
-        let unknown = json_file("src/price.xyz");
-        for file in [DiffFile { diff: PRICE_DIFF.into(), ..large }, DiffFile { diff: PRICE_DIFF.into(), ..unknown }] {
-            let mut app = with_opened(Review::new(mr(), std::slice::from_ref(&file), vec![], &[]));
-            press(&mut app, "zo]c");
-            expand(&mut app, PRICE_TEXT);
-            assert_eq!(colour_of(&mut app, "\"book\""), Color::Reset, "{}", file.new_path);
-        }
     }
 }
