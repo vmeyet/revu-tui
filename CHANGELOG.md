@@ -79,8 +79,8 @@ Each entry says what changed, then where, then how to use it.
   On GitLab, from the Cobertura reports of the MR's newest pipeline: only when it passed on the head you review, else revu says why.
   Run `revu coverage '!42'`; each line is a `path:line`, and `--json` gives them to a script.
 - **A renamed file says where it was as read from its own folder, when that is shorter.**
-  On the row of the file in the diff: `renamed from old.ts`, or `renamed from ../y/old.ts` from the folder beside.
-  Run `revu show '!42'` to read both paths whole.
+  On the row of the file in the diff: `renamed from ./old.ts`, or `renamed from ../y/old.ts` from the folder beside.
+  A path with no `./` or `../` in front is the full one; run `revu show '!42'` to read both paths whole.
 
 ### Fixed
 
