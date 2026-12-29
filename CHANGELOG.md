@@ -7,6 +7,8 @@ Each entry says what changed, then where, then how to use it.
 
 ## Unreleased
 
+## 0.23.0 - 2026-12-29
+
 ### New
 
 - **Read a whole file with its changes in place, without leaving the diff.**
