@@ -118,7 +118,7 @@ impl App {
                 self.finding_other = false;
             }
             Incoming::FinishedFound { ask, answer } => self.keep_finished_answer(&ask, answer),
-            Incoming::File { key, path, sha, text } => self.apply_file(&key, path, &sha, &text),
+            Incoming::File { key, path, sha, file } => self.apply_file(&key, path, &sha, file),
             Incoming::DraftSaved { key, draft, id, body } => {
                 let follow = self.apply_draft_saved(&key, &draft, id, &body);
                 self.composed.extend(follow);
@@ -524,7 +524,12 @@ mod tests {
         let other = MrKey::new("acme/widgets", 99);
         let head = before.as_ref().unwrap().review.mr.refs.head.clone();
         app.apply(Incoming::Deployments { key: other.clone(), deployments: vec![] });
-        app.apply(Incoming::File { key: other.clone(), path: "src/pay/charge.rs".into(), sha: head, text: "fn main() {}".into() });
+        app.apply(Incoming::File {
+            key: other.clone(),
+            path: "src/pay/charge.rs".into(),
+            sha: head,
+            file: WholeFile::plain("fn main() {}").into(),
+        });
         app.apply(Incoming::Checks { key: other.clone(), checks: None });
         app.apply(Incoming::Resolved { key: other.clone(), thread: "c0ffee00c0ffee00".into(), resolved: true });
         app.apply(Incoming::Approved { key: other.clone(), change: ApprovalChange::Approve });

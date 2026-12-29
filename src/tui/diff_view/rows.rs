@@ -8,12 +8,14 @@ use crate::diff::label::ChangeLabel;
 use crate::diff::words::same_but_whitespace;
 use crate::diff::{Line as DiffLine, LineKind};
 use crate::forge::NoteLines;
-use crate::review::{File, FileKind, Mark, Place, Review, Row, Thread, off_diff_label};
-use crate::syntax;
+use crate::review::{File, FileKind, Mark, Place, Review, Row, Thread, WholeFile, off_diff_label};
+use crate::syntax::{self, Token};
 use crate::tui::table::{self, TableLine};
 use crate::tui::theme::Theme;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
+use std::ops::Range;
+use std::sync::Arc;
 use unicode_width::UnicodeWidthStr;
 use vtui::text::truncate;
 
@@ -77,18 +79,27 @@ pub(super) fn row_line<'a>(
                 Some(side) => peeked(&line, side),
                 None => line,
             };
+            let code = context_spans(review, *file, *new);
             let file = &review.files[*file];
-            let drawn = line_spans(&line, &[], marked, gutter, body, theme);
+            let drawn = line_spans(&line, code, marked, gutter, body, theme);
             spans.extend(with_bar(with_table_lines(drawn, file, &line.text, gutter.wrap_indent(), overflow, theme)));
         }
     }
     Line::from(spans)
 }
 
+fn whole_file(review: &Review, file: usize) -> Option<&WholeFile> {
+    review.context.files.get(&review.files[file].new_path).map(Arc::as_ref)
+}
+
+/// The syntax colours of line `new` of a file read whole; right for its old side too, whose text is the same.
+pub(super) fn context_spans(review: &Review, file: usize, new: u32) -> &[(Range<usize>, Token)] {
+    whole_file(review, file).map_or(&[], |whole| whole.spans(new))
+}
+
 /// Line `new` of a file read whole, `old` on the old side.
 pub(super) fn context_line(review: &Review, file: usize, old: u32, new: u32) -> DiffLine {
-    let path = &review.files[file].new_path;
-    let text = review.context.texts.get(path).and_then(|t| t.get(new as usize - 1)).cloned().unwrap_or_default();
+    let text = whole_file(review, file).and_then(|whole| whole.line(new)).unwrap_or_default().to_owned();
     DiffLine { kind: LineKind::Context, old: Some(old), new: Some(new), text, words: vec![], no_newline: false }
 }
 

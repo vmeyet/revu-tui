@@ -139,7 +139,7 @@ impl App {
             return;
         }
         match incoming {
-            Incoming::File { key, path, sha, text } => self.apply_file(key, path.clone(), sha, text),
+            Incoming::File { key, path, sha, file } => self.apply_file(key, path.clone(), sha, Arc::clone(file)),
             Incoming::Prose { key, base, head, sides, versions } => {
                 self.settle_prose_read(key, base, head, sides, Texts::Ready(Arc::clone(versions)));
             }
@@ -338,18 +338,38 @@ mod tests {
         let mut app = with_commit_diff();
         press(&mut app, "]c");
         let (sha, path) = (commits()[2].sha.clone(), "src/pay/round.rs".to_owned());
-        assert_eq!(press(&mut app, "="), vec![Action::LoadFile { key: mr_key(), path: path.clone(), sha: sha.clone() }]);
-        app.apply(Incoming::File { key: mr_key(), path: path.clone(), sha, text: "one\ntwo\n".into() });
-        assert!(app.open.as_ref().unwrap().review.context.texts.contains_key(&path));
+        assert_eq!(press(&mut app, "="), vec![Action::LoadFile { key: mr_key(), path: path.clone(), sha: sha.clone(), coloured: false }]);
+        app.apply(Incoming::File { key: mr_key(), path: path.clone(), sha, file: WholeFile::plain("one\ntwo\n").into() });
+        assert!(app.open.as_ref().unwrap().review.context.files.contains_key(&path));
+    }
+
+    #[test]
+    fn more_lines_of_a_commit_have_their_syntax_colours() {
+        let mut app = with_commits();
+        press(&mut app, "G");
+        let asked = enter(&mut app);
+        let [Action::LoadCommitDiff { key, commit, at }] = asked.as_slice() else { panic!("{asked:?}") };
+        let path = "src/price.ts";
+        let diff = "@@ -2 +2 @@\n-let a = 1;\n+let a = 2;\n".to_owned();
+        let file = DiffFile { diff, old_path: path.into(), new_path: path.into(), ..DiffFile::default() };
+        let review = Box::new(Review::new(at.as_ref().clone(), &[file], vec![], &[]));
+        app.apply(Incoming::CommitDiff { key: key.clone(), commit: commit.clone(), review });
+        press(&mut app, "]c");
+        let sha = commit.sha.clone();
+        assert_eq!(press(&mut app, "="), [Action::LoadFile { key: mr_key(), path: path.into(), sha: sha.clone(), coloured: true }]);
+        let file = WholeFile::coloured(path, "// one price\nlet a = 2;\n").into();
+        app.apply(Incoming::File { key: mr_key(), path: path.into(), sha, file });
+        let comment = Theme::default().syntax.colour(crate::syntax::Token::Comment);
+        assert_eq!(cell_of(&cells(&mut app, 120, 40), "// one price").fg, comment);
     }
 
     #[test]
     fn a_file_the_mr_asked_for_lands_on_the_mr_while_a_commit_is_read() {
         let mut app = with_commit_diff();
         let path = "src/pay/charge.rs".to_owned();
-        app.apply(Incoming::File { key: mr_key(), path: path.clone(), sha: "bbbb".into(), text: "one\n".into() });
+        app.apply(Incoming::File { key: mr_key(), path: path.clone(), sha: "bbbb".into(), file: WholeFile::plain("one\n").into() });
         let open = app.open.as_ref().unwrap();
-        assert!(!open.review.context.texts.contains_key(&path) && open.mr_layer().review.context.texts.contains_key(&path));
+        assert!(!open.review.context.files.contains_key(&path) && open.mr_layer().review.context.files.contains_key(&path));
     }
 
     /// The MR's last commit read over the MR, the prose view of the same Markdown file open on both: the same key,

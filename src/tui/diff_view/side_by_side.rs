@@ -1,7 +1,7 @@
 //! A diff row as the old side beside the new one.
 use super::anchors::{Anchors, anchor_spans, range_spans};
 use super::line::{number, numbered_spans, quiet, with_quiet_sign};
-use super::rows::{context_line, with_table_lines};
+use super::rows::{context_line, context_spans, with_table_lines};
 use super::wrap::{padded, wrap_row};
 use super::{ANCHOR_W, GUTTER_W, Overflow, UNCUT};
 use crate::diff::words::same_but_whitespace;
@@ -51,7 +51,8 @@ pub(super) fn halves<'r>(review: &'r Review, row: &Row) -> Option<[Option<Half<'
         }
         Row::Context { old, new, .. } => {
             let line = context_line(review, file, *old, *new);
-            Some([half(Side::Old, &line, &[], false), half(Side::New, &line, &[], false)])
+            let code = context_spans(review, file, *new);
+            Some([half(Side::Old, &line, code, false), half(Side::New, &line, code, false)])
         }
         Row::Header | Row::File { .. } | Row::Hunk { .. } | Row::Thread { .. } | Row::Gap => None,
     }
@@ -116,7 +117,9 @@ fn half_line(review: &Review, anchors: &Anchors<'_>, half: &Half<'_>, marked: bo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::review::{Context, WholeFile};
     use crate::tui::diff_view::test_support::{side_by_side_of, spans_text};
+    use std::collections::BTreeMap;
 
     /// Every screen row of the diff lines as its old half and its new half, trimmed, halves 20 columns wide.
     fn halves_of(review: &Review, overflow: Overflow) -> Vec<(String, String)> {
@@ -174,5 +177,18 @@ mod tests {
         let line = &side_by_side_lines(&review, &anchors, &pair, false, Overflow::Cut(200), theme).unwrap()[0];
         let keywords = line.spans.iter().filter(|s| s.content == "const" && s.style.fg == Some(theme.syntax.keyword)).count();
         assert_eq!(keywords, 2, "both sides colour their own `const`");
+    }
+
+    #[test]
+    fn side_by_side_colours_a_line_read_around_a_hunk_on_both_sides() {
+        let whole = WholeFile::coloured("src/cart.ts", "const tax = 2;\nconst total = 1;\n");
+        let context = Context { files: BTreeMap::from([("src/cart.ts".to_owned(), whole.into())]), ..Context::default() };
+        let review = side_by_side_of("@@ -2 +2 @@\n-let total = 1;\n+const total = 1;\n", "src/cart.ts").with_context(context);
+        let theme = Theme::named("tokyonight").unwrap();
+        let anchors = Anchors { markers: &review.markers(), stretch: None, coverage: None };
+        let row = Row::Context { file: 0, hunk: 0, old: 1, new: 1 };
+        let line = &side_by_side_lines(&review, &anchors, &row, false, Overflow::Cut(200), theme).unwrap()[0];
+        let keywords = line.spans.iter().filter(|s| s.content == "const" && s.style.fg == Some(theme.syntax.keyword)).count();
+        assert_eq!(keywords, 2, "the line is the same on both sides");
     }
 }

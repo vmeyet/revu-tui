@@ -10,6 +10,7 @@ mod rows;
 pub(crate) mod suggestion;
 pub(crate) mod thread;
 pub(crate) mod tree;
+mod whole_file;
 
 pub(crate) use draft::{Destination, Draft, DraftId, LocalDraftId};
 pub(crate) use file::File;
@@ -17,6 +18,7 @@ pub(crate) use level::{Level, Levelled};
 pub(crate) use place::{Conversation, Entry, EntryKind, Mark, Marker, Markers, Place, Spot};
 pub(crate) use rows::{LineAt, Row};
 pub(crate) use thread::{Anchor, Side, Thread, anchor_of, off_diff_label};
+pub(crate) use whole_file::WholeFile;
 
 use crate::diff::Hunk;
 use crate::diff::fold::{FileMeta, FoldGlob, FoldState};
@@ -73,8 +75,8 @@ pub(crate) struct Review {
 /// The files read whole, and how many lines each hunk shows beyond its own.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Context {
-    /// The new side of a file at the head commit, one entry per line, shared between copies of the review.
-    pub(crate) texts: BTreeMap<String, Arc<Vec<String>>>,
+    /// The new side of a file at the head commit, by path, shared between copies of the review.
+    pub(crate) files: BTreeMap<String, Arc<WholeFile>>,
     /// Extra lines above and below a hunk, by (file, hunk).
     pub(crate) around: BTreeMap<(usize, usize), u32>,
 }
