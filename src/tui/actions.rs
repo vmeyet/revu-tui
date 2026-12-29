@@ -251,9 +251,9 @@ pub(super) fn spawn(action: Action, backend: &Backend, tx: mpsc::UnboundedSender
                     Err(e) => failed(Failure::Resolve { key, thread, resolved }, &e),
                 });
             }
-            Action::LoadFile { key, path, sha } => {
-                let outcome = backend.homes.with_forge(&key, async |forge| forge.file(&key, &path, &sha).await).await;
-                send(outcome.map_or_else(|e| failed(Failure::Local, &e), |text| Incoming::File { key, path, sha, text }));
+            Action::LoadFile { key, path, sha, coloured } => {
+                let outcome = backend.files.whole(&key, &path, &sha, coloured).await;
+                send(outcome.map_or_else(|e| failed(Failure::Local, &e), |file| Incoming::File { key, path, sha, file: file.into() }));
             }
             Action::React { key, thread, index, note, emoji, change } => {
                 if let Err(e) = backend.homes.with_forge(&key, async |forge| forge.react(&note, emoji, change).await).await {

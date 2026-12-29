@@ -88,6 +88,11 @@ impl File {
         self.hunk_spans(hunk).and_then(|lines| lines.get(line)).map_or(&[], Vec::as_slice)
     }
 
+    /// Whether its lines take syntax colours: its language is known and it is not too large.
+    pub(crate) fn is_coloured(&self) -> bool {
+        self.colours.language.is_some()
+    }
+
     /// Highlights a hunk now, so drawing it later finds its colours made.
     pub(super) fn colour_hunk(&self, hunk: usize) {
         self.hunk_spans(hunk);

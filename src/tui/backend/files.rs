@@ -4,6 +4,7 @@ use crate::blocking;
 use crate::cache::keys;
 use crate::forge::{Forge, MrKey, Sha};
 use crate::log::OrWarn as _;
+use crate::review::WholeFile;
 use crate::tui::app::{Incoming, Sides, Versions};
 use crate::tui::images;
 use anyhow::{Context as _, Result};
@@ -55,6 +56,13 @@ impl Files {
         let argv = crate::open::argv(&command, &file.display().to_string(), line, dir.is_some())?;
         let shown = format!("{}:{line}", path.rsplit('/').next().unwrap_or(path));
         Ok(Incoming::ViewReady { key, view: crate::open::View { argv, shown, note, _copy: dir } })
+    }
+
+    /// The file at `sha` for the lines around its hunks, highlighted off the loop when `coloured`.
+    pub(in crate::tui) async fn whole(&self, key: &MrKey, path: &str, sha: &Sha, coloured: bool) -> Result<WholeFile> {
+        let text = self.homes.with_forge(key, async |forge| forge.file(key, path, sha).await).await?;
+        let path = path.to_owned();
+        blocking::run(move || Ok(if coloured { WholeFile::coloured(&path, &text) } else { WholeFile::plain(&text) })).await
     }
 
     /// The Markdown file the prose view shows, at base and at head.
@@ -197,5 +205,23 @@ mod tests {
         }
         let refused = files.view(key(), "../../etc/passwd", &"bbbb".into(), 1, None).await.unwrap_err();
         assert!(refused.to_string().contains("does not trust"), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn a_file_read_whole_is_coloured_only_when_asked() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v4/projects/acme%2Fwidgets/repository/files/src%2Fprice.ts/raw"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("const unit = 100;\n"))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let files = Files::new(homes_on(&server, dir.path()).into(), crate::config::Open::default(), None);
+        for coloured in [true, false] {
+            let file = files.whole(&key(), "src/price.ts", &"bbbb".into(), coloured).await.unwrap();
+            assert_eq!((file.line(1), file.spans(1).is_empty()), (Some("const unit = 100;"), !coloured));
+        }
     }
 }

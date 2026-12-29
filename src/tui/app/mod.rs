@@ -133,7 +133,7 @@ use crate::forge::{
     ApprovalChange, Discussion, FoundMr, HeldDraftId, Identities, NoteId, Position, ProjectPath, QueueMr, ReactionChange, Readiness,
     ReviewKind, Sections, Sha, SizeAt, ThreadId, Title,
 };
-use crate::review::{Draft, Review};
+use crate::review::{Draft, Review, WholeFile};
 pub(crate) use crate::review::{Entry, EntryKind};
 use crate::track::{Edit, Memory, Overview, Overviews, Sighting, Track, TrackId, Unlisted};
 use chrono::{DateTime, Utc};
@@ -295,11 +295,12 @@ pub(crate) enum Action {
         key: MrKey,
         change: ApprovalChange,
     },
-    /// The whole file at the head commit, for the lines around a hunk (`+`).
+    /// The whole file at the head commit, for the lines around a hunk (`+`), in syntax colours when its diff has them.
     LoadFile {
         key: MrKey,
         path: String,
         sha: Sha,
+        coloured: bool,
     },
     /// `v`: the file `path` at commit `sha`, for the reader's program at `line`; `note` says whose file it is.
     View {
@@ -709,12 +710,12 @@ pub(crate) enum Incoming {
         ask: FinishedAsk,
         answer: FinishedAnswer,
     },
-    /// A file read whole at commit `sha`, split into lines, for the context around its hunks.
+    /// A file read whole at commit `sha`, for the context around its hunks.
     File {
         key: MrKey,
         path: String,
         sha: Sha,
-        text: String,
+        file: Arc<WholeFile>,
     },
     /// `draft` is the one sent, as it was sent. The forge may fold it into a note it already holds:
     /// `body` is the text it now holds under `id`.

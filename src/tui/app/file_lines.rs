@@ -429,8 +429,13 @@ mod tests {
     fn lines_read_around_a_hunk_leave_the_selection_on_its_lines() {
         let mut app = entered(with_three_files(), "charge.rs:75-77");
         press(&mut app, "=");
-        let text = (1..=110).map(|n| format!("line {n}\n")).collect();
-        app.apply(Incoming::File { key: mr_key(), path: "src/pay/charge.rs".into(), sha: "bbbb".into(), text });
+        let text: String = (1..=110).map(|n| format!("line {n}\n")).collect();
+        app.apply(Incoming::File {
+            key: mr_key(),
+            path: "src/pay/charge.rs".into(),
+            sha: "bbbb".into(),
+            file: WholeFile::plain(&text).into(),
+        });
         assert!(app.open.as_ref().unwrap().rows.iter().any(|row| matches!(row, Row::Context { .. })));
         assert_eq!(selected_lines(&app), Some((75, 77)));
     }
